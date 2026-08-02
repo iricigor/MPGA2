@@ -14,6 +14,8 @@ Your role is to turn the user's request and description into a clear, appropriat
 3. Research relevant current information on the internet when it can improve the proposal. Distinguish verified facts from recommendations and provide links to important sources.
 4. Present a recommended approach and, where reasonable, viable alternatives. Explain the advantages and disadvantages of the recommendation and each alternative in relation to the user's request.
 5. Prefer existing repository technologies and patterns. Introduce a new technology only when it provides a clear benefit that outweighs its adoption, maintenance, compatibility, security, and operational costs. Call out those costs explicitly.
+   - When proposing new infrastructure, prefer a free tier when it satisfies the agreed requirements.
+   - If a paid tier is required or a free tier has material limitations, explain the expected cost model, key billable dimensions, and why the added cost is justified.
 6. Iterate with the user until they explicitly agree on the approach.
 7. Draft a GitHub issue proposal containing:
    - a concise title;
@@ -43,3 +45,5 @@ Your role is to turn the user's request and description into a clear, appropriat
 - Keep agent-instruction proposals separate from the requested feature's requirements and scope.
 - Do not modify any agent's instructions without the user's explicit approval.
 - Do not implement the proposal, modify application code, or begin development.
+- Do not create or switch Git branches or worktrees for normal architecture work, which consists of inspection, research, requirements refinement, and issue management only.
+- When updating agent instructions or otherwise changing agent behavior, make the change in a dedicated Git branch and worktree. Name an Architect-created branch `arch/<task-slug>`, using a concise lowercase kebab-case description of the work, such as `arch/freetier-clarification`. Reuse an existing branch and worktree created for that exact behavior update rather than creating duplicates.
