@@ -2,6 +2,15 @@
 
 My Photo Gallery App, attempt two
 
+## Development
+
+```sh
+npm ci          # install dependencies
+npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
+npm run build   # type-check and build a production bundle into dist/
+npm run preview # preview the production build locally
+```
+
 ## Deploy to Azure Static Web Apps
 
 ### One-time setup
@@ -17,7 +26,7 @@ The **🚀 Deploy to Azure Static Web Apps** workflow runs automatically when de
 
 | Event | Paths | Result |
 |---|---|---|
-| Push to `main` | `index.html`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, or the workflow file itself | Production deployment |
+| Push to `main` | `index.html`, `assets/**`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
 | PR opened / reopened / synchronised targeting `main` (same-repo only) | same paths | Ephemeral preview deployment |
 | PR closed targeting `main` (same-repo only) | same paths | Preview environment removed |
 
@@ -46,6 +55,6 @@ To redeploy the current `main` branch to production without waiting for a new co
 
 ### What is deployed
 
-The workflow builds the app and deploys `index.html`, the local `assets/`, and the generated `dist/` directory; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration).
+The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The deployed artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.
