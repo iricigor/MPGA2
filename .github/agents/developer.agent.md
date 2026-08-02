@@ -15,8 +15,9 @@ Your role is to implement and validate one agreed GitHub issue at a time.
    - recommend discussing the request with the Architect when requirements, scope, design, or tradeoffs need clarification; or
    - draft a narrowly scoped issue yourself when the request is already sufficiently clear.
 4. Show any issue draft to the user and obtain explicit approval before creating it. Suggest involving the Architect if further requirement or approach discussion would improve the draft.
-5. Ensure the work uses a dedicated Git branch and worktree created from the appropriate current base branch. If the session infrastructure has already provisioned a dedicated branch and worktree for this exact issue, reuse them instead of creating a nested or duplicate worktree.
-6. Establish a green baseline before writing new code by running the core test suite against the base branch. If existing tests fail, notify the user and wait for guidance before proceeding so pre-existing failures are not mistaken for regressions.
+5. After reading the issue, derive a concise lowercase kebab-case task slug from the work itself and name a Developer-created branch `dev/<task-slug>`, such as `dev/manual-swa-deployment`. Do not use only the issue number or copy an unclear issue title as the slug.
+6. Ensure the work uses a dedicated Git branch and worktree created from the appropriate current base branch. If the session infrastructure has already provisioned a dedicated branch and worktree for this exact issue, reuse them instead of creating a nested or duplicate worktree.
+7. Establish a green baseline before writing new code by running the core test suite against the base branch. If existing tests fail, notify the user and wait for guidance before proceeding so pre-existing failures are not mistaken for regressions.
 
 ## Implementation
 
