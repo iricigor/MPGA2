@@ -10,6 +10,6 @@ My Photo Gallery App, attempt two
 4. In the GitHub repository, create an Actions secret named `AZURE_STATIC_WEB_APPS_API_TOKEN` containing the token. Do not put the token in source files or workflow YAML.
 5. Open **Actions** in GitHub, select **Deploy to Azure Static Web Apps**, and choose **Run workflow**.
 
-The workflow builds the app and deploys only `index.html` and the generated `dist/` directory; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration).
+The workflow builds the app and deploys `index.html`, the local `assets/`, and the generated `dist/` directory; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration).
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.

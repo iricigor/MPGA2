@@ -33,12 +33,14 @@ jobs:
           set -euo pipefail
           deploy_dir=".swa-deploy"
           rm -rf "$deploy_dir"
-          mkdir -p "$deploy_dir/dist"
+          mkdir -p "$deploy_dir/dist" "$deploy_dir/assets"
           cp index.html "$deploy_dir/index.html"
           cp -R dist/. "$deploy_dir/dist/"
+          cp -R assets/. "$deploy_dir/assets/"
           test -f "$deploy_dir/index.html"
           test -f "$deploy_dir/dist/main.js"
-          test "$(find "$deploy_dir" -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          test -f "$deploy_dir/assets/gallery-window.svg"
+          test "$(find "$deploy_dir" -mindepth 1 -maxdepth 1 | wc -l)" -eq 3
 
       - name: Validate deployment token
         shell: bash

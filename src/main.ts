@@ -1,9 +1,8 @@
-const greeting: string = "Hello, World!";
+const loginButtons =
+  document.querySelectorAll<HTMLButtonElement>("[data-login-provider]");
 
-const heading = document.querySelector<HTMLHeadingElement>("#greeting");
-
-if (heading) {
-  heading.textContent = greeting;
-}
-
-console.log(greeting);
+loginButtons.forEach((button) => {
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+  });
+});
