@@ -2,6 +2,29 @@
 
 My Photo Gallery App, attempt two
 
+> ⚠️ **Temporary development-instance notice**
+> Localhost, Azure PR previews, and the public **production** deployment all
+> currently use a single Clerk **Development** instance.  
+> Clerk development instances have a relaxed security posture, a **100-user
+> cap**, a shared identity pool across all three environments, **non-migratable
+> users**, shared provider credentials, and cannot be treated as
+> production-grade.  
+> This setup is intentional and temporary; it will be replaced in a future
+> issue.
+
+## Authentication overview
+
+Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK.
+The app supports **Microsoft** and **Google** social sign-in via Clerk's
+shared development credentials — no custom Google Cloud or Microsoft Entra
+registration is required during this phase.
+
+`VITE_CLERK_PUBLISHABLE_KEY` is a **browser-side, environment-specific** key
+(it begins with `pk_test_…`).  It is safe to embed in the built JavaScript
+bundle but must **not** be committed to source control because it is tied to a
+specific Clerk instance.  The app validates at startup that the key is present
+and is a development key; the build fails with a clear error otherwise.
+
 ## Development
 
 ```sh
@@ -10,6 +33,135 @@ npm run dev     # start Vite dev server at http://localhost:3000 (opens browser 
 npm run build   # type-check and build a production bundle into dist/
 npm run preview # preview the production build locally
 ```
+
+`npm run dev` requires a valid `.env.local` file (see the user-setup section
+below).  The server will start, but the page will display a configuration error
+until the key is present.
+
+## User setup required outside the repository
+
+> **Who performs these steps:** the repository operator (human).
+> The developer (AI agent) does not create Clerk accounts, copy real keys, or
+> run interactive OAuth flows.
+
+Complete every step below before testing authentication on localhost, a PR
+preview, or production.
+
+### Step 1 — Create or select a Clerk application
+
+1. Go to [https://dashboard.clerk.com](https://dashboard.clerk.com) and sign in or create a free account.
+2. Create a new application (or open an existing one).
+3. Clerk automatically creates a **Development** instance.  Confirm you are
+   viewing the Development instance in the top-left environment switcher.
+4. **No credit card or paid plan is required.**  Stay on the **Hobby** tier.
+
+### Step 2 — Add Google and Microsoft social connections
+
+1. In the Clerk Dashboard, open **Configure → SSO connections**.
+2. Enable **Google** for all users.  
+   - Select **Use Clerk credentials** (shared development credentials — no
+     Google Cloud project or OAuth client ID is required).
+3. Enable **Microsoft** for all users.  
+   - Select **Use Clerk credentials** (shared development credentials — no
+     Microsoft Entra app registration is required).
+4. Under **Configure → Restrictions → Sign-in and sign-up**, confirm that
+   social sign-up is allowed.
+
+### Step 3 — Configure account linking
+
+1. Open **Configure → User & Authentication → Social connections**.
+2. Under **Automatic account linking**, enable linking only for
+   **verified matching email addresses**.
+3. Under **Profile requirements**, select only the fields needed by this
+   app (name, email address).
+
+### Step 4 — Copy the publishable key
+
+1. In the Clerk Dashboard, open **Configure → API keys**.
+2. Copy the **Publishable key** — it begins with `pk_test_`.
+3. **Do not share this key in chat, an issue, a PR, or a tracked file.**
+
+### Step 5 — Create your local environment file
+
+1. In the repository root, copy the example file:
+
+   ```sh
+   cp .env.local.example .env.local
+   ```
+
+2. Open `.env.local` and replace the placeholder with your real key:
+
+   ```
+   VITE_CLERK_PUBLISHABLE_KEY=pk_test_YOUR_REAL_KEY_HERE
+   ```
+
+3. Save.  `.env.local` is listed in `.gitignore` and will never be committed.
+
+**Expected result:** `npm run dev` starts without a configuration error and both
+provider buttons are visible.
+
+### Step 6 — Add the key as a GitHub repository variable
+
+This makes the key available to PR-preview and production builds in GitHub
+Actions.
+
+1. In the GitHub repository, go to **Settings → Secrets and variables →
+   Actions → Variables** tab.
+2. Click **New repository variable**.
+3. Name: `CLERK_DEVELOPMENT_PUBLISHABLE_KEY`  
+   Value: your `pk_test_…` key (same value as `.env.local`).
+4. Click **Add variable**.
+
+**Expected result:** the next PR-preview or production workflow build succeeds
+and the deployed site accepts sign-in.
+
+> **Note:** This is a **repository variable** (`vars.`), not a secret.
+> Variables are visible in workflow logs.  Because the publishable key is
+> browser-public by design this is acceptable.  Do not store the Clerk secret
+> key (if you ever have one) as a variable.
+
+### Step 7 — Add the Clerk callback URL for each environment
+
+Clerk restricts which origins can redirect to it.
+
+1. In the Clerk Dashboard, open **Configure → Domains**.
+2. Confirm `http://localhost:3000` is listed.  If not, add it.
+3. After a preview deployment, add the Azure preview URL
+   (e.g. `https://<random>.azurestaticapps.net`).
+4. After production deployment, add the production URL.
+
+**Expected result:** the OAuth redirect returns to the correct origin.
+
+### Interactive verification checklist (user-owned)
+
+After completing steps 1–7, perform these checks and report results.
+
+- [ ] Google sign-in on localhost: first sign-up, then reload to verify session
+  restoration, then log out.
+- [ ] Microsoft sign-in on localhost: same sequence.
+- [ ] Declined/cancelled login on localhost: error message shown with retry
+  option.
+- [ ] Google sign-in on PR preview (after developer confirms deployment).
+- [ ] Microsoft sign-in on PR preview.
+- [ ] After merge: Google sign-in on production URL.
+- [ ] After merge: Microsoft sign-in on production URL.
+- [ ] Verify that all users appear in **Clerk Dashboard → Users** under the
+  Development instance.
+- [ ] Confirm Clerk remains on Hobby with no billing or payment method added.
+
+Report results to the developer without sharing tokens, raw provider error
+messages, or the key itself.
+
+### Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| "VITE_CLERK_PUBLISHABLE_KEY is missing" on page load | `.env.local` not created or key not set | Create `.env.local` from `.env.local.example` and add your key |
+| "not a development key" error | Using a `pk_live_` production key | Use only a `pk_test_…` key during this phase |
+| OAuth redirect fails or loops | Callback origin not in Clerk Dashboard | Add the exact origin URL in Clerk Dashboard → Domains |
+| 100-user limit reached | Clerk Development instance cap | Remove test users in Clerk Dashboard → Users |
+| GitHub Actions build fails with "key missing" | GitHub repository variable not set | Follow Step 6 above |
+| Sign-in modal shows an error about the strategy | Social connection not enabled in Clerk | Follow Step 2 above |
 
 ## Deploy to Azure Static Web Apps
 

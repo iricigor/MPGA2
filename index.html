@@ -108,6 +108,103 @@
         outline-offset: 3px;
       }
 
+      /* ── Status / loading ─────────────────────────────────────── */
+      .status-message {
+        margin: 12px 0 0;
+        padding: 10px 14px;
+        border-radius: 6px;
+        font-size: 0.9rem;
+        text-align: left;
+      }
+
+      .status-message[role="alert"] {
+        background: #fef2f2;
+        border: 1px solid #fca5a5;
+        color: #b91c1c;
+      }
+
+      .status-message[role="status"] {
+        background: #f0f9ff;
+        border: 1px solid #7dd3fc;
+        color: #0369a1;
+      }
+
+      .loading-indicator {
+        margin: 20px auto;
+        color: #555;
+        font-size: 0.95rem;
+      }
+
+      /* ── Profile card ─────────────────────────────────────────── */
+      .profile-card {
+        text-align: center;
+      }
+
+      .profile-avatar-wrap {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 16px;
+        width: 72px;
+        height: 72px;
+        border-radius: 50%;
+        overflow: hidden;
+        background: #dde4ee;
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: #444;
+      }
+
+      .profile-avatar-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .profile-greeting {
+        margin: 0;
+        font-size: 1.35rem;
+        font-weight: 650;
+      }
+
+      .profile-email {
+        margin: 4px 0 0;
+        color: #555;
+        font-size: 0.9rem;
+      }
+
+      .profile-provider-badge {
+        display: inline-block;
+        margin: 10px 0 0;
+        padding: 3px 10px;
+        border-radius: 99px;
+        background: #e8edf5;
+        color: #374151;
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+
+      .logout-button {
+        margin-top: 20px;
+        padding: 9px 24px;
+        border: 1px solid #737373;
+        border-radius: 8px;
+        background: #fff;
+        color: #242424;
+        font: 600 0.9375rem/1.4 "Segoe UI", -apple-system, BlinkMacSystemFont,
+          Roboto, "Helvetica Neue", Arial, sans-serif;
+        cursor: pointer;
+      }
+
+      .logout-button:hover {
+        background: #f5f5f5;
+      }
+
+      .logout-button:focus-visible {
+        outline: 3px solid #005a9e;
+        outline-offset: 3px;
+      }
+
       .provider-logo {
         display: block;
         width: 20px;
@@ -132,60 +229,99 @@
   </head>
   <body>
     <main class="start-page">
-      <h1>Welcome to Photo Gallery App</h1>
-      <p class="intro">Please log in to start exploring your memories.</p>
-
-      <img
-        class="gallery-illustration"
-        src="assets/gallery-window.svg"
-        alt="A tranquil gallery window surrounded by floating photo memories."
-        width="640"
-        height="400"
-      />
-
-      <div class="login-actions" aria-label="Login options">
-        <button class="login-button" type="button" data-login-provider="microsoft">
-          <svg
-            class="provider-logo"
-            viewBox="0 0 20 20"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path fill="#f25022" d="M1 1h8.5v8.5H1z" />
-            <path fill="#7fba00" d="M10.5 1H19v8.5h-8.5z" />
-            <path fill="#00a4ef" d="M1 10.5h8.5V19H1z" />
-            <path fill="#ffb900" d="M10.5 10.5H19V19h-8.5z" />
-          </svg>
-          <span>Log in with Microsoft</span>
-        </button>
-
-        <button class="login-button" type="button" data-login-provider="google">
-          <svg
-            class="provider-logo"
-            viewBox="0 0 20 20"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path
-              fill="#4285f4"
-              d="M19.6 10.23c0-.71-.06-1.4-.18-2.07H10v3.92h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.32 2.98-7.41Z"
-            />
-            <path
-              fill="#34a853"
-              d="M10 20c2.7 0 4.97-.9 6.63-2.36l-3.24-2.54c-.9.6-2.05.96-3.39.96-2.6 0-4.81-1.76-5.6-4.13H1.05v2.62A10 10 0 0 0 10 20Z"
-            />
-            <path
-              fill="#fbbc05"
-              d="M4.4 11.93a6.02 6.02 0 0 1 0-3.86V5.45H1.05a10 10 0 0 0 0 9.1l3.35-2.62Z"
-            />
-            <path
-              fill="#ea4335"
-              d="M10 3.98c1.47 0 2.8.51 3.84 1.5l2.88-2.89A9.67 9.67 0 0 0 1.05 5.45L4.4 8.07C5.19 5.7 7.4 3.98 10 3.98Z"
-            />
-          </svg>
-          <span>Log in with Google</span>
-        </button>
+      <!-- Initialization loading state -->
+      <div id="auth-loading" class="loading-indicator" hidden>
+        <p>Loading authentication…</p>
       </div>
+
+      <!-- Initialization error (missing/malformed key, SDK failure) -->
+      <div
+        id="init-error"
+        class="status-message"
+        role="alert"
+        hidden
+      ></div>
+
+      <!-- Callback progress state -->
+      <div id="callback-loading" class="loading-indicator" hidden>
+        <p>Completing sign-in…</p>
+      </div>
+
+      <!-- Anonymous / login section -->
+      <section id="login-section" hidden>
+        <h1>Welcome to Photo Gallery App</h1>
+        <p class="intro">Please log in to start exploring your memories.</p>
+
+        <img
+          class="gallery-illustration"
+          src="assets/gallery-window.svg"
+          alt="A tranquil gallery window surrounded by floating photo memories."
+          width="640"
+          height="400"
+        />
+
+        <div class="login-actions" aria-label="Login options">
+          <button class="login-button" type="button" data-login-provider="microsoft">
+            <svg
+              class="provider-logo"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path fill="#f25022" d="M1 1h8.5v8.5H1z" />
+              <path fill="#7fba00" d="M10.5 1H19v8.5h-8.5z" />
+              <path fill="#00a4ef" d="M1 10.5h8.5V19H1z" />
+              <path fill="#ffb900" d="M10.5 10.5H19V19h-8.5z" />
+            </svg>
+            <span>Log in with Microsoft</span>
+          </button>
+
+          <button class="login-button" type="button" data-login-provider="google">
+            <svg
+              class="provider-logo"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                fill="#4285f4"
+                d="M19.6 10.23c0-.71-.06-1.4-.18-2.07H10v3.92h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.32 2.98-7.41Z"
+              />
+              <path
+                fill="#34a853"
+                d="M10 20c2.7 0 4.97-.9 6.63-2.36l-3.24-2.54c-.9.6-2.05.96-3.39.96-2.6 0-4.81-1.76-5.6-4.13H1.05v2.62A10 10 0 0 0 10 20Z"
+              />
+              <path
+                fill="#fbbc05"
+                d="M4.4 11.93a6.02 6.02 0 0 1 0-3.86V5.45H1.05a10 10 0 0 0 0 9.1l3.35-2.62Z"
+              />
+              <path
+                fill="#ea4335"
+                d="M10 3.98c1.47 0 2.8.51 3.84 1.5l2.88-2.89A9.67 9.67 0 0 0 1.05 5.45L4.4 8.07C5.19 5.7 7.4 3.98 10 3.98Z"
+              />
+            </svg>
+            <span>Log in with Google</span>
+          </button>
+        </div>
+
+        <!-- Login error / retry message -->
+        <div id="login-error" class="status-message" hidden></div>
+      </section>
+
+      <!-- Authenticated profile section -->
+      <section id="profile-section" class="profile-card" hidden>
+        <div class="profile-avatar-wrap">
+          <img id="profile-avatar" src="" alt="" hidden />
+          <span id="profile-avatar-initials" hidden></span>
+        </div>
+        <p id="profile-greeting" class="profile-greeting"></p>
+        <p id="profile-email" class="profile-email"></p>
+        <span id="profile-provider" class="profile-provider-badge"></span>
+        <br />
+        <button id="logout-button" class="logout-button" type="button">
+          Log out
+        </button>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
