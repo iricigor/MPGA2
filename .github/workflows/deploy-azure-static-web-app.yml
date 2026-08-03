@@ -9,10 +9,12 @@ on:
     paths:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
+      - assets/**
       - src/**
       - package.json
       - package-lock.json
       - tsconfig.json
+      - vite.config.ts
 
   pull_request:
     types: [opened, reopened, synchronize, closed]
@@ -21,10 +23,12 @@ on:
     paths:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
+      - assets/**
       - src/**
       - package.json
       - package-lock.json
       - tsconfig.json
+      - vite.config.ts
 
 # Cancel any superseded in-progress run for the same PR or production branch.
 concurrency:
@@ -67,14 +71,9 @@ jobs:
           set -euo pipefail
           deploy_dir=".swa-deploy"
           rm -rf "$deploy_dir"
-          mkdir -p "$deploy_dir/dist" "$deploy_dir/assets"
-          cp index.html "$deploy_dir/index.html"
-          cp -R dist/. "$deploy_dir/dist/"
-          cp -R assets/. "$deploy_dir/assets/"
+          cp -R dist/. "$deploy_dir/"
           test -f "$deploy_dir/index.html"
-          test -f "$deploy_dir/dist/main.js"
-          test -f "$deploy_dir/assets/gallery-window.svg"
-          test "$(find "$deploy_dir" -mindepth 1 -maxdepth 1 | wc -l)" -eq 3
+          test -d "$deploy_dir/assets"
 
       - name: Validate deployment token
         shell: bash
@@ -238,14 +237,9 @@ jobs:
           set -euo pipefail
           deploy_dir=".swa-deploy"
           rm -rf "$deploy_dir"
-          mkdir -p "$deploy_dir/dist" "$deploy_dir/assets"
-          cp index.html "$deploy_dir/index.html"
-          cp -R dist/. "$deploy_dir/dist/"
-          cp -R assets/. "$deploy_dir/assets/"
+          cp -R dist/. "$deploy_dir/"
           test -f "$deploy_dir/index.html"
-          test -f "$deploy_dir/dist/main.js"
-          test -f "$deploy_dir/assets/gallery-window.svg"
-          test "$(find "$deploy_dir" -mindepth 1 -maxdepth 1 | wc -l)" -eq 3
+          test -d "$deploy_dir/assets"
 
       - name: Validate deployment token
         shell: bash
