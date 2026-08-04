@@ -64,6 +64,8 @@ jobs:
 
       - name: Compile TypeScript
         run: npm run build
+        env:
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
         shell: bash
@@ -230,6 +232,8 @@ jobs:
 
       - name: Compile TypeScript
         run: npm run build
+        env:
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
         shell: bash

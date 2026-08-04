@@ -5,9 +5,11 @@
       "name": "Launch Web App",
       "type": "node",
       "request": "launch",
-      "program": "${workspaceFolder}/scripts/dev.js",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
       "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
     }
   ]
 }

@@ -11,5 +11,8 @@
   "devDependencies": {
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
+  },
+  "dependencies": {
+    "@clerk/clerk-js": "^6.25.13"
   }
 }
