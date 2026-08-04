@@ -120,21 +120,9 @@ and the deployed site accepts sign-in.
 > browser-public by design this is acceptable.  Do not store the Clerk secret
 > key (if you ever have one) as a variable.
 
-### Step 7 — Add the Clerk callback URL for each environment
-
-Clerk restricts which origins can redirect to it.
-
-1. In the Clerk Dashboard, open **Configure → Domains**.
-2. Confirm `http://localhost:3000` is listed.  If not, add it.
-3. After a preview deployment, add the Azure preview URL
-   (e.g. `https://<random>.azurestaticapps.net`).
-4. After production deployment, add the production URL.
-
-**Expected result:** the OAuth redirect returns to the correct origin.
-
 ### Interactive verification checklist (user-owned)
 
-After completing steps 1–7, perform these checks and report results.
+After completing steps 1–6, perform these checks and report results.
 
 - [ ] Google sign-in on localhost: first sign-up, then reload to verify session
   restoration, then log out.
@@ -158,7 +146,7 @@ messages, or the key itself.
 |---|---|---|
 | "VITE_CLERK_PUBLISHABLE_KEY is missing" on page load | `.env.local` not created or key not set | Create `.env.local` from `.env.local.example` and add your key |
 | "not a development key" error | Using a `pk_live_` production key | Use only a `pk_test_…` key during this phase |
-| OAuth redirect fails or loops | Callback origin not in Clerk Dashboard | Add the exact origin URL in Clerk Dashboard → Domains |
+| OAuth redirect fails or loops | Clerk Dashboard origin not auto-detected | In Development mode Clerk accepts all localhost/preview origins automatically; if still failing confirm you are using a `pk_test_…` key |
 | 100-user limit reached | Clerk Development instance cap | Remove test users in Clerk Dashboard → Users |
 | GitHub Actions build fails with "key missing" | GitHub repository variable not set | Follow Step 6 above |
 | Sign-in modal shows an error about the strategy | Social connection not enabled in Clerk | Follow Step 2 above |

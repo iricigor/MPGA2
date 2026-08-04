@@ -161,13 +161,14 @@ async function startOAuth(provider: Provider): Promise<void> {
     provider === "google" ? "oauth_google" : "oauth_microsoft";
 
   // Derive same-origin callback URL at runtime
-  const redirectUrl = `${window.location.origin}/`;
+  const origin = window.location.origin;
+  const redirectUrl = `${origin}/`;
 
   try {
-    await clerk.client!.signIn.create({
+    await clerk.client!.signIn.authenticateWithRedirect({
       strategy,
       redirectUrl,
-      actionCompleteRedirectUrl: redirectUrl,
+      redirectUrlComplete: redirectUrl,
     });
   } catch (err: unknown) {
     buttons.forEach((b) => (b.disabled = false));
