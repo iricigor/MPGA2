@@ -96,6 +96,10 @@ async function main(): Promise<void> {
     setVisible("#callback-loading", true);
     try {
       await clerk.handleRedirectCallback();
+      // Clean up the callback query params without a full reload
+      const cleanUrl =
+        window.location.origin + window.location.pathname;
+      window.history.replaceState({}, "", cleanUrl);
     } catch {
       setVisible("#callback-loading", false);
       setStatusMessage(
@@ -104,6 +108,13 @@ async function main(): Promise<void> {
         true
       );
       setVisible("#login-section", true);
+      return;
+    }
+    setVisible("#callback-loading", false);
+    if (clerk.user) {
+      showProfile();
+    } else {
+      showLoginSection();
     }
     return;
   }
