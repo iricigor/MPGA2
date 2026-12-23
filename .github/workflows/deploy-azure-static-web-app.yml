@@ -10,6 +10,7 @@ on:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
       - assets/**
+      - public/**
       - src/**
       - package.json
       - package-lock.json
@@ -24,6 +25,7 @@ on:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
       - assets/**
+      - public/**
       - src/**
       - package.json
       - package-lock.json
@@ -64,6 +66,8 @@ jobs:
 
       - name: Compile TypeScript
         run: npm run build
+        env:
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
         shell: bash
@@ -230,6 +234,8 @@ jobs:
 
       - name: Compile TypeScript
         run: npm run build
+        env:
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
         shell: bash

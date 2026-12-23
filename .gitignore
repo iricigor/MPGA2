@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .swa-deploy/
+.env.local
+.env.*.local
