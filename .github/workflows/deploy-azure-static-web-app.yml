@@ -10,6 +10,7 @@ on:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
       - assets/**
+      - public/**
       - src/**
       - package.json
       - package-lock.json
@@ -24,6 +25,7 @@ on:
       - .github/workflows/deploy-azure-static-web-app.yml
       - index.html
       - assets/**
+      - public/**
       - src/**
       - package.json
       - package-lock.json

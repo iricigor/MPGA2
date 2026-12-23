@@ -31,6 +31,9 @@ type Provider = "google" | "microsoft";
 
 const PROVIDER_SESSION_KEY = "clerk_selected_provider";
 
+/** Must match the route in public/staticwebapp.config.json. */
+const OAUTH_CALLBACK_PATH = "/sso-callback";
+
 /** Replace unsafe characters so the value is safe to inject into text nodes. */
 function escapeText(value: string): string {
   const div = document.createElement("div");
@@ -65,6 +68,10 @@ function setStatusMessage(
 
 const clerk = new Clerk(publishableKey);
 
+// This page renders every state itself. Without this, Clerk reloads the page or
+// opens its hosted pages, and clerk.user is not yet set when its calls return.
+const stayOnPage = async (): Promise<void> => {};
+
 async function main(): Promise<void> {
   // Show initialization state
   setVisible("#auth-loading", true);
@@ -72,7 +79,7 @@ async function main(): Promise<void> {
   setVisible("#profile-section", false);
 
   try {
-    await clerk.load();
+    await clerk.load({ routerPush: stayOnPage, routerReplace: stayOnPage });
   } catch {
     setVisible("#auth-loading", false);
     setStatusMessage(
@@ -86,36 +93,8 @@ async function main(): Promise<void> {
 
   setVisible("#auth-loading", false);
 
-  // ── Callback handling ───────────────────────────────────────────────────────
-  // Clerk redirects back to the same origin. Handle the OAuth callback if
-  // the current URL is a Clerk callback URL (contains __clerk_handshake).
-  if (
-    window.location.search.includes("__clerk_handshake") ||
-    window.location.hash.includes("__clerk_handshake")
-  ) {
-    setVisible("#callback-loading", true);
-    try {
-      await clerk.handleRedirectCallback();
-      // Clean up the callback query params without a full reload
-      const cleanUrl =
-        window.location.origin + window.location.pathname;
-      window.history.replaceState({}, "", cleanUrl);
-    } catch {
-      setVisible("#callback-loading", false);
-      setStatusMessage(
-        "#login-error",
-        "Sign-in could not be completed. Please try again.",
-        true
-      );
-      setVisible("#login-section", true);
-      return;
-    }
-    setVisible("#callback-loading", false);
-    if (clerk.user) {
-      showProfile();
-    } else {
-      showLoginSection();
-    }
+  if (window.location.pathname === OAUTH_CALLBACK_PATH) {
+    await completeOAuth();
     return;
   }
 
@@ -127,6 +106,34 @@ async function main(): Promise<void> {
 
   // ── Anonymous state ─────────────────────────────────────────────────────────
   showLoginSection();
+}
+
+// ── OAuth callback ────────────────────────────────────────────────────────────
+
+/**
+ * Finish a provider redirect. A first-time user has no Clerk user or session
+ * until handleRedirectCallback() turns the sign-in attempt into a sign-up.
+ */
+async function completeOAuth(): Promise<void> {
+  setVisible("#callback-loading", true);
+  try {
+    await clerk.handleRedirectCallback({}, stayOnPage);
+  } catch (err: unknown) {
+    console.error("Clerk could not complete the OAuth callback.", err);
+  }
+  setVisible("#callback-loading", false);
+  window.history.replaceState(null, "", "/");
+
+  if (clerk.user) {
+    showProfile();
+    return;
+  }
+  showLoginSection();
+  setStatusMessage(
+    "#login-error",
+    "Sign-in could not be completed. Please try again.",
+    true
+  );
 }
 
 // ── Login section ─────────────────────────────────────────────────────────────
@@ -171,15 +178,14 @@ async function startOAuth(provider: Provider): Promise<void> {
   const strategy: "oauth_google" | "oauth_microsoft" =
     provider === "google" ? "oauth_google" : "oauth_microsoft";
 
-  // Derive same-origin callback URL at runtime
+  // Derive same-origin URLs at runtime
   const origin = window.location.origin;
-  const redirectUrl = `${origin}/`;
 
   try {
     await clerk.client!.signIn.authenticateWithRedirect({
       strategy,
-      redirectUrl,
-      redirectUrlComplete: redirectUrl,
+      redirectUrl: `${origin}${OAUTH_CALLBACK_PATH}`,
+      redirectUrlComplete: `${origin}/`,
     });
   } catch (err: unknown) {
     buttons.forEach((b) => (b.disabled = false));

@@ -147,6 +147,7 @@ messages, or the key itself.
 | "VITE_CLERK_PUBLISHABLE_KEY is missing" on page load | `.env.local` not created or key not set | Create `.env.local` from `.env.local.example` and add your key |
 | "not a development key" error | Using a `pk_live_` production key | Use only a `pk_test_…` key during this phase |
 | OAuth redirect fails or loops | Clerk Dashboard origin not auto-detected | In Development mode Clerk accepts all localhost/preview origins automatically; if still failing confirm you are using a `pk_test_…` key |
+| Page not found (404) at `/sso-callback` | The host does not serve the app at the OAuth callback path | Confirm `staticwebapp.config.json` was deployed; it is copied from `public/` into `dist/` |
 | 100-user limit reached | Clerk Development instance cap | Remove test users in Clerk Dashboard → Users |
 | GitHub Actions build fails with "key missing" | GitHub repository variable not set | Follow Step 6 above |
 | Sign-in modal shows an error about the strategy | Social connection not enabled in Clerk | Follow Step 2 above |
@@ -166,7 +167,7 @@ The **🚀 Deploy to Azure Static Web Apps** workflow runs automatically when de
 
 | Event | Paths | Result |
 |---|---|---|
-| Push to `main` | `index.html`, `assets/**`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
+| Push to `main` | `index.html`, `assets/**`, `public/**`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
 | PR opened / reopened / synchronised targeting `main` (same-repo only) | same paths | Ephemeral preview deployment |
 | PR closed targeting `main` (same-repo only) | same paths | Preview environment removed |
 
