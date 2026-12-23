@@ -18,22 +18,23 @@ The full product is described in the [product requirements](docs/PRD.md).
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** show a basic profile page. They do not open the gallery yet.
+**Log in with Microsoft** and **Log in with Google** open the gallery with your profile in a popup on top. Click the popup, or anywhere outside it, to close it. Reloading the page keeps you logged in and opens the gallery without the popup.
 
-### Session-only gallery demo
+**Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
-Choose **Continue as demo admin** on the welcome page to try the app:
+### Session-only gallery
+
+After logging in, you can:
 
 - Create albums and edit their title, description, location and date.
 - Add photos from your device, view them large, and move between them with the arrows or arrow keys.
 - See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
 - Manage the users and roles of each album.
 
-Limits of the demo:
+Current limits, for every login:
 
-- The demo admin is not a real account, and the demo works without Clerk being configured.
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- User roles are recorded per album but not enforced, because only the demo admin can open the gallery.
+- User roles are recorded per album but not enforced, because everyone who logs in is an Admin.
 
 ## Authentication overview
 
@@ -148,8 +149,8 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, then reload to verify session
-  restoration, then log out.
+- [ ] Google sign-in on localhost: first sign-up, close the profile popup, then
+  reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry
   option.

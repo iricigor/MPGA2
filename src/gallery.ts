@@ -71,12 +71,14 @@ function submitForm(
 /**
  * Shows the gallery for a signed-in user. All data belongs to this call and is
  * discarded when the user logs out or the page is refreshed.
+ *
+ * Returns a function that logs out, as the gallery's own button does.
  */
 export function startGallery(
   container: HTMLElement,
   signedInUser: Omit<User, "id">,
   onLogout: () => void,
-): void {
+): () => void {
   const store = createStore(signedInUser);
   const photoUrls = new Set<string>();
   let view: View = { name: "albums" };
@@ -629,4 +631,5 @@ export function startGallery(
   history.replaceState(view, "");
   window.addEventListener("popstate", onPopState);
   show(view);
+  return logOut;
 }

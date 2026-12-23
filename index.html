@@ -168,6 +168,8 @@
 
       .profile-greeting {
         margin: 0;
+        outline: none;
+        overflow-wrap: anywhere;
         font-size: 1.35rem;
         font-weight: 650;
       }
@@ -176,6 +178,7 @@
         margin: 4px 0 0;
         color: #555;
         font-size: 0.9rem;
+        overflow-wrap: anywhere;
       }
 
       .profile-provider-badge {
@@ -272,6 +275,11 @@
         <div id="clerk-captcha"></div>
       </div>
 
+      <!-- Logout progress state -->
+      <div id="logout-loading" class="loading-indicator" hidden>
+        <p>Logging out…</p>
+      </div>
+
       <!-- Anonymous / login section -->
       <section id="login-section" hidden>
         <h1>Welcome to Photo Gallery App</h1>
@@ -344,23 +352,33 @@
         <!-- Login error / retry message -->
         <div id="login-error" class="status-message" hidden></div>
       </section>
-
-      <!-- Authenticated profile section -->
-      <section id="profile-section" class="profile-card" hidden>
-        <div class="profile-avatar-wrap">
-          <img id="profile-avatar" src="" alt="" hidden />
-          <span id="profile-avatar-initials" hidden></span>
-        </div>
-        <p id="profile-greeting" class="profile-greeting"></p>
-        <p id="profile-email" class="profile-email"></p>
-        <span id="profile-provider" class="profile-provider-badge"></span>
-        <br />
-        <button id="logout-button" class="logout-button" type="button">
-          Log out
-        </button>
-      </section>
     </main>
     <div id="gallery" hidden></div>
+
+    <!-- Profile popup, shown over the gallery after login -->
+    <dialog
+      id="profile-popup"
+      class="dialog profile-card"
+      aria-labelledby="profile-greeting"
+    >
+      <div class="profile-avatar-wrap">
+        <img id="profile-avatar" src="" alt="" hidden />
+        <span id="profile-avatar-initials" hidden></span>
+      </div>
+      <!-- Focused first, so that pressing Enter does not log out -->
+      <p
+        id="profile-greeting"
+        class="profile-greeting"
+        tabindex="-1"
+        autofocus
+      ></p>
+      <p id="profile-email" class="profile-email"></p>
+      <span id="profile-provider" class="profile-provider-badge"></span>
+      <br />
+      <button id="logout-button" class="logout-button" type="button">
+        Log out
+      </button>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
