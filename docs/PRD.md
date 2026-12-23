@@ -15,6 +15,7 @@ This document describes the product as a whole. It does not track what has been 
 ## Access control and administration
 
 - **Mandatory initial role confirmation:** new or pre-registered users go through role confirmation upon initial access.
+- **Users per album:** each album has its own users, and a role applies to one album only.
 - **Role-based permissions:** a restrictive access model.
 
   | Role | View albums | Create or add albums |
@@ -23,11 +24,14 @@ This document describes the product as a whole. It does not track what has been 
   | Contributor | Yes | Yes |
   | Reader | Yes | No |
 
-- **Management pages:** dedicated admin views for assigning and updating user roles (Contributors and Readers).
+- **Management pages:** dedicated admin views in each album for assigning and updating user roles (Contributors and Readers).
 
 ## User workflow and interface
 
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
+- **Album management:** albums can be renamed and have a description, location and date.
+- **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
+- **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 
 ## Planned for a future version (v2+)
 
@@ -41,4 +45,5 @@ This document describes the product as a whole. It does not track what has been 
 
 - Is the product name Galeb or Galleb?
 - Who confirms a user's role on initial access: the user or an Admin?
-- Do Readers see all albums, or only albums shared with them?
+- Since roles belong to an album, who may create a new album?
+- Can people see albums they have not been added to?
