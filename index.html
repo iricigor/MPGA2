@@ -108,6 +108,32 @@
         outline-offset: 3px;
       }
 
+      .demo-button {
+        grid-template-columns: 1fr;
+        color: #ffffff;
+        background: #005a9e;
+        border-color: #005a9e;
+      }
+
+      .demo-button:hover,
+      .demo-button:active {
+        background: #004578;
+      }
+
+      .demo-note {
+        margin: 0 0 8px;
+        color: #525252;
+        font-size: 0.875rem;
+      }
+
+      .login-message {
+        margin: 16px 0 0;
+      }
+
+      .login-message:empty {
+        display: none;
+      }
+
       .provider-logo {
         display: block;
         width: 20px;
@@ -131,7 +157,7 @@
     </style>
   </head>
   <body>
-    <main class="start-page">
+    <main class="start-page" id="welcome">
       <h1>Welcome to Photo Gallery App</h1>
       <p class="intro">Please log in to start exploring your memories.</p>
 
@@ -143,7 +169,19 @@
         height="400"
       />
 
-      <div class="login-actions" aria-label="Login options">
+      <div class="login-actions" role="group" aria-label="Login options">
+        <button
+          class="login-button demo-button"
+          id="demo-login"
+          type="button"
+          aria-describedby="demo-note"
+        >
+          Continue as demo admin
+        </button>
+        <p class="demo-note" id="demo-note">
+          Demo only: no real authentication, and nothing you add is saved.
+        </p>
+
         <button class="login-button" type="button" data-login-provider="microsoft">
           <svg
             class="provider-logo"
@@ -186,7 +224,9 @@
           <span>Log in with Google</span>
         </button>
       </div>
+      <p class="login-message" id="login-message" role="status"></p>
     </main>
+    <div id="gallery" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
