@@ -5,70 +5,117 @@ import { createStore, ValidationError } from "../src/store.ts";
 const newStore = () =>
   createStore({ name: "Ada", email: "ada@example.com", role: "Admin" });
 
+const details = (title: string) => ({
+  title,
+  description: "",
+  location: "",
+  date: "",
+});
+
+const photo = (name: string) => ({
+  name,
+  url: `blob:${name}`,
+  file: new File([], name),
+});
+
 const rejects = (field: string) => (error: unknown) =>
   error instanceof ValidationError && error.field === field;
 
-test("creates albums with trimmed titles and rejects blank ones", () => {
+test("creates albums with trimmed details and rejects blank titles", () => {
   const store = newStore();
-  const album = store.createAlbum("  Summer  ");
+  const album = store.createAlbum({
+    title: "  Summer  ",
+    description: " By the sea ",
+    location: " Split ",
+    date: "2026-07-01",
+  });
 
-  assert.equal(store.album(album.id)?.title, "Summer");
-  assert.throws(() => store.createAlbum("   "), rejects("title"));
+  assert.equal(album.title, "Summer");
+  assert.equal(album.description, "By the sea");
+  assert.equal(album.location, "Split");
+  assert.equal(album.date, "2026-07-01");
+  assert.throws(() => store.createAlbum(details("   ")), rejects("title"));
   assert.equal(store.albums().length, 1);
+});
+
+test("updates one album's details without touching its photos or users", () => {
+  const store = newStore();
+  const first = store.createAlbum(details("First"));
+  const second = store.createAlbum(details("Second"));
+  store.addPhotos(first.id, [photo("a.png")]);
+
+  store.updateAlbum(first.id, { ...details("Renamed"), location: "Split" });
+  assert.throws(
+    () => store.updateAlbum(first.id, details(" ")),
+    rejects("title"),
+  );
+
+  const updated = store.album(first.id);
+  assert.equal(updated?.title, "Renamed");
+  assert.equal(updated?.location, "Split");
+  assert.equal(updated?.photos.length, 1);
+  assert.deepEqual(updated?.users, [store.currentUser]);
+  assert.equal(store.album(second.id)?.title, "Second");
 });
 
 test("adds photos only to the chosen album, keeping earlier ones", () => {
   const store = newStore();
-  const first = store.createAlbum("First");
-  const second = store.createAlbum("Second");
+  const first = store.createAlbum(details("First"));
+  const second = store.createAlbum(details("Second"));
 
-  store.addPhotos(first.id, [{ name: "a.png", url: "blob:a" }]);
-  store.addPhotos(first.id, [
-    { name: "b.png", url: "blob:b" },
-    { name: "c.png", url: "blob:c" },
-  ]);
+  store.addPhotos(first.id, [photo("a.png")]);
+  store.addPhotos(first.id, [photo("b.png"), photo("c.png")]);
 
   assert.deepEqual(
-    store.album(first.id)?.photos.map((photo) => photo.name),
+    store.album(first.id)?.photos.map(({ name }) => name),
     ["a.png", "b.png", "c.png"],
   );
   assert.equal(store.album(second.id)?.photos.length, 0);
 });
 
-test("adds, re-roles and removes users", () => {
+test("keeps users and roles separate for each album", () => {
   const store = newStore();
-  const user = store.addUser({
-    name: " Bob ",
-    email: " bob@example.com ",
-    role: "Reader",
-  });
-  assert.equal(user.name, "Bob");
-  assert.equal(user.email, "bob@example.com");
+  const first = store.createAlbum(details("First"));
+  const second = store.createAlbum(details("Second"));
+  const bob = { name: " Bob ", email: " bob@example.com ", role: "Reader" } as const;
 
-  store.setRole(user.id, "Contributor");
-  assert.equal(store.users()[1]?.role, "Contributor");
+  const inFirst = store.addUser(first.id, bob);
+  assert.equal(inFirst.name, "Bob");
+  assert.equal(inFirst.email, "bob@example.com");
+  assert.deepEqual(store.album(second.id)?.users, [store.currentUser]);
 
-  store.removeUser(user.id);
-  assert.deepEqual(store.users(), [store.currentUser]);
+  const inSecond = store.addUser(second.id, bob);
+  store.setRole(first.id, inFirst.id, "Contributor");
+  assert.equal(store.album(first.id)?.users[1]?.role, "Contributor");
+  assert.equal(store.album(second.id)?.users[1]?.role, "Reader");
+
+  store.removeUser(first.id, inFirst.id);
+  assert.deepEqual(store.album(first.id)?.users, [store.currentUser]);
+  assert.deepEqual(store.album(second.id)?.users, [
+    store.currentUser,
+    inSecond,
+  ]);
 });
 
 test("rejects missing names and missing, invalid or duplicate emails", () => {
   const store = newStore();
+  const { id } = store.createAlbum(details("Album"));
   const add = (name: string, email: string) => () =>
-    store.addUser({ name, email, role: "Reader" });
+    store.addUser(id, { name, email, role: "Reader" });
 
   assert.throws(add(" ", "bob@example.com"), rejects("name"));
   assert.throws(add("Bob", ""), rejects("email"));
   assert.throws(add("Bob", "bob@example"), rejects("email"));
   assert.throws(add("Bob", "ADA@example.com"), rejects("email"));
-  assert.equal(store.users().length, 1);
+  assert.equal(store.album(id)?.users.length, 1);
 });
 
 test("does not let the signed-in user be removed or demoted", () => {
   const store = newStore();
+  const album = store.createAlbum(details("Album"));
   const { id } = store.currentUser;
 
-  assert.throws(() => store.setRole(id, "Reader"), ValidationError);
-  assert.throws(() => store.removeUser(id), ValidationError);
-  assert.deepEqual(store.users(), [store.currentUser]);
+  assert.throws(() => store.setRole(album.id, id, "Reader"), ValidationError);
+  assert.throws(() => store.removeUser(album.id, id), ValidationError);
+  assert.deepEqual(store.album(album.id)?.users, [store.currentUser]);
 });

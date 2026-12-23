@@ -1,26 +1,26 @@
 import "./gallery.css";
+import { el } from "./dom";
+import type { Child } from "./dom";
+import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
-import type { Album, Field, Role, User } from "./store";
+import type { Album, Field, Photo, Role, User } from "./store";
 
 type View =
   | { name: "albums" }
-  | { name: "album"; id: string }
-  | { name: "users" };
-
-type Child = Node | string;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const element = Object.assign(document.createElement(tag), props);
-  element.append(...children);
-  return element;
-}
+  | { name: "album"; id: string; photoId?: string }
+  | { name: "users"; albumId: string };
 
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
+
+const formatDate = (isoDate: string) =>
+  new Intl.DateTimeFormat(undefined, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(new Date(isoDate));
+
+const joinDetails = (...details: string[]) =>
+  details.filter(Boolean).join(" · ");
 
 function canDisplay(url: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -33,7 +33,10 @@ function canDisplay(url: string): Promise<boolean> {
 
 let fieldCount = 0;
 
-function field(label: string, control: HTMLInputElement | HTMLSelectElement) {
+function field(
+  label: string,
+  control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+) {
   control.id = `field-${++fieldCount}`;
   return el(
     "div",
@@ -83,19 +86,6 @@ export function startGallery(
   status.setAttribute("role", "status");
   const content = el("main", { className: "gallery-content" });
 
-  const albumsLink = el(
-    "button",
-    { type: "button", onclick: () => navigate({ name: "albums" }) },
-    "Albums",
-  );
-  const usersLink = el(
-    "button",
-    { type: "button", onclick: () => navigate({ name: "users" }) },
-    "Users",
-  );
-  const nav = el("nav", { className: "gallery-nav" }, albumsLink, usersLink);
-  nav.setAttribute("aria-label", "Main");
-
   function announce(message: string, isError = false): void {
     status.textContent = message;
     status.classList.toggle("is-error", isError);
@@ -108,24 +98,53 @@ export function startGallery(
 
   function show(next: View): void {
     view = next;
+    closeDialogs();
     announce("");
     render();
     window.scrollTo(0, 0);
     content.querySelector<HTMLElement>("h1")?.focus();
+    if (next.name === "album" && next.photoId) {
+      openViewer(next.id, next.photoId);
+    }
   }
 
   function render(): void {
-    const album = view.name === "album" ? store.album(view.id) : undefined;
-    const onUsers = view.name === "users";
-    albumsLink.setAttribute("aria-current", String(!onUsers));
-    usersLink.setAttribute("aria-current", String(onUsers));
-    if (onUsers) {
-      content.replaceChildren(...usersView());
-    } else if (album) {
-      content.replaceChildren(...albumView(album));
-    } else {
+    const albumId = view.name === "album" ? view.id : "";
+    const usersAlbumId = view.name === "users" ? view.albumId : "";
+    const album = store.album(albumId || usersAlbumId);
+    if (!album) {
       content.replaceChildren(...albumsView());
+    } else if (usersAlbumId) {
+      content.replaceChildren(...usersView(album));
+    } else {
+      content.replaceChildren(...albumView(album));
     }
+  }
+
+  /** Dialogs live outside the content, so re-rendering never discards them. */
+  function openDialog(dialog: HTMLDialogElement): void {
+    container.append(dialog);
+    dialog.showModal();
+  }
+
+  function closeDialogs(): void {
+    container.querySelectorAll("dialog").forEach((dialog) => {
+      dialog.onclose = null;
+      dialog.close();
+      dialog.remove();
+    });
+  }
+
+  function backButton(label: string, target: View): HTMLElement {
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "back-link",
+        onclick: () => navigate(target),
+      },
+      `← ${label}`,
+    );
   }
 
   function pageHeader(title: string, ...actions: Child[]): HTMLElement {
@@ -138,7 +157,6 @@ export function startGallery(
   }
 
   function albumsView(): Node[] {
-    const dialog = createAlbumDialog();
     const header = pageHeader(
       "Albums",
       el(
@@ -146,7 +164,7 @@ export function startGallery(
         {
           type: "button",
           className: "button primary",
-          onclick: () => dialog.showModal(),
+          onclick: () => openDialog(albumDialog()),
         },
         "Create album",
       ),
@@ -160,7 +178,6 @@ export function startGallery(
           { className: "empty-state" },
           "No albums yet. Create your first album to start adding photos.",
         ),
-        dialog,
       ];
     }
     return [
@@ -170,7 +187,6 @@ export function startGallery(
         { className: "album-grid" },
         ...albums.map((album) => el("li", {}, albumCard(album))),
       ),
-      dialog,
     ];
   }
 
@@ -189,17 +205,65 @@ export function startGallery(
       el("span", { className: "album-title" }, album.title),
       el(
         "span",
-        { className: "album-count" },
+        { className: "album-meta" },
+        joinDetails(album.date && formatDate(album.date), album.location),
+      ),
+      el(
+        "span",
+        { className: "album-meta" },
         count(album.photos.length, "photo"),
       ),
     );
   }
 
-  function createAlbumDialog(): HTMLDialogElement {
-    const title = el("input", { type: "text", maxLength: 100 });
+  /** Edits the given album, or creates a new one when there is none. */
+  function albumDialog(album?: Album): HTMLDialogElement {
+    const title = el("input", {
+      type: "text",
+      maxLength: 100,
+      value: album?.title ?? "",
+    });
+    const description = el("textarea", {
+      rows: 3,
+      maxLength: 1000,
+      value: album?.description ?? "",
+    });
+    const location = el("input", {
+      type: "text",
+      maxLength: 100,
+      value: album?.location ?? "",
+    });
+    const date = el("input", { type: "date", value: album?.date ?? "" });
     const error = el("p", { className: "form-error" });
     error.setAttribute("role", "alert");
-    const heading = el("h2", { id: "create-album-heading" }, "Create album");
+    const heading = el(
+      "h2",
+      { id: "album-dialog-heading" },
+      album ? "Edit album" : "Create album",
+    );
+
+    function save(): void {
+      if (date.validity.badInput) {
+        throw new ValidationError("date", "Enter a complete date or clear it.");
+      }
+      const details = {
+        title: title.value,
+        description: description.value,
+        location: location.value,
+        date: date.value,
+      };
+      if (album) {
+        store.updateAlbum(album.id, details);
+        dialog.close();
+        render();
+        content.querySelector<HTMLElement>("h1")?.focus();
+        announce("Album details saved.");
+      } else {
+        const created = store.createAlbum(details);
+        navigate({ name: "album", id: created.id });
+        announce(`Album "${created.title}" created.`);
+      }
+    }
 
     const form = el(
       "form",
@@ -207,16 +271,14 @@ export function startGallery(
         noValidate: true,
         onsubmit: (event) => {
           event.preventDefault();
-          submitForm(error, { title }, () => {
-            const album = store.createAlbum(title.value);
-            dialog.close();
-            navigate({ name: "album", id: album.id });
-            announce(`Album "${album.title}" created.`);
-          });
+          submitForm(error, { title, date }, save);
         },
       },
       heading,
-      field("Album title", title),
+      field("Title", title),
+      field("Description (optional)", description),
+      field("Location (optional)", location),
+      field("Date (optional)", date),
       error,
       el(
         "div",
@@ -229,20 +291,13 @@ export function startGallery(
         el(
           "button",
           { type: "submit", className: "button primary" },
-          "Create",
+          album ? "Save" : "Create",
         ),
       ),
     );
     const dialog = el(
       "dialog",
-      {
-        className: "dialog",
-        onclose: () => {
-          form.reset();
-          error.textContent = "";
-          title.removeAttribute("aria-invalid");
-        },
-      },
+      { className: "dialog", onclose: () => dialog.remove() },
       form,
     );
     dialog.setAttribute("aria-labelledby", heading.id);
@@ -263,49 +318,110 @@ export function startGallery(
     });
     const header = pageHeader(
       album.title,
-      picker,
       el(
-        "button",
-        {
-          type: "button",
-          className: "button primary",
-          onclick: () => picker.click(),
-        },
-        "Add photos",
+        "div",
+        { className: "page-actions" },
+        picker,
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button primary",
+            onclick: () => picker.click(),
+          },
+          "Add photos",
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button",
+            onclick: () => openDialog(albumDialog(store.album(album.id))),
+          },
+          "Edit details",
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button",
+            onclick: () => navigate({ name: "users", albumId: album.id }),
+          },
+          "Manage users",
+        ),
       ),
     );
-    const back = el(
+    const meta = el(
+      "p",
+      { className: "muted" },
+      joinDetails(
+        album.date && formatDate(album.date),
+        album.location,
+        count(album.photos.length, "photo"),
+        count(album.users.length, "user"),
+      ),
+    );
+    const description = el(
+      "p",
+      { className: "album-description", hidden: !album.description },
+      album.description,
+    );
+    return [
+      backButton("All albums", { name: "albums" }),
+      header,
+      meta,
+      description,
+      album.photos.length === 0
+        ? el(
+            "p",
+            { className: "empty-state" },
+            "This album is empty. Add photos from your device.",
+          )
+        : el(
+            "ul",
+            { className: "photo-grid" },
+            ...album.photos.map((photo) =>
+              el("li", {}, photoButton(album.id, photo)),
+            ),
+          ),
+    ];
+  }
+
+  function photoButton(albumId: string, photo: Photo): HTMLElement {
+    const button = el(
       "button",
       {
         type: "button",
-        className: "back-link",
-        onclick: () => navigate({ name: "albums" }),
+        className: "photo-button",
+        onclick: () => {
+          view = { name: "album", id: albumId, photoId: photo.id };
+          history.pushState(view, "");
+          openViewer(albumId, photo.id);
+        },
       },
-      "← All albums",
+      el("img", { src: photo.url, alt: photo.name }),
     );
-    if (album.photos.length === 0) {
-      return [
-        back,
-        header,
-        el(
-          "p",
-          { className: "empty-state" },
-          "This album is empty. Add photos from your device.",
-        ),
-      ];
+    button.dataset.photoId = photo.id;
+    return button;
+  }
+
+  function openViewer(albumId: string, photoId: string): void {
+    const photos = () => store.album(albumId)?.photos ?? [];
+    if (!photos().some((photo) => photo.id === photoId)) {
+      return;
     }
-    return [
-      back,
-      header,
-      el("p", { className: "muted" }, count(album.photos.length, "photo")),
-      el(
-        "ul",
-        { className: "photo-grid" },
-        ...album.photos.map((photo) =>
-          el("li", {}, el("img", { src: photo.url, alt: photo.name })),
-        ),
-      ),
-    ];
+    openDialog(
+      createPhotoViewer({
+        photos,
+        photoId,
+        onShow: (shownId) => {
+          view = { name: "album", id: albumId, photoId: shownId };
+          history.replaceState(view, "");
+        },
+        // Opening added a history entry, so closing goes back over it.
+        onClose: () => history.back(),
+      }),
+    );
   }
 
   async function addPhotos(albumId: string, files: File[]): Promise<void> {
@@ -313,7 +429,7 @@ export function startGallery(
       return;
     }
     announce("Adding photos…");
-    const accepted: { name: string; url: string }[] = [];
+    const accepted: Omit<Photo, "id">[] = [];
     const rejected: string[] = [];
     for (const file of files) {
       const url = URL.createObjectURL(file);
@@ -324,7 +440,7 @@ export function startGallery(
         return;
       }
       if (usable) {
-        accepted.push({ name: file.name, url });
+        accepted.push({ name: file.name, url, file });
       } else {
         URL.revokeObjectURL(url);
         photoUrls.delete(url);
@@ -364,14 +480,15 @@ export function startGallery(
     return select;
   }
 
-  function usersView(): Node[] {
+  function usersView(album: Album): Node[] {
     const name = el("input", { type: "text", autocomplete: "off" });
     const email = el("input", { type: "email", autocomplete: "off" });
     const role = roleSelect("Reader");
     const error = el("p", { className: "form-error" });
     error.setAttribute("role", "alert");
     const list = el("ul", { className: "user-list" });
-    const renderList = () => list.replaceChildren(...store.users().map(userRow));
+    const renderList = () =>
+      list.replaceChildren(...(store.album(album.id)?.users ?? []).map(userRow));
 
     function userRow(user: User): HTMLElement {
       const isSelf = user.id === store.currentUser.id;
@@ -388,7 +505,7 @@ export function startGallery(
       const select = roleSelect(user.role);
       select.setAttribute("aria-label", `Role for ${user.name}`);
       select.onchange = () => {
-        store.setRole(user.id, select.value as Role);
+        store.setRole(album.id, user.id, select.value as Role);
         announce(`${user.name} is now ${select.value}.`);
       };
       const remove = el(
@@ -397,7 +514,7 @@ export function startGallery(
           type: "button",
           className: "button",
           onclick: () => {
-            store.removeUser(user.id);
+            store.removeUser(album.id, user.id);
             renderList();
             announce(`${user.name} removed.`);
             content.querySelector<HTMLElement>("h1")?.focus();
@@ -417,7 +534,7 @@ export function startGallery(
         onsubmit: (event) => {
           event.preventDefault();
           submitForm(error, { name, email }, () => {
-            const user = store.addUser({
+            const user = store.addUser(album.id, {
               name: name.value,
               email: email.value,
               role: role.value as Role,
@@ -440,11 +557,12 @@ export function startGallery(
 
     renderList();
     return [
-      pageHeader("Users"),
+      backButton(album.title, { name: "album", id: album.id }),
+      pageHeader("Album users"),
       el(
         "p",
         { className: "muted" },
-        "Adding a user here does not send an invitation or create an account.",
+        "These users and roles apply to this album only. Adding a user does not send an invitation or create an account.",
       ),
       form,
       list,
@@ -452,8 +570,24 @@ export function startGallery(
   }
 
   function onPopState(event: PopStateEvent): void {
-    content.querySelector("dialog")?.close();
-    show((event.state as View | null) ?? { name: "albums" });
+    const next = (event.state as View | null) ?? { name: "albums" };
+    const closedPhotoId =
+      view.name === "album" &&
+      next.name === "album" &&
+      next.id === view.id &&
+      !next.photoId
+        ? view.photoId
+        : undefined;
+    if (!closedPhotoId) {
+      show(next);
+      return;
+    }
+    // Only the viewer closed: keep the album as it was, including scrolling.
+    view = next;
+    closeDialogs();
+    content
+      .querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`)
+      ?.focus();
   }
 
   function logOut(): void {
@@ -470,7 +604,6 @@ export function startGallery(
       "header",
       { className: "gallery-header" },
       el("span", { className: "gallery-brand" }, "Photo Gallery App"),
-      nav,
       el(
         "span",
         { className: "muted" },

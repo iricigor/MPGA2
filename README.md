@@ -6,11 +6,18 @@ The full product is described in the [product requirements](docs/PRD.md).
 
 ## Current state: session-only demo
 
-Choose **Continue as demo admin** on the welcome page to create albums, add photos from your device, and manage users.
+Choose **Continue as demo admin** on the welcome page to try the app:
+
+- Create albums and edit their title, description, location and date.
+- Add photos from your device, view them large, and move between them with the arrows or arrow keys.
+- See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
+- Manage the users and roles of each album.
+
+Limits of the demo:
 
 - There is no real authentication. Microsoft and Google login are not available yet.
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- User roles are recorded but not enforced, because only the demo admin can log in.
+- User roles are recorded per album but not enforced, because only the demo admin can log in.
 
 ## Development
 

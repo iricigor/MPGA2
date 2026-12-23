@@ -1,0 +1,179 @@
+import { el } from "./dom";
+import { formatBytes, readMetadata } from "./photo-properties";
+import type { Property } from "./photo-properties";
+import type { Photo } from "./store";
+
+interface ViewerOptions {
+  /** Read on every step, so photos added while the viewer is open are included. */
+  photos: () => readonly Photo[];
+  photoId: string;
+  onShow: (photoId: string) => void;
+  onClose: () => void;
+}
+
+/** Creates a dialog that fills the window with one photo at a time. */
+export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
+  let photoId = options.photoId;
+  let latestRead = 0;
+
+  const caption = el("p", { className: "viewer-caption" });
+  caption.setAttribute("aria-live", "polite");
+  const image = el("img", { className: "viewer-image" });
+  const properties = el("aside", { className: "viewer-properties", hidden: true });
+  properties.setAttribute("aria-label", "Photo properties");
+
+  const propertiesButton = el(
+    "button",
+    {
+      type: "button",
+      className: "viewer-button",
+      onclick: () => {
+        properties.hidden = !properties.hidden;
+        propertiesButton.setAttribute(
+          "aria-expanded",
+          String(!properties.hidden),
+        );
+        void showProperties();
+      },
+    },
+    "Properties",
+  );
+  propertiesButton.setAttribute("aria-expanded", "false");
+
+  const closeButton = el(
+    "button",
+    {
+      type: "button",
+      className: "viewer-button",
+      autofocus: true,
+      onclick: () => dialog.close(),
+    },
+    "Close",
+  );
+
+  function stepButton(label: string, symbol: string, step: number) {
+    const button = el(
+      "button",
+      {
+        type: "button",
+        className: "viewer-button viewer-step",
+        onclick: () => move(step),
+      },
+      symbol,
+    );
+    button.setAttribute("aria-label", label);
+    return button;
+  }
+  const previous = stepButton("Previous photo", "‹", -1);
+  const next = stepButton("Next photo", "›", 1);
+
+  function show(): void {
+    const photos = options.photos();
+    const index = photos.findIndex((photo) => photo.id === photoId);
+    const photo = photos[index];
+    if (!photo) {
+      return;
+    }
+    image.src = photo.url;
+    image.alt = photo.name;
+    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
+    previous.hidden = next.hidden = photos.length < 2;
+    void showProperties();
+  }
+
+  function move(step: number): void {
+    const photos = options.photos();
+    const index = photos.findIndex((photo) => photo.id === photoId);
+    const target = photos[(index + step + photos.length) % photos.length];
+    if (target && target.id !== photoId) {
+      photoId = target.id;
+      show();
+      options.onShow(photoId);
+    }
+  }
+
+  async function showProperties(): Promise<void> {
+    const photo = options.photos().find(({ id }) => id === photoId);
+    if (properties.hidden || !photo) {
+      return;
+    }
+    const read = ++latestRead;
+    properties.replaceChildren(el("p", {}, "Reading properties…"));
+    const [dimensions, metadata] = await Promise.all([
+      image.decode().then(
+        () => `${image.naturalWidth} × ${image.naturalHeight} pixels`,
+        () => "",
+      ),
+      readMetadata(photo.file).catch(() => undefined),
+    ]);
+    if (read !== latestRead) {
+      return;
+    }
+
+    const rows: Property[] = [
+      ["File name", photo.name],
+      ["Type", photo.file.type],
+      ["Size", formatBytes(photo.file.size)],
+    ];
+    if (dimensions) {
+      rows.push(["Dimensions", dimensions]);
+    }
+    rows.push(...(metadata ?? []));
+
+    properties.replaceChildren(
+      el("h2", {}, "Properties"),
+      el(
+        "dl",
+        {},
+        ...rows.flatMap(([label, value]) => [
+          el("dt", {}, label),
+          el("dd", {}, value),
+        ]),
+      ),
+    );
+    if (!metadata) {
+      properties.append(
+        el("p", {}, "Camera and location details could not be read."),
+      );
+    } else if (metadata.length === 0) {
+      properties.append(
+        el("p", {}, "This file has no camera or location details."),
+      );
+    }
+  }
+
+  const dialog = el(
+    "dialog",
+    {
+      className: "viewer",
+      onclose: options.onClose,
+      onkeydown: (event) => {
+        // Alt+Arrow is the browser's own Back and Forward shortcut.
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+          return;
+        }
+        if (event.key === "ArrowLeft") {
+          move(-1);
+        } else if (event.key === "ArrowRight") {
+          move(1);
+        }
+      },
+    },
+    el(
+      "div",
+      { className: "viewer-bar" },
+      caption,
+      propertiesButton,
+      closeButton,
+    ),
+    el(
+      "div",
+      { className: "viewer-body" },
+      el("div", { className: "viewer-stage" }, previous, image, next),
+      properties,
+    ),
+  );
+  dialog.setAttribute("aria-label", "Photo viewer");
+  show();
+  return dialog;
+}

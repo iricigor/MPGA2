@@ -12,5 +12,8 @@
   "devDependencies": {
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
+  },
+  "dependencies": {
+    "exifreader": "^4.58.0"
   }
 }
