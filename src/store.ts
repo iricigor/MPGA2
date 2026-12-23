@@ -1,0 +1,162 @@
+export const roles = ["Admin", "Contributor", "Reader"] as const;
+export type Role = (typeof roles)[number];
+
+export interface User {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly role: Role;
+}
+
+export interface Photo {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly file: File;
+}
+
+export interface AlbumDetails {
+  readonly title: string;
+  readonly description: string;
+  readonly location: string;
+  /** ISO date (yyyy-mm-dd), or empty when unknown. */
+  readonly date: string;
+}
+
+export interface Album extends AlbumDetails {
+  readonly id: string;
+  readonly photos: readonly Photo[];
+  readonly users: readonly User[];
+}
+
+export type Field = "title" | "date" | "name" | "email" | "role";
+
+export class ValidationError extends Error {
+  readonly field: Field;
+
+  constructor(field: Field, message: string) {
+    super(message);
+    this.field = field;
+  }
+}
+
+export type Store = ReturnType<typeof createStore>;
+
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function required(field: Field, value: string, message: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new ValidationError(field, message);
+  }
+  return trimmed;
+}
+
+function cleanDetails(details: AlbumDetails): AlbumDetails {
+  return {
+    title: required("title", details.title, "Enter an album title."),
+    description: details.description.trim(),
+    location: details.location.trim(),
+    date: details.date,
+  };
+}
+
+/** Holds gallery data in memory only; discarding the store discards the data. */
+export function createStore(signedInUser: Omit<User, "id">) {
+  let lastId = 0;
+  const nextId = () => String(++lastId);
+
+  const currentUser: User = { id: nextId(), ...signedInUser };
+  let albums: Album[] = [];
+
+  function requireAlbum(id: string): Album {
+    const album = albums.find((candidate) => candidate.id === id);
+    if (!album) {
+      throw new Error(`Unknown album ${id}`);
+    }
+    return album;
+  }
+
+  function changeAlbum(id: string, changes: Partial<Album>): void {
+    albums = albums.map((album) =>
+      album.id === id ? { ...album, ...changes } : album,
+    );
+  }
+
+  function requireOtherUser(id: string, message: string): void {
+    if (id === currentUser.id) {
+      throw new ValidationError("role", message);
+    }
+  }
+
+  return {
+    currentUser,
+
+    albums: (): readonly Album[] => albums,
+
+    album: (id: string): Album | undefined =>
+      albums.find((album) => album.id === id),
+
+    /** Creates an album with the signed-in user as its first user. */
+    createAlbum(details: AlbumDetails): Album {
+      const album: Album = {
+        ...cleanDetails(details),
+        id: nextId(),
+        photos: [],
+        users: [currentUser],
+      };
+      albums = [...albums, album];
+      return album;
+    },
+
+    updateAlbum(albumId: string, details: AlbumDetails): void {
+      changeAlbum(albumId, cleanDetails(details));
+    },
+
+    addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
+      const added = photos.map((photo) => ({ id: nextId(), ...photo }));
+      changeAlbum(albumId, {
+        photos: [...requireAlbum(albumId).photos, ...added],
+      });
+    },
+
+    addUser(albumId: string, input: Omit<User, "id">): User {
+      const { users } = requireAlbum(albumId);
+      const name = required("name", input.name, "Enter a name.");
+      const email = required("email", input.email, "Enter an email address.");
+      if (!emailPattern.test(email)) {
+        throw new ValidationError(
+          "email",
+          "Enter a valid email address, such as name@example.com.",
+        );
+      }
+      if (
+        users.some((user) => user.email.toLowerCase() === email.toLowerCase())
+      ) {
+        throw new ValidationError(
+          "email",
+          "This album already has a user with this email address.",
+        );
+      }
+      const user: User = { id: nextId(), name, email, role: input.role };
+      changeAlbum(albumId, { users: [...users, user] });
+      return user;
+    },
+
+    setRole(albumId: string, userId: string, role: Role): void {
+      requireOtherUser(userId, "You cannot change your own role.");
+      changeAlbum(albumId, {
+        users: requireAlbum(albumId).users.map((user) =>
+          user.id === userId ? { ...user, role } : user,
+        ),
+      });
+    },
+
+    removeUser(albumId: string, userId: string): void {
+      requireOtherUser(userId, "You cannot remove yourself.");
+      changeAlbum(albumId, {
+        users: requireAlbum(albumId).users.filter((user) => user.id !== userId),
+      });
+    },
+  };
+}

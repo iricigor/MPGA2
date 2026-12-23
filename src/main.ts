@@ -1,29 +1,6 @@
 /// <reference types="vite/client" />
 import { Clerk } from "@clerk/clerk-js";
-
-// ── Configuration validation ──────────────────────────────────────────────────
-
-const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as
-  | string
-  | undefined;
-
-if (!publishableKey) {
-  throw new Error(
-    "Authentication is not configured: VITE_CLERK_PUBLISHABLE_KEY is missing. " +
-      "Copy .env.local.example to .env.local and fill in your Clerk pk_test_... key."
-  );
-}
-if (!publishableKey.startsWith("pk_")) {
-  throw new Error(
-    "VITE_CLERK_PUBLISHABLE_KEY is malformed. It must begin with 'pk_'."
-  );
-}
-if (!publishableKey.startsWith("pk_test_")) {
-  throw new Error(
-    "VITE_CLERK_PUBLISHABLE_KEY is not a development key. " +
-      "This phase requires a pk_test_... key from your Clerk Development instance."
-  );
-}
+import { startGallery } from "./gallery";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 
@@ -66,7 +43,34 @@ function setStatusMessage(
 
 // ── Clerk initialization ──────────────────────────────────────────────────────
 
-const clerk = new Clerk(publishableKey);
+let clerk: Clerk;
+
+function createClerk(): Clerk {
+  const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as
+    | string
+    | undefined;
+
+  if (!publishableKey) {
+    throw new Error(
+      "Authentication is not configured: VITE_CLERK_PUBLISHABLE_KEY is missing. " +
+        "Copy .env.local.example to .env.local and fill in your Clerk pk_test_... key."
+    );
+  }
+  if (publishableKey.startsWith("pk_live_")) {
+    throw new Error(
+      "VITE_CLERK_PUBLISHABLE_KEY is not a development key. " +
+        "This phase requires a pk_test_... key from your Clerk Development instance."
+    );
+  }
+  try {
+    if (publishableKey.startsWith("pk_test_")) return new Clerk(publishableKey);
+  } catch {
+    // Reported below, without the SDK message, which repeats the key.
+  }
+  throw new Error(
+    "VITE_CLERK_PUBLISHABLE_KEY is malformed. Copy the pk_test_... key again from the Clerk Dashboard."
+  );
+}
 
 // This page renders every state itself. Without this, Clerk reloads the page or
 // opens its hosted pages, and clerk.user is not yet set when its calls return.
@@ -78,17 +82,13 @@ async function main(): Promise<void> {
   setVisible("#login-section", false);
   setVisible("#profile-section", false);
 
+  clerk = createClerk();
   try {
     await clerk.load({ routerPush: stayOnPage, routerReplace: stayOnPage });
   } catch {
-    setVisible("#auth-loading", false);
-    setStatusMessage(
-      "#init-error",
-      "Authentication failed to initialize. Reload the page to try again.",
-      true
+    throw new Error(
+      "Authentication failed to initialize. Reload the page to try again."
     );
-    setVisible("#init-error", true);
-    return;
   }
 
   setVisible("#auth-loading", false);
@@ -309,12 +309,38 @@ function showProfile(): void {
   }
 }
 
+// ── Demo gallery ──────────────────────────────────────────────────────────────
+
+function showGallery(open: boolean): void {
+  setVisible("#welcome", !open);
+  setVisible("#gallery", open);
+  document.body.classList.toggle("gallery-open", open);
+  setStatusMessage("#login-error", "");
+}
+
+const demoLogin = getElement<HTMLButtonElement>("#demo-login");
+demoLogin.addEventListener("click", () => {
+  showGallery(true);
+  startGallery(
+    getElement<HTMLElement>("#gallery"),
+    { name: "Demo Admin", email: "demo.admin@example.com", role: "Admin" },
+    () => {
+      showGallery(false);
+      demoLogin.focus();
+    }
+  );
+});
+
 main().catch((err: unknown) => {
   setVisible("#auth-loading", false);
-  setVisible("#callback-loading", false);
   const message =
     err instanceof Error ? err.message : "An unexpected error occurred.";
   setStatusMessage("#init-error", message, true);
-  setVisible("#init-error", true);
   console.error(err);
+
+  // The demo does not need Clerk, so keep it available.
+  showLoginSection();
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-login-provider]")
+    .forEach((button) => (button.disabled = true));
 });

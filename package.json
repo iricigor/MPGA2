@@ -6,13 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test \"tests/**/*.test.ts\""
   },
   "devDependencies": {
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
   },
   "dependencies": {
-    "@clerk/clerk-js": "^6.25.13"
+    "@clerk/clerk-js": "^6.25.13",
+    "exifreader": "^4.58.0"
   }
 }

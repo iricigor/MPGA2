@@ -12,6 +12,29 @@ My Photo Gallery App, attempt two
 > This setup is intentional and temporary; it will be replaced in a future
 > issue.
 
+The full product is described in the [product requirements](docs/PRD.md).
+
+## Current state
+
+### Sign-in
+
+**Log in with Microsoft** and **Log in with Google** show a basic profile page. They do not open the gallery yet.
+
+### Session-only gallery demo
+
+Choose **Continue as demo admin** on the welcome page to try the app:
+
+- Create albums and edit their title, description, location and date.
+- Add photos from your device, view them large, and move between them with the arrows or arrow keys.
+- See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
+- Manage the users and roles of each album.
+
+Limits of the demo:
+
+- The demo admin is not a real account, and the demo works without Clerk being configured.
+- Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
+- User roles are recorded per album but not enforced, because only the demo admin can open the gallery.
+
 ## Authentication overview
 
 Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK.
@@ -23,7 +46,7 @@ registration is required during this phase.
 (it begins with `pk_test_…`).  It is safe to embed in the built JavaScript
 bundle but must **not** be committed to source control because it is tied to a
 specific Clerk instance.  The app validates at startup that the key is present
-and is a development key; the build fails with a clear error otherwise.
+and is a development key, and otherwise shows a configuration error.
 
 ## Development
 
@@ -32,11 +55,12 @@ npm ci          # install dependencies
 npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
 npm run build   # type-check and build a production bundle into dist/
 npm run preview # preview the production build locally
+npm test        # run the unit tests (needs a Node.js version that runs TypeScript directly, such as 24)
 ```
 
-`npm run dev` requires a valid `.env.local` file (see the user-setup section
-below).  The server will start, but the page will display a configuration error
-until the key is present.
+`npm run dev` needs a valid `.env.local` file (see the user-setup section
+below) for Microsoft and Google login.  Without one, the page displays a
+configuration error and only the demo admin login works.
 
 ## User setup required outside the repository
 
