@@ -2,6 +2,16 @@
 
 My Photo Gallery App, attempt two
 
+The full product is described in the [product requirements](docs/PRD.md).
+
+## Current state: session-only demo
+
+Choose **Continue as demo admin** on the welcome page to create albums, add photos from your device, and manage users.
+
+- There is no real authentication. Microsoft and Google login are not available yet.
+- Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
+- User roles are recorded but not enforced, because only the demo admin can log in.
+
 ## Development
 
 ```sh
@@ -9,6 +19,7 @@ npm ci          # install dependencies
 npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
 npm run build   # type-check and build a production bundle into dist/
 npm run preview # preview the production build locally
+npm test        # run the unit tests (needs a Node.js version that runs TypeScript directly, such as 24)
 ```
 
 ## Deploy to Azure Static Web Apps
