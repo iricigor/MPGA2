@@ -14,6 +14,38 @@ My Photo Gallery App, attempt two
 
 The full product is described in the [product requirements](docs/PRD.md).
 
+## Galleb public policies
+
+The public homepage identifies Galleb and describes the current browser-local
+gallery. Its privacy, terms and support links remain visible without JavaScript
+or working authentication.
+
+The owner-reviewed policies cover Google sign-in, Microsoft sign-in and demo
+use. The standalone pages do not load Clerk or require a session:
+
+| Page | Intended production URL |
+|---|---|
+| Privacy policy | https://galleb.iric.online/privacy |
+| Terms of service | https://galleb.iric.online/terms |
+
+Vite copies `public/privacy.html`, `public/terms.html` and `public/legal.css` to
+the build output. `public/staticwebapp.config.json` maps the extensionless policy
+paths to those files and preserves the OAuth callback rewrite. Vite preview does
+not emulate Azure routing; use the `.html` paths for a local static-page preview.
+
+Before publishing substantive policy changes, verify actual application data
+handling and obtain owner approval of the text. Do not invent provider retention
+periods or account-deletion services. The monitored support group is public;
+users must not post credentials, private photos or sensitive account information.
+
+After the reviewed changes reach `main`, verify the deployment workflow succeeds
+and the production homepage and both policy URLs return the correct content over
+HTTPS without a session. These intended URLs are not proof of deployment.
+Record verified URLs and any remaining blockers in #21. The owner then manually
+updates Google Auth Platform Branding and retries publishing; policy publication
+alone does not establish provider verification or working production sign-in.
+Production Clerk-key support remains separate from these public pages.
+
 ## Current state
 
 ### Sign-in

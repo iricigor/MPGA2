@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Galleb's privacy policy for Google and Microsoft sign-in, demo use, and browser-local gallery content." />
+    <title>Privacy Policy - Galleb</title>
+    <link rel="stylesheet" href="/legal.css" />
+  </head>
+  <body>
+    <main class="legal-page">
+      <nav aria-label="Galleb navigation">
+        <a href="/">Galleb homepage</a>
+        <a href="/terms">Terms of service</a>
+      </nav>
+      <h1>Privacy policy</h1>
+      <p class="review-date">Last reviewed: <time datetime="2026-12-25">25 December 2026</time></p>
+
+      <h2>About Galleb</h2>
+      <p>Galleb is a photo-gallery application. Its current version lets you create and edit albums, add photos from your device, view photos and their embedded metadata, and enter album-user details. Gallery content exists only in the current browser tab; this version is not a cloud photo-storage or sharing service.</p>
+      <p>This policy applies whether you use Google sign-in, Microsoft sign-in, or the account-free demo.</p>
+
+      <h2>Google and Microsoft sign-in</h2>
+      <p>Galleb uses Clerk to handle account authentication and sessions. If you choose Google or Microsoft sign-in, that provider and Clerk process your sign-in and make account information available to the application.</p>
+      <p>The application uses your name and primary email address to identify you in the gallery. It can display your profile image and which provider you used in the post-sign-in profile popup. Connected-account information is used to identify the sign-in provider. Clerk manages the authentication account and session information needed to sign you in and restore your session.</p>
+      <p>The current application does not access your Google Photos, Google Drive, Microsoft OneDrive, email messages, or contacts. Selecting a photo from your device is separate from signing in.</p>
+      <p>The demo uses a built-in fictional profile and does not require a Google, Microsoft or Clerk account.</p>
+
+      <h2>Gallery content and photo metadata</h2>
+      <p>Photos you select, file names, album titles, descriptions, locations and dates, and names, email addresses and roles you enter for album users are held in browser-tab memory. The application does not upload this gallery content to a gallery server or save it for later visits.</p>
+      <p>The application reads metadata embedded in selected photo files locally in your browser. This may include camera and lens details, exposure settings, dates and GPS coordinates or altitude, if present in the file. It does not request your device's live location to display this metadata.</p>
+      <p>Album-user entries do not send invitations or grant other people access. Roles are currently recorded but not enforced; all signed-in users have the application's current administrator role.</p>
+      <p>Refreshing the page or leaving the gallery through its logout control discards the current gallery state. Your original files on your device are not deleted or changed.</p>
+
+      <h2>Browser state and service providers</h2>
+      <p>The application stores the selected sign-in provider label in the tab's sessionStorage to display the provider after sign-in. Clerk also manages authentication-related browser state and session processing through its SDK.</p>
+      <p>Azure Static Web Apps hosts the website. Loading the website makes requests to the hosting service; authentication and profile-image loading can also make requests to Clerk or the relevant service provider. The browser and those services exchange request information as part of serving the site and authentication.</p>
+      <p>Clerk, Google and Microsoft process information under their applicable policies and account settings. For more information, see <a href="https://clerk.com/legal/privacy">Clerk's privacy policy</a>, <a href="https://policies.google.com/privacy">Google's privacy policy</a>, <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>, and <a href="https://azure.microsoft.com/explore/trusted-cloud/privacy">Microsoft Azure's privacy information</a>.</p>
+
+      <h2>Retention and deletion</h2>
+      <p>Gallery content is session-only and is not retained by the application's gallery store after refresh or gallery logout. Authentication accounts and sessions are separate: logging out of Galleb does not itself delete your Clerk account records or your Google or Microsoft account.</p>
+      <p>Questions about account information or deletion can be raised through the contact below. The application does not currently provide an account-deletion button. Provider-side account information and retention are also subject to the relevant provider's settings and policies.</p>
+
+      <h2>Contact</h2>
+      <p>For support and privacy questions, use the monitored <a href="https://groups.google.com/g/iric-apps-support">iric apps support group</a>.</p>
+      <p>The support group is public. Do not post passwords, authentication codes, tokens, private photos or sensitive account information there.</p>
+
+      <h2>Changes</h2>
+      <p>Changes to this policy will be published on this page with an updated effective date. Changes to the application's data handling should be reflected here before the changed functionality is made available.</p>
+
+      <footer>
+        <nav aria-label="Policies">
+          <a href="/">Galleb homepage</a>
+          <a href="/terms">Terms of service</a>
+        </nav>
+      </footer>
+    </main>
+  </body>
+</html>

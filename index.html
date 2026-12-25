@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Log in to Photo Gallery App to start exploring your memories."
+      content="Galleb is a browser-local photo gallery for organizing albums, viewing photos and exploring their metadata."
     />
-    <title>Photo Gallery App</title>
+    <title>Galleb - Photo Gallery</title>
     <style>
       *,
       *::before,
@@ -63,6 +63,29 @@
         margin: 16px auto 0;
         color: #424242;
         font-size: 1.0625rem;
+      }
+
+      .login-heading {
+        margin: 28px 0 0;
+        font-size: 1.25rem;
+      }
+
+      .policy-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px 24px;
+        margin-top: 28px;
+      }
+
+      .policy-links a {
+        color: #005a9e;
+        text-underline-offset: 3px;
+      }
+
+      .policy-links a:focus-visible {
+        outline: 3px solid #005a9e;
+        outline-offset: 3px;
       }
 
       .gallery-illustration {
@@ -255,6 +278,18 @@
   </head>
   <body>
     <main class="start-page" id="welcome">
+      <header>
+        <h1>Galleb</h1>
+        <p class="intro">
+          Organize albums, view photos from your device, and explore their
+          camera and location metadata in a browser-local photo gallery.
+        </p>
+        <p class="intro">
+          Gallery content stays in this tab and is not uploaded or saved.
+          Refreshing or leaving the gallery through its logout control clears
+          it. Keep your original photos separately.
+        </p>
+      </header>
       <!-- Initialization loading state -->
       <div id="auth-loading" class="loading-indicator" hidden>
         <p>Loading authentication…</p>
@@ -282,8 +317,8 @@
 
       <!-- Anonymous / login section -->
       <section id="login-section" hidden>
-        <h1>Welcome to Photo Gallery App</h1>
-        <p class="intro">Please log in to start exploring your memories.</p>
+        <h2 class="login-heading">Open your gallery</h2>
+        <p class="intro">Sign in with Google or Microsoft, or try the demo.</p>
 
         <img
           class="gallery-illustration"
@@ -352,6 +387,11 @@
         <!-- Login error / retry message -->
         <div id="login-error" class="status-message" hidden></div>
       </section>
+      <nav class="policy-links" aria-label="Policies and support">
+        <a href="/privacy">Privacy policy</a>
+        <a href="/terms">Terms of service</a>
+        <a href="https://groups.google.com/g/iric-apps-support">Support</a>
+      </nav>
     </main>
     <div id="gallery" hidden></div>
 
