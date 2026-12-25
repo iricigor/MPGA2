@@ -65,6 +65,11 @@ configuration error and only the demo admin login works.
 
 ## User setup required outside the repository
 
+For owned Microsoft credentials in the Clerk **production** instance, see the
+[Microsoft OAuth script and operator guide](docs/MICROSOFT-OAUTH.md).
+This is separate from the development-instance setup below and does not change
+the frontend key or deployment. Google production configuration remains manual.
+
 > **Who performs these steps:** the repository operator (human).
 > The developer (AI agent) does not create Clerk accounts, copy real keys, or
 > run interactive OAuth flows.
