@@ -61,7 +61,7 @@ jobs:
           params="$RUNNER_TEMP/gallery-parameters.json"
           trap 'rm -f "$params"' EXIT
           node scripts/gallery-parameters.cjs > "$params"
-          outputs=$(az deployment group create --only-show-errors --resource-group "$GROUP" \
+          outputs=$(az deployment group create --only-show-errors --resource-group "$GROUP" --name "gallery-$GALLERY_ENVIRONMENT" \
             --template-file infra/gallery.bicep --parameters "@$params" --query properties.outputs -o json)
           echo "origin=$(jq -er .apiOrigin.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
           echo "GALLERY_STORAGE_ACCOUNT=$(jq -er .storageAccount.value <<< "$outputs")" >> "$GITHUB_ENV"
@@ -85,4 +85,9 @@ jobs:
           ORIGIN: ${{ steps.infra.outputs.origin }}
         run: |
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 6 "$ORIGIN/api/health" | jq -e '.status == "ok"'
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$ORIGIN/api/albums")
+          if [[ "$status" != 401 ]]; then
+            echo "::error::Expected anonymous album requests to return 401, got $status"
+            exit 1
+          fi
           echo "API origin: $ORIGIN" >> "$GITHUB_STEP_SUMMARY"
