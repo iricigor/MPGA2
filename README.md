@@ -142,6 +142,11 @@ and [GitHub Actions variables](https://docs.github.com/en/actions/how-tos/write-
 
 ## User setup required outside the repository
 
+For ongoing production operations, start with the
+[Google and Microsoft OAuth maintenance runbook](docs/OAUTH-MAINTENANCE.md).
+It covers provider consoles, branding, secret renewal, smoke checks, incident
+handling and free-plan guardrails, including checks still awaiting confirmation.
+
 For owned Microsoft credentials in the Clerk **production** instance, see the
 [Microsoft OAuth script and operator guide](docs/MICROSOFT-OAUTH.md).
 Provider registration is separate from the frontend key and deployment.
