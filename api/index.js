@@ -1,6 +1,8 @@
 const { app } = require("@azure/functions");
 const { health } = require("./health");
-const { gallery } = require("./gallery-runtime");
+const { gallery, cleanupPhotos } = require("./gallery-runtime");
+
+app.timer("cleanupPhotos", { schedule: "0 0 * * * *", handler: cleanupPhotos });
 
 app.http("health", {
   methods: ["GET"],
@@ -12,7 +14,8 @@ app.http("health", {
 for (const [name, route, methods] of [
   ["albums", "albums", ["GET", "POST"]],
   ["album", "albums/{albumId}", ["GET", "PATCH"]],
-  ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET"]],
+  ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET", "POST"]],
+  ["media", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant}", ["GET"]],
   ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],
   ["membership", "albums/{albumId}/{resource:regex(^users$)}/{recordId}", ["PATCH", "DELETE"]],

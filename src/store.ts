@@ -15,8 +15,12 @@ export interface Photo {
   readonly name: string;
   readonly url: string;
   readonly file?: File;
+  readonly media?: MediaLink;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
+
+export type MediaLink = (variant: "thumbnail" | "preview" | "original", refresh?: boolean) => Promise<string>;
+export type UploadProgress = (index: number, message: string, retry?: () => Promise<void>) => void;
 
 export interface AlbumDetails {
   readonly title: string;
@@ -33,6 +37,7 @@ export interface Album extends AlbumDetails {
   readonly role?: Role | null;
   readonly photoCount?: number;
   readonly coverPhotoId?: string | null;
+  readonly cover?: MediaLink;
   readonly etag?: string;
 }
 
@@ -59,7 +64,9 @@ export interface GalleryStore {
   loadAlbum?(id: string): Promise<void>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
   updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
-  addPhotos(id: string, photos: readonly Omit<Photo, "id">[]): void;
+  addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
+  uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
+  dispose?(): void;
   addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
   removeUser(albumId: string, userId: string): void | Promise<void>;

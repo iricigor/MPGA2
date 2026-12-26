@@ -3,7 +3,8 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
-import type { Album, Field, GalleryStore, Photo, Role, User } from "./store";
+import type { Album, Field, GalleryStore, MediaLink, Photo, Role, User } from "./store";
+import { loadMedia } from "./media";
 import { GalleryApiError } from "./gallery-api";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
@@ -98,6 +99,27 @@ export function startGallery(
   }
   const store: GalleryStore = galleryStore ?? createStore(signedInUser);
   const photoUrls = new Set<string>();
+  const uploads = new Map<string, HTMLElement>();
+  const thumbnails = new Map<HTMLImageElement, MediaLink>();
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting || !(entry.target instanceof HTMLImageElement)) continue;
+      const image = entry.target;
+      const link = thumbnails.get(image);
+      observer.unobserve(image);
+      thumbnails.delete(image);
+      if (link) void loadMedia(image, link, "thumbnail", (message) => {
+        image.replaceWith(el("span", { role: "alert" }, joinDetails(image.alt, message)));
+      });
+    }
+  }, { rootMargin: "300px" });
+
+  function thumbnail(link: MediaLink, alt: string, className = "") {
+    const image = el("img", { alt, className });
+    thumbnails.set(image, link);
+    observer.observe(image);
+    return image;
+  }
   let view: View = { name: "albums" };
   let active = true;
   let navigation = 0;
@@ -181,6 +203,8 @@ export function startGallery(
   }
 
   function render(): void {
+    observer.disconnect();
+    thumbnails.clear();
     profileButton.hidden = false;
     notice.hidden = false;
     const albumId = view.name === "album" ? view.id : "";
@@ -324,11 +348,11 @@ export function startGallery(
         className: "album-card",
         onclick: () => navigate({ name: "album", id: album.id }),
       },
-      cover?.url
+      album.cover ? thumbnail(album.cover, "", "album-cover") : cover?.url
         ? el("img", { className: "album-cover", src: cover.url, alt: "" })
         : el("span", { className: "album-cover" },
             album.role === null ? "Private photos" :
-              (album.photoCount ?? album.photos.length) > 0 ? "Media pending" : "No photos"),
+              (album.photoCount ?? album.photos.length) > 0 ? "Cover unavailable" : "No photos"),
       el("span", { className: "album-title" }, album.title),
       el(
         "span",
@@ -447,7 +471,7 @@ export function startGallery(
     }
     const picker = el("input", {
       type: "file",
-      accept: "image/*",
+      accept: store.persistent ? "image/jpeg,image/png,image/webp" : "image/*",
       multiple: true,
       hidden: true,
       onchange: () => {
@@ -468,9 +492,9 @@ export function startGallery(
             type: "button",
             className: "button primary",
             onclick: () => picker.click(),
-            disabled: store.persistent,
+            hidden: store.persistent && album.role === "Reader",
           },
-          store.persistent ? "Uploads pending (#30)" : "Add photos",
+          "Add photos",
         ),
         el(
           "button",
@@ -514,11 +538,12 @@ export function startGallery(
       header,
       meta,
       description,
+      ...(store.uploadPhotos && album.role !== "Reader" ? [uploadPanel(album.id)] : []),
       album.photos.length === 0
         ? el(
             "p",
             { className: "empty-state" },
-            store.persistent ? "No persisted photos yet. Photo uploads and media access are implemented separately in #30." : "This album is empty. Add photos from your device.",
+            album.role === "Reader" ? "This album is empty." : "This album is empty. Add photos from your device.",
           )
         : el(
             "ul",
@@ -542,9 +567,7 @@ export function startGallery(
           openViewer(albumId, photo.id);
         },
       },
-      photo.url
-        ? el("img", { src: photo.url, alt: photo.name })
-        : el("span", {}, `${photo.name} · Properties (media access pending)`),
+      photo.media ? thumbnail(photo.media, photo.name) : el("img", { src: photo.url, alt: photo.name }),
     );
     button.dataset.photoId = photo.id;
     return button;
@@ -569,8 +592,45 @@ export function startGallery(
     );
   }
 
+  function uploadPanel(id: string) {
+    let panel = uploads.get(id);
+    if (!panel) {
+      panel = el("ul", { className: "upload-list", hidden: true });
+      panel.setAttribute("aria-live", "polite");
+      uploads.set(id, panel);
+    }
+    return panel;
+  }
+
+  async function refreshUploads(id: string) {
+    if (!active || view.name !== "album" || view.id !== id) return;
+    const current = navigation;
+    try {
+      await store.loadAlbum?.(id);
+      if (active && navigation === current) render();
+    } catch (error) {
+      if (active && navigation === current) announce(error instanceof Error ? error.message : "Reload the album.", true);
+    }
+  }
+
   async function addPhotos(albumId: string, files: File[]): Promise<void> {
     if (files.length === 0) {
+      return;
+    }
+    if (store.uploadPhotos) {
+      const panel = uploadPanel(albumId);
+      panel.hidden = false;
+      const rows = files.map(() => el("li"));
+      panel.append(...rows);
+      await store.uploadPhotos(albumId, files, (index, message, retry) => {
+        const row = rows[index];
+        row.replaceChildren(`${files[index].name}: ${message} `);
+        if (retry) row.append(el("button", {
+          className: "button", type: "button",
+          onclick: async () => { await retry(); await refreshUploads(albumId); },
+        }, "Retry"));
+      });
+      await refreshUploads(albumId);
       return;
     }
     announce("Adding photos…");
@@ -593,6 +653,7 @@ export function startGallery(
       }
     }
 
+    if (!store.addPhotos) throw new Error("Missing demo photo store.");
     store.addPhotos(albumId, accepted);
     // Leave the users page alone: re-rendering would discard a half-filled form.
     if (view.name !== "users") {
@@ -763,12 +824,16 @@ export function startGallery(
     "p",
     { className: "session-notice" },
     store.persistent
-      ? "Signed-in gallery: albums and memberships are saved on the server. Roles apply per album. Photo uploads and media access are not available yet."
+      ? "Album members can see original photos and GPS details. Upload JPEG, PNG or WebP up to 25 MB and 50 megapixels."
       : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
   );
 
   const leave = (next: () => void): void => {
     active = false;
+    store.dispose?.();
+    observer.disconnect();
+    thumbnails.clear();
+    uploads.clear();
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));

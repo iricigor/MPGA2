@@ -60,9 +60,14 @@ async function seedDeployment(env, connect = galleryTable) {
       throw new Error("Reset is restricted to the development gallery.");
     }
     // Keep the table and its scoped RBAC assignment; drain only gallery records.
-    const pages = table.listEntities({ queryOptions: { filter: `PartitionKey eq '${partitionKey}'`, select: ["PartitionKey", "RowKey"] } });
+    const pages = table.listEntities({ queryOptions: {
+      filter: `PartitionKey eq '${partitionKey}'`, select: ["PartitionKey", "RowKey", "blobPrefix"],
+    } });
     for await (const page of pages.byPage({ maxPageSize: 100 })) {
-      if (page.length) await table.submitTransaction(page.map((row) => ["delete", row]));
+      // Retain only cleanup pointers for the runtime identity, not media permissions for CI.
+      if (page.length) await table.submitTransaction(page.map((row) => row.blobPrefix
+        ? ["update", { ...row, kind: "photo", state: "cleaning" }, "Replace", { etag: row.etag }]
+        : ["delete", row]));
     }
   }
   // As with any email assignment, only a verified Clerk identity can claim it.

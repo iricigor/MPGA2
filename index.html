@@ -326,7 +326,9 @@
         }
 
         .intro {
-          font-size: 1rem;
+          margin-top: 8px;
+          font-size: 0.9375rem;
+          line-height: 1.35;
         }
 
         #login-section {
@@ -340,6 +342,19 @@
       }
 
       @media (max-width: 759px) and (max-height: 700px) {
+        body, .start-page {
+          padding: 8px;
+        }
+
+        .intro, .demo-note {
+          font-size: 0.875rem;
+          line-height: 1.3;
+        }
+
+        #login-section, .policy-links, .login-actions {
+          margin-top: 8px;
+        }
+
         .gallery-illustration {
           display: none;
         }
@@ -365,8 +380,8 @@
           Nothing is uploaded. Refreshing or logging out clears the demo.
         </p>
         <p class="intro">
-          <strong>Signed in:</strong> Albums stay in the cloud after logout.
-          Album Admins manage sharing. You can't upload or view photo files here yet.
+          <strong>Signed in:</strong> Albums and photos stay in the cloud after logout.
+          Album Admins manage sharing. Members can see originals and GPS details.
         </p>
         <p class="intro local-notice">
           Sign-in opens only for album members, who can see all album IDs and titles.

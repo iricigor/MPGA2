@@ -245,6 +245,12 @@ body.gallery-open {
   margin-top: 12px;
 }
 
+.upload-list {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .photo-button {
   display: block;
   width: 100%;
@@ -351,6 +357,18 @@ body:has(.viewer[open]) {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .viewer-bar {
+    flex-wrap: wrap;
+  }
+
+  .viewer-caption {
+    flex-basis: 100%;
+    max-height: 4.5em;
+    overflow: auto;
+  }
 }
 
 .viewer-button {

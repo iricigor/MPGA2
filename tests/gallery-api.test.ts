@@ -77,7 +77,69 @@ test("loads only Table metadata and membership properties, never fake Files or B
   assert.equal(photo.url, "");
   assert.ok((await photo.loadProperties!()).some(([key, value]) => key === "Camera" && value === "Camera model"));
   assert.ok(paths.every((path) => path.startsWith("/api/albums")));
-  assert.throws(() => store.addPhotos("one", []), /not implemented/);
+  assert.equal(store.addPhotos, undefined);
+});
+
+test("upload queue limits concurrency across selections and retries only failed positions", async () => {
+  const calls: string[] = [];
+  let active = 0;
+  let maximum = 0;
+  const store = createApiStore(currentUser, async () => "token", async (url, options) => {
+    const path = String(url);
+    calls.push(path);
+    assert.equal(options?.method, "POST");
+    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer token");
+    assert.ok(options?.body instanceof File);
+    assert.equal(new Headers(options.headers).get("X-Photo-Name"), encodeURIComponent(options.body.name));
+    maximum = Math.max(maximum, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active--;
+    if (calls.filter((call) => call === path).length === 1) {
+      if (path.endsWith("index=1")) return Response.json({ error: "Retry" }, { status: 503 });
+      if (path.endsWith("index=2")) return Response.json({ error: "Rejected" }, { status: 400 });
+    }
+    return Response.json({ id: "stored" }, { status: 201 });
+  });
+  const files = Array.from({ length: 5 }, (_, i) => new File(["bytes"], `${i} café.jpg`));
+  let retry: (() => Promise<void>) | undefined;
+  const status: string[] = [];
+  await Promise.all([
+    store.uploadPhotos!("one", files, (index, message, again) => {
+      status[index] = message;
+      if (again) retry = again;
+    }),
+    store.uploadPhotos!("one", files.slice(0, 1), () => {}),
+  ]);
+  assert.equal(maximum, 3);
+  assert.deepEqual(status, ["Uploaded", "Uploaded", "Rejected", "Uploaded", "Uploaded"]);
+  assert.equal(calls.length, 7);
+  assert.equal(calls[1], calls[5]);
+  assert.notEqual(calls[0], calls[6]);
+  assert.ok(retry);
+  await retry();
+  assert.equal(calls.length, 8);
+  assert.equal(calls[2], calls[7]);
+  assert.equal(status[2], "Uploaded");
+});
+
+test("media links are reused until near expiry, then reauthorized without stale fallback", async (t) => {
+  const now = Date.now();
+  let requests = 0;
+  const store = createApiStore(currentUser, async () => "token", async (url) => {
+    if (String(url).endsWith("/albums")) return Response.json({
+      items: [{ ...album, coverPhotoId: "first", photoCount: 1 }], cursor: null, canCreate: true,
+    });
+    assert.equal(url, "/api/albums/one/photos/first/thumbnail");
+    if (++requests > 1) return Response.json({ error: "Membership removed" }, { status: 403 });
+    return Response.json({ url: "https://test.blob.core.windows.net/photos/thumbnail", expiresOn: new Date(now + 300_000) });
+  });
+  await store.load!();
+  const cover = store.album("one")!.cover!;
+  assert.equal(await cover("thumbnail"), await cover("thumbnail"));
+  assert.equal(requests, 1);
+  t.mock.method(Date, "now", () => now + 280_000);
+  await assert.rejects(cover("thumbnail"), /Membership removed/);
+  assert.equal(requests, 2);
 });
 
 test("missing sessions and denied access never become an empty successful gallery", async (t) => {

@@ -143,7 +143,7 @@ test("public pages distinguish temporary demo content from cloud records and alb
     assert.match(text, /can see (all album IDs and titles|the IDs and titles of all albums)/);
     assert.match(text, /Only members of an album can see its other details, member list and photo metadata/);
     assert.match(text, /Album Admins manage sharing/);
-    assert.match(text, /can't upload or view photo files/);
+    assert.match(text, /Members can see originals and GPS details/);
     assert.doesNotMatch(text, /roles are currently recorded but not enforced|Gallery content is session-only/i);
   }
 });
@@ -161,6 +161,7 @@ test("policies disclose local metadata, separate account retention and public su
   assert.match(terms, /href="\/privacy"/);
   assert.match(privacy, /href="\/terms"/);
   for (const page of [privacy, terms]) {
+    assert.match(page, /five minutes after issue, even after membership removal/);
     assert.match(page, /owner starts as Admin of the first album/);
     assert.match(page, /https:\/\/groups\.google\.com\/g\/iric-apps-support/);
     assert.match(page, /do not post|Do not post/);

@@ -10,10 +10,13 @@
     "start": "func start --port 7071"
   },
   "dependencies": {
-    "@azure/functions": "^4.0.0",
     "@azure/data-tables": "^13.3.0",
+    "@azure/functions": "^4.0.0",
     "@azure/identity": "^4.14.1",
-    "@clerk/backend": "^2.0.0"
+    "@azure/storage-blob": "^12.34.0",
+    "@clerk/backend": "^2.0.0",
+    "exifreader": "^4.59.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "azurite": "^3.35.0"
