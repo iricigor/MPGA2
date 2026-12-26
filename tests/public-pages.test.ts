@@ -1,10 +1,50 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { inflateSync } from "node:zlib";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const homepage = read("../index.html");
 const config = JSON.parse(read("../public/staticwebapp.config.json"));
+
+function assertTransparentFavicon(png: Buffer, size: number) {
+  assert.equal(png[24], 8, "Favicon must use 8-bit channels");
+  assert.equal(png[25], 6, "Favicon must include an RGBA alpha channel");
+  const chunks: Buffer[] = [];
+  for (let offset = 8; offset < png.length;) {
+    const length = png.readUInt32BE(offset);
+    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") {
+      chunks.push(png.subarray(offset + 8, offset + 8 + length));
+    }
+    offset += length + 12;
+  }
+  const rows = inflateSync(Buffer.concat(chunks));
+  const stride = size * 4;
+  assert.equal(rows.length, size * (stride + 1));
+  const pixels = Buffer.alloc(size * stride);
+  for (let y = 0; y < size; y++) {
+    const filter = rows[y * (stride + 1)];
+    assert.ok(filter <= 4, "Invalid PNG row filter");
+    for (let x = 0; x < stride; x++) {
+      const index = y * stride + x;
+      const left = x >= 4 ? pixels[index - 4] : 0;
+      const above = y > 0 ? pixels[index - stride] : 0;
+      const upperLeft = x >= 4 && y > 0 ? pixels[index - stride - 4] : 0;
+      const prediction = left + above - upperLeft;
+      const distances = [left, above, upperLeft].map((value) => Math.abs(prediction - value));
+      const paeth = distances[0] <= distances[1] && distances[0] <= distances[2]
+        ? left : distances[1] <= distances[2] ? above : upperLeft;
+      const predictor = [0, left, above, Math.floor((left + above) / 2), paeth][filter];
+      pixels[index] = rows[y * (stride + 1) + x + 1] + predictor;
+    }
+  }
+  const alpha = (x: number, y: number) => pixels[y * stride + x * 4 + 3];
+  for (const [x, y] of [[0, 0], [size - 1, 0], [0, size - 1], [size - 1, size - 1]]) {
+    assert.equal(alpha(x, y), 0, "Favicon background must be fully transparent");
+  }
+  assert.equal(alpha(size / 2, size / 2), 255, "Central lens must remain opaque");
+  return pixels;
+}
 
 test("all public pages declare favicon assets with matching formats and dimensions", () => {
   for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
@@ -22,6 +62,7 @@ test("all public pages declare favicon assets with matching formats and dimensio
     assert.equal(png.toString("ascii", 12, 16), "IHDR");
     assert.equal(png.readUInt32BE(16), size);
     assert.equal(png.readUInt32BE(20), size);
+    assertTransparentFavicon(png, size);
   }
   const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
   assert.equal(ico.readUInt16LE(0), 0);
@@ -34,8 +75,28 @@ test("all public pages declare favicon assets with matching formats and dimensio
     assert.equal(ico[offset + 1] || 256, width);
     assert.ok(ico.readUInt32LE(offset + 12) + ico.readUInt32LE(offset + 8) <= ico.length);
     dimensions.push(width);
+    const imageOffset = ico.readUInt32LE(offset + 12);
+    const imageLength = ico.readUInt32LE(offset + 8);
+    assertTransparentFavicon(ico.subarray(imageOffset, imageOffset + imageLength), width);
   }
   assert.deepEqual(dimensions, [16, 32, 48, 256]);
+});
+
+test("16px browser-tab icons have smooth outer edges without a pale background fringe", () => {
+  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
+  const offset = ico.readUInt32LE(18);
+  const length = ico.readUInt32LE(14);
+  for (const png of [
+    readFileSync(new URL("../public/favicon-16.png", import.meta.url)),
+    ico.subarray(offset, offset + length),
+  ]) {
+    const pixels = assertTransparentFavicon(png, 16);
+    for (const [x, y] of [[0, 7], [8, 0]]) {
+      const pixel = pixels.subarray((y * 16 + x) * 4, (y * 16 + x + 1) * 4);
+      assert.ok(pixel[3] > 0 && pixel[3] < 255, "Outer edge must have partial alpha coverage");
+      assert.ok(Math.min(pixel[0], pixel[1], pixel[2]) < 180, "Edge RGB must retain artwork color, not white matte");
+    }
+  }
 });
 
 test("public policy routes serve standalone documents without authentication", () => {

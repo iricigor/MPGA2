@@ -64,8 +64,10 @@ The app and standalone policy pages use the spectrum-aperture favicon.
 `public/` contains 16px, 32px, 128px and 256px PNG versions, plus `favicon.ico`
 with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
 to the build output; they do not require authentication or JavaScript.
-The 16px PNG and ICO entry use simplified optical-size artwork with flat
-colors and a stronger central lens, rather than shrinking the detailed icon.
+Smaller icons are resampled from the full-size artwork using premultiplied alpha
+so their antialiased edges do not carry a white background fringe.
+All PNG and ICO sizes have transparent backgrounds, preserving the aperture
+artwork and its internal white separators on light and dark browser tabs.
 
 ## Current state
 
