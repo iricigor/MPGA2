@@ -151,10 +151,10 @@ untouched. Configuration read-back must match before any secret is created.
    not guarantee every tenant will permit sign-in.
 
 Frontend production publishable keys, deployment, DNS, and end-to-end gallery
-testing are outside this script's scope. The existing frontend currently
-requires a development key; do not claim gallery production verification until
-that separate dependency is implemented. Account Portal testing does not require
-changing that frontend.
+testing are outside this script's scope. Follow the README's production
+authentication deployment instructions to configure the live frontend key.
+Production-key support alone does not prove working gallery sign-in.
+Account Portal testing does not require changing that frontend.
 
 ## Offline verification
 
