@@ -6,12 +6,6 @@ on:
       production:
         required: true
         type: boolean
-    secrets:
-      GALLERY_PRODUCTION_ADMIN_EMAIL:
-        required: true
-      # Supplied by the job's protected GitHub environment, not by PR builds.
-      CLERK_SECRET_KEY:
-        required: false
     outputs:
       origin:
         value: ${{ jobs.deploy.outputs.origin }}
@@ -30,6 +24,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Resolve CLERK_SECRET_KEY from the protected environment, not a workflow_call input.
     environment: ${{ inputs.production && 'production' || 'development' }}
     concurrency:
       group: gallery-api-${{ inputs.production && 'production' || 'development' }}
