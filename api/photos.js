@@ -1,7 +1,7 @@
 const { randomUUID, createHash } = require("node:crypto");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, partitionKey, photoKey } = require("./gallery");
+const { ApiError, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
 
 const maxBytes = 25_000_000;
 const maxPixels = 50_000_000;
@@ -42,14 +42,142 @@ async function discard(table, media, row) {
   await table.deleteEntity(partitionKey, row.rowKey, { etag });
 }
 
+const isStatus = (error, ...statuses) => statuses.includes(error.statusCode);
+
+function listRows(table, filter) {
+  return table.listEntities({ queryOptions: { filter: `PartitionKey eq '${partitionKey}' and ${filter}` } });
+}
+const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'`;
+
+/**
+ * Removes a deleted photo's blobs, then keeps an ID-only tombstone so that a
+ * replayed upload cannot restore it. Safe to repeat after a partial failure.
+ */
+async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
+  if (blobPrefix) await media.remove(blobPrefix);
+  try {
+    await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
+  } catch (error) {
+    // Another attempt finished first, or the whole album was cleaned up.
+    if (!isStatus(error, 404, 412)) throw error;
+  }
+}
+
+async function deletePhoto(request, identity, { table, media, get, access, guard, findPhoto, deletionRule }) {
+  const { albumId, recordId } = request.params;
+  const row = await retryConflict(async () => {
+    const { album, member } = await access(albumId, identity, allowed);
+    const photo = await findPhoto(albumId, recordId);
+    if (!["ready", "deleting", "deleted"].includes(photo?.state)) throw new ApiError(404, "Photo not found.");
+    if (!await deletionRule(albumId, member, identity)(photo)) {
+      throw new ApiError(403, "Contributors can delete only photos they uploaded.");
+    }
+    if (photo.state !== "ready") return photo;
+    const changes = { photoCount: Math.max(0, album.photoCount - 1) };
+    if (album.coverPhotoId === photo.id) {
+      let cover = "";
+      for await (const candidate of listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`)) {
+        if (candidate.id === photo.id) continue;
+        cover = candidate.id;
+        break;
+      }
+      changes.coverPhotoId = cover;
+      changes.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
+    }
+    // The count changes only together with leaving "ready", so a retry cannot decrement twice.
+    await table.submitTransaction([guard({ ...album, ...changes }), ["update", {
+      partitionKey, rowKey: photo.rowKey, albumId, id: photo.id, kind: "photo", state: "deleting",
+      ...(photo.blobPrefix ? { blobPrefix: photo.blobPrefix } : {}),
+    }, "Replace", { etag: photo.etag }]]);
+    return get(photo.rowKey);
+  });
+  if (row?.state !== "deleting") return { cleanupPending: false };
+  try {
+    await finishPhoto(table, media, row);
+    return { cleanupPending: false };
+  } catch {
+    return { cleanupPending: true };
+  }
+}
+
+/**
+ * Removes everything left behind a deleted-album marker, then the marker.
+ * Returns false if time ran out; throws the first failure after trying every row.
+ */
+async function cleanAlbum(table, media, marker, deadline = Infinity) {
+  let complete = true;
+  let failure;
+  async function each(filter, action) {
+    const rows = listRows(table, filter);
+    async function worker() {
+      for (;;) {
+        if (Date.now() > deadline) { complete = false; return; }
+        const { done, value } = await rows.next();
+        if (done) return;
+        try { await action(value); }
+        catch (error) { if (!isStatus(error, 404)) failure ??= error; }
+      }
+    }
+    await Promise.all(Array.from({ length: 8 }, worker));
+  }
+  const remove = (row) => table.deleteEntity(partitionKey, row.rowKey, { etag: row.etag });
+  // A pending row's uploader may still be writing blobs. It cannot publish without
+  // the album and discards its own row; the hourly sweep covers interrupted ones.
+  await each(`${withPrefix(photoPrefix(marker.id))} and state ne 'pending'`, async (row) => {
+    if (row.blobPrefix) await media.remove(row.blobPrefix);
+    await remove(row);
+  });
+  await each(withPrefix(batchKey(marker.id, "")), remove);
+  await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
+  if (failure) throw failure;
+  if (complete) await remove(marker).catch((error) => { if (!isStatus(error, 404)) throw error; });
+  return complete;
+}
+
+async function deleteAlbum(request, identity, { table, media, access, guard, requireMatch }) {
+  const { albumId } = request.params;
+  const marker = await retryConflict(async () => {
+    const { album } = await access(albumId, identity, ["Admin"]);
+    requireMatch(request, album);
+    let other;
+    for await (const candidate of listRows(table, `${withPrefix("a!")} and kind eq 'album'`)) {
+      if (candidate.id === albumId) continue;
+      other = candidate;
+      break;
+    }
+    if (!other) {
+      throw new ApiError(409, "This is the only album in the gallery. Create another album before deleting it.", undefined, "last_album");
+    }
+    const marker = { partitionKey, rowKey: album.rowKey, id: albumId, kind: "deleted-album" };
+    // Guarding the surviving album stops two concurrent requests deleting the last two.
+    await table.submitTransaction([guard(other), ["update", marker, "Replace", { etag: album.etag }]]);
+    return marker;
+  });
+  try {
+    // Stay within the browser's 15-second request limit; the hourly sweep resumes the rest.
+    return { cleanupPending: !await cleanAlbum(table, media, { ...marker, etag: "*" }, Date.now() + 8000) };
+  } catch {
+    return { cleanupPending: true };
+  }
+}
+
 async function sweep(table, media, now = Date.now()) {
   const cutoff = new Date(now - 3600_000).toISOString();
-  const filter = `PartitionKey eq '${partitionKey}' and kind eq 'photo' and (state eq 'pending' or state eq 'cleaning') and Timestamp lt datetime'${cutoff}'`;
-  for await (const row of table.listEntities({ queryOptions: { filter } })) {
-    if (!row.blobPrefix) continue;
-    try { await discard(table, media, row); }
-    catch (error) { if (![404, 412].includes(error.statusCode)) throw error; }
+  let failure;
+  // One failing record must not keep the others from being cleaned up.
+  async function attempt(action) {
+    try { await action(); }
+    catch (error) { if (!isStatus(error, 404, 412)) failure ??= error; }
   }
+  const states = "(state eq 'pending' or state eq 'cleaning' or state eq 'deleting')";
+  for await (const row of listRows(table, `kind eq 'photo' and ${states} and Timestamp lt datetime'${cutoff}'`)) {
+    if (row.state === "deleting") await attempt(() => finishPhoto(table, media, row));
+    else if (row.blobPrefix) await attempt(() => discard(table, media, row));
+  }
+  for await (const marker of listRows(table, `${withPrefix("a!")} and kind eq 'deleted-album'`)) {
+    await attempt(() => cleanAlbum(table, media, marker));
+  }
+  if (failure) throw failure;
 }
 
 async function retryConflict(action) {
@@ -57,7 +185,7 @@ async function retryConflict(action) {
     try { return await action(); }
     catch (error) {
       if (![409, 412].includes(error.statusCode)) throw error;
-      if (attempt === 5) throw new ApiError(503, "Concurrent upload. Please retry.");
+      if (attempt === 5) throw new ApiError(503, "The album is changing at the same time. Please retry.");
     }
   }
 }
@@ -81,10 +209,10 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   const data = Buffer.from(await request.arrayBuffer());
   if (data.length > maxBytes) throw new ApiError(413, "Photos must be at most 25 MB.");
   const digest = createHash("sha256").update(data).digest("hex");
-  const batchKey = `b!${albumId}!${batch}`;
+  const batchRow = batchKey(albumId, batch);
   // Allocate a server-ordered batch once, independent of which file arrives first.
   const sequence = await retryConflict(async () => {
-    const existing = await get(batchKey);
+    const existing = await get(batchRow);
     if (existing) {
       if (existing.subject !== identity.subject) throw new ApiError(409, "This batch belongs to another uploader.");
       return existing.sequence;
@@ -92,7 +220,7 @@ async function upload(request, identity, { table, media, get, access, guard }) {
     const { album } = await authorize();
     const sequence = (album.lastBatch || 0) + 1;
     await table.submitTransaction([guard({ ...album, lastBatch: sequence }),
-      ["create", { partitionKey, rowKey: batchKey, kind: "batch", sequence, subject: identity.subject }]]);
+      ["create", { partitionKey, rowKey: batchRow, kind: "batch", sequence, subject: identity.subject }]]);
     return sequence;
   });
   const position = String(sequence).padStart(12, "0") + index.padStart(9, "0");
@@ -100,6 +228,7 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   const rowKey = photoKey(albumId, id);
   const existing = await get(rowKey);
   if (existing) {
+    if (["deleting", "deleted"].includes(existing.state)) throw new ApiError(410, "This photo was deleted. Add the file again to restore it.");
     if (existing.digest !== digest || existing.name !== filename) throw new ApiError(409, "File changed for this upload ID.");
     if (existing.state === "ready") return { id };
     if (existing.state !== "cleaning") throw new ApiError(503, "This upload is still processing. Please retry.");
@@ -132,4 +261,4 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   }
 }
 
-module.exports = { processPhoto, upload, sweep };
+module.exports = { processPhoto, upload, deletePhoto, deleteAlbum, sweep };

@@ -1,5 +1,5 @@
 import { ValidationError, roles } from "./store.ts";
-import type { Album, Field, GalleryStore, MediaLink, Photo, Role, UploadProgress, User } from "./store.ts";
+import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, UploadProgress, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import { galleryOrigin } from "./api-origin.ts";
 
@@ -34,6 +34,8 @@ export function createApiStore(
   const session = new AbortController();
   let queue = Promise.resolve();
   const links = new Map<string, { url: string; expires: number }>();
+  // An album load already in flight must not bring a deleted photo back.
+  const deletedPhotos = new Set<string>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string): Promise<unknown> {
     const token = await getToken();
@@ -187,6 +189,9 @@ export function createApiStore(
     albums = albums.map((candidate) => candidate.id === album.id ? album : candidate);
   }
   const path = (id: string) => `/albums/${encodeURIComponent(id)}`;
+  function forgetLinks(prefix: string): void {
+    for (const key of links.keys()) if (key.startsWith(`${prefix}/`)) links.delete(key);
+  }
 
   return {
     persistent: true, currentUser,
@@ -208,11 +213,11 @@ export function createApiStore(
         if (!object(value)) invalid();
         const photoId = string(value.id);
         return {
-          id: photoId, name: string(value.name), url: "", media: media(id, photoId),
+          id: photoId, name: string(value.name), url: "", media: media(id, photoId), canDelete: value.canDelete === true,
           loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
         };
       });
-      replace({ ...album, photos: loadedPhotos, users: users.items.map(userFrom) });
+      replace({ ...album, photos: loadedPhotos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`)), users: users.items.map(userFrom) });
     },
     async createAlbum(details) {
       const album = albumFrom(await request("/albums", "POST", details));
@@ -225,6 +230,29 @@ export function createApiStore(
       replace({ ...album, photos: previous.photos, users: previous.users });
     },
     uploadPhotos,
+    async deletePhoto(id, photoId): Promise<Deletion> {
+      const photoPath = `${path(id)}/photos/${encodeURIComponent(photoId)}`;
+      const result = await request(photoPath, "DELETE");
+      if (!object(result) || typeof result.cleanupPending !== "boolean") invalid();
+      const album = albumFrom(result.album);
+      deletedPhotos.add(`${id}/${photoId}`);
+      forgetLinks(photoPath);
+      const previous = requireAlbum(id);
+      replace({ ...album, photos: previous.photos.filter((photo) => photo.id !== photoId), users: previous.users });
+      return { cleanupPending: result.cleanupPending };
+    },
+    async deleteAlbum(id): Promise<Deletion> {
+      let result: unknown;
+      try {
+        result = await request(path(id), "DELETE", undefined, requireAlbum(id).etag);
+      } catch (error) {
+        // Already gone, for example when an earlier response was lost.
+        if (!(error instanceof GalleryApiError && error.status === 404)) throw error;
+      }
+      albums = albums.filter((album) => album.id !== id);
+      forgetLinks(path(id));
+      return { cleanupPending: object(result) && result.cleanupPending === true };
+    },
     dispose() { session.abort(); links.clear(); },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));

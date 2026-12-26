@@ -73,6 +73,20 @@ test("adds photos only to the chosen album, keeping earlier ones", () => {
   assert.equal(store.album(second.id)?.photos.length, 0);
 });
 
+test("deletes one photo or one album without touching the others", () => {
+  const store = newStore();
+  const first = store.createAlbum(details("First"));
+  const second = store.createAlbum(details("Second"));
+  store.addPhotos(first.id, [photo("a.png"), photo("b.png")]);
+  store.addPhotos(second.id, [photo("c.png")]);
+
+  store.deletePhoto(first.id, store.album(first.id)!.photos[0].id);
+  assert.deepEqual(store.album(first.id)?.photos.map(({ name }) => name), ["b.png"]);
+  store.deleteAlbum(first.id);
+  assert.deepEqual(store.albums().map(({ title }) => title), ["Second"]);
+  assert.equal(store.album(second.id)?.photos.length, 1);
+});
+
 test("keeps users and roles separate for each album", () => {
   const store = newStore();
   const first = store.createAlbum(details("First"));

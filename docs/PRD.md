@@ -19,11 +19,11 @@ This document describes the product as a whole. It does not track what has been 
 - **Users per album:** each album has its own users, and a role applies to one album only.
 - **Role-based permissions:** a restrictive access model.
 
-  | Role | View albums | Create or add albums |
-  |---|---|---|
-  | Admin | Yes | Yes |
-  | Contributor | Yes | Yes |
-  | Reader | Yes | No |
+  | Role | View albums | Create or add albums | Delete photos | Delete the album |
+  |---|---|---|---|---|
+  | Admin | Yes | Yes | Any photo | Yes |
+  | Contributor | Yes | Yes | Own uploads only | No |
+  | Reader | Yes | No | No | No |
 
 - **Management pages:** dedicated admin views in each album for assigning and updating user roles (Contributors and Readers).
 - **Album creation:** requires an existing Admin or Contributor membership in an
@@ -41,6 +41,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Welcome message after sign-in:** a successful sign-in by an album member opens the album list with a welcome greeting, picture, name, email, sign-in provider and a short gallery-oriented message. The **Go to gallery** button, clicking the message or its backdrop, and Escape dismiss it without logging out or changing gallery state. Initial focus stays on the greeting. No login or logout action appears in the message; logout remains in the gallery header. Reloading the page while signed in opens the album list without the welcome message.
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
 - **Album management:** albums can be renamed and have a description, location and date.
+- **Deletion:** photos and whole albums can be permanently deleted after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
 - **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 

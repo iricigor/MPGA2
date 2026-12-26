@@ -13,10 +13,10 @@ app.http("health", {
 
 for (const [name, route, methods] of [
   ["albums", "albums", ["GET", "POST"]],
-  ["album", "albums/{albumId}", ["GET", "PATCH"]],
+  ["album", "albums/{albumId}", ["GET", "PATCH", "DELETE"]],
   ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET", "POST"]],
   ["media", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant}", ["GET"]],
-  ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET"]],
+  ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET", "DELETE"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],
   ["membership", "albums/{albumId}/{resource:regex(^users$)}/{recordId}", ["PATCH", "DELETE"]],
 ]) {
