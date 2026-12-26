@@ -119,8 +119,8 @@ async function completeOAuth(): Promise<void> {
   window.history.replaceState(null, "", "/");
 
   if (clerk.user) {
-    const logOut = openSignedInGallery();
-    showProfilePopup(logOut);
+    openSignedInGallery();
+    showWelcomePopup();
     return;
   }
   showLoginSection();
@@ -196,7 +196,7 @@ async function startOAuth(provider: Provider): Promise<void> {
   }
 }
 
-// ── Profile popup ─────────────────────────────────────────────────────────────
+// ── Welcome popup ─────────────────────────────────────────────────────────────
 
 /** Full name, or primary email when the provider shares no name. */
 function displayName(): string {
@@ -218,12 +218,12 @@ function currentSignInProvider(): string {
   return signInProvider(clerk.user!.externalAccounts ?? [], selectedProvider);
 }
 
-function showProfilePopup(logOut: () => void): void {
+function showWelcomePopup(): void {
   const user = clerk.user!;
   const greeting = displayName();
 
-  const greetingEl = document.querySelector("#profile-greeting");
-  if (greetingEl) greetingEl.textContent = `Hello, ${greeting}`;
+  const greetingEl = document.querySelector("#welcome-greeting");
+  if (greetingEl) greetingEl.textContent = `Welcome, ${greeting}!`;
 
   // Primary email
   const emailEl = document.querySelector("#profile-email");
@@ -261,10 +261,8 @@ function showProfilePopup(logOut: () => void): void {
     }
   }
 
-  getElement<HTMLButtonElement>("#logout-button").onclick = logOut;
-
   // Clicks inside the popup and on its backdrop both reach the dialog.
-  const popup = getElement<HTMLDialogElement>("#profile-popup");
+  const popup = getElement<HTMLDialogElement>("#welcome-popup");
   popup.onclick = () => popup.close();
   popup.showModal();
 }
