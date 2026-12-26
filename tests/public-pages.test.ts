@@ -78,8 +78,9 @@ test("public pages distinguish temporary demo content from cloud records and alb
     const text = page.split("<body>")[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     assert.match(text, /Demo.*browser tab.*Nothing is uploaded.*Refreshing or logging out clears the demo/);
     assert.match(text, /Signed in.*cloud.*after (logout|you refresh or log out)/);
-    assert.match(text, /Anyone signed in with a verified email can see album IDs and titles/);
-    assert.match(text, /Only members can see other album details, member lists and photo metadata/);
+    assert.match(text, /(opens only for album members|Only people who belong to at least one album can open)/);
+    assert.match(text, /can see (all album IDs and titles|the IDs and titles of all albums)/);
+    assert.match(text, /Only members of an album can see its other details, member list and photo metadata/);
     assert.match(text, /Album Admins manage sharing/);
     assert.match(text, /can't upload or view photo files/);
     assert.doesNotMatch(text, /roles are currently recorded but not enforced|Gallery content is session-only/i);
