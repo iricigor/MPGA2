@@ -5,6 +5,11 @@ PhotoGalleryApp's Clerk production instance, using supported Azure CLI token
 acquisition and Microsoft Graph v1.0 APIs. It does not scrape portals.
 Google remains manual and is outside this script.
 
+For both providers' configuration inventory, current Microsoft expiry,
+Google maintenance, recurring checks and incident handling, use the
+[Google and Microsoft OAuth maintenance runbook](OAUTH-MAINTENANCE.md).
+This guide remains the reference for script execution and secure handoff.
+
 ## Prerequisites and boundaries
 
 - Install PowerShell 7 and Azure CLI. Secret export requires Windows.
