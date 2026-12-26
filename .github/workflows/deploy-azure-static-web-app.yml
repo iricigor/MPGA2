@@ -231,8 +231,7 @@ jobs:
     uses: ./.github/workflows/gallery-api.yml
     with:
       production: true
-    secrets:
-      GALLERY_PRODUCTION_ADMIN_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
+    secrets: inherit
 
   deploy-production:
     needs: production-api
