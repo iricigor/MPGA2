@@ -47,7 +47,7 @@ Public policy pages remain independent of Clerk-key configuration.
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery with your profile in a popup on top. Click the popup, or anywhere outside it, to close it. Reloading the page keeps you logged in and opens the gallery without the popup.
+**Log in with Microsoft** and **Log in with Google** open the gallery with a welcome message on top, showing your name, avatar, email and sign-in provider. Choose **Go to gallery**, click the message or its backdrop, or press Escape to dismiss it without changing your session or gallery. Log out remains in the gallery header, not in the welcome message. Reloading the page keeps you logged in and opens the gallery without the welcome message.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
@@ -263,7 +263,7 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, close the profile popup, then
+- [ ] Google sign-in on localhost: first sign-up, close the welcome message, then
   reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry
