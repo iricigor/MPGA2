@@ -14,7 +14,8 @@ This document describes the product as a whole. It does not track what has been 
 
 ## Access control and administration
 
-- **Mandatory initial role confirmation:** new or pre-registered users go through role confirmation upon initial access.
+- **Initial role confirmation:** an album Admin's membership assignment confirms
+  that role. The creator of an album is automatically confirmed as its Admin.
 - **Users per album:** each album has its own users, and a role applies to one album only.
 - **Role-based permissions:** a restrictive access model.
 
@@ -25,6 +26,13 @@ This document describes the product as a whole. It does not track what has been 
   | Reader | Yes | No |
 
 - **Management pages:** dedicated admin views in each album for assigning and updating user roles (Contributors and Readers).
+- **Album creation:** requires an existing Admin or Contributor membership in an
+  album. An operator seeds the first album and Admin membership; there is no
+  automatic first-user creation bypass.
+- **Non-members:** signed-in users with verified email can see album IDs and
+  titles only. Other details, photos, counts, covers and users require membership.
+- **Identity binding:** album memberships bind to a verified Clerk identity.
+  Application-wide admission management is a separate design in #32.
 
 ## User workflow and interface
 
@@ -45,6 +53,4 @@ This document describes the product as a whole. It does not track what has been 
 ## Open questions
 
 - Is the product name Galeb or Galleb?
-- Who confirms a user's role on initial access: the user or an Admin?
-- Since roles belong to an album, who may create a new album?
-- Can people see albums they have not been added to?
+- What application-wide admission policy and administration should be used (#32)?

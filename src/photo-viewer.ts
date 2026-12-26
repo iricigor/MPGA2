@@ -74,9 +74,11 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     if (!photo) {
       return;
     }
-    image.src = photo.url;
+    image.hidden = !photo.url;
+    if (photo.url) image.src = photo.url;
+    else image.removeAttribute("src");
     image.alt = photo.name;
-    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
+    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})${photo.url ? "" : " · Media access is not available yet."}`;
     previous.hidden = next.hidden = photos.length < 2;
     void showProperties();
   }
@@ -99,6 +101,22 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     }
     const read = ++latestRead;
     properties.replaceChildren(el("p", {}, "Reading properties…"));
+    if (photo.loadProperties) {
+      try {
+        const rows = await photo.loadProperties();
+        if (read !== latestRead || properties.hidden) return;
+        renderProperties(rows);
+      } catch (reason) {
+        if (read !== latestRead || properties.hidden) return;
+        properties.replaceChildren(el("p", { role: "alert" },
+          reason instanceof Error ? reason.message : "Photo properties could not be loaded."));
+      }
+      return;
+    }
+    if (!photo.file) {
+      properties.replaceChildren(el("p", { role: "alert" }, "Photo properties are unavailable."));
+      return;
+    }
     const [dimensions, metadata] = await Promise.all([
       image.decode().then(
         () => `${image.naturalWidth} × ${image.naturalHeight} pixels`,
@@ -120,6 +138,19 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     }
     rows.push(...(metadata ?? []));
 
+    renderProperties(rows);
+    if (!metadata) {
+      properties.append(
+        el("p", {}, "Camera and location details could not be read."),
+      );
+    } else if (metadata.length === 0) {
+      properties.append(
+        el("p", {}, "This file has no camera or location details."),
+      );
+    }
+  }
+
+  function renderProperties(rows: readonly Property[]): void {
     properties.replaceChildren(
       el("h2", {}, "Properties"),
       el(
@@ -131,15 +162,6 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
         ]),
       ),
     );
-    if (!metadata) {
-      properties.append(
-        el("p", {}, "Camera and location details could not be read."),
-      );
-    } else if (metadata.length === 0) {
-      properties.append(
-        el("p", {}, "This file has no camera or location details."),
-      );
-    }
   }
 
   const dialog = el(

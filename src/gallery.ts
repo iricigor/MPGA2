@@ -3,7 +3,7 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
-import type { Album, Field, Photo, Role, User } from "./store";
+import type { Album, Field, GalleryStore, Photo, Role, User } from "./store";
 
 type View =
   | { name: "albums" }
@@ -47,20 +47,21 @@ function field(
 }
 
 /** Runs a form action, showing any validation error next to the form fields. */
-function submitForm(
+async function submitForm(
   error: HTMLElement,
   inputs: Partial<Record<Field, HTMLElement>>,
-  action: () => void,
-): void {
+  action: () => void | Promise<void>,
+): Promise<void> {
   error.textContent = "";
   for (const input of Object.values(inputs)) {
     input.removeAttribute("aria-invalid");
   }
   try {
-    action();
+    await action();
   } catch (reason) {
     if (!(reason instanceof ValidationError)) {
-      throw reason;
+      error.textContent = reason instanceof Error ? reason.message : "The gallery action failed. Please retry.";
+      return;
     }
     error.textContent = reason.message;
     inputs[reason.field]?.setAttribute("aria-invalid", "true");
@@ -69,8 +70,7 @@ function submitForm(
 }
 
 /**
- * Shows the gallery for a signed-in user. All data belongs to this call and is
- * discarded when the user logs out or the page is refreshed.
+ * Shows either the isolated demo or a server-backed signed-in gallery.
  *
  * Returns a function that logs out, as the gallery's own button does.
  */
@@ -78,16 +78,18 @@ export function startGallery(
   container: HTMLElement,
   signedInUser: Omit<User, "id">,
   onLogout: () => void,
+  galleryStore?: GalleryStore,
 ): () => void {
   const healthPosition = document.getElementById("api-health-position");
   const healthIndicator = document.getElementById("api-health");
   if (!healthPosition || !healthIndicator) {
     throw new Error("API health indicator is missing.");
   }
-  const store = createStore(signedInUser);
+  const store: GalleryStore = galleryStore ?? createStore(signedInUser);
   const photoUrls = new Set<string>();
   let view: View = { name: "albums" };
   let active = true;
+  let navigation = 0;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -100,12 +102,30 @@ export function startGallery(
 
   function navigate(next: View): void {
     history.pushState(next, "");
-    show(next);
+    void show(next);
   }
 
-  function show(next: View): void {
+  async function show(next: View): Promise<void> {
+    const current = ++navigation;
     view = next;
     closeDialogs();
+    if (store.persistent) {
+      content.replaceChildren(el("p", { className: "empty-state" }, "Loading gallery…"));
+      announce("Loading…");
+      try {
+        if (next.name === "albums") await store.load?.();
+        else await store.loadAlbum?.(next.name === "album" ? next.id : next.albumId);
+      } catch (reason) {
+        if (!active || current !== navigation) return;
+        announce(reason instanceof Error ? reason.message : "The gallery could not be loaded.", true);
+        content.replaceChildren(
+          backButton("All albums", { name: "albums" }),
+          el("button", { type: "button", className: "button", onclick: () => void show(next) }, "Retry"),
+        );
+        return;
+      }
+    }
+    if (!active || current !== navigation) return;
     announce("");
     render();
     window.scrollTo(0, 0);
@@ -172,6 +192,7 @@ export function startGallery(
           type: "button",
           className: "button primary",
           onclick: () => openDialog(albumDialog()),
+          disabled: store.persistent && !store.canCreateAlbum?.(),
         },
         "Create album",
       ),
@@ -183,7 +204,9 @@ export function startGallery(
         el(
           "p",
           { className: "empty-state" },
-          "No albums yet. Create your first album to start adding photos.",
+          store.persistent
+            ? "No albums yet. An operator must seed the first album and Admin membership."
+            : "No albums yet. Create your first album to start adding photos.",
         ),
       ];
     }
@@ -206,9 +229,11 @@ export function startGallery(
         className: "album-card",
         onclick: () => navigate({ name: "album", id: album.id }),
       },
-      cover
+      cover?.url
         ? el("img", { className: "album-cover", src: cover.url, alt: "" })
-        : el("span", { className: "album-cover" }, "No photos"),
+        : el("span", { className: "album-cover" },
+            album.role === null ? "Private photos" :
+              (album.photoCount ?? album.photos.length) > 0 ? "Media pending" : "No photos"),
       el("span", { className: "album-title" }, album.title),
       el(
         "span",
@@ -218,7 +243,7 @@ export function startGallery(
       el(
         "span",
         { className: "album-meta" },
-        count(album.photos.length, "photo"),
+        album.role === null ? "Not a member · title only" : count(album.photoCount ?? album.photos.length, "photo"),
       ),
     );
   }
@@ -249,7 +274,7 @@ export function startGallery(
       album ? "Edit album" : "Create album",
     );
 
-    function save(): void {
+    async function save(): Promise<void> {
       if (date.validity.badInput) {
         throw new ValidationError("date", "Enter a complete date or clear it.");
       }
@@ -260,13 +285,15 @@ export function startGallery(
         date: date.value,
       };
       if (album) {
-        store.updateAlbum(album.id, details);
+        await store.updateAlbum(album.id, details);
+        if (!active || !dialog.isConnected) return;
         dialog.close();
         render();
         content.querySelector<HTMLElement>("h1")?.focus();
         announce("Album details saved.");
       } else {
-        const created = store.createAlbum(details);
+        const created = await store.createAlbum(details);
+        if (!active || !dialog.isConnected) return;
         navigate({ name: "album", id: created.id });
         announce(`Album "${created.title}" created.`);
       }
@@ -276,9 +303,13 @@ export function startGallery(
       "form",
       {
         noValidate: true,
-        onsubmit: (event) => {
+        onsubmit: async (event) => {
           event.preventDefault();
-          submitForm(error, { title, date }, save);
+          const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+          if (submit.disabled) return;
+          submit.disabled = true;
+          await submitForm(error, { title, date }, save);
+          submit.disabled = false;
         },
       },
       heading,
@@ -312,6 +343,13 @@ export function startGallery(
   }
 
   function albumView(album: Album): Node[] {
+    if (album.role === null) {
+      return [
+        backButton("All albums", { name: "albums" }),
+        pageHeader(album.title),
+        el("p", { className: "empty-state" }, "You are not a member of this album. Only its title is visible; photos, details and users are private."),
+      ];
+    }
     const picker = el("input", {
       type: "file",
       accept: "image/*",
@@ -335,8 +373,9 @@ export function startGallery(
             type: "button",
             className: "button primary",
             onclick: () => picker.click(),
+            disabled: store.persistent,
           },
-          "Add photos",
+          store.persistent ? "Uploads pending (#30)" : "Add photos",
         ),
         el(
           "button",
@@ -344,6 +383,7 @@ export function startGallery(
             type: "button",
             className: "button",
             onclick: () => openDialog(albumDialog(store.album(album.id))),
+            hidden: store.persistent && album.role === "Reader",
           },
           "Edit details",
         ),
@@ -354,7 +394,7 @@ export function startGallery(
             className: "button",
             onclick: () => navigate({ name: "users", albumId: album.id }),
           },
-          "Manage users",
+          !store.persistent || album.role === "Admin" ? "Manage users" : "View users",
         ),
       ),
     );
@@ -364,8 +404,9 @@ export function startGallery(
       joinDetails(
         album.date && formatDate(album.date),
         album.location,
-        count(album.photos.length, "photo"),
+        count(album.photoCount ?? album.photos.length, "photo"),
         count(album.users.length, "user"),
+        album.role ?? "",
       ),
     );
     const description = el(
@@ -382,7 +423,7 @@ export function startGallery(
         ? el(
             "p",
             { className: "empty-state" },
-            "This album is empty. Add photos from your device.",
+            store.persistent ? "No persisted photos yet. Photo uploads and media access are implemented separately in #30." : "This album is empty. Add photos from your device.",
           )
         : el(
             "ul",
@@ -406,7 +447,9 @@ export function startGallery(
           openViewer(albumId, photo.id);
         },
       },
-      el("img", { src: photo.url, alt: photo.name }),
+      photo.url
+        ? el("img", { src: photo.url, alt: photo.name })
+        : el("span", {}, `${photo.name} · Properties (media access pending)`),
     );
     button.dataset.photoId = photo.id;
     return button;
@@ -488,6 +531,8 @@ export function startGallery(
   }
 
   function usersView(album: Album): Node[] {
+    const canManage = !store.persistent || album.role === "Admin";
+    if (album.role === null) return albumView(album);
     const name = el("input", { type: "text", autocomplete: "off" });
     const email = el("input", { type: "email", autocomplete: "off" });
     const role = roleSelect("Reader");
@@ -498,33 +543,50 @@ export function startGallery(
       list.replaceChildren(...(store.album(album.id)?.users ?? []).map(userRow));
 
     function userRow(user: User): HTMLElement {
-      const isSelf = user.id === store.currentUser.id;
+      const isSelf = user.isSelf ?? user.id === store.currentUser.id;
       const details = el(
         "div",
         { className: "user-details" },
         el("strong", {}, isSelf ? `${user.name} (you)` : user.name),
         el("span", { className: "muted" }, user.email),
       );
-      if (isSelf) {
+      if (isSelf || !canManage) {
         return el("li", {}, details, el("span", {}, user.role));
       }
 
       const select = roleSelect(user.role);
       select.setAttribute("aria-label", `Role for ${user.name}`);
-      select.onchange = () => {
-        store.setRole(album.id, user.id, select.value as Role);
-        announce(`${user.name} is now ${select.value}.`);
+      select.onchange = async () => {
+        const previousRole = store.album(album.id)?.users.find((candidate) => candidate.id === user.id)?.role ?? user.role;
+        select.disabled = true;
+        try {
+          await store.setRole(album.id, user.id, select.value as Role);
+          if (active && list.isConnected) announce(`${user.name} is now ${select.value}.`);
+        } catch (reason) {
+          select.value = previousRole;
+          if (active && list.isConnected) announce(reason instanceof Error ? reason.message : "The role could not be changed.", true);
+        } finally {
+          select.disabled = false;
+        }
       };
       const remove = el(
         "button",
         {
           type: "button",
           className: "button",
-          onclick: () => {
-            store.removeUser(album.id, user.id);
-            renderList();
-            announce(`${user.name} removed.`);
-            content.querySelector<HTMLElement>("h1")?.focus();
+          onclick: async () => {
+            remove.disabled = true;
+            try {
+              await store.removeUser(album.id, user.id);
+              if (!active || !list.isConnected) return;
+              renderList();
+              announce(`${user.name} removed.`);
+              content.querySelector<HTMLElement>("h1")?.focus();
+            } catch (reason) {
+              if (active && list.isConnected) announce(reason instanceof Error ? reason.message : "The user could not be removed.", true);
+            } finally {
+              remove.disabled = false;
+            }
           },
         },
         "Remove",
@@ -538,14 +600,18 @@ export function startGallery(
       {
         className: "user-form",
         noValidate: true,
-        onsubmit: (event) => {
+        onsubmit: async (event) => {
           event.preventDefault();
-          submitForm(error, { name, email }, () => {
-            const user = store.addUser(album.id, {
+          const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+          if (submit.disabled) return;
+          submit.disabled = true;
+          await submitForm(error, { name, email }, async () => {
+            const user = await store.addUser(album.id, {
               name: name.value,
               email: email.value,
               role: role.value as Role,
             });
+            if (!active || !form.isConnected) return;
             name.value = "";
             email.value = "";
             role.value = "Reader";
@@ -553,6 +619,7 @@ export function startGallery(
             announce(`${user.name} added.`);
             name.focus();
           });
+          submit.disabled = false;
         },
       },
       field("Name", name),
@@ -571,7 +638,7 @@ export function startGallery(
         { className: "muted" },
         "These users and roles apply to this album only. Adding a user does not send an invitation or create an account.",
       ),
-      form,
+      ...(canManage ? [form] : []),
       list,
     ];
   }
@@ -586,7 +653,7 @@ export function startGallery(
         ? view.photoId
         : undefined;
     if (!closedPhotoId) {
-      show(next);
+      void show(next);
       return;
     }
     // Only the viewer closed: keep the album as it was, including scrolling.
@@ -615,7 +682,7 @@ export function startGallery(
       el(
         "span",
         { className: "muted" },
-        `${signedInUser.name} · ${signedInUser.role}`,
+        store.persistent ? signedInUser.name : `${signedInUser.name} · ${signedInUser.role}`,
       ),
       healthIndicator,
       el(
@@ -627,7 +694,9 @@ export function startGallery(
     el(
       "p",
       { className: "session-notice" },
-      "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
+      store.persistent
+        ? "Signed-in gallery: albums and memberships are saved on the server. Roles apply per album. Photo uploads and media access are not available yet."
+        : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
     ),
     status,
     content,
@@ -637,6 +706,6 @@ export function startGallery(
   // leaving the page, which would discard the session.
   history.replaceState(view, "");
   window.addEventListener("popstate", onPopState);
-  show(view);
+  void show(view);
   return logOut;
 }

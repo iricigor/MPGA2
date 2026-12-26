@@ -2,6 +2,7 @@
 import { Clerk } from "@clerk/clerk-js";
 import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
+import { createApiStore } from "./gallery-api";
 import { showApiHealth } from "./api-health";
 import "./api-health.css";
 
@@ -302,7 +303,7 @@ function showGallery(open: boolean): void {
 
 /**
  * Opens the gallery for the Clerk user and returns its logout function.
- * Everyone is an Admin until roles are stored and confirmed.
+ * Album roles and all access decisions are loaded from the server.
  */
 function openSignedInGallery(): () => void {
   showGallery(true);
@@ -311,9 +312,15 @@ function openSignedInGallery(): () => void {
     {
       name: displayName(),
       email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
-      role: "Admin",
+      role: "Reader",
     },
-    () => void signOut()
+    () => void signOut(),
+    createApiStore({
+      id: clerk.user!.id,
+      name: displayName(),
+      email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
+      role: "Reader",
+    }, () => clerk.session?.getToken() ?? Promise.resolve(null)),
   );
 }
 

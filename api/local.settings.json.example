@@ -2,6 +2,13 @@
   "IsEncrypted": false,
   "Values": {
     "FUNCTIONS_WORKER_RUNTIME": "node",
-    "AzureWebJobsStorage": ""
+    "AzureWebJobsStorage": "",
+    "GALLERY_ENVIRONMENT": "local",
+    "TABLE_STORAGE_CONNECTION_STRING": "UseDevelopmentStorage=true",
+    "TABLE_STORAGE_TABLE": "Mpga2Local",
+    "CLERK_SECRET_KEY": "",
+    "CLERK_JWT_KEY": "",
+    "CLERK_ISSUER": "",
+    "CLERK_AUTHORIZED_PARTIES": "http://localhost:3000"
   }
 }
