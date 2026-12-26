@@ -333,7 +333,7 @@ test("fails closed for wrong-environment storage and authentication configuratio
   const settings = { ...cloud, GALLERY_IDENTITY_CLIENT_ID: "00000000-0000-0000-0000-000000000001" };
   assert.equal(galleryTable(settings).tableName, "Mpga2Development");
   assert.equal(galleryTable({ ...settings, GALLERY_ENVIRONMENT: "production" }).tableName, "Mpga2Production");
-  const { parameters } = require("../scripts/gallery-parameters.cjs");
+  const { parameters } = require("../infra/gallery-parameters.cjs");
   const input = { ...settings, GALLERY_POLICY_APPROVED: "true", GROUP: "dev", APP_NAME: "dev-api",
     PRINCIPAL: "principal", ISSUER: env.CLERK_ISSUER, ORIGINS: "https://preview.example.com" };
   assert.deepEqual(parameters(input).origins.value, [input.ORIGINS]);
