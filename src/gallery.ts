@@ -4,11 +4,15 @@ import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
 import type { Album, Field, Photo, Role, User } from "./store";
+import { profileInformation } from "./user-profile";
+import type { ProfileInformation } from "./user-profile";
 
-type View =
+type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
   | { name: "users"; albumId: string };
+
+type View = GalleryView | { name: "profile"; returnTo: GalleryView };
 
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -76,7 +80,7 @@ function submitForm(
  */
 export function startGallery(
   container: HTMLElement,
-  signedInUser: Omit<User, "id">,
+  signedInUser: Omit<User, "id"> & ProfileInformation,
   onLogout: () => void,
 ): () => void {
   const healthPosition = document.getElementById("api-health-position");
@@ -92,6 +96,14 @@ export function startGallery(
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
   const content = el("main", { className: "gallery-content" });
+  const profile = profileInformation(signedInUser);
+  const profileButton = el("button", {
+    type: "button",
+    className: "back-link profile-link",
+    onclick: () => {
+      if (view.name !== "profile") navigate({ name: "profile", returnTo: view });
+    },
+  });
 
   function announce(message: string, isError = false): void {
     status.textContent = message;
@@ -119,7 +131,16 @@ export function startGallery(
     const albumId = view.name === "album" ? view.id : "";
     const usersAlbumId = view.name === "users" ? view.albumId : "";
     const album = store.album(albumId || usersAlbumId);
-    if (!album) {
+    const albumRole = album?.users.find((user) => user.id === store.currentUser.id)?.role;
+    profileButton.textContent = joinDetails(
+      profile.name,
+      albumRole ? `Album role: ${albumRole}` : "Profile",
+    );
+    profileButton.setAttribute("aria-label", `${profileButton.textContent}. Open your profile`);
+    profileButton.setAttribute("aria-current", view.name === "profile" ? "page" : "false");
+    if (view.name === "profile") {
+      content.replaceChildren(...profileView(view.returnTo));
+    } else if (!album) {
       content.replaceChildren(...albumsView());
     } else if (usersAlbumId) {
       content.replaceChildren(...usersView(album));
@@ -161,6 +182,47 @@ export function startGallery(
       el("h1", { tabIndex: -1 }, title),
       ...actions,
     );
+  }
+
+  function profileView(returnTo: GalleryView): Node[] {
+    const initials = el("span", { className: "profile-initials" }, profile.initials);
+    const avatar = el("div", { className: "profile-picture" }, initials);
+    if (profile.imageUrl) {
+      const image = el("img", {
+        src: profile.imageUrl,
+        alt: `Avatar for ${profile.name}`,
+        referrerPolicy: "no-referrer",
+        onerror: () => {
+          image.remove();
+          initials.hidden = false;
+        },
+      });
+      initials.hidden = true;
+      avatar.append(image);
+    }
+    const memberships = store.albums().flatMap((album) => {
+      const user = album.users.find((user) => user.id === store.currentUser.id);
+      return user ? [el("li", {}, `${album.title}: ${user.role}`)] : [];
+    });
+    return [
+      backButton("Return to gallery", returnTo),
+      pageHeader("Your profile"),
+      el("section", { className: "profile-details" },
+        avatar,
+        el("dl", {},
+          el("dt", {}, "Name"), el("dd", {}, profile.name),
+          el("dt", {}, "Email"), el("dd", {}, profile.email),
+          el("dt", {}, "Sign-in provider"), el("dd", {}, profile.provider),
+        ),
+        el("h2", {}, "Album roles"),
+        el("p", { className: "muted" },
+          "Roles apply to individual albums, not to the application as a whole.",
+        ),
+        memberships.length
+          ? el("ul", { className: "profile-memberships" }, ...memberships)
+          : el("p", {}, "You do not belong to any albums yet."),
+      ),
+    ];
   }
 
   function albumsView(): Node[] {
@@ -612,11 +674,7 @@ export function startGallery(
       "header",
       { className: "gallery-header" },
       el("span", { className: "gallery-brand" }, "Photo Gallery App"),
-      el(
-        "span",
-        { className: "muted" },
-        `${signedInUser.name} · ${signedInUser.role}`,
-      ),
+      profileButton,
       healthIndicator,
       el(
         "button",

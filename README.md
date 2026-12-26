@@ -51,6 +51,13 @@ Public policy pages remain independent of Clerk-key configuration.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
+Click the name in the gallery header (or activate it with Enter or Space) to open
+**Your profile**, showing your name, email, avatar or initials, sign-in provider
+and per-album memberships. Missing account information is labeled as unavailable.
+**Return to gallery** and the browser Back button retain the current gallery view,
+albums and photos without signing you out. This works in demo mode too; it does
+not edit your account or introduce an application-wide role.
+
 ### Session-only gallery
 
 After logging in, you can:
@@ -63,7 +70,7 @@ After logging in, you can:
 Current limits, for every login:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- User roles are recorded per album but not enforced, because everyone who logs in is an Admin.
+- User roles are recorded per album but not enforced. New local albums give their creator an Admin membership; this is not an application-wide role or admission policy.
 
 ## Authentication overview
 
