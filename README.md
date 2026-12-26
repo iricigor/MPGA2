@@ -13,9 +13,8 @@ The full product is described in the [product requirements](docs/PRD.md).
 
 ## Galleb public policies
 
-The homepage and policies distinguish today's browser-only gallery (demo and
-signed in) from planned cloud albums and per-album sharing. Update these
-disclosures when cloud storage goes live. Policy and support links remain visible without JavaScript
+The homepage and policies distinguish the browser-only demo from signed-in
+cloud albums and per-album sharing. Policy and support links remain visible without JavaScript
 or working authentication.
 
 The owner-reviewed policies cover Google sign-in, Microsoft sign-in and demo
@@ -83,7 +82,7 @@ and per-album memberships. Missing account information is labeled as unavailable
 albums and photos without signing you out. This works in demo mode too; it does
 not edit your account or introduce an application-wide role.
 
-### Session-only gallery
+### Demo and persistent galleries
 
 After logging in, you can:
 
@@ -92,10 +91,183 @@ After logging in, you can:
 - See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
 - Manage the users and roles of each album.
 
-Current limits, for every login:
+The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- User roles are recorded per album but not enforced. New local albums give their creator an Admin membership; this is not an application-wide role or admission policy.
+- Its fictional user is an Admin; demo roles never authorize persistent API access.
+
+Google/Microsoft sign-in now loads the server-backed gallery. Albums, memberships
+and existing photo metadata are stored in Azure Table Storage and survive reload
+and logout. Missing server configuration or denied access is shown as an error,
+never silently replaced by demo data. Persistent photo uploads, thumbnails and
+original-media retrieval are separate work in #30; until then the persistent
+gallery displays existing photo names and Table-backed properties without
+fetching Blob data. Demo photo selection and viewing are unchanged.
+
+The approved #29 policy is:
+- Only users with an existing Admin or Contributor membership may create albums.
+  A creator becomes Admin of the new album. An operator seeds the first album
+  and its Admin membership; there is no first-user HTTP bypass.
+- An Admin's assignment confirms the member's album role; no self-confirmation
+  or application-wide Admin role is introduced.
+- Signed-in users with verified email may see **album IDs and titles** even when
+  not members. Descriptions, dates, locations, counts, cover IDs, photos and users
+  require membership. Admins and Contributors may edit details; only Admins may
+  add users, change another member's role or remove another member.
+- Adding a user sends no invitation and creates no Clerk account. The server
+  binds an unassigned membership once to a matching **verified** Clerk email.
+  Bound memberships follow the Clerk user ID when email changes and cannot be
+  taken over by a different account that later acquires the same email.
+- Application-wide sign-in admission/approval remains separate in #32.
+
+### Table API operation and setup
+
+Before running the deployment workflow, the
+operator must approve updated public privacy/terms text reflecting durable
+gallery records, identity-bound membership access and title-only non-member
+visibility. The currently published policy text describes the previous local-only
+gallery and must not accompany enabled persistent processing unchanged.
+
+Use a standard general-purpose v2 account shared with future private Blob
+containers, not Cosmos DB Table API. Table capacity, read/write/list transactions
+and applicable transfers are billable separately from Static Web Apps Free.
+At the illustrative rates discussed for #29, 1 GB and one million operations
+are about US$0.081/month (about 1.85 CZK at 22.85 CZK/USD), excluding transfer,
+Blob usage and taxes; confirm region/redundancy pricing before provisioning.
+Queries, membership binding and transaction guard writes also incur operations.
+Azurite is free for local development.
+
+Static Web Apps hosts the frontend only. The built-in managed Functions do not
+support managed identity, so `infra/gallery.bicep` deploys standalone Node 22
+Flex Consumption Function Apps, one per environment. Each has a dedicated
+user-assigned managed identity, gallery account and separate host/package
+storage. Shared keys are disabled. The app gets Storage Table Data Contributor
+on its gallery table only and Storage Blob Data Owner on its own host account.
+No storage key, connection string or SAS is needed for deployment or runtime.
+
+In GitHub Settings -> Environments, create `development` and `production`,
+restrict deployments to `main`, and protect production with approval where
+available. Both environments use one deployment identity. GitHub's repository-wide
+OIDC template uses `repo,ref` with the immutable repository prefix and
+`:ref:refs/heads/main`. Any main job with `id-token: write` can manage both
+environments. Scope Contributor to the group and restrict RBAC delegation to
+the two storage roles above for service principals. Deployment grants the
+deployer table access for seeding. Runtime identities remain separate.
+
+Set `AZURE_*` as repository variables and the other variables per environment:
+
+| Setting | Required value |
+|---|---|
+| `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Deployment directory and subscription |
+| `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | Deployment managed identity client and principal IDs |
+| `AZURE_RESOURCE_GROUP`, `GALLERY_FUNCTION_APP` | Existing resource group and globally unique Function App name |
+| `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
+| `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
+| `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
+
+In Clerk Dashboard -> PhotoGalleryApp -> select the matching instance -> API
+keys -> Secret keys, copy or create a dedicated **backend secret key**. In
+GitHub Settings -> Environments -> select the matching environment -> Environment
+secrets -> Add environment secret, use `CLERK_SECRET_KEY` in both environments:
+`sk_test_...` in development and `sk_live_...` in production. This lets the API
+look up verified emails in Clerk, not access Azure. Never put this key in
+`VITE_*`, variables, logs or commits. The Clerk SDK fetches rotating public
+signing keys. Local tests can supply `CLERK_JWT_KEY` for offline verification.
+
+Both environments use the existing `GALLERY_PRODUCTION_ADMIN_EMAIL` Actions secret.
+The workflow creates "First album" and its initial Admin for an empty gallery
+only. The first matching verified Clerk identity claims that membership.
+
+Run **Actions -> Gallery API -> Run workflow** on `main` for development.
+Leave reset blank for a normal deployment. Copy the HTTPS API origin from
+the job summary into the repository **variable** `GALLERY_DEVELOPMENT_API_ORIGIN`.
+All trusted PR frontends use this one API and persistent `Mpga2Development`
+table. Add the exact approved preview URLs to development `CLERK_AUTHORIZED_PARTIES`
+and rerun Gallery API to update CORS and Clerk origin checks. Remove expired
+origins. PRs do not deploy backend code or get cloud deployment identities.
+Use fictional data: all approved previews share it. Closing a PR removes only
+the frontend preview. The main site workflow deploys the production API and
+`Mpga2Production` before building its frontend with the returned API origin.
+
+To wipe the development gallery, stop testing and run **Gallery API** with
+`RESET DEVELOPMENT`. This deletes the development gallery partition in batches
+then recreates the initial album and Admin; the table, permissions, Clerk users
+and production data remain intact. A reset is not atomic across batches; if
+interrupted, rerun the confirmed reset before resuming testing. There is no
+production reset input.
+
+Alternatively, for manual seeding, verify the target environment and an existing Clerk
+user's ID and verified email in that environment. Set `BOOTSTRAP_USER_ID`,
+`BOOTSTRAP_EMAIL`, `BOOTSTRAP_NAME`, `BOOTSTRAP_ALBUM_TITLE` and
+`MPGA2_BOOTSTRAP_CONFIRM=yes` in the operator process. Set `GALLERY_ENVIRONMENT=local`
+for Azurite or the cloud mode and `GALLERY_STORAGE_ACCOUNT` for an authorized
+Azure CLI session. Run `node api/bootstrap.js`. This explicitly seeds records, does not
+provision the account/table or create an authentication account, and refuses an
+already populated gallery. Do not put actual identities in committed scripts.
+
+All records use partition `gallery` within the isolated table. Album rows are
+`a!{albumId}`; membership rows are
+`m!{SHA256(lowercase-email)}!{albumId}`, which gives case-insensitive uniqueness
+and indexed point lookups for verified email binding. The immutable membership
+ID is returned to clients; email hashes/partition keys stay server-side.
+Bound-subject fallback and creation-eligibility queries are filtered partition
+scans; there is no falsely advertised cross-partition index. Album queries use
+the `a!` RowKey range. A single partition permits atomic membership/permission
+guard transactions but limits scale to one partition's throughput; reassess the
+design before high-volume use.
+
+The standalone API exposes:
+
+| Route | Methods |
+|---|---|
+| `/api/albums` | GET paginated summaries and creation eligibility; POST create |
+| `/api/albums/{albumId}` | GET role-aware details; PATCH edit details |
+| `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata |
+| `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access |
+| `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
+| `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
+
+Album entities hold `photoCount` and `coverPhotoId`; #30 must update these and a
+ready photo entity atomically only after complete ingestion. Photo rows are
+`p!{albumId}!{zero-padded-sort-key}!{photoId}`; chronological/explicit sort order
+is lexical. Records contain `kind=photo`, `albumId`, `id`, `name`, `contentType`,
+`size`, `width`, `height`, `state=ready` and `properties` as a JSON array of
+`[label,value]` pairs for supported persisted EXIF/GPS details. Pending uploads
+are excluded from list/property endpoints. No seed photos are created.
+
+Every album/membership mutation updates the album's revision using its current
+ETag in the same Table transaction. This guards authorization against concurrent
+demotion/removal. Album PATCH and membership PATCH/DELETE require the record's
+ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409.
+Batch deletes are protected by the conditional album guard because the SDK
+does not support conditional deletes within its batch action API. Operator and
+future ingestion tools must also honor the album guard when editing memberships.
+List endpoints return `{items,cursor}` (`GET /api/albums` also returns
+`canCreate`), accept `limit=1..50`, and use query-scoped continuation cursors.
+Clients must follow non-null cursors even when a page is empty. Pagination is
+not a snapshot across concurrent writes.
+
+The API verifies a Bearer session JWT's signature, expiry, issuer and authorized
+party, then retrieves the Clerk user to use only verified emails and reject
+banned/locked users. No browser-supplied identity/role, demo token or SWA identity
+header is trusted. It does not contact Blob Storage. Membership changes take
+effect on the next API authorization check; session-token revocation beyond
+Clerk token expiry and application-wide revocation are not implemented by #29.
+Do not cache these private responses.
+
+For local storage, run `npm ci --prefix api` and then
+`node api/node_modules/azurite/dist/src/table/main.js --inMemoryPersistence`
+in a separate terminal. Create `Mpga2Local` using a local storage explorer,
+configure the ignored API settings, seed the operator's initial album, then
+run the API and Vite as described below. The in-memory emulator discards its
+data when stopped; omit that option and choose an explicit local data directory
+if cross-restart persistence is needed.
+
+`node --test tests/table-api.test.ts tests/gallery-api.test.ts` starts an isolated
+in-memory Azurite process on an available local port, uses real Table SDK
+transactions and real signed test JWTs, and stops it afterwards. It does not
+access Azure or real Clerk users. API dev dependencies are required for these
+tests; deployment continues installing only runtime dependencies.
 
 ## Authentication overview
 
@@ -125,9 +297,9 @@ Hover over it or use its accessible label for the status. Each result triggers a
 one-second pulse unless reduced motion is enabled. This is API liveness only,
 not a storage-readiness check, and exposes no user or infrastructure details.
 
-The API uses Azure Static Web Apps managed Functions (Node.js 22); no separate
-Function App or application storage is needed for health. Clerk remains
-responsible for authentication. Future gallery APIs must verify Clerk tokens
+The health endpoint runs on the same standalone Function App as the gallery,
+without accessing application storage. Clerk remains
+responsible for authentication. Gallery APIs verify Clerk tokens
 and album permissions server-side; the health endpoint intentionally stays public.
 
 For local API development, install Node.js 22 and
@@ -170,7 +342,8 @@ configuration fails; demo login does not bypass deployment validation.
    set `CLERK_PRODUCTION_PUBLISHABLE_KEY` to that `pk_live_...` value.
    Set `CLERK_DEVELOPMENT_PUBLISHABLE_KEY` from **PhotoGalleryApp ->
    Development -> API keys** to its `pk_test_...` value. Provider client secrets
-   remain only in Clerk; no `sk_live_...` key or backend API is needed.
+   remain only in Clerk. The gallery API separately needs the matching server-side
+   Clerk secret/JWT configuration described above; never use a secret as a Vite key.
 3. For localhost, copy `.env.local.example` and fill in the same PhotoGalleryApp
    development key. Earlier builds used **My Application** development instead:
    its users and sessions do not transfer. Existing testers must sign in again
@@ -370,11 +543,10 @@ To redeploy the current `main` branch to production without waiting for a new co
 
 The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
 
-Both production and same-repo previews also install the API's locked runtime
-dependencies and deploy the ready-to-run `api/` directory with `skip_api_build`.
-The managed API runs Node.js 22 as selected in `public/staticwebapp.config.json`.
-API-only changes trigger the same deployment and preview lifecycle as frontend
-changes. After deployment, `/api/health` must return HTTP 200 JSON without sign-in;
-the status circle must also work for demo and authenticated users.
+The separate Gallery API workflow packages the Node.js 22 runtime dependencies
+and deploys to Azure Functions using OIDC. Production runs it before deploying
+the frontend; PR frontends use the last manually deployed development API.
+Both health polling and authenticated requests use `VITE_GALLERY_API_ORIGIN`
+in cloud builds. Local development uses the Vite proxy when the origin is unset.
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.

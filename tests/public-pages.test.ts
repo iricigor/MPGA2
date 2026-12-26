@@ -73,18 +73,16 @@ test("homepage description and policy links are outside the hidden login section
   assert.match(publicContent, /href="\/terms"/);
 });
 
-test("public pages distinguish current local use from planned cloud sharing", () => {
-  assert.match(homepage, /Cloud albums and sharing are planned, not yet available/);
-  assert.match(homepage, /In both modes.*Nothing is uploaded\.\s+Refreshing or logging out clears the gallery/);
-  for (const page of [read("../public/privacy.html"), read("../public/terms.html")]) {
-    const [today, planned] = page.split("<h2>Planned cloud albums</h2>");
-    assert.match(today, /Demo[\s\S]*Nothing is uploaded/);
-    assert.match(today, /Signed in[\s\S]*browser-only[\s\S]*Refreshing or logging out clears the gallery/);
-    assert.match(planned, /Cloud storage and sharing are not yet available/);
-    assert.match(planned, /verified email will be able to see album IDs and titles/);
-    assert.match(planned, /Only members will see other album details, member lists and photo metadata/);
-    assert.match(planned, /Album Admins will manage sharing/);
-    assert.match(planned, /Photo file uploads are a separate future feature/);
+test("public pages distinguish temporary demo content from cloud records and album access", () => {
+  for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
+    const text = page.split("<body>")[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /Demo.*browser tab.*Nothing is uploaded.*Refreshing or logging out clears the demo/);
+    assert.match(text, /Signed in.*cloud.*after (logout|you refresh or log out)/);
+    assert.match(text, /Anyone signed in with a verified email can see album IDs and titles/);
+    assert.match(text, /Only members can see other album details, member lists and photo metadata/);
+    assert.match(text, /Album Admins manage sharing/);
+    assert.match(text, /can't upload or view photo files/);
+    assert.doesNotMatch(text, /roles are currently recorded but not enforced|Gallery content is session-only/i);
   }
 });
 
@@ -97,11 +95,11 @@ test("policies disclose local metadata, separate account retention and public su
   assert.match(privacy, /The support group is public/);
   assert.match(privacy, /Azure Table Storage/);
   assert.match(terms, /not a backup service/);
-  assert.match(terms, /Permissions will apply separately to each album/);
+  assert.match(terms, /enforces permissions separately for each album/);
   assert.match(terms, /href="\/privacy"/);
   assert.match(privacy, /href="\/terms"/);
   for (const page of [privacy, terms]) {
-    assert.match(page, /owner to start as Admin of the first album/);
+    assert.match(page, /owner starts as Admin of the first album/);
     assert.match(page, /https:\/\/groups\.google\.com\/g\/iric-apps-support/);
     assert.match(page, /do not post|Do not post/);
   }

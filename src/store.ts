@@ -6,13 +6,16 @@ export interface User {
   readonly name: string;
   readonly email: string;
   readonly role: Role;
+  readonly isSelf?: boolean;
+  readonly etag?: string;
 }
 
 export interface Photo {
   readonly id: string;
   readonly name: string;
   readonly url: string;
-  readonly file: File;
+  readonly file?: File;
+  readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
 export interface AlbumDetails {
@@ -27,6 +30,10 @@ export interface Album extends AlbumDetails {
   readonly id: string;
   readonly photos: readonly Photo[];
   readonly users: readonly User[];
+  readonly role?: Role | null;
+  readonly photoCount?: number;
+  readonly coverPhotoId?: string | null;
+  readonly etag?: string;
 }
 
 export type Field = "title" | "date" | "name" | "email" | "role";
@@ -41,6 +48,22 @@ export class ValidationError extends Error {
 }
 
 export type Store = ReturnType<typeof createStore>;
+
+export interface GalleryStore {
+  readonly currentUser: User;
+  readonly persistent?: boolean;
+  albums(): readonly Album[];
+  album(id: string): Album | undefined;
+  canCreateAlbum?(): boolean;
+  load?(): Promise<void>;
+  loadAlbum?(id: string): Promise<void>;
+  createAlbum(details: AlbumDetails): Album | Promise<Album>;
+  updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
+  addPhotos(id: string, photos: readonly Omit<Photo, "id">[]): void;
+  addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
+  setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
+  removeUser(albumId: string, userId: string): void | Promise<void>;
+}
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

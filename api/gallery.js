@@ -1,0 +1,296 @@
+const { randomUUID, createHash } = require("node:crypto");
+
+const roles = ["Admin", "Contributor", "Reader"];
+const partitionKey = "gallery";
+const albumKey = (id) => `a!${id}`;
+const emailKey = (email) => createHash("sha256").update(email.toLowerCase()).digest("hex");
+const memberKey = (albumId, email) => `m!${emailKey(email)}!${albumId}`;
+const photoPrefix = (albumId) => `p!${albumId}!`;
+const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+const baseFilter = `PartitionKey eq '${partitionKey}'`;
+
+class ApiError extends Error {
+  constructor(status, message, field) {
+    super(message);
+    this.status = status;
+    this.field = field;
+  }
+}
+
+function text(input, field, max, required = false) {
+  if (typeof input !== "string" || input.trim().length > max || (required && !input.trim())) {
+    throw new ApiError(400, `Enter a valid ${field}${required ? " (required)" : ""}, up to ${max} characters.`, field);
+  }
+  return input.trim();
+}
+
+function details(input, partial = false) {
+  const result = {};
+  const limits = { title: 100, description: 1000, location: 100, date: 10 };
+  for (const [field, max] of Object.entries(limits)) {
+    if (partial && !(field in input)) continue;
+    result[field] = text(input[field] ?? (field === "title" ? undefined : ""), field, max, field === "title");
+  }
+  if (result.date && (!/^\d{4}-\d{2}-\d{2}$/.test(result.date) ||
+      !Number.isFinite(Date.parse(result.date)) ||
+      new Date(result.date).toISOString().slice(0, 10) !== result.date)) {
+    throw new ApiError(400, "Enter a valid ISO date (yyyy-mm-dd) or clear it.", "date");
+  }
+  if (!Object.keys(result).length || Object.keys(input).some((key) => !(key in limits))) {
+    throw new ApiError(400, "Supply only album title, description, location and date.");
+  }
+  return result;
+}
+
+function membershipInput(input) {
+  if (Object.keys(input).some((key) => !["name", "email", "role"].includes(key))) {
+    throw new ApiError(400, "Supply only name, email and role.");
+  }
+  const name = text(input.name, "name", 200, true);
+  const email = text(input.email, "email", 254, true).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError(400, "Enter a valid email address.", "email");
+  }
+  if (!roles.includes(input.role)) throw new ApiError(400, "Choose a valid album role.", "role");
+  return { name, email, role: input.role };
+}
+
+function albumDto(album, member) {
+  if (!member) return { id: album.id, title: album.title, role: null };
+  return {
+    id: album.id, title: album.title, description: album.description,
+    location: album.location, date: album.date, photoCount: album.photoCount,
+    coverPhotoId: album.coverPhotoId || null, role: member.role, etag: album.etag,
+  };
+}
+
+function memberDto(member, identity) {
+  return {
+    id: member.id, name: member.name, email: member.email, role: member.role,
+    isSelf: member.subject === identity.subject, etag: member.etag,
+  };
+}
+
+function photoDto(photo) {
+  return {
+    id: photo.id, name: photo.name, contentType: photo.contentType, size: photo.size,
+    width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
+  };
+}
+
+function requireMatch(request, entity) {
+  const etag = request.headers.get("if-match");
+  if (!etag) throw new ApiError(428, "Reload the record and supply its ETag in If-Match.");
+  if (etag !== entity.etag) throw new ApiError(412, "This record changed. Reload it before trying again.");
+}
+
+async function body(request) {
+  const raw = await request.text();
+  if (Buffer.byteLength(raw) > 16_384) throw new ApiError(413, "The request body is too large.");
+  let value;
+  try { value = JSON.parse(raw); } catch { throw new ApiError(400, "Supply a JSON object."); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ApiError(400, "Supply a JSON object.");
+  return value;
+}
+
+function pageOptions(request, scope) {
+  const url = new URL(request.url);
+  const size = Number(url.searchParams.get("limit") ?? 25);
+  if (!Number.isInteger(size) || size < 1 || size > 50) throw new ApiError(400, "Page limit must be between 1 and 50.");
+  let continuation;
+  const token = url.searchParams.get("cursor");
+  if (token) {
+    try {
+      if (token.length > 4096) throw new Error();
+      const parsed = JSON.parse(Buffer.from(token, "base64url").toString());
+      if (parsed.scope !== scope || typeof parsed.token !== "string" || !parsed.token) throw new Error();
+      const storageCursor = JSON.parse(Buffer.from(parsed.token, "base64").toString());
+      if (typeof storageCursor.nextPartitionKey !== "string" || !storageCursor.nextPartitionKey ||
+          (storageCursor.nextRowKey !== undefined && typeof storageCursor.nextRowKey !== "string")) throw new Error();
+      continuation = parsed.token;
+    } catch { throw new ApiError(400, "Invalid continuation token for this query."); }
+  }
+  return { size, continuation };
+}
+
+function nextCursor(scope, token) {
+  return token ? Buffer.from(JSON.stringify({ scope, token })).toString("base64url") : null;
+}
+
+/** One environment-specific table/partition keeps permission checks and writes atomic. */
+function createGalleryApi({ table, authenticate }) {
+  async function get(key) {
+    try { return await table.getEntity(partitionKey, key); }
+    catch (error) { if (error.statusCode === 404) return undefined; throw error; }
+  }
+
+  const transact = (operations) => table.submitTransaction(operations);
+
+
+  const guard = (album) => ["update", { ...album, revision: (album.revision || 0) + 1 }, "Replace", { etag: album.etag }];
+
+  async function memberFor(album, identity) {
+    for (const email of identity.emails) {
+      let member = await get(memberKey(album.id, email));
+      if (!member || (member.subject && member.subject !== identity.subject)) continue;
+      if (!member.subject) {
+        // Bind once to a verified Clerk subject, never to an email supplied by the browser.
+        await transact([guard(album), ["update", { ...member, subject: identity.subject }, "Replace", { etag: member.etag }]]);
+        // Read the guard before the membership: a later demotion/removal must
+        // invalidate the guard, not pair stale privileges with a newer ETag.
+        Object.assign(album, await get(album.rowKey));
+        member = await get(member.rowKey);
+      }
+      return member;
+    }
+    // A bound identity retains its membership if its verified email later changes.
+    const members = table.listEntities({ queryOptions: {
+      filter: `${baseFilter} and kind eq 'membership' and albumId eq ${quote(album.id)} and subject eq ${quote(identity.subject)}`,
+    } });
+    for await (const member of members) return member;
+    return undefined;
+  }
+
+  async function access(albumId, identity, permitted = roles) {
+    const album = await get(albumKey(albumId));
+    if (!album) throw new ApiError(404, "Album not found.");
+    const member = await memberFor(album, identity);
+    if (!member || !permitted.includes(member.role)) throw new ApiError(403, "Your album role does not permit this action.");
+    return { album, member };
+  }
+
+  async function canCreate(identity) {
+    const candidates = table.listEntities({ queryOptions: {
+      filter: `${baseFilter} and kind eq 'membership' and (role eq 'Admin' or role eq 'Contributor') and (` +
+        [`subject eq ${quote(identity.subject)}`, ...identity.emails.map((email) => `email eq ${quote(email)}`)].join(" or ") + ")",
+    } });
+    for await (const candidate of candidates) {
+      const album = await get(albumKey(candidate.albumId));
+      if (!album) continue;
+      const member = await memberFor(album, identity);
+      if (member && ["Admin", "Contributor"].includes(member.role)) return { album, member };
+    }
+    return undefined;
+  }
+
+  async function page(request, scope, filter) {
+    const { size, continuation } = pageOptions(request, scope);
+    const iterator = table.listEntities({ queryOptions: { filter: `${baseFilter} and ${filter}` } })
+      .byPage({ maxPageSize: size, continuationToken: continuation });
+    const { value } = await iterator.next();
+    return { items: value ? [...value] : [], cursor: nextCursor(scope, value?.continuationToken) };
+  }
+
+  async function route(request, identity) {
+    const { albumId, resource, recordId } = request.params;
+    for (const id of [albumId, recordId].filter(Boolean)) {
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new ApiError(400, "Invalid record ID.");
+    }
+    const method = request.method;
+    if (!albumId) {
+      if (method === "GET") {
+        const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
+        const items = [];
+        for (const album of result.items) items.push(albumDto(album, await memberFor(album, identity)));
+        return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)) };
+      }
+      if (method === "POST") {
+        const eligible = await canCreate(identity);
+        if (!eligible) throw new ApiError(403, "An existing Admin or Contributor album membership is required to create albums.");
+        const input = details(await body(request));
+        const id = randomUUID();
+        const album = { partitionKey, rowKey: albumKey(id), kind: "album", id, ...input, photoCount: 0, coverPhotoId: "", revision: 0 };
+        const member = {
+          partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership",
+          albumId: id, id: randomUUID(), subject: identity.subject,
+          name: identity.name, email: identity.emails[0], role: "Admin",
+        };
+        await transact([guard(eligible.album), ["create", album], ["create", member]]);
+        return albumDto(await get(album.rowKey), member);
+      }
+    } else if (!resource) {
+      if (method === "GET") {
+        const album = await get(albumKey(albumId));
+        if (!album) throw new ApiError(404, "Album not found.");
+        return albumDto(album, await memberFor(album, identity));
+      }
+      if (method === "PATCH") {
+        const { album, member } = await access(albumId, identity, ["Admin", "Contributor"]);
+        requireMatch(request, album);
+        const changes = details(await body(request), true);
+        await transact([["update", { ...album, ...changes, revision: album.revision + 1 }, "Replace", { etag: album.etag }]]);
+        return albumDto(await get(album.rowKey), member);
+      }
+    } else if (resource === "photos" && method === "GET") {
+      await access(albumId, identity);
+      if (!recordId) {
+        const prefix = photoPrefix(albumId);
+        const result = await page(request, `photos:${albumId}`,
+          `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)} and state eq 'ready'`);
+        return { items: result.items.map(photoDto), cursor: result.cursor };
+      }
+      const photos = table.listEntities({ queryOptions: {
+        filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(recordId)} and state eq 'ready'`,
+      } });
+      for await (const photo of photos) return photoDto(photo);
+      throw new ApiError(404, "Photo not found.");
+    } else if (resource === "users") {
+      const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
+      if (method === "GET" && !recordId) {
+        const result = await page(request, `users:${albumId}`, `kind eq 'membership' and albumId eq ${quote(albumId)}`);
+        return { items: result.items.map((member) => memberDto(member, identity)), cursor: result.cursor };
+      }
+      if (method === "POST" && !recordId) {
+        const input = membershipInput(await body(request));
+        if (identity.emails.includes(input.email)) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
+        const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input };
+        await transact([guard(album), ["create", member]]);
+        return memberDto(await get(member.rowKey), identity);
+      }
+      if (recordId && ["PATCH", "DELETE"].includes(method)) {
+        const members = table.listEntities({ queryOptions: {
+          filter: `${baseFilter} and kind eq 'membership' and albumId eq ${quote(albumId)} and id eq ${quote(recordId)}`,
+        } });
+        let target;
+        for await (const member of members) { target = member; break; }
+        if (!target) throw new ApiError(404, "Membership not found.");
+        if (target.subject === identity.subject || (!target.subject && identity.emails.includes(target.email))) {
+          throw new ApiError(400, `You cannot ${method === "PATCH" ? "change your own role" : "remove yourself"}.`, "role");
+        }
+        requireMatch(request, target);
+        if (method === "PATCH") {
+          const input = await body(request);
+          if (Object.keys(input).length !== 1 || !roles.includes(input.role)) throw new ApiError(400, "Supply only a valid role.", "role");
+          await transact([guard(album), ["update", { ...target, role: input.role }, "Replace", { etag: target.etag }]]);
+          return memberDto(await get(target.rowKey), identity);
+        }
+        // SDK batch deletes are unconditional; the album ETag guards every
+        // membership write in this same transaction, including this delete.
+        await transact([guard(album), ["delete", target]]);
+        return null;
+      }
+    }
+    throw new ApiError(405, "This method or route is not supported.");
+  }
+
+  return async (request, context) => {
+    const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
+    try {
+      const identity = await authenticate(request);
+      const result = await route(request, identity);
+      if (result?.etag) headers.ETag = result.etag;
+      return { status: result === null ? 204 : request.method === "POST" ? 201 : 200, headers, ...(result === null ? {} : { jsonBody: result }) };
+    } catch (error) {
+      if (error instanceof ApiError) return { status: error.status, headers, jsonBody: { error: error.message, field: error.field } };
+      const status = error.statusCode;
+      if ([409, 412].includes(status)) {
+        return { status, headers, jsonBody: { error: status === 409 ? "A duplicate membership or concurrent change occurred. Reload before retrying." : "The album or membership changed. Reload before retrying." } };
+      }
+      // Do not log request bodies, identities, storage credentials or SDK messages.
+      context?.error("Gallery API failed.", { statusCode: status || 500, code: error.code || "unknown" });
+      return { status: 503, headers, jsonBody: { error: "Gallery storage or authentication is unavailable. Please retry." } };
+    }
+  };
+}
+
+module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix };

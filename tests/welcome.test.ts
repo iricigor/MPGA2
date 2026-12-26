@@ -95,7 +95,9 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       addEventListener() {},
     },
     sessionStorage: { getItem: () => provider, removeItem() {} },
-    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void) => {
+    createApiStore: () => ({ persistent: true }),
+    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }) => {
+      assert.equal(store.persistent, true);
       galleryStarts++;
       galleryIdentity = identity;
       galleryLogout = () => {
@@ -143,7 +145,7 @@ for (const provider of ["google", "microsoft"]) {
       assert.deepEqual({ ...page.galleryIdentity() }, {
         name: "Alex Example",
         email: "alex@example.com",
-        role: "Admin",
+        role: "Reader",
         imageUrl: "",
         provider: provider === "google" ? "Google" : "Microsoft",
       });

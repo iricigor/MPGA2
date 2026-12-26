@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="How Galleb handles local photos, Google and Microsoft sign-in, and planned cloud sharing." />
+    <meta name="description" content="How Galleb handles temporary demo photos, Google and Microsoft sign-in, cloud storage and album sharing." />
     <title>Privacy Policy - Galleb</title>
     <link rel="icon" href="/favicon.ico" type="image/x-icon" />
     <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
@@ -26,12 +26,9 @@
       <p>Galleb reads photo metadata in your browser. This can include camera and lens details, exposure settings, dates, GPS coordinates and altitude. Galleb does not request your device's live location.</p>
 
       <h2>Signed in</h2>
-      <p>Today, the same browser-only limits apply when you sign in. Your session can survive a refresh, but your gallery cannot. Refreshing or logging out clears the gallery. Photos and metadata stay on your device. Adding a member does not share an album.</p>
-
-      <h2>Planned cloud albums</h2>
-      <p>Cloud storage and sharing are not yet available. The plan is to save signed-in album details, memberships and photo metadata in Azure Table Storage after logout. Photo file uploads are a separate future feature.</p>
-      <p>Anyone signed in with a verified email will be able to see album IDs and titles. Only members will see other album details, member lists and photo metadata. Avoid sensitive information in titles.</p>
-      <p>Album Admins will manage sharing. The plan is for the gallery owner to start as Admin of the first album, not of every album. Memberships will include names, email addresses and roles. A verified email will link a membership to a Clerk account ID. Adding a member will not send an invitation.</p>
+      <p>Galleb saves album details, memberships and existing photo metadata in the cloud using Azure Table Storage. These records remain after you refresh or log out. You can't upload or view photo files in the signed-in gallery yet.</p>
+      <p>Anyone signed in with a verified email can see album IDs and titles, even without joining an album. Only members can see other album details, member lists and photo metadata. Avoid sensitive information in titles.</p>
+      <p>Album Admins manage sharing. The gallery owner starts as Admin of the first album. Roles apply to one album at a time. Member records include names, email addresses and roles. Galleb matches a verified email to a membership and links it to the member's Clerk account ID. Adding a member does not send an invitation.</p>
 
       <h2>Google and Microsoft sign-in</h2>
       <p>Galleb uses Clerk to handle account authentication and sessions. If you choose Google or Microsoft sign-in, that provider and Clerk process your sign-in and make account information available to the application.</p>
@@ -45,7 +42,7 @@
       <p>Clerk, Google and Microsoft process information under their applicable policies and account settings. For more information, see <a href="https://clerk.com/legal/privacy">Clerk's privacy policy</a>, <a href="https://policies.google.com/privacy">Google's privacy policy</a>, <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>, and <a href="https://azure.microsoft.com/explore/trusted-cloud/privacy">Microsoft Azure's privacy information</a>.</p>
 
       <h2>Retention and deletion</h2>
-      <p>Gallery content is temporary today. Accounts are separate: logging out of Galleb does not itself delete your Clerk account records or your Google or Microsoft account.</p>
+      <p>Signing out leaves cloud records in place. Accounts are separate: logging out of Galleb does not itself delete your Clerk account records or your Google or Microsoft account.</p>
       <p>Questions about account information or deletion can be raised through the contact below. The application does not currently provide an account-deletion button. Provider-side account information and retention are also subject to the relevant provider's settings and policies.</p>
 
       <h2>Contact</h2>

@@ -13,6 +13,9 @@ on:
       - public/**
       - src/**
       - api/**
+      - infra/gallery.bicep
+      - scripts/gallery-parameters.cjs
+      - .github/workflows/gallery-api.yml
       - package.json
       - package-lock.json
       - tsconfig.json
@@ -66,12 +69,12 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Install API runtime dependencies
-        run: npm ci --prefix api --omit=dev
-
       - name: Compile TypeScript
-        run: npm run build
+        run: |
+          test -n "$VITE_GALLERY_API_ORIGIN"
+          npm run build
         env:
+          VITE_GALLERY_API_ORIGIN: ${{ vars.GALLERY_DEVELOPMENT_API_ORIGIN }}
           VITE_CLERK_ENVIRONMENT: development
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
@@ -102,8 +105,6 @@ jobs:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           action: upload
           app_location: .swa-deploy
-          api_location: api
-          skip_api_build: true
           skip_app_build: true
           production_branch: main
 
@@ -222,7 +223,19 @@ jobs:
             }
 
   # ── Production: build and deploy when changes land on main ────────────────
+  production-api:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/gallery-api.yml
+    with:
+      production: true
+    secrets:
+      GALLERY_PRODUCTION_ADMIN_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
+
   deploy-production:
+    needs: production-api
     name: Build and deploy production site
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -250,12 +263,12 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Install API runtime dependencies
-        run: npm ci --prefix api --omit=dev
-
       - name: Compile TypeScript
-        run: npm run build
+        run: |
+          test -n "$VITE_GALLERY_API_ORIGIN"
+          npm run build
         env:
+          VITE_GALLERY_API_ORIGIN: ${{ needs.production-api.outputs.origin }}
           VITE_CLERK_ENVIRONMENT: production
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
 
@@ -286,8 +299,6 @@ jobs:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           action: upload
           app_location: .swa-deploy
-          api_location: api
-          skip_api_build: true
           skip_app_build: true
           production_branch: main
 
