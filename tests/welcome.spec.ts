@@ -66,6 +66,20 @@ for (const [width, height] of [
   });
 }
 
+for (const width of [759, 760]) {
+  test(`welcome leaves the layout when hidden and returns at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openWelcome(page);
+    const welcome = page.locator("#welcome");
+    await welcome.evaluate((element: HTMLElement) => { element.hidden = true; });
+    expect(await welcome.boundingBox()).toBeNull();
+
+    await welcome.evaluate((element: HTMLElement) => { element.hidden = false; });
+    await expect(welcome).toHaveCSS("display", width < 760 ? "block" : "grid");
+    await expect(page.locator("#demo-login")).toBeVisible();
+  });
+}
+
 test("loading and error states retain public content and allow natural scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await openWelcome(page);
