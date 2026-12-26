@@ -7,15 +7,13 @@ on:
     branches:
       - main
     paths:
-      - .github/workflows/deploy-azure-static-web-app.yml
+      - .github/workflows/**
       - index.html
       - assets/**
       - public/**
       - src/**
       - api/**
-      - infra/gallery.bicep
-      - scripts/gallery-parameters.cjs
-      - .github/workflows/gallery-api.yml
+      - infra/**
       - package.json
       - package-lock.json
       - tsconfig.json
@@ -31,16 +29,15 @@ on:
       - assets/**
       - public/**
       - src/**
-      - api/**
       - package.json
       - package-lock.json
       - tsconfig.json
       - vite.config.ts
 
-# Cancel any superseded in-progress run for the same PR or production branch.
+# Replace stale previews, but let production finish before comparing the next push.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('swa-pr-{0}', github.event.pull_request.number) || 'swa-production' }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('swa-pr-{0}', github.event.pull_request.number) || format('swa-production-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -222,22 +219,112 @@ jobs:
               });
             }
 
-  # ── Production: build and deploy when changes land on main ────────────────
-  production-api:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+  # ── Production: deploy only what changed since the last deployment ────────
+  changes:
+    name: Detect production changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      infra: ${{ steps.detect.outputs.infra }}
+      api: ${{ steps.detect.outputs.api }}
+      site: ${{ steps.detect.outputs.site }}
+
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Compare with the previous production run
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/deploy-azure-static-web-app.yml
+          # Keep these lists in sync with the push paths above.
+          site_paths=(index.html assets public src package.json package-lock.json tsconfig.json vite.config.ts)
+
+          finish() {
+            echo "infra=$1" >> "$GITHUB_OUTPUT"
+            echo "api=$2" >> "$GITHUB_OUTPUT"
+            echo "site=$3" >> "$GITHUB_OUTPUT"
+            printf 'Infrastructure: **%s** | API: **%s** | Website: **%s**\n\n%s\n' "$1" "$2" "$3" "$4" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            finish true true true "Manual run: deploying everything."
+          fi
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            finish true true true "Re-run: deploying everything."
+          fi
+
+          # A failed or cancelled run may have deployed only some of its changes,
+          # so a diff is trustworthy only when the immediately preceding run succeeded.
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.run_started_at) | "\(.conclusion) \(.head_sha)"') || previous="unknown unknown"
+          read -r conclusion base <<< "$previous"
+          if [[ "$conclusion" != success ]] || ! git merge-base --is-ancestor "$base" "$GITHUB_SHA"; then
+            finish true true true "Previous production run is not a usable baseline ($conclusion): deploying everything."
+          fi
+
+          changed() {
+            local status=0
+            git diff --quiet "$base" "$GITHUB_SHA" -- "$@" || status=$?
+            case "$status" in
+              0) echo false ;;
+              1) echo true ;;
+              *) return "$status" ;;
+            esac
+          }
+          infra=$(changed infra .github/workflows)
+          if [[ "$infra" == true ]]; then
+            finish true true true "Infrastructure or workflows changed since $base."
+          fi
+          api=$(changed api)
+          site=$(changed "${site_paths[@]}")
+          finish false "$api" "$site" "Compared with successfully deployed commit $base."
+
+  infrastructure:
+    needs: changes
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.infra == 'true'
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/gallery-api.yml
     with:
       production: true
+      infrastructure: true
     secrets: inherit
 
-  deploy-production:
-    needs: production-api
-    name: Build and deploy production site
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  production-api:
+    needs: [changes, infrastructure]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.api == 'true' &&
+      (needs.changes.outputs.infra == 'false' || needs.infrastructure.result == 'success')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/gallery-api.yml
+    with:
+      production: true
+      origin: ${{ needs.infrastructure.outputs.origin }}
+
+  build-production:
+    needs: [changes, infrastructure]
+    name: Build production site
+    if: >-
+      !cancelled() &&
+      needs.changes.outputs.site == 'true' &&
+      (needs.changes.outputs.infra == 'false' || needs.infrastructure.result == 'success')
     runs-on: ubuntu-latest
+    environment: production
 
     steps:
       - name: Require main for production deployment
@@ -262,24 +349,45 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Compile TypeScript
+      - name: Check existing API and build production site
+        shell: bash
         run: |
-          test -n "$VITE_GALLERY_API_ORIGIN"
+          test -n "$APP_NAME"
+          if [[ "$DEPLOY_API" == false ]]; then
+            curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 6 "$VITE_GALLERY_API_ORIGIN/api/health" | jq -e '.status == "ok"'
+          fi
           npm run build
+          test -f dist/index.html
+          test -d dist/assets
         env:
-          VITE_GALLERY_API_ORIGIN: ${{ needs.production-api.outputs.origin }}
+          APP_NAME: ${{ vars.GALLERY_FUNCTION_APP }}
+          DEPLOY_API: ${{ needs.changes.outputs.api }}
+          VITE_GALLERY_API_ORIGIN: ${{ needs.infrastructure.outputs.origin || format('https://{0}.azurewebsites.net', vars.GALLERY_FUNCTION_APP) }}
           VITE_CLERK_ENVIRONMENT: production
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
 
-      - name: Stage deployment files
-        shell: bash
-        run: |
-          set -euo pipefail
-          deploy_dir=".swa-deploy"
-          rm -rf "$deploy_dir"
-          cp -R dist/. "$deploy_dir/"
-          test -f "$deploy_dir/index.html"
-          test -d "$deploy_dir/assets"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-site
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  deploy-production:
+    name: Publish production site
+    needs: [changes, build-production, production-api]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.build-production.result == 'success' &&
+      (needs.changes.outputs.api == 'false' || needs.production-api.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-site
+          path: .swa-deploy
 
       - name: Validate deployment token
         shell: bash

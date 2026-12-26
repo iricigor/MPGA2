@@ -194,8 +194,10 @@ table. Add the exact approved preview URLs to development `CLERK_AUTHORIZED_PART
 and rerun Gallery API to update CORS and Clerk origin checks. Remove expired
 origins. PRs do not deploy backend code or get cloud deployment identities.
 Use fictional data: all approved previews share it. Closing a PR removes only
-the frontend preview. The main site workflow deploys the production API and
-`Mpga2Production` before building its frontend with the returned API origin.
+the frontend preview. Only full production deployments apply Bicep and seed
+an empty `Mpga2Production` gallery. API-only changes update the existing Function App.
+After changing production variables or secrets, run the main site workflow
+manually; configuration changes are not detected automatically.
 
 To wipe the development gallery, stop testing and run **Gallery API** with
 `RESET DEVELOPMENT`. This deletes the development gallery partition in batches
@@ -523,22 +525,34 @@ The **🚀 Deploy to Azure Static Web Apps** workflow runs automatically when de
 
 | Event | Paths | Result |
 |---|---|---|
-| Push to `main` | `index.html`, `assets/**`, `public/**`, `src/**`, `api/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
-| PR opened / reopened / synchronised targeting `main` (same-repo only) | same paths | Ephemeral preview deployment |
-| PR closed targeting `main` (same-repo only) | same paths | Preview environment removed |
+| Push to `main` | Website: `index.html`, `assets/**`, `public/**`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` | Production website deployment |
+| Push to `main` | `api/**` | Publish Functions without provisioning or seeding |
+| Push to `main` | `infra/**` or `.github/workflows/**` | Full deployment: provision and seed, then deploy both apps |
+| PR opened / reopened / synchronised targeting `main` (same-repo only) | Website paths or the site workflow file | Ephemeral preview deployment |
+| PR closed targeting `main` (same-repo only) | Website paths or the site workflow file | Preview environment removed |
 
+Website and API rules are cumulative. When both change, the website build runs
+alongside the API deployment. The site publishes the resulting artifact only
+after the API passes its health and anonymous-access checks. Website-only
+deployments check the existing API instead.
+
+Production runs are serialized. Each push is compared with the previous completed production run's commit. If that
+run failed or was cancelled, everything is deployed because it may have applied
+only some of its changes. A missing or unusable baseline, re-running the entire
+workflow, or a manual run also triggers a full deployment. The
+**Detect production changes** job summary shows each decision.
 Changes only to documentation or developer tooling (e.g. `README.md`, `.vscode/`) do not trigger a build or deployment.
 
 ### PR preview lifecycle
 
-When a same-repository pull request targeting `main` changes a deployment-relevant file:
+When a same-repository pull request targeting `main` changes a website file or the site workflow:
 
 1. A new ephemeral Azure Static Web Apps staging environment is created and a **Preview URL** comment is posted to the PR.
 2. Each subsequent relevant commit updates the existing preview and edits the comment in place — no duplicate comments are created.
 3. Concurrent runs for the same PR are automatically cancelled so only the newest deployment proceeds.
 4. When the PR is closed (merged or abandoned) the staging environment is removed and the Preview URL comment is marked as inactive.
 
-After a PR merges, the resulting push to `main` triggers a production deployment. A **Production URL** comment is then added to the merged PR.
+After a PR merges, the resulting push to `main` triggers a production deployment. If the website was deployed, a **Production URL** comment is then added to the merged PR.
 
 > **Note (Free plan limit):** The Azure Static Web Apps Free plan supports at most **three concurrent staging environments**. If four or more PRs with active previews exist simultaneously, a fourth preview deployment may fail until another PR is closed and its preview removed.
 
@@ -548,15 +562,17 @@ Fork-based pull requests do not receive preview deployments. Repository secrets 
 
 ### Manual production deployment
 
-To redeploy the current `main` branch to production without waiting for a new commit, open **Actions → 🚀 Deploy to Azure Static Web Apps → Run workflow**.
+To redeploy the infrastructure, API and website from the current `main` branch without waiting for a new commit, open **Actions → 🚀 Deploy to Azure Static Web Apps → Run workflow**.
 
 ### What is deployed
 
 The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
 
 The separate Gallery API workflow packages the Node.js 22 runtime dependencies
-and deploys to Azure Functions using OIDC. Production runs it before deploying
-the frontend; PR frontends use the last manually deployed development API.
+and deploys to Azure Functions using OIDC. Full deployments use the Function App
+origin returned by Bicep. Otherwise the workflows use the existing production
+`https://<GALLERY_FUNCTION_APP>.azurewebsites.net` hostname. PR frontends use
+the last manually deployed development API.
 Both health polling and authenticated requests use `VITE_GALLERY_API_ORIGIN`
 in cloud builds. Local development uses the Vite proxy when the origin is unset.
 
