@@ -66,6 +66,8 @@ with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
 to the build output; they do not require authentication or JavaScript.
 The 16px PNG and ICO entry use simplified optical-size artwork with flat
 colors and a stronger central lens, rather than shrinking the detailed icon.
+All PNG and ICO sizes have transparent backgrounds, preserving the aperture
+artwork and its internal white separators on light and dark browser tabs.
 
 ## Current state
 
