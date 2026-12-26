@@ -43,6 +43,7 @@ function assertTransparentFavicon(png: Buffer, size: number) {
     assert.equal(alpha(x, y), 0, "Favicon background must be fully transparent");
   }
   assert.equal(alpha(size / 2, size / 2), 255, "Central lens must remain opaque");
+  return pixels;
 }
 
 test("all public pages declare favicon assets with matching formats and dimensions", () => {
@@ -79,6 +80,23 @@ test("all public pages declare favicon assets with matching formats and dimensio
     assertTransparentFavicon(ico.subarray(imageOffset, imageOffset + imageLength), width);
   }
   assert.deepEqual(dimensions, [16, 32, 48, 256]);
+});
+
+test("16px browser-tab icons have smooth outer edges without a pale background fringe", () => {
+  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
+  const offset = ico.readUInt32LE(18);
+  const length = ico.readUInt32LE(14);
+  for (const png of [
+    readFileSync(new URL("../public/favicon-16.png", import.meta.url)),
+    ico.subarray(offset, offset + length),
+  ]) {
+    const pixels = assertTransparentFavicon(png, 16);
+    for (const [x, y] of [[0, 7], [8, 0]]) {
+      const pixel = pixels.subarray((y * 16 + x) * 4, (y * 16 + x + 1) * 4);
+      assert.ok(pixel[3] > 0 && pixel[3] < 255, "Outer edge must have partial alpha coverage");
+      assert.ok(Math.min(pixel[0], pixel[1], pixel[2]) < 180, "Edge RGB must retain artwork color, not white matte");
+    }
+  }
 });
 
 test("public policy routes serve standalone documents without authentication", () => {
