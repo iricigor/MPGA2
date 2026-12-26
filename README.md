@@ -13,8 +13,9 @@ The full product is described in the [product requirements](docs/PRD.md).
 
 ## Galleb public policies
 
-The public homepage identifies Galleb and describes the current browser-local
-gallery. Its privacy, terms and support links remain visible without JavaScript
+The homepage and policies distinguish today's browser-only gallery (demo and
+signed in) from planned cloud albums and per-album sharing. Update these
+disclosures when cloud storage goes live. Policy and support links remain visible without JavaScript
 or working authentication.
 
 The owner-reviewed policies cover Google sign-in, Microsoft sign-in and demo
