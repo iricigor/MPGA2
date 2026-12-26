@@ -10,10 +10,11 @@ const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
 class ApiError extends Error {
-  constructor(status, message, field) {
+  constructor(status, message, field, code) {
     super(message);
     this.status = status;
     this.field = field;
+    this.code = code;
   }
 }
 
@@ -128,6 +129,24 @@ function createGalleryApi({ table, authenticate }) {
 
 
   const guard = (album) => ["update", { ...album, revision: (album.revision || 0) + 1 }, "Replace", { etag: album.etag }];
+
+  /** Application access: membership in any album, bound to this identity or claimable by it. */
+  async function requireAnyMembership(identity) {
+    const usable = (member) => member.subject === identity.subject ||
+      (!member.subject && identity.emails.includes(member.email));
+    const filters = identity.emails.map((email) => {
+      const prefix = `m!${emailKey(email)}!`;
+      return `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)}`;
+    });
+    // Bound identities keep access after an email change; this scan runs only without an email match.
+    filters.push(`kind eq 'membership' and subject eq ${quote(identity.subject)}`);
+    for (const filter of filters) {
+      for await (const member of table.listEntities({ queryOptions: { filter: `${baseFilter} and ${filter}` } })) {
+        if (usable(member)) return;
+      }
+    }
+    throw new ApiError(403, "You don't have access to this gallery. Ask an album Admin to add you.", undefined, "no_membership");
+  }
 
   async function memberFor(album, identity) {
     for (const email of identity.emails) {
@@ -277,11 +296,12 @@ function createGalleryApi({ table, authenticate }) {
     const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
     try {
       const identity = await authenticate(request);
+      await requireAnyMembership(identity);
       const result = await route(request, identity);
       if (result?.etag) headers.ETag = result.etag;
       return { status: result === null ? 204 : request.method === "POST" ? 201 : 200, headers, ...(result === null ? {} : { jsonBody: result }) };
     } catch (error) {
-      if (error instanceof ApiError) return { status: error.status, headers, jsonBody: { error: error.message, field: error.field } };
+      if (error instanceof ApiError) return { status: error.status, headers, jsonBody: { error: error.message, field: error.field, code: error.code } };
       const status = error.statusCode;
       if ([409, 412].includes(status)) {
         return { status, headers, jsonBody: { error: status === 409 ? "A duplicate membership or concurrent change occurred. Reload before retrying." : "The album or membership changed. Reload before retrying." } };

@@ -13,7 +13,7 @@ const source = stripTypeScriptTypes(
     .replaceAll("import.meta.env", "environment"),
 );
 
-async function signedInPage(path: string, provider = "google", returningUser = true) {
+async function signedInPage(path: string, provider = "google", returningUser = true, access = true, signOutFails = false) {
   type PageNode = {
     hidden: boolean;
     textContent: string;
@@ -21,6 +21,8 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     open: boolean;
     shown: number;
     focused: boolean;
+    clicks: number;
+    click(): void;
     onclick?: (event: { target: PageNode }) => void;
     classList: { toggle(): void };
     setAttribute(): void;
@@ -40,6 +42,8 @@ async function signedInPage(path: string, provider = "google", returningUser = t
         open: false,
         shown: 0,
         focused: false,
+        clicks: 0,
+        click() { this.clicks++; },
         classList: { toggle() {} },
         setAttribute() {},
         addEventListener() {},
@@ -63,6 +67,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   let galleryStarts = 0;
   let galleryIdentity: ProfileInformation | undefined;
   let galleryLogout: () => void = () => {};
+  let openDemo: () => void = () => {};
   const galleryState = { albums: ["Existing album"] };
   const user = {
     firstName: "Alex",
@@ -75,7 +80,10 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     user: returningUser ? user : null,
     async load() {},
     async handleRedirectCallback() { this.user = user; },
-    async signOut() { signOuts++; },
+    async signOut() {
+      signOuts++;
+      if (signOutFails) throw new Error("Sign-out failed.");
+    },
   };
   runInNewContext(source, {
     Clerk: class { constructor() { return clerk; } },
@@ -96,7 +104,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     },
     sessionStorage: { getItem: () => provider, removeItem() {} },
     createApiStore: () => ({ persistent: true }),
-    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }) => {
+    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }, session: { onReady?: () => void; onDemo: () => void }) => {
       assert.equal(store.persistent, true);
       galleryStarts++;
       galleryIdentity = identity;
@@ -104,10 +112,12 @@ async function signedInPage(path: string, provider = "google", returningUser = t
         galleryState.albums.length = 0;
         logout();
       };
+      openDemo = session.onDemo;
+      if (access) session.onReady?.();
       return galleryLogout;
     },
     showApiHealth: () => () => {},
-    console,
+    console: { ...console, error() {} },
   });
   await new Promise((resolve) => setImmediate(resolve));
   return {
@@ -116,6 +126,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     galleryIdentity: () => galleryIdentity,
     signOuts: () => signOuts,
     logout: () => galleryLogout(),
+    openDemo: () => openDemo(),
   };
 }
 
@@ -167,6 +178,23 @@ for (const provider of ["google", "microsoft"]) {
     });
   }
 }
+
+test("sign-in without gallery access does not announce a ready gallery", async () => {
+  const page = await signedInPage("/sso-callback", "google", true, false);
+  assert.equal(page.galleryStarts(), 1);
+  assert.equal(page.node("#welcome-popup").shown, 0);
+});
+
+test("the demo opens only after sign-out succeeds", async () => {
+  for (const signOutFails of [false, true]) {
+    const page = await signedInPage("/", "google", true, false, signOutFails);
+    page.openDemo();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(page.signOuts(), 1);
+    assert.equal(page.node("#demo-login").clicks, signOutFails ? 0 : 1);
+    assert.equal(page.node("#login-section").hidden, false);
+  }
+});
 
 test("restoring a session opens the gallery without another welcome", async () => {
   const page = await signedInPage("/");

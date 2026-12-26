@@ -29,14 +29,16 @@ This document describes the product as a whole. It does not track what has been 
 - **Album creation:** requires an existing Admin or Contributor membership in an
   album. An operator seeds the first album and Admin membership; there is no
   automatic first-user creation bypass.
-- **Non-members:** signed-in users with verified email can see album IDs and
-  titles only. Other details, photos, counts, covers and users require membership.
+- **Application access:** a signed-in user can enter only with a membership in at
+  least one album. Adding someone to an album also admits them; removing them from
+  their last album closes the application to them. Others see an access-denied page.
+- **Non-members of an album:** members of another album can see its ID and
+  title only. Other details, photos, counts, covers and users require membership.
 - **Identity binding:** album memberships bind to a verified Clerk identity.
-  Application-wide admission management is a separate design in #32.
 
 ## User workflow and interface
 
-- **Welcome message after sign-in:** a successful sign-in opens the album list with a welcome greeting, picture, name, email, sign-in provider and a short gallery-oriented message. The **Go to gallery** button, clicking the message or its backdrop, and Escape dismiss it without logging out or changing gallery state. Initial focus stays on the greeting. No login or logout action appears in the message; logout remains in the gallery header. Reloading the page while signed in opens the album list without the welcome message.
+- **Welcome message after sign-in:** a successful sign-in by an album member opens the album list with a welcome greeting, picture, name, email, sign-in provider and a short gallery-oriented message. The **Go to gallery** button, clicking the message or its backdrop, and Escape dismiss it without logging out or changing gallery state. Initial focus stays on the greeting. No login or logout action appears in the message; logout remains in the gallery header. Reloading the page while signed in opens the album list without the welcome message.
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
 - **Album management:** albums can be renamed and have a description, location and date.
 - **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
@@ -53,4 +55,3 @@ This document describes the product as a whole. It does not track what has been 
 ## Open questions
 
 - Is the product name Galeb or Galleb?
-- What application-wide admission policy and administration should be used (#32)?

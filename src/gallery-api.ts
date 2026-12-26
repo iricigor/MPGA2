@@ -11,9 +11,12 @@ const fields: Field[] = ["title", "date", "name", "email", "role"];
 
 export class GalleryApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The user is signed in but belongs to no album, so the whole gallery is closed to them. */
+  readonly noAccess: boolean;
+  constructor(status: number, message: string, noAccess = false) {
     super(message);
     this.status = status;
+    this.noAccess = noAccess;
   }
 }
 
@@ -47,7 +50,8 @@ export function createApiStore(
       if (object(value) && fields.some((field) => field === value.field)) {
         throw new ValidationError(value.field as Field, message);
       }
-      throw new GalleryApiError(response.status, message);
+      throw new GalleryApiError(response.status, message,
+        response.status === 403 && object(value) && value.code === "no_membership");
     }
     return value;
   }

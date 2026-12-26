@@ -13,6 +13,7 @@ const { createGalleryApi, partitionKey, albumKey, memberKey, photoPrefix } = req
 const { configuration, createAuthentication } = require("./gallery-runtime");
 const ada = { subject: "user_ada", name: "Ada", emails: ["ada@example.com"] };
 const bob = { subject: "user_bob", name: "Bob", emails: ["bob@example.com"] };
+const carol = { subject: "user_carol", name: "Carol", emails: ["carol@example.com"] };
 const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outsider@example.com"] };
 
 test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
@@ -105,11 +106,11 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   const load = (identity: typeof ada) => createGalleryApi({
     table: deploymentTable, authenticate: async () => identity,
   })({ method: "GET", params: {}, url: "http://localhost/api/albums" });
-  assert.equal((await load(bob)).jsonBody.canCreate, false);
+  assert.equal((await load(bob)).status, 403);
   const owner = await load(ada);
   assert.equal(owner.jsonBody.items.length, 1);
   assert.equal(owner.jsonBody.items[0].role, "Admin");
-  assert.equal((await load({ ...ada, subject: "user_other" })).jsonBody.canCreate, false);
+  assert.equal((await load({ ...ada, subject: "user_other" })).status, 403);
   const seedAlbum = (id: string, title = "Private title") => ({
     partitionKey, rowKey: albumKey(id), kind: "album", id, title,
     description: "private description", location: "private location", date: "2026-12-26",
@@ -123,6 +124,7 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
     ["create", seedAlbum("first")], ["create", seedMember("first", ada, "Admin")],
     ["create", seedMember("first", bob, "Reader", "")],
     ["create", seedAlbum("second")], ["create", seedMember("second", bob, "Contributor")],
+    ["create", seedAlbum("third")], ["create", seedMember("third", carol, "Reader")],
   ]);
   const context = { error: (...args: unknown[]) => assert.fail(`Unexpected server failure: ${JSON.stringify(args)}`) };
   function call(identity: typeof ada, method: string, params = {}, input?: unknown, etag?: string, query = "") {
@@ -134,27 +136,44 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
     }, context);
   }
 
-  const listed = await call(outsider, "GET", {}, undefined, undefined, "?limit=1");
+  // Without any membership every route is closed, before IDs or input are examined.
+  for (const [method, params] of [
+    ["GET", {}], ["POST", {}], ["GET", { albumId: "first" }], ["PATCH", { albumId: "first" }],
+    ["GET", { albumId: "missing" }], ["GET", { albumId: "bad id" }],
+    ["GET", { albumId: "first", resource: "photos" }], ["GET", { albumId: "first", resource: "photos", recordId: "photo0" }],
+    ["GET", { albumId: "first", resource: "users" }], ["POST", { albumId: "first", resource: "users" }],
+    ["PATCH", { albumId: "first", resource: "users", recordId: "any" }],
+    ["DELETE", { albumId: "first", resource: "users", recordId: "any" }],
+  ] as const) {
+    const denied = await call(outsider, method, params, {});
+    assert.equal(denied.status, 403, `${method} ${JSON.stringify(params)}`);
+    assert.equal(denied.jsonBody.code, "no_membership");
+    assert.doesNotMatch(JSON.stringify(denied), /first|Private title/);
+  }
+
+  const listed = await call(carol, "GET", {}, undefined, undefined, "?limit=1");
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.jsonBody.items[0], { id: "first", title: "Private title", role: null });
   assert.equal(listed.jsonBody.canCreate, false);
   assert.ok(listed.jsonBody.cursor);
-  const continued = await call(outsider, "GET", {}, undefined, undefined, `?limit=1&cursor=${listed.jsonBody.cursor}`);
+  const continued = await call(carol, "GET", {}, undefined, undefined, `?limit=2&cursor=${listed.jsonBody.cursor}`);
   assert.equal(continued.jsonBody.items[0].id, "second");
   assert.equal(continued.jsonBody.cursor, null);
-  assert.equal((await call(outsider, "GET", { albumId: "first", resource: "photos" })).status, 403);
-  assert.equal((await call(outsider, "GET", { albumId: "first", resource: "users" })).status, 403);
-  assert.equal((await call(outsider, "POST", {}, { title: "Denied" })).status, 403);
-  assert.equal((await call(outsider, "GET", {}, undefined, undefined, "?limit=0")).status, 400);
+  const forbidden = await call(carol, "GET", { albumId: "first", resource: "photos" });
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.jsonBody.code, undefined, "an album-role denial is not a loss of application access");
+  assert.equal((await call(carol, "GET", { albumId: "first", resource: "users" })).status, 403);
+  assert.equal((await call(carol, "POST", {}, { title: "Denied" })).status, 403);
+  assert.equal((await call(carol, "GET", {}, undefined, undefined, "?limit=0")).status, 400);
   const malformed = Buffer.from(JSON.stringify({ scope: "albums", token: "not-an-azure-cursor" })).toString("base64url");
-  assert.equal((await call(outsider, "GET", {}, undefined, undefined, `?cursor=${malformed}`)).status, 400);
+  assert.equal((await call(carol, "GET", {}, undefined, undefined, `?cursor=${malformed}`)).status, 400);
   assert.equal((await call(ada, "GET", { albumId: "first", resource: "photos" }, undefined, undefined, `?cursor=${listed.jsonBody.cursor}`)).status, 400);
 
   const bound = await call(bob, "GET", { albumId: "first" });
   assert.equal(bound.jsonBody.role, "Reader");
   assert.equal((await table.getEntity(partitionKey, memberKey("first", bob.emails[0]))).subject, bob.subject);
   const impostor = { ...bob, subject: "user_impostor" };
-  assert.equal((await call(impostor, "GET", { albumId: "first" })).jsonBody.role, null);
+  assert.equal((await call(impostor, "GET", { albumId: "second" })).jsonBody.code, "no_membership");
   assert.equal((await call(bob, "PATCH", { albumId: "first" }, { title: "Denied" }, bound.jsonBody.etag)).status, 403);
   const changedEmail = { ...bob, emails: ["new@example.com"] };
   assert.equal((await call(changedEmail, "GET", { albumId: "first" })).jsonBody.role, "Reader");
@@ -180,6 +199,9 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   const added = await call(ada, "POST", { albumId: "first", resource: "users" }, add);
   assert.equal(added.status, 201);
   assert.equal(added.jsonBody.email, "new@example.com");
+  // Adding by verified email admits a person who has not signed in before.
+  const newcomer = { subject: "user_new", name: "New", emails: ["other@example.com", "new@example.com"] };
+  assert.equal((await call(newcomer, "GET", { albumId: "missing" })).status, 404);
   assert.equal((await call(ada, "POST", { albumId: "first", resource: "users" }, { ...add, email: "new@EXAMPLE.com" })).status, 409);
   assert.equal((await call(ada, "POST", { albumId: "first", resource: "users" }, { ...add, email: "bad" })).status, 400);
   assert.equal((await call(ada, "POST", { albumId: "first", resource: "users" }, { ...add, role: "Owner" })).status, 400);
@@ -191,8 +213,10 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   assert.equal(patched.status, 200);
   assert.equal((await call(ada, "DELETE", { albumId: "first", resource: "users", recordId: added.jsonBody.id }, undefined, added.jsonBody.etag)).status, 412);
   assert.equal((await call(ada, "DELETE", { albumId: "first", resource: "users", recordId: added.jsonBody.id }, undefined, patched.jsonBody.etag)).status, 204);
+  assert.equal((await call(newcomer, "GET")).jsonBody.code, "no_membership", "losing the last membership closes the application");
   const bobMember = users.jsonBody.items.find((user: { email: string }) => user.email === bob.emails[0]);
   assert.equal((await call(ada, "DELETE", { albumId: "first", resource: "users", recordId: bobMember.id }, undefined, bobMember.etag)).status, 204);
+  assert.equal((await call(bob, "GET")).status, 200, "another membership keeps the application open");
   assert.equal((await call(bob, "GET", { albumId: "first", resource: "photos" })).status, 403);
 
   for (const [index, state] of ["ready", "pending", "ready"].entries()) {
