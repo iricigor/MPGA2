@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Identity and storage accounts that must exist before RBAC delegation can be scoped to them. Keep names and properties identical to gallery.bicep. ARM JSON so operators do not need the Bicep CLI."
+  },
+  "parameters": {
+    "mode": { "type": "string", "allowedValues": ["development", "production"] },
+    "location": { "type": "string", "defaultValue": "[resourceGroup().location]" }
+  },
+  "variables": {
+    "suffix": "[uniqueString(resourceGroup().id, parameters('mode'))]",
+    "storageProperties": {
+      "allowBlobPublicAccess": false,
+      "allowSharedKeyAccess": false,
+      "supportsHttpsTrafficOnly": true,
+      "minimumTlsVersion": "TLS1_2"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2023-01-31",
+      "name": "[concat('gallery-', parameters('mode'))]",
+      "location": "[parameters('location')]"
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[concat('gallebdata', variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "StorageV2",
+      "sku": { "name": "Standard_LRS" },
+      "properties": "[variables('storageProperties')]"
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[concat('gallebhost', variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "StorageV2",
+      "sku": { "name": "Standard_LRS" },
+      "properties": "[variables('storageProperties')]"
+    }
+  ]
+}

@@ -174,9 +174,32 @@ restrict deployments to `main`, and protect production with approval where
 available. Both environments use one deployment identity. GitHub's repository-wide
 OIDC template uses `repo,ref` with the immutable repository prefix and
 `:ref:refs/heads/main`. Any main job with `id-token: write` can manage both
-environments. Scope Contributor to the group and restrict RBAC delegation to
-the four storage roles above for service principals. Deployment grants the
+environments. Scope Contributor to the group. Deployment grants the
 deployer table access for seeding. Runtime identities remain separate.
+
+Contributor cannot create the role assignments in `infra/gallery.bicep`. An
+operator who can (Owner, or Contributor plus User Access Administrator on the
+group) must delegate them once per environment. Sign in with `az login` and use
+PowerShell 7, first with `-WhatIf` to preview:
+
+```powershell
+pwsh scripts/Set-GalleryDelegation.ps1 -Environment development `
+  -SubscriptionId <AZURE_SUBSCRIPTION_ID> -ResourceGroup <AZURE_RESOURCE_GROUP> `
+  -DeploymentPrincipalId <AZURE_PRINCIPAL_ID> -Apply -WhatIf
+```
+
+Repeat without `-WhatIf` to apply, then for `production`. The script works for
+existing and new environments: it creates the runtime identity and storage
+accounts if absent, then adds only the missing delegations, each limited to that
+environment's storage account and exact role and principal. The deployer cannot
+use them to give itself photo access or to delete assignments. Existing grants
+are neither removed nor narrowed, and repeated runs change nothing. No gallery
+reset is needed. Allow up to 10 minutes for role changes to take effect.
+
+Without `-Apply` the script only checks. The Gallery API workflow runs this check
+before each infrastructure deployment and, if a delegation is missing, stops and
+prints the operator command. Rerun the script when `infra/gallery.bicep` adds a
+role or a runtime identity is recreated. Never run `-Apply` as the deployment identity.
 
 Set `AZURE_*` as repository variables and the other variables per environment:
 
