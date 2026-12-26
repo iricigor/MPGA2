@@ -20,34 +20,42 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
 }
 
 // Host package/lock permissions must never extend to gallery media.
-resource accounts 'Microsoft.Storage/storageAccounts@2023-05-01' = [for prefix in ['gallebdata', 'gallebhost']: {
-  name: '${prefix}${suffix}'
+var storageProperties = {
+  allowBlobPublicAccess: false
+  allowSharedKeyAccess: false
+  supportsHttpsTrafficOnly: true
+  minimumTlsVersion: 'TLS1_2'
+}
+
+resource dataAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'gallebdata${suffix}'
   location: location
   kind: 'StorageV2'
   sku: { name: 'Standard_LRS' }
-  properties: {
-    allowBlobPublicAccess: false
-    allowSharedKeyAccess: false
-    supportsHttpsTrafficOnly: true
-    minimumTlsVersion: 'TLS1_2'
-  }
-}]
+  properties: storageProperties
+}
+
+resource hostAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'gallebhost${suffix}'
+  location: location
+  kind: 'StorageV2'
+  sku: { name: 'Standard_LRS' }
+  properties: storageProperties
+}
 
 resource gallery 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
-  name: '${accounts[0].name}/default/${tableName}'
+  name: '${dataAccount.name}/default/${tableName}'
   properties: {}
-  dependsOn: [accounts[0]]
 }
 
 resource packages 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
-  name: '${accounts[1].name}/default/packages'
+  name: '${hostAccount.name}/default/packages'
   properties: { publicAccess: 'None' }
-  dependsOn: [accounts[1]]
 }
 
 resource hostAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: accounts[1]
-  name: guid(accounts[1].id, identity.id, blobOwner)
+  scope: hostAccount
+  name: guid(hostAccount.id, identity.id, blobOwner)
   properties: {
     principalType: 'ServicePrincipal'
     principalId: identity.properties.principalId
@@ -100,7 +108,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
       deployment: {
         storage: {
           type: 'blobContainer'
-          value: '${accounts[1].properties.primaryEndpoints.blob}packages'
+          value: '${hostAccount.properties.primaryEndpoints.blob}packages'
           authentication: {
             type: 'UserAssignedIdentity'
             userAssignedIdentityResourceId: identity.id
@@ -113,12 +121,12 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
       ftpsState: 'Disabled'
       cors: { allowedOrigins: origins, supportCredentials: false }
       appSettings: [
-        { name: 'AzureWebJobsStorage__accountName', value: accounts[1].name }
+        { name: 'AzureWebJobsStorage__accountName', value: hostAccount.name }
         { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
         { name: 'AzureWebJobsStorage__clientId', value: identity.properties.clientId }
         { name: 'GALLERY_IDENTITY_CLIENT_ID', value: identity.properties.clientId }
         { name: 'GALLERY_ENVIRONMENT', value: mode }
-        { name: 'GALLERY_STORAGE_ACCOUNT', value: accounts[0].name }
+        { name: 'GALLERY_STORAGE_ACCOUNT', value: dataAccount.name }
         { name: 'GALLERY_POLICY_APPROVED', value: string(policyApproved) }
         { name: 'CLERK_SECRET_KEY', value: clerkSecret }
         { name: 'CLERK_ISSUER', value: clerkIssuer }
@@ -129,5 +137,5 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
   dependsOn: [packages, hostAccess, apiAccess]
 }
 
-output storageAccount string = accounts[0].name
+output storageAccount string = dataAccount.name
 output apiOrigin string = 'https://${api.properties.defaultHostName}'
