@@ -6,6 +6,38 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 const homepage = read("../index.html");
 const config = JSON.parse(read("../public/staticwebapp.config.json"));
 
+test("all public pages declare favicon assets with matching formats and dimensions", () => {
+  for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
+    assert.match(page, /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon" \/>/);
+    for (const size of [16, 32, 128, 256]) {
+      assert.ok(
+        page.includes(`<link rel="icon" href="/favicon-${size}.png" type="image/png" sizes="${size}x${size}" />`),
+        `Missing ${size}px favicon declaration`,
+      );
+    }
+  }
+  for (const size of [16, 32, 128, 256]) {
+    const png = readFileSync(new URL(`../public/favicon-${size}.png`, import.meta.url));
+    assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    assert.equal(png.toString("ascii", 12, 16), "IHDR");
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), 4);
+  const dimensions = [];
+  for (let index = 0; index < 4; index++) {
+    const offset = 6 + index * 16;
+    const width = ico[offset] || 256;
+    assert.equal(ico[offset + 1] || 256, width);
+    assert.ok(ico.readUInt32LE(offset + 12) + ico.readUInt32LE(offset + 8) <= ico.length);
+    dimensions.push(width);
+  }
+  assert.deepEqual(dimensions, [16, 32, 48, 256]);
+});
+
 test("public policy routes serve standalone documents without authentication", () => {
   for (const path of ["/privacy", "/terms"]) {
     const route = config.routes.find((candidate: { route: string }) => candidate.route === path);
@@ -35,10 +67,23 @@ test("homepage description and policy links are outside the hidden login section
   assert.ok(loginEnd > loginStart);
   const publicContent = homepage.slice(0, loginStart) + homepage.slice(loginEnd + "</section>".length);
   assert.match(publicContent, /<h1>Galleb<\/h1>/);
-  assert.match(publicContent, /browser-local photo gallery/);
-  assert.match(publicContent, /not uploaded or saved/);
+  assert.match(publicContent, /<strong>Demo:/);
+  assert.match(publicContent, /<strong>Signed in:/);
   assert.match(publicContent, /href="\/privacy"/);
   assert.match(publicContent, /href="\/terms"/);
+});
+
+test("public pages distinguish temporary demo content from cloud records and album access", () => {
+  for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
+    const text = page.split("<body>")[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /Demo.*browser tab.*Nothing is uploaded.*Refreshing or logging out clears the demo/);
+    assert.match(text, /Signed in.*cloud.*after (logout|you refresh or log out)/);
+    assert.match(text, /Anyone signed in with a verified email can see album IDs and titles/);
+    assert.match(text, /Only members can see other album details, member lists and photo metadata/);
+    assert.match(text, /Album Admins manage sharing/);
+    assert.match(text, /can't upload or view photo files/);
+    assert.doesNotMatch(text, /roles are currently recorded but not enforced|Gallery content is session-only/i);
+  }
 });
 
 test("policies disclose local metadata, separate account retention and public support", () => {
@@ -48,10 +93,13 @@ test("policies disclose local metadata, separate account retention and public su
   assert.match(privacy, /logging out of Galleb does not itself delete your Clerk account/);
   assert.match(privacy, /does not currently provide an account-deletion button/);
   assert.match(privacy, /The support group is public/);
-  assert.match(terms, /not currently a backup, durable storage or shared-gallery service/);
+  assert.match(privacy, /Azure Table Storage/);
+  assert.match(terms, /not a backup service/);
+  assert.match(terms, /enforces permissions separately for each album/);
   assert.match(terms, /href="\/privacy"/);
   assert.match(privacy, /href="\/terms"/);
   for (const page of [privacy, terms]) {
+    assert.match(page, /owner starts as Admin of the first album/);
     assert.match(page, /https:\/\/groups\.google\.com\/g\/iric-apps-support/);
     assert.match(page, /do not post|Do not post/);
   }

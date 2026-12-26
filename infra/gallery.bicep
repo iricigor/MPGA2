@@ -7,8 +7,6 @@ param origins array
 param clerkIssuer string
 @secure()
 param clerkSecret string
-@secure()
-param clerkJwtKey string
 param policyApproved bool = false
 
 var suffix = uniqueString(resourceGroup().id, mode)
@@ -123,7 +121,6 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'GALLERY_STORAGE_ACCOUNT', value: accounts[0].name }
         { name: 'GALLERY_POLICY_APPROVED', value: string(policyApproved) }
         { name: 'CLERK_SECRET_KEY', value: clerkSecret }
-        { name: 'CLERK_JWT_KEY', value: clerkJwtKey }
         { name: 'CLERK_ISSUER', value: clerkIssuer }
         { name: 'CLERK_AUTHORIZED_PARTIES', value: join(origins, ',') }
       ]

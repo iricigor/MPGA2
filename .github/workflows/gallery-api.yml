@@ -7,12 +7,10 @@ on:
         required: true
         type: boolean
     secrets:
-      production_admin:
+      GALLERY_PRODUCTION_ADMIN_EMAIL:
         required: true
       # Supplied by the job's protected GitHub environment, not by PR builds.
       CLERK_SECRET_KEY:
-        required: false
-      GALLERY_DEVELOPMENT_ADMIN_EMAIL:
         required: false
     outputs:
       origin:
@@ -60,7 +58,6 @@ jobs:
           ORIGINS: ${{ vars.CLERK_AUTHORIZED_PARTIES }}
           ISSUER: ${{ vars.CLERK_ISSUER }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
-          CLERK_JWT_KEY: ${{ vars.CLERK_JWT_KEY }}
           GALLERY_POLICY_APPROVED: ${{ vars.GALLERY_POLICY_APPROVED }}
           RESET_CONFIRMATION: ${{ inputs.reset }}
         run: |
@@ -75,16 +72,9 @@ jobs:
           echo "GALLERY_STORAGE_ACCOUNT=$(jq -er .storageAccount.value <<< "$outputs")" >> "$GITHUB_ENV"
       - name: Seed the gallery or explicitly reset development
         env:
-          PRODUCTION_ADMIN: ${{ secrets.production_admin }}
-          DEVELOPMENT_ADMIN: ${{ secrets.GALLERY_DEVELOPMENT_ADMIN_EMAIL }}
+          BOOTSTRAP_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
           RESET_CONFIRMATION: ${{ inputs.reset }}
-        run: |
-          if [[ "$GALLERY_ENVIRONMENT" == production ]]; then
-            export BOOTSTRAP_EMAIL="$PRODUCTION_ADMIN"
-          else
-            export BOOTSTRAP_EMAIL="$DEVELOPMENT_ADMIN"
-          fi
-          node api/bootstrap.js --deploy
+        run: node api/bootstrap.js --deploy
       - name: Package runtime files only
         run: |
           mkdir "$RUNNER_TEMP/gallery-api"

@@ -4,6 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { showApiHealth } from "./api-health";
+import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
@@ -119,8 +120,8 @@ async function completeOAuth(): Promise<void> {
   window.history.replaceState(null, "", "/");
 
   if (clerk.user) {
-    const logOut = openSignedInGallery();
-    showProfilePopup(logOut);
+    openSignedInGallery();
+    showWelcomePopup();
     return;
   }
   showLoginSection();
@@ -196,7 +197,7 @@ async function startOAuth(provider: Provider): Promise<void> {
   }
 }
 
-// ── Profile popup ─────────────────────────────────────────────────────────────
+// ── Welcome popup ─────────────────────────────────────────────────────────────
 
 /** Full name, or primary email when the provider shares no name. */
 function displayName(): string {
@@ -208,12 +209,22 @@ function displayName(): string {
   );
 }
 
-function showProfilePopup(logOut: () => void): void {
+function currentSignInProvider(): string {
+  let selectedProvider: string | null = null;
+  try {
+    selectedProvider = sessionStorage.getItem(PROVIDER_SESSION_KEY);
+  } catch {
+    // The linked account information remains available without sessionStorage.
+  }
+  return signInProvider(clerk.user!.externalAccounts ?? [], selectedProvider);
+}
+
+function showWelcomePopup(): void {
   const user = clerk.user!;
   const greeting = displayName();
 
-  const greetingEl = document.querySelector("#profile-greeting");
-  if (greetingEl) greetingEl.textContent = `Hello, ${greeting}`;
+  const greetingEl = document.querySelector("#welcome-greeting");
+  if (greetingEl) greetingEl.textContent = `Welcome, ${greeting}!`;
 
   // Primary email
   const emailEl = document.querySelector("#profile-email");
@@ -221,41 +232,8 @@ function showProfilePopup(logOut: () => void): void {
     emailEl.textContent =
       user.primaryEmailAddress?.emailAddress ?? "(no email)";
 
-  // Provider label
-  const storedProvider = (() => {
-    try {
-      return sessionStorage.getItem(PROVIDER_SESSION_KEY) as Provider | null;
-    } catch {
-      return null;
-    }
-  })();
-
-  const externalAccounts = user.externalAccounts ?? [];
-  let detectedProvider: Provider | null = null;
-
-  if (externalAccounts.length === 1) {
-    const strategy = externalAccounts[0].verification?.strategy ?? "";
-    if (strategy.includes("google")) detectedProvider = "google";
-    else if (
-      strategy.includes("microsoft") ||
-      strategy.includes("oauth_microsoft")
-    )
-      detectedProvider = "microsoft";
-  }
-
-  const resolvedProvider: Provider | null =
-    detectedProvider ?? storedProvider ?? null;
-
   const providerLabelEl = document.querySelector("#profile-provider");
-  if (providerLabelEl) {
-    if (resolvedProvider === "google") {
-      providerLabelEl.textContent = "Google";
-    } else if (resolvedProvider === "microsoft") {
-      providerLabelEl.textContent = "Microsoft";
-    } else {
-      providerLabelEl.textContent = "Social sign-in";
-    }
-  }
+  if (providerLabelEl) providerLabelEl.textContent = currentSignInProvider();
 
   // Avatar: provider image or generated initials
   const avatarImg = document.querySelector<HTMLImageElement>("#profile-avatar");
@@ -284,10 +262,8 @@ function showProfilePopup(logOut: () => void): void {
     }
   }
 
-  getElement<HTMLButtonElement>("#logout-button").onclick = logOut;
-
   // Clicks inside the popup and on its backdrop both reach the dialog.
-  const popup = getElement<HTMLDialogElement>("#profile-popup");
+  const popup = getElement<HTMLDialogElement>("#welcome-popup");
   popup.onclick = () => popup.close();
   popup.showModal();
 }
@@ -313,6 +289,8 @@ function openSignedInGallery(): () => void {
       name: displayName(),
       email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
+      imageUrl: clerk.user!.imageUrl,
+      provider: currentSignInProvider(),
     },
     () => void signOut(),
     createApiStore({
@@ -357,7 +335,12 @@ demoLogin.addEventListener("click", () => {
   showGallery(true);
   startGallery(
     getElement<HTMLElement>("#gallery"),
-    { name: "Demo Admin", email: "demo.admin@example.com", role: "Admin" },
+    {
+      name: "Demo Admin",
+      email: "demo.admin@example.com",
+      role: "Admin",
+      provider: "Browser-local demo (no account)",
+    },
     () => {
       showGallery(false);
       demoLogin.focus();

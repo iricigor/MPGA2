@@ -13,8 +13,8 @@ The full product is described in the [product requirements](docs/PRD.md).
 
 ## Galleb public policies
 
-The public homepage identifies Galleb and describes the current browser-local
-gallery. Its privacy, terms and support links remain visible without JavaScript
+The homepage and policies distinguish the browser-only demo from signed-in
+cloud albums and per-album sharing. Policy and support links remain visible without JavaScript
 or working authentication.
 
 The owner-reviewed policies cover Google sign-in, Microsoft sign-in and demo
@@ -43,13 +43,44 @@ updates Google Auth Platform Branding and retries publishing; policy publication
 alone does not establish provider verification or working production sign-in.
 Public policy pages remain independent of Clerk-key configuration.
 
+### Welcome layout
+
+At default zoom, the normal welcome state fits without scrolling at mobile
+360x640, 375x667, 390x844 and 414x896; tablet 768x1024; and desktop 1024x768,
+1280x720 and 1366x768 CSS-pixel viewports. Desktop uses two columns; mobile
+uses a compact card and omits the decorative illustration on short screens.
+The demo disclosure, all three login controls and public policy/support links
+remain visible. Smaller viewports, enlarged text, browser zoom and expanded
+errors can scroll naturally; content is not clipped to enforce a fixed height.
+
+Run `npx playwright install chromium` once, then `npm run test:welcome` for
+browser checks of these sizes, keyboard access, loading/error states and
+small-screen/enlarged-text scrolling. These checks isolate the welcome document
+from live Clerk authentication.
+
+## Favicon
+
+The app and standalone policy pages use the spectrum-aperture favicon.
+`public/` contains 16px, 32px, 128px and 256px PNG versions, plus `favicon.ico`
+with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
+to the build output; they do not require authentication or JavaScript.
+The 16px PNG and ICO entry use simplified optical-size artwork with flat
+colors and a stronger central lens, rather than shrinking the detailed icon.
+
 ## Current state
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery with your profile in a popup on top. Click the popup, or anywhere outside it, to close it. Reloading the page keeps you logged in and opens the gallery without the popup.
+**Log in with Microsoft** and **Log in with Google** open the gallery with a welcome message on top, showing your name, avatar, email and sign-in provider. Choose **Go to gallery**, click the message or its backdrop, or press Escape to dismiss it without changing your session or gallery. Log out remains in the gallery header, not in the welcome message. Reloading the page keeps you logged in and opens the gallery without the welcome message.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
+
+Click the name in the gallery header (or activate it with Enter or Space) to open
+**Your profile**, showing your name, email, avatar or initials, sign-in provider
+and per-album memberships. Missing account information is labeled as unavailable.
+**Return to gallery** and the browser Back button retain the current gallery view,
+albums and photos without signing you out. This works in demo mode too; it does
+not edit your account or introduce an application-wide role.
 
 ### Demo and persistent galleries
 
@@ -116,24 +147,20 @@ No storage key, connection string or SAS is needed for deployment or runtime.
 
 In GitHub Settings -> Environments, create `development` and `production`,
 restrict deployments to `main`, and protect production with approval where
-available. Use a different Entra application and resource group for each.
-Create an OIDC federated credential for each application with issuer
-`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`,
-and subject `repo:iricigor/MPGA2:environment:development` or
-`repo:iricigor/MPGA2:environment:production`. Give each deployment principal
-Contributor on its dedicated existing resource group in a Flex-supported region
-and permission to assign the required roles there (restrict role assignments
-to the required roles and principals). No subscription-wide grants are needed.
-Deployment grants the corresponding OIDC principal table access for seeding.
+available. Both environments use one deployment identity. GitHub's repository-wide
+OIDC template uses `repo,ref` with the immutable repository prefix and
+`:ref:refs/heads/main`. Any main job with `id-token: write` can manage both
+environments. Scope Contributor to the group and restrict RBAC delegation to
+the two storage roles above for service principals. Deployment grants the
+deployer table access for seeding. Runtime identities remain separate.
 
-Set these **environment variables** in each GitHub environment:
+Set `AZURE_*` as repository variables and the other variables per environment:
 
 | Setting | Required value |
 |---|---|
 | `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Deployment directory and subscription |
-| `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | OIDC application client ID and its enterprise application's service principal object ID, respectively |
-| `AZURE_RESOURCE_GROUP`, `GALLERY_FUNCTION_APP` | Existing dedicated resource group and globally unique Function App name |
-| `CLERK_JWT_KEY` | PEM JWT public key from the same Clerk instance |
+| `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | Deployment managed identity client and principal IDs |
+| `AZURE_RESOURCE_GROUP`, `GALLERY_FUNCTION_APP` | Existing resource group and globally unique Function App name |
 | `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
 | `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
@@ -144,11 +171,10 @@ GitHub Settings -> Environments -> select the matching environment -> Environmen
 secrets -> Add environment secret, use `CLERK_SECRET_KEY` in both environments:
 `sk_test_...` in development and `sk_live_...` in production. This lets the API
 look up verified emails in Clerk, not access Azure. Never put this key in
-`VITE_*`, variables, logs or commits. The JWT PEM and issuer above are public
-verification settings from the same Clerk instance, not this secret.
+`VITE_*`, variables, logs or commits. The Clerk SDK fetches rotating public
+signing keys. Local tests can supply `CLERK_JWT_KEY` for offline verification.
 
-Set `GALLERY_DEVELOPMENT_ADMIN_EMAIL` as a development environment secret.
-Production uses the existing `GALLERY_PRODUCTION_ADMIN_EMAIL` Actions secret.
+Both environments use the existing `GALLERY_PRODUCTION_ADMIN_EMAIL` Actions secret.
 The workflow creates "First album" and its initial Admin for an empty gallery
 only. The first matching verified Clerk identity claims that membership.
 
@@ -442,7 +468,7 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, close the profile popup, then
+- [ ] Google sign-in on localhost: first sign-up, close the welcome message, then
   reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry

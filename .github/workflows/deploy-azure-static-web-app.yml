@@ -232,7 +232,7 @@ jobs:
     with:
       production: true
     secrets:
-      production_admin: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
+      GALLERY_PRODUCTION_ADMIN_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
 
   deploy-production:
     needs: production-api

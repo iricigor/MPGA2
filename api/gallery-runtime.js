@@ -6,12 +6,12 @@ const { createPublicKey } = require("node:crypto");
 function clerkConfiguration(env) {
   const mode = env.GALLERY_ENVIRONMENT;
   const keyPrefix = mode === "production" ? "sk_live_" : "sk_test_";
-  if (!env.CLERK_SECRET_KEY?.startsWith(keyPrefix) || !env.CLERK_JWT_KEY ||
+  if (!env.CLERK_SECRET_KEY?.startsWith(keyPrefix) ||
       !env.CLERK_ISSUER || !env.CLERK_AUTHORIZED_PARTIES) {
     throw new Error("Server-side storage and environment-specific Clerk configuration are required.");
   }
   const parties = env.CLERK_AUTHORIZED_PARTIES.split(",").map((value) => value.trim());
-  createPublicKey(env.CLERK_JWT_KEY);
+  if (env.CLERK_JWT_KEY) createPublicKey(env.CLERK_JWT_KEY);
   if (new URL(env.CLERK_ISSUER).protocol !== "https:") throw new Error("The Clerk issuer must use HTTPS.");
   for (const party of parties) {
     const url = new URL(party);
@@ -36,7 +36,8 @@ function createAuthentication(env, parties, clerk, verify = verifyToken) {
     if (!authorization?.startsWith("Bearer ")) throw new ApiError(401, "Sign in to access the gallery.");
     let claims;
     try {
-      claims = await verify(authorization.slice(7), { jwtKey: env.CLERK_JWT_KEY, authorizedParties: parties });
+      const verification = env.CLERK_JWT_KEY ? { jwtKey: env.CLERK_JWT_KEY } : { secretKey: env.CLERK_SECRET_KEY };
+      claims = await verify(authorization.slice(7), { ...verification, authorizedParties: parties });
     } catch {
       throw new ApiError(401, "Your session is invalid or expired. Sign in again.");
     }

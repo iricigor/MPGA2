@@ -1,0 +1,113 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const homepage = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const illustration = readFileSync(
+  new URL("../assets/gallery-window.svg", import.meta.url),
+  "utf8",
+);
+const controls = [
+  "#demo-login",
+  '[data-login-provider="microsoft"]',
+  '[data-login-provider="google"]',
+  '.policy-links a[href="/privacy"]',
+  '.policy-links a[href="/terms"]',
+  '.policy-links a[href="https://groups.google.com/g/iric-apps-support"]',
+];
+
+async function openWelcome(page: Page) {
+  // Exercise the real document without depending on a live authentication service.
+  await page.route("http://welcome.test/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") {
+      await route.fulfill({ contentType: "text/html", body: homepage });
+    } else if (path === "/assets/gallery-window.svg") {
+      await route.fulfill({ contentType: "image/svg+xml", body: illustration });
+    } else {
+      await route.abort();
+    }
+  });
+  await page.goto("http://welcome.test/");
+  await page.locator("#login-section").evaluate((element: HTMLElement) => {
+    element.hidden = false;
+  });
+}
+
+for (const [width, height] of [
+  [360, 640],
+  [375, 667],
+  [390, 844],
+  [414, 896],
+  [768, 1024],
+  [1024, 768],
+  [1280, 720],
+  [1366, 768],
+]) {
+  test(`normal welcome fits ${width}x${height} with accessible controls`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openWelcome(page);
+    const dimensions = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+    }));
+    expect(dimensions.width).toBeLessThanOrEqual(width);
+    expect(dimensions.height).toBeLessThanOrEqual(height);
+    await expect(page.locator("#api-health")).toBeHidden();
+    for (const selector of controls) {
+      const control = page.locator(selector);
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const box = await control.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(selector.includes("policy-links") ? 44 : 48);
+      await page.keyboard.press("Tab");
+      await expect(control).toBeFocused();
+    }
+    await expect(page.locator("#demo-login")).toHaveAttribute("aria-describedby", "demo-note");
+    await expect(page.locator("#demo-note")).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("loading and error states retain public content and allow natural scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openWelcome(page);
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#login-section")!.hidden = true;
+    document.querySelector<HTMLElement>("#auth-loading")!.hidden = false;
+  });
+  await expect(page.locator("#auth-loading")).toContainText("Loading authentication");
+  await expect(page.locator(".policy-links")).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#auth-loading")!.hidden = true;
+    document.querySelector<HTMLElement>("#login-section")!.hidden = false;
+    const error = document.querySelector<HTMLElement>("#login-error")!;
+    error.hidden = false;
+    error.setAttribute("role", "alert");
+    error.textContent = "Sign-in failed. Please try again. ".repeat(30) + "x".repeat(200);
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(640);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  for (const selector of controls) {
+    await page.locator(selector).focus();
+    await expect(page.locator(selector)).toBeFocused();
+    await expect(page.locator(selector)).toBeInViewport();
+  }
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+});
+
+for (const enlargedText of [false, true]) {
+  test(`small viewport${enlargedText ? " with 200% text" : ""} scrolls without clipping`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await openWelcome(page);
+    if (enlargedText) {
+      await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(480);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    for (const selector of controls) {
+      await page.locator(selector).focus();
+      await expect(page.locator(selector)).toBeFocused();
+      await expect(page.locator(selector)).toBeInViewport();
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  });
+}

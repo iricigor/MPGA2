@@ -14,7 +14,7 @@ function parameters(env) {
   });
   const values = {
     mode, appName: env.APP_NAME, deploymentPrincipalId: env.PRINCIPAL, origins: parties,
-    clerkIssuer: env.ISSUER, clerkSecret: env.CLERK_SECRET_KEY, clerkJwtKey: env.CLERK_JWT_KEY,
+    clerkIssuer: env.ISSUER, clerkSecret: env.CLERK_SECRET_KEY,
     policyApproved: env.GALLERY_POLICY_APPROVED === "true",
   };
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
