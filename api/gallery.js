@@ -6,6 +6,7 @@ const albumKey = (id) => `a!${id}`;
 const emailKey = (email) => createHash("sha256").update(email.toLowerCase()).digest("hex");
 const memberKey = (albumId, email) => `m!${emailKey(email)}!${albumId}`;
 const photoPrefix = (albumId) => `p!${albumId}!`;
+const photoKey = (albumId, id) => `${photoPrefix(albumId)}${id.split("-", 1)[0]}!${id}`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
@@ -119,7 +120,7 @@ function nextCursor(scope, token) {
 }
 
 /** One environment-specific table/partition keeps permission checks and writes atomic. */
-function createGalleryApi({ table, authenticate }) {
+function createGalleryApi({ table, authenticate, media }) {
   async function get(key) {
     try { return await table.getEntity(partitionKey, key); }
     catch (error) { if (error.statusCode === 404) return undefined; throw error; }
@@ -240,6 +241,8 @@ function createGalleryApi({ table, authenticate }) {
         await transact([["update", { ...album, ...changes, revision: album.revision + 1 }, "Replace", { etag: album.etag }]]);
         return albumDto(await get(album.rowKey), member);
       }
+    } else if (resource === "photos" && method === "POST" && !recordId) {
+      return require("./photos").upload(request, identity, { table, media, get, access, guard });
     } else if (resource === "photos" && method === "GET") {
       await access(albumId, identity);
       if (!recordId) {
@@ -248,10 +251,20 @@ function createGalleryApi({ table, authenticate }) {
           `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)} and state eq 'ready'`);
         return { items: result.items.map(photoDto), cursor: result.cursor };
       }
+      const { variant } = request.params;
+      if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
+      const result = (photo) => variant ? media.link(photo.blobPrefix, variant) : photoDto(photo);
+      if (/^\d{21}-[\da-f-]{36}$/.test(recordId)) {
+        const photo = await get(photoKey(albumId, recordId));
+        if (photo?.state === "ready" && (!variant || photo.blobPrefix)) return result(photo);
+        throw new ApiError(404, "Photo not found.");
+      }
       const photos = table.listEntities({ queryOptions: {
         filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(recordId)} and state eq 'ready'`,
       } });
-      for await (const photo of photos) return photoDto(photo);
+      for await (const photo of photos) {
+        if (!variant || photo.blobPrefix) return result(photo);
+      }
       throw new ApiError(404, "Photo not found.");
     } else if (resource === "users") {
       const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
@@ -313,4 +326,4 @@ function createGalleryApi({ table, authenticate }) {
   };
 }
 
-module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix };
+module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix, photoKey };

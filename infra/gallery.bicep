@@ -13,6 +13,8 @@ var suffix = uniqueString(resourceGroup().id, mode)
 var tableName = mode == 'production' ? 'Mpga2Production' : 'Mpga2Development'
 var tableContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
 var blobOwner = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b')
+var blobContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
+var blobDelegator = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'db58b8e5-c6ad-4a2a-8342-4190687cbf4a')
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'gallery-${mode}'
@@ -46,6 +48,31 @@ resource hostAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 resource gallery 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
   name: '${dataAccount.name}/default/${tableName}'
   properties: {}
+}
+
+resource photos 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  name: '${dataAccount.name}/default/photos'
+  properties: { publicAccess: 'None' }
+}
+
+resource mediaAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: photos
+  name: guid(photos.id, identity.id, blobContributor)
+  properties: {
+    principalType: 'ServicePrincipal'
+    principalId: identity.properties.principalId
+    roleDefinitionId: blobContributor
+  }
+}
+
+resource delegationAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: dataAccount
+  name: guid(dataAccount.id, identity.id, blobDelegator)
+  properties: {
+    principalType: 'ServicePrincipal'
+    principalId: identity.properties.principalId
+    roleDefinitionId: blobDelegator
+  }
 }
 
 resource packages 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
@@ -104,7 +131,11 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
     httpsOnly: true
     functionAppConfig: {
       runtime: { name: 'node', version: '22' }
-      scaleAndConcurrency: { maximumInstanceCount: 40, instanceMemoryMB: 2048 }
+      scaleAndConcurrency: {
+        maximumInstanceCount: 40
+        instanceMemoryMB: 2048
+        triggers: { http: { perInstanceConcurrency: 3 } }
+      }
       deployment: {
         storage: {
           type: 'blobContainer'
@@ -134,7 +165,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
       ]
     }
   }
-  dependsOn: [packages, hostAccess, apiAccess]
+  dependsOn: [packages, hostAccess, apiAccess, mediaAccess, delegationAccess]
 }
 
 output storageAccount string = dataAccount.name

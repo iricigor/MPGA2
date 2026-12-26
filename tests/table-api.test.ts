@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -16,7 +16,7 @@ const bob = { subject: "user_bob", name: "Bob", emails: ["bob@example.com"] };
 const carol = { subject: "user_carol", name: "Carol", emails: ["carol@example.com"] };
 const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outsider@example.com"] };
 
-test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
+async function azurite(t: TestContext, service: "table" | "blob") {
   const socket = createServer();
   await new Promise<void>((resolve) => socket.listen(0, "127.0.0.1", resolve));
   const address = socket.address();
@@ -25,8 +25,8 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   await new Promise<void>((resolve) => socket.close(() => resolve()));
   const key = Buffer.alloc(32, 7).toString("base64");
   const emulator = spawn(process.execPath, [
-    fileURLToPath(new URL("../api/node_modules/azurite/dist/src/table/main.js", import.meta.url)),
-    "--tableHost", "127.0.0.1", "--tablePort", String(port), "--inMemoryPersistence", "--silent", "--skipApiVersionCheck",
+    fileURLToPath(new URL(`../api/node_modules/azurite/dist/src/${service}/main.js`, import.meta.url)),
+    `--${service}Host`, "127.0.0.1", `--${service}Port`, String(port), "--inMemoryPersistence", "--silent", "--skipApiVersionCheck",
   ], { env: { ...process.env, AZURITE_ACCOUNTS: `local:${key}` }, stdio: ["ignore", "pipe", "pipe"] });
   let logs = "";
   emulator.stdout.on("data", (data) => { logs += data; });
@@ -38,21 +38,23 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
       await exited;
     }
   });
-  const connection = `DefaultEndpointsProtocol=http;AccountName=local;AccountKey=${key};TableEndpoint=http://127.0.0.1:${port}/local;`;
+  const endpoint = service === "table" ? "TableEndpoint" : "BlobEndpoint";
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (emulator.exitCode !== null) assert.fail(logs);
+    if (logs.includes("successfully listens")) {
+      return `DefaultEndpointsProtocol=http;AccountName=local;AccountKey=${key};${endpoint}=http://127.0.0.1:${port}/local;`;
+    }
+    await delay(100);
+  }
+  assert.fail(logs);
+}
+
+test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
+  const connection = await azurite(t, "table");
   const table = TableClient.fromConnectionString(connection, "Mpga2LocalTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
-  let started = false;
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (emulator.exitCode !== null) assert.fail(logs);
-    try { await table.createTable(); started = true; break; }
-    catch (error) {
-      if (!(error instanceof Error)) throw error;
-      if (!error.message.includes("ECONNREFUSED")) throw error;
-      await delay(100);
-    }
-  }
-  assert.ok(started, logs);
+  await table.createTable();
   const { bootstrap, seedDeployment } = require("./bootstrap");
   const bootstrapTable = TableClient.fromConnectionString(connection, "Mpga2LocalBootstrapTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
@@ -99,7 +101,14 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   assert.equal(await seedDeployment(devEnv, () => dev), false);
   await assert.rejects(seedDeployment({ ...devEnv, RESET_CONFIRMATION: "yes" }, () => dev), /restricted/);
   assert.ok(await dev.getEntity(partitionKey, "sample1-59"));
+  await dev.createEntity({ partitionKey, rowKey: "p!old!01!photo", kind: "photo", state: "ready", blobPrefix: "old/photo", name: "private.jpg" });
   assert.equal(await seedDeployment({ ...devEnv, RESET_CONFIRMATION: "RESET DEVELOPMENT" }, () => dev), true);
+  const pointer = await dev.getEntity(partitionKey, "p!old!01!photo");
+  assert.equal(pointer.state, "cleaning");
+  assert.equal(pointer.name, undefined);
+  const removed: string[] = [];
+  await require("./photos").sweep(dev, { remove: async (prefix: string) => removed.push(prefix) }, Date.now() + 7200_000);
+  assert.deepEqual(removed, ["old/photo"]);
   const remaining = [];
   for await (const row of dev.listEntities()) remaining.push(row.kind);
   assert.deepEqual(remaining.sort(), ["album", "bootstrap", "membership"]);
@@ -261,6 +270,156 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   for await (const entity of table.listEntities()) after.push(entity.rowKey);
   assert.deepEqual(after, before);
   assert.equal((await call(ada, "POST", {}, { title: "Still denied" })).status, 403);
+});
+
+test("Blob uploads publish once in selection order and protect ready media during recovery", { timeout: 60_000 }, async (t) => {
+  const { BlobServiceClient } = require("@azure/storage-blob");
+  const { mediaStore } = require("./media");
+  const { sweep } = require("./photos");
+  const sharp = require("sharp");
+  const [tables, blobs] = await Promise.all([azurite(t, "table"), azurite(t, "blob")]);
+  const table = TableClient.fromConnectionString(tables, "Gallery", { allowInsecureConnection: true });
+  await table.createTable();
+  const service = BlobServiceClient.fromConnectionString(blobs);
+  const container = service.getContainerClient("photos");
+  await container.create();
+  const media = mediaStore(service, true);
+  await table.createEntity({ partitionKey, rowKey: albumKey("a"), id: "a", kind: "album", photoCount: 0, revision: 0 });
+  for (const [identity, role, albumId] of [[ada, "Admin", "a"], [bob, "Contributor", "a"], [carol, "Reader", "a"], [outsider, "Admin", "b"]] as const) {
+    await table.createEntity({ partitionKey, rowKey: memberKey(albumId, identity.emails[0]), kind: "membership",
+      subject: identity.subject, email: identity.emails[0], albumId, role });
+  }
+  const data = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: "blue" } })
+    .withExif({ IFD0: { Make: "Acme" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1", GPSLongitudeRef: "E", GPSLongitude: "1/1 30/1 0/1" } })
+    .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const batch = crypto.randomUUID();
+  const api = (identity: typeof ada) => createGalleryApi({ table, media, authenticate: async () => identity });
+  const upload = (index: number, identity = bob, selection = batch) => api(identity)({
+    method: "POST", params: { albumId: "a", resource: "photos" },
+    headers: new Headers({ "X-Photo-Name": encodeURIComponent(`${index} café.jpg`) }),
+    url: `http://localhost/api/albums/a/photos?batch=${selection}&index=${index}`, arrayBuffer: async () => data,
+  });
+  const read = (recordId?: string, variant?: string, identity = carol) => api(identity)({
+    method: "GET", params: { albumId: "a", resource: "photos", recordId, variant }, url: "http://localhost/api/albums/a/photos",
+  });
+  const album = () => table.getEntity(partitionKey, albumKey("a"));
+  const names = async () => {
+    const result = [];
+    for await (const blob of container.listBlobsFlat()) result.push(blob.name);
+    return result;
+  };
+  assert.equal((await upload(0, carol)).status, 403);
+  assert.equal((await upload(0, outsider)).status, 403);
+  const second = await upload(1);
+  assert.equal(second.status, 201, JSON.stringify(second.jsonBody));
+  assert.equal((await album()).coverPhotoId, second.jsonBody.id);
+  const [first, third] = await Promise.all([upload(0), upload(2)]);
+  assert.equal(first.status, 201, JSON.stringify(first.jsonBody));
+  assert.equal(third.status, 201, JSON.stringify(third.jsonBody));
+  const id = first.jsonBody.id;
+  assert.equal((await upload(0)).jsonBody.id, id);
+  assert.equal((await album()).photoCount, 3);
+  assert.equal((await album()).coverPhotoId, id);
+  assert.deepEqual((await read()).jsonBody.items.map((p: { name: string }) => p.name), ["0 café.jpg", "1 café.jpg", "2 café.jpg"]);
+  assert.deepEqual((await read(id)).jsonBody.properties, [["Camera", "Acme"], ["Location", "51.50000, 1.50000"]]);
+  assert.equal((await read(id, "original", outsider)).status, 403);
+  assert.equal((await read(id, "unknown")).status, 404);
+  for (const variant of ["thumbnail", "preview", "original"]) {
+    const url = new URL((await read(id, variant)).jsonBody.url);
+    assert.equal(url.searchParams.get("sp"), "r");
+    assert.equal(url.searchParams.get("sr"), "b");
+    const ttl = Date.parse(url.searchParams.get("se")!) - Date.now();
+    assert.ok(ttl > 290_000 && ttl <= 300_000);
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (variant === "original") assert.deepEqual(bytes, data);
+    else {
+      const info = await sharp(bytes).metadata();
+      assert.deepEqual([info.format, info.width, info.height, info.exif],
+        variant === "thumbnail" ? ["webp", 256, 512, undefined] : ["webp", 1024, 2048, undefined]);
+    }
+    url.search = "";
+    assert.ok(!(await fetch(url)).ok);
+  }
+  const write = media.write;
+  media.write = async (...args: unknown[]) => {
+    if (args[1] === "preview") throw new Error("Interrupted");
+    await write(...args);
+  };
+  assert.equal((await upload(3)).status, 503);
+  assert.equal((await names()).length, 9);
+  const remove = media.remove;
+  media.remove = async () => { throw new Error("Cleanup offline"); };
+  assert.equal((await upload(3)).status, 503);
+  assert.equal((await names()).length, 10);
+  assert.equal((await read()).jsonBody.items.length, 3);
+  const failedId = `${id.slice(0, 12)}000000003-${batch}`;
+  assert.equal((await read(failedId)).status, 404);
+  assert.equal((await read(failedId, "thumbnail")).status, 404);
+  media.remove = remove;
+  media.write = write;
+  await sweep(table, media, Date.now() + 7200_000);
+  assert.equal((await names()).length, 9);
+  const transaction = table.submitTransaction.bind(table);
+  table.submitTransaction = async () => { throw new Error("Commit failed"); };
+  assert.equal((await upload(3)).status, 503);
+  assert.equal((await names()).length, 9);
+  table.submitTransaction = async (ops: unknown[]) => { await transaction(ops); throw new Error("Lost response"); };
+  assert.equal((await upload(3)).status, 201);
+  table.submitTransaction = transaction;
+  assert.equal((await upload(3)).status, 201);
+  assert.equal((await upload(0, ada, crypto.randomUUID())).status, 201);
+  assert.equal((await album()).photoCount, 5);
+  assert.equal((await album()).coverPhotoId, id);
+  assert.equal((await names()).length, 15);
+  await table.deleteEntity(partitionKey, memberKey("a", carol.emails[0]));
+  assert.equal((await read(id, "preview")).status, 403);
+});
+
+test("cloud links delegate HTTPS read access to one blob and renew the signing key before expiry", async (t) => {
+  const { BlobServiceClient } = require("@azure/storage-blob");
+  const service = new BlobServiceClient("https://example.blob.core.windows.net");
+  const now = Date.now();
+  const issue = t.mock.method(service, "getUserDelegationKey", async (from: Date, to: Date) => ({
+    signedObjectId: "test-identity", signedTenantId: "test-tenant", signedStartsOn: from, signedExpiresOn: to,
+    signedService: "b", signedVersion: "2023-11-03", value: Buffer.alloc(32).toString("base64"),
+  }));
+  const media = require("./media").mediaStore(service);
+  for (const variant of ["original", "preview", "thumbnail"]) {
+    const url = new URL((await media.link("album/photo", variant)).url);
+    assert.equal(url.pathname, `/photos/album/photo/${variant}`);
+    assert.equal(url.searchParams.get("skoid"), "test-identity");
+    assert.equal(url.searchParams.get("spr"), "https");
+    assert.equal(url.searchParams.get("sp"), "r");
+    assert.equal(url.searchParams.get("sr"), "b");
+  }
+  assert.equal(issue.mock.callCount(), 1);
+  t.mock.method(Date, "now", () => now + 59 * 60_000);
+  await media.link("album/photo", "preview");
+  assert.equal(issue.mock.callCount(), 2);
+});
+
+test("image validation uses decoded content, enforces limits and never enlarges small photos", async () => {
+  const { processPhoto } = require("./photos");
+  const sharp = require("sharp");
+  const image = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: "green" } });
+  for (const format of ["jpeg", "png", "webp"]) {
+    const input = await image(12, 9).toFormat(format).toBuffer();
+    const photo = await processPhoto(input);
+    assert.equal(photo.metadata.contentType, `image/${format}`);
+    for (const bytes of [photo.thumbnail, photo.preview]) {
+      const info = await sharp(bytes).metadata();
+      assert.deepEqual([info.width, info.height], [12, 9]);
+    }
+  }
+  await assert.rejects(processPhoto(Buffer.from("not a jpg")), { status: 400 });
+  await assert.rejects(processPhoto(await image(10, 10).gif().toBuffer()), { status: 415 });
+  await assert.rejects(processPhoto(Buffer.alloc(25_000_001)), { status: 413 });
+  const exact = Buffer.alloc(25_000_000);
+  (await image(10000, 5000).jpeg().toBuffer()).copy(exact);
+  assert.equal((await processPhoto(exact)).metadata.size, exact.length);
+  await assert.rejects(processPhoto(await image(10000, 5001).jpeg().toBuffer()), { status: 413 });
 });
 
 test("verifies real signed JWTs, expected issuer/origin and verified Clerk identities", async () => {

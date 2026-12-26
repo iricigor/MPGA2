@@ -1,5 +1,5 @@
 import { ValidationError, roles } from "./store.ts";
-import type { Album, AlbumDetails, Field, GalleryStore, Photo, Role, User } from "./store.ts";
+import type { Album, Field, GalleryStore, MediaLink, Photo, Role, UploadProgress, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import { galleryOrigin } from "./api-origin.ts";
 
@@ -31,19 +31,30 @@ export function createApiStore(
 ): GalleryStore {
   let albums: Album[] = [];
   let canCreate = false;
+  const session = new AbortController();
+  let queue = Promise.resolve();
+  const links = new Map<string, { url: string; expires: number }>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string): Promise<unknown> {
     const token = await getToken();
     if (!token) throw new GalleryApiError(401, "Your session ended. Sign in again.");
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (input !== undefined) headers["Content-Type"] = "application/json";
+    const file = input instanceof File ? input : undefined;
+    if (file) {
+      headers["Content-Type"] = "application/octet-stream";
+      headers["X-Photo-Name"] = encodeURIComponent(file.name);
+    } else if (input !== undefined) headers["Content-Type"] = "application/json";
     if (etag) headers["If-Match"] = etag;
     const response = await fetcher(`${galleryOrigin}/api${path}`, {
-      method, headers, body: input === undefined ? undefined : JSON.stringify(input),
-      cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(15_000),
+      method, headers, body: file ?? JSON.stringify(input),
+      cache: "no-store", credentials: "omit", redirect: "error",
+      signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : 15_000)]),
     });
     if (response.status === 204 && method === "DELETE") return undefined;
-    if (!response.headers.get("content-type")?.includes("application/json")) invalid();
+    if (!response.headers.get("content-type")?.includes("application/json")) {
+      if (!response.ok) throw new GalleryApiError(response.status, `Gallery request failed (${response.status}).`);
+      invalid();
+    }
     const value: unknown = await response.json();
     if (!response.ok) {
       const message = object(value) && typeof value.error === "string" ? value.error : "The gallery request failed.";
@@ -74,6 +85,65 @@ export function createApiStore(
     return { items, canCreate: permission };
   }
 
+  function media(albumId: string, photoId: string): MediaLink {
+    return async (variant, refresh) => {
+      const key = `${path(albumId)}/photos/${encodeURIComponent(photoId)}/${variant}`;
+      const cached = links.get(key);
+      if (!refresh && cached && cached.expires > Date.now() + 30_000) return cached.url;
+      links.delete(key);
+      const response = await request(key);
+      if (!object(response)) invalid();
+      const url = new URL(string(response.url));
+      const expires = Date.parse(string(response.expiresOn));
+      if (!Number.isFinite(expires) || expires <= Date.now() ||
+          !(url.protocol === "https:" && url.hostname.endsWith(".blob.core.windows.net") ||
+            !galleryOrigin && url.origin === "http://127.0.0.1:10000")) invalid();
+      links.set(key, { url: url.href, expires });
+      return url.href;
+    };
+  }
+
+  function uploadPhotos(id: string, files: File[], progress: UploadProgress) {
+    const batch = crypto.randomUUID();
+    function enqueue(jobs: { file: File; index: number }[]) {
+      for (const { index } of jobs) progress(index, "Queued");
+      async function worker() {
+        while (jobs.length && !session.signal.aborted) {
+          const job = jobs.shift()!;
+          const { index, file } = job;
+          if (file.size > 25_000_000) {
+            progress(index, "Photos must be at most 25 MB.");
+            continue;
+          }
+          for (let attempt = 0; !session.signal.aborted; attempt++) {
+            progress(index, attempt ? `Retrying (${attempt}/2)` : "Uploading…");
+            try {
+              const result = await request(`${path(id)}/photos?batch=${batch}&index=${index}`, "POST", file);
+              if (!object(result) || !string(result.id)) invalid();
+              progress(index, "Uploaded");
+              break;
+            } catch (error) {
+              if (session.signal.aborted) return;
+              const transient = error instanceof GalleryApiError
+                ? error.status >= 500 || [408, 429].includes(error.status)
+                : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
+              if (transient && attempt < 2) {
+                await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+                continue;
+              }
+              progress(index, error instanceof Error ? error.message : "Upload failed.", () => enqueue([job]));
+              break;
+            }
+          }
+        }
+      }
+      // Serialize selections (including manual retries), not individual files.
+      queue = queue.then(async () => { await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker)); });
+      return queue;
+    }
+    return enqueue(files.map((file, index) => ({ file, index })));
+  }
+
   function albumFrom(value: unknown): Album {
     if (!object(value) || !(value.role === null || roleValue(value.role))) invalid();
     const id = string(value.id);
@@ -85,6 +155,7 @@ export function createApiStore(
       id, title, role: value.role, description: string(value.description), location: string(value.location),
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
+      cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
     };
   }
 
@@ -137,7 +208,7 @@ export function createApiStore(
         if (!object(value)) invalid();
         const photoId = string(value.id);
         return {
-          id: photoId, name: string(value.name), url: "",
+          id: photoId, name: string(value.name), url: "", media: media(id, photoId),
           loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
         };
       });
@@ -153,7 +224,8 @@ export function createApiStore(
       const album = albumFrom(await request(path(id), "PATCH", details, previous.etag));
       replace({ ...album, photos: previous.photos, users: previous.users });
     },
-    addPhotos() { throw new Error("Persistent photo uploads are not implemented yet (#30). Demo uploads remain browser-local."); },
+    uploadPhotos,
+    dispose() { session.abort(); links.clear(); },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);

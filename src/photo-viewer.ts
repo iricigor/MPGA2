@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { loadMedia } from "./media";
 import { formatBytes, readMetadata } from "./photo-properties";
 import type { Property } from "./photo-properties";
 import type { Photo } from "./store";
@@ -15,10 +16,15 @@ interface ViewerOptions {
 export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   let photoId = options.photoId;
   let latestRead = 0;
+  let showingOriginal = false;
 
   const caption = el("p", { className: "viewer-caption" });
   caption.setAttribute("aria-live", "polite");
-  const image = el("img", { className: "viewer-image" });
+  let image = el("img", { className: "viewer-image" });
+  const original = el("button", {
+    type: "button", className: "viewer-button", hidden: true,
+    onclick: () => show(!showingOriginal),
+  }, "View original");
   const properties = el("aside", { className: "viewer-properties", hidden: true });
   properties.setAttribute("aria-label", "Photo properties");
 
@@ -67,18 +73,25 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   const previous = stepButton("Previous photo", "‹", -1);
   const next = stepButton("Next photo", "›", 1);
 
-  function show(): void {
+  function show(fullSize = false): void {
     const photos = options.photos();
     const index = photos.findIndex((photo) => photo.id === photoId);
     const photo = photos[index];
     if (!photo) {
       return;
     }
-    image.hidden = !photo.url;
-    if (photo.url) image.src = photo.url;
-    else image.removeAttribute("src");
-    image.alt = photo.name;
-    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})${photo.url ? "" : " · Media access is not available yet."}`;
+    const nextImage = el("img", { className: "viewer-image", alt: photo.name });
+    image.replaceWith(nextImage);
+    image = nextImage;
+    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
+    showingOriginal = fullSize;
+    original.hidden = !photo.media;
+    original.textContent = fullSize ? "View preview" : "View original";
+    if (photo.media) {
+      void loadMedia(image, photo.media, fullSize ? "original" : "preview", (message) => {
+        caption.textContent = `${photo.name} · ${message}`;
+      });
+    } else image.src = photo.url;
     previous.hidden = next.hidden = photos.length < 2;
     void showProperties();
   }
@@ -185,6 +198,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       "div",
       { className: "viewer-bar" },
       caption,
+      original,
       propertiesButton,
       closeButton,
     ),

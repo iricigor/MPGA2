@@ -2,7 +2,7 @@
   "IsEncrypted": false,
   "Values": {
     "FUNCTIONS_WORKER_RUNTIME": "node",
-    "AzureWebJobsStorage": "",
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "GALLERY_ENVIRONMENT": "local",
     "CLERK_SECRET_KEY": "",
     "CLERK_JWT_KEY": "",

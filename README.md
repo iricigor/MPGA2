@@ -100,12 +100,22 @@ The account-free demo remains session-only:
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
 Google/Microsoft sign-in now loads the server-backed gallery. Albums, memberships
-and existing photo metadata are stored in Azure Table Storage and survive reload
+and photo metadata are stored in Azure Table Storage and survive reload
 and logout. Missing server configuration or denied access is shown as an error,
-never silently replaced by demo data. Persistent photo uploads, thumbnails and
-original-media retrieval are separate work in #30; until then the persistent
-gallery displays existing photo names and Table-backed properties without
-fetching Blob data. Demo photo selection and viewing are unchanged.
+never silently replaced by demo data. Admins and Contributors can upload still
+JPEG, PNG and WebP files (25,000,000 bytes and 50,000,000 pixels maximum per file;
+HEIC is not supported). The server decodes the image and stores the original
+unchanged in private Blob Storage. It applies EXIF orientation and strips
+metadata for WebP thumbnails (512 px, quality 80) and viewer previews (2048 px,
+quality 85), preserving aspect ratio without enlarging smaller photos.
+All album members can view original files and saved camera/GPS properties.
+Downloaded originals retain embedded metadata, including location.
+
+The API issues read-only links for one blob at a time after checking membership.
+Links are bearer credentials: anyone holding one may use it for up to five
+minutes from issue, even after removal. Copies already saved cannot be revoked.
+The browser reuses links in memory until 30 seconds before expiry, reauthorizes
+once on image failure, and displays failures rather than falling back to originals.
 
 The approved #29 policy is:
 - Only users with an existing Admin or Contributor membership may create albums.
@@ -128,21 +138,25 @@ The approved #29 policy is:
   Unknown users can still create a Clerk account, but see "You don't have access"
   with options to sign out or try the demo.
 
-### Table API operation and setup
+### Table and Blob API operation and setup
 
 Before running the deployment workflow, the
 operator must approve updated public privacy/terms text reflecting durable
 gallery records, identity-bound membership access and title-only visibility
-for members of other albums. The currently published policy text describes the previous local-only
-gallery and must not accompany enabled persistent processing unchanged.
+for members of other albums, original and GPS sharing, and the five-minute link window.
 
-Use a standard general-purpose v2 account shared with future private Blob
+Use a standard general-purpose v2 account shared with private Blob
 containers, not Cosmos DB Table API. Table capacity, read/write/list transactions
 and applicable transfers are billable separately from Static Web Apps Free.
 At the illustrative rates discussed for #29, 1 GB and one million operations
 are about US$0.081/month (about 1.85 CZK at 22.85 CZK/USD), excluding transfer,
 Blob usage and taxes; confirm region/redundancy pricing before provisioning.
-Queries, membership binding and transaction guard writes also incur operations.
+Before deploying, budget for three blob writes per photo, storage for all three
+variants, read transactions, outbound transfer, Table operations, and Functions
+memory and execution time for decoding, signing, retries and hourly cleanup.
+For example, 1,000 originals averaging 5 MB with 0.5 MB of derivatives each
+require about 5.5 GB and at least 3,000 writes. Check [Blob pricing](https://azure.microsoft.com/pricing/details/storage/blobs/)
+and [Functions pricing](https://azure.microsoft.com/pricing/details/functions/) for each environment.
 Azurite is free for local development.
 
 Static Web Apps hosts the frontend only. The built-in managed Functions do not
@@ -151,7 +165,9 @@ Flex Consumption Function Apps, one per environment. Each has a dedicated
 user-assigned managed identity, gallery account and separate host/package
 storage. Shared keys are disabled. The app gets Storage Table Data Contributor
 on its gallery table only and Storage Blob Data Owner on its own host account.
-No storage key, connection string or SAS is needed for deployment or runtime.
+It also needs Storage Blob Data Contributor on the private `photos` container
+and Storage Blob Delegator on the gallery account for user delegation SAS.
+Cloud credentials stay server-side; no account keys or preconfigured SAS are needed.
 
 In GitHub Settings -> Environments, create `development` and `production`,
 restrict deployments to `main`, and protect production with approval where
@@ -159,7 +175,7 @@ available. Both environments use one deployment identity. GitHub's repository-wi
 OIDC template uses `repo,ref` with the immutable repository prefix and
 `:ref:refs/heads/main`. Any main job with `id-token: write` can manage both
 environments. Scope Contributor to the group and restrict RBAC delegation to
-the two storage roles above for service principals. Deployment grants the
+the four storage roles above for service principals. Deployment grants the
 deployer table access for seeding. Runtime identities remain separate.
 
 Set `AZURE_*` as repository variables and the other variables per environment:
@@ -200,8 +216,9 @@ After changing production variables or secrets, run the main site workflow
 manually; configuration changes are not detected automatically.
 
 To wipe the development gallery, stop testing and run **Gallery API** with
-`RESET DEVELOPMENT`. This deletes the development gallery partition in batches
-then recreates the initial album and Admin; the table, permissions, Clerk users
+`RESET DEVELOPMENT`. This clears development records in batches, retaining
+only cleanup pointers for the hourly removal of associated blobs, then
+recreates the initial album and Admin; the table, permissions, Clerk users
 and production data remain intact. A reset is not atomic across batches; if
 interrupted, rerun the confirmed reset before resuming testing. There is no
 production reset input.
@@ -232,13 +249,25 @@ The standalone API exposes:
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details |
-| `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata |
+| `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
+| `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 
-Album entities hold `photoCount` and `coverPhotoId`; #30 must update these and a
-ready photo entity atomically only after complete ingestion. Photo rows are
+POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
+`?batch={uuid}&index={zero-based-index}`. The browser queues selections, with
+three files in flight and two automatic retries for transient failures. Manual
+retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
+its uploader and a server-assigned sequence. A ready replay checks filename
+and content digest and returns the existing `{id}`. Positions sort by batch
+then selection index, so the earliest successful photo becomes the cover.
+
+All three writes use a unique attempt prefix. Publication updates `photoCount`,
+`coverPhotoId` and the ready photo atomically under album and photo ETags.
+Failed attempts claim cleanup conditionally; a lost commit response cannot
+delete published blobs. An hourly timer reclaims pending or cleaning rows
+older than one hour. Photo rows are
 `p!{albumId}!{zero-padded-sort-key}!{photoId}`; chronological/explicit sort order
 is lexical. Records contain `kind=photo`, `albumId`, `id`, `name`, `contentType`,
 `size`, `width`, `height`, `state=ready` and `properties` as a JSON array of
@@ -260,7 +289,7 @@ not a snapshot across concurrent writes.
 The API verifies a Bearer session JWT's signature, expiry, issuer and authorized
 party, then retrieves the Clerk user to use only verified emails and reject
 banned/locked users. No browser-supplied identity/role, demo token or SWA identity
-header is trusted. It does not contact Blob Storage. Before any routing, every
+header is trusted. Before any routing, every
 gallery request requires a membership bound to the Clerk user, or an unassigned
 one matching a verified email; otherwise it returns 403 with
 `code: "no_membership"` and no album data. This adds one indexed query per verified
@@ -269,16 +298,18 @@ effect on the next API request; Clerk sessions themselves are not revoked.
 Do not cache these private responses.
 
 For local storage, run `npm ci --prefix api` and then
-`node api/node_modules/azurite/dist/src/table/main.js --inMemoryPersistence`
-in a separate terminal. Create `Mpga2Local` using a local storage explorer,
+`npx --prefix api azurite --inMemoryPersistence --skipApiVersionCheck`
+in a separate terminal. Create table `Mpga2Local` and private blob container
+`photos` using a local storage explorer. Azurite alone uses emulator-signed
+links over loopback HTTP. Set `AzureWebJobsStorage=UseDevelopmentStorage=true`,
 configure the ignored API settings, seed the operator's initial album, then
 run the API and Vite as described below. The in-memory emulator discards its
 data when stopped; omit that option and choose an explicit local data directory
 if cross-restart persistence is needed.
 
 `node --test tests/table-api.test.ts tests/gallery-api.test.ts` starts an isolated
-in-memory Azurite process on an available local port, uses real Table SDK
-transactions and real signed test JWTs, and stops it afterwards. It does not
+set of in-memory Azurite services on available local ports, uses real Table
+transactions, Blob reads and signed test JWTs, and stops them afterwards. It does not
 access Azure or real Clerk users. API dev dependencies are required for these
 tests; deployment continues installing only runtime dependencies.
 

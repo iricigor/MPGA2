@@ -85,7 +85,7 @@ jobs:
         if: '!inputs.infrastructure'
         run: |
           mkdir "$RUNNER_TEMP/gallery-api"
-          cp -R api/*.js api/host.json api/package.json api/node_modules "$RUNNER_TEMP/gallery-api/"
+          cp -R api/*.js api/*.mjs api/host.json api/package.json api/node_modules "$RUNNER_TEMP/gallery-api/"
           rm "$RUNNER_TEMP/gallery-api/bootstrap.js"
       - uses: Azure/functions-action@v1
         if: '!inputs.infrastructure'

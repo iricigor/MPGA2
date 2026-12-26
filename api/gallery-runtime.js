@@ -1,4 +1,5 @@
 const { galleryTable, storageTarget } = require("./storage");
+const { galleryMedia } = require("./media");
 const { createClerkClient, verifyToken } = require("@clerk/backend");
 const { createGalleryApi, ApiError } = require("./gallery");
 const { createPublicKey } = require("node:crypto");
@@ -63,6 +64,7 @@ async function gallery(request, context) {
       const { parties } = configuration(env);
       handler = createGalleryApi({
         table: galleryTable(env),
+        media: galleryMedia(env),
         authenticate: createAuthentication(env, parties, createClerkClient({ secretKey: env.CLERK_SECRET_KEY })),
       });
     } catch {
@@ -73,4 +75,9 @@ async function gallery(request, context) {
   return handler(request, context);
 }
 
-module.exports = { gallery, configuration, clerkConfiguration, createAuthentication };
+async function cleanupPhotos() {
+  configuration(process.env);
+  await require("./photos").sweep(galleryTable(process.env), galleryMedia(process.env));
+}
+
+module.exports = { gallery, configuration, clerkConfiguration, createAuthentication, cleanupPhotos };
