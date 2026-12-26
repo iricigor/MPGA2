@@ -58,11 +58,20 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication.
 
+## Favicon
+
+The app and standalone policy pages use the spectrum-aperture favicon.
+`public/` contains 16px, 32px, 128px and 256px PNG versions, plus `favicon.ico`
+with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
+to the build output; they do not require authentication or JavaScript.
+The 16px PNG and ICO entry use simplified optical-size artwork with flat
+colors and a stronger central lens, rather than shrinking the detailed icon.
+
 ## Current state
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery with your profile in a popup on top. Click the popup, or anywhere outside it, to close it. Reloading the page keeps you logged in and opens the gallery without the popup.
+**Log in with Microsoft** and **Log in with Google** open the gallery with a welcome message on top, showing your name, avatar, email and sign-in provider. Choose **Go to gallery**, click the message or its backdrop, or press Escape to dismiss it without changing your session or gallery. Log out remains in the gallery header, not in the welcome message. Reloading the page keeps you logged in and opens the gallery without the welcome message.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
@@ -278,7 +287,7 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, close the profile popup, then
+- [ ] Google sign-in on localhost: first sign-up, close the welcome message, then
   reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry

@@ -28,7 +28,7 @@ This document describes the product as a whole. It does not track what has been 
 
 ## User workflow and interface
 
-- **Profile popup after sign-in:** a successful sign-in opens the album list with the person's profile in a popup on top: picture, name, email, sign-in provider and a log out button. Clicking the popup or anywhere outside it closes it. Reloading the page while signed in opens the album list without the popup.
+- **Welcome message after sign-in:** a successful sign-in opens the album list with a welcome greeting, picture, name, email, sign-in provider and a short gallery-oriented message. The **Go to gallery** button, clicking the message or its backdrop, and Escape dismiss it without logging out or changing gallery state. Initial focus stays on the greeting. No login or logout action appears in the message; logout remains in the gallery header. Reloading the page while signed in opens the album list without the welcome message.
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
 - **Album management:** albums can be renamed and have a description, location and date.
 - **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
