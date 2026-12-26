@@ -43,6 +43,15 @@ updates Google Auth Platform Branding and retries publishing; policy publication
 alone does not establish provider verification or working production sign-in.
 Public policy pages remain independent of Clerk-key configuration.
 
+## Favicon
+
+The app and standalone policy pages use the spectrum-aperture favicon.
+`public/` contains 16px, 32px, 128px and 256px PNG versions, plus `favicon.ico`
+with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
+to the build output; they do not require authentication or JavaScript.
+The 16px PNG and ICO entry use simplified optical-size artwork with flat
+colors and a stronger central lens, rather than shrinking the detailed icon.
+
 ## Current state
 
 ### Sign-in
