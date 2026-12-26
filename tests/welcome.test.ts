@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { signInProvider } from "../src/user-profile.ts";
+import type { ProfileInformation } from "../src/user-profile.ts";
 
 const homepage = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = stripTypeScriptTypes(
@@ -59,6 +61,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   };
   let signOuts = 0;
   let galleryStarts = 0;
+  let galleryIdentity: ProfileInformation | undefined;
   let galleryLogout: () => void = () => {};
   const galleryState = { albums: ["Existing album"] };
   const user = {
@@ -77,6 +80,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   runInNewContext(source, {
     Clerk: class { constructor() { return clerk; } },
     validateClerkPublishableKey: () => "test-key",
+    signInProvider,
     environment: {},
     document: {
       querySelector: node,
@@ -91,8 +95,9 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       addEventListener() {},
     },
     sessionStorage: { getItem: () => provider, removeItem() {} },
-    startGallery: (_container: unknown, _user: unknown, logout: () => void) => {
+    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void) => {
       galleryStarts++;
+      galleryIdentity = identity;
       galleryLogout = () => {
         galleryState.albums.length = 0;
         logout();
@@ -106,6 +111,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   return {
     node, galleryState,
     galleryStarts: () => galleryStarts,
+    galleryIdentity: () => galleryIdentity,
     signOuts: () => signOuts,
     logout: () => galleryLogout(),
   };
@@ -134,6 +140,13 @@ for (const provider of ["google", "microsoft"]) {
       assert.equal(page.node("#profile-email").textContent, "alex@example.com");
       assert.equal(page.node("#profile-provider").textContent, provider === "google" ? "Google" : "Microsoft");
       assert.equal(page.node("#profile-avatar-initials").textContent, "AE");
+      assert.deepEqual({ ...page.galleryIdentity() }, {
+        name: "Alex Example",
+        email: "alex@example.com",
+        role: "Admin",
+        imageUrl: "",
+        provider: provider === "google" ? "Google" : "Microsoft",
+      });
       // Button, content and backdrop clicks bubble to this same dialog handler.
       for (const target of [page.node("#welcome-dismiss"), page.node("#welcome-message"), popup]) {
         popup.open = true;

@@ -3,6 +3,7 @@ import { Clerk } from "@clerk/clerk-js";
 import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { showApiHealth } from "./api-health";
+import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
@@ -207,6 +208,16 @@ function displayName(): string {
   );
 }
 
+function currentSignInProvider(): string {
+  let selectedProvider: string | null = null;
+  try {
+    selectedProvider = sessionStorage.getItem(PROVIDER_SESSION_KEY);
+  } catch {
+    // The linked account information remains available without sessionStorage.
+  }
+  return signInProvider(clerk.user!.externalAccounts ?? [], selectedProvider);
+}
+
 function showWelcomePopup(): void {
   const user = clerk.user!;
   const greeting = displayName();
@@ -220,41 +231,8 @@ function showWelcomePopup(): void {
     emailEl.textContent =
       user.primaryEmailAddress?.emailAddress ?? "(no email)";
 
-  // Provider label
-  const storedProvider = (() => {
-    try {
-      return sessionStorage.getItem(PROVIDER_SESSION_KEY) as Provider | null;
-    } catch {
-      return null;
-    }
-  })();
-
-  const externalAccounts = user.externalAccounts ?? [];
-  let detectedProvider: Provider | null = null;
-
-  if (externalAccounts.length === 1) {
-    const strategy = externalAccounts[0].verification?.strategy ?? "";
-    if (strategy.includes("google")) detectedProvider = "google";
-    else if (
-      strategy.includes("microsoft") ||
-      strategy.includes("oauth_microsoft")
-    )
-      detectedProvider = "microsoft";
-  }
-
-  const resolvedProvider: Provider | null =
-    detectedProvider ?? storedProvider ?? null;
-
   const providerLabelEl = document.querySelector("#profile-provider");
-  if (providerLabelEl) {
-    if (resolvedProvider === "google") {
-      providerLabelEl.textContent = "Google";
-    } else if (resolvedProvider === "microsoft") {
-      providerLabelEl.textContent = "Microsoft";
-    } else {
-      providerLabelEl.textContent = "Social sign-in";
-    }
-  }
+  if (providerLabelEl) providerLabelEl.textContent = currentSignInProvider();
 
   // Avatar: provider image or generated initials
   const avatarImg = document.querySelector<HTMLImageElement>("#profile-avatar");
@@ -300,7 +278,7 @@ function showGallery(open: boolean): void {
 
 /**
  * Opens the gallery for the Clerk user and returns its logout function.
- * Everyone is an Admin until roles are stored and confirmed.
+ * New local albums use the existing initial Admin membership.
  */
 function openSignedInGallery(): () => void {
   showGallery(true);
@@ -310,6 +288,8 @@ function openSignedInGallery(): () => void {
       name: displayName(),
       email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
       role: "Admin",
+      imageUrl: clerk.user!.imageUrl,
+      provider: currentSignInProvider(),
     },
     () => void signOut()
   );
@@ -348,7 +328,12 @@ demoLogin.addEventListener("click", () => {
   showGallery(true);
   startGallery(
     getElement<HTMLElement>("#gallery"),
-    { name: "Demo Admin", email: "demo.admin@example.com", role: "Admin" },
+    {
+      name: "Demo Admin",
+      email: "demo.admin@example.com",
+      role: "Admin",
+      provider: "Browser-local demo (no account)",
+    },
     () => {
       showGallery(false);
       demoLogin.focus();
