@@ -2,6 +2,8 @@
 import { Clerk } from "@clerk/clerk-js";
 import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
+import { showApiHealth } from "./api-health";
+import "./api-health.css";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 
@@ -354,6 +356,14 @@ demoLogin.addEventListener("click", () => {
       demoLogin.focus();
     }
   );
+});
+
+let stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"));
+window.addEventListener("pagehide", () => stopApiHealth());
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"));
+  }
 });
 
 main().catch((err: unknown) => {

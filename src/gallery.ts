@@ -79,6 +79,11 @@ export function startGallery(
   signedInUser: Omit<User, "id">,
   onLogout: () => void,
 ): () => void {
+  const healthPosition = document.getElementById("api-health-position");
+  const healthIndicator = document.getElementById("api-health");
+  if (!healthPosition || !healthIndicator) {
+    throw new Error("API health indicator is missing.");
+  }
   const store = createStore(signedInUser);
   const photoUrls = new Set<string>();
   let view: View = { name: "albums" };
@@ -592,14 +597,15 @@ export function startGallery(
       ?.focus();
   }
 
-  function logOut(): void {
+  const logOut = (): void => {
     active = false;
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
+    healthPosition.append(healthIndicator);
     container.replaceChildren();
     onLogout();
-  }
+  };
 
   container.replaceChildren(
     el(
@@ -611,6 +617,7 @@ export function startGallery(
         { className: "muted" },
         `${signedInUser.name} · ${signedInUser.role}`,
       ),
+      healthIndicator,
       el(
         "button",
         { type: "button", className: "button", onclick: logOut },

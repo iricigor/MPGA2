@@ -12,6 +12,7 @@ on:
       - assets/**
       - public/**
       - src/**
+      - api/**
       - package.json
       - package-lock.json
       - tsconfig.json
@@ -27,6 +28,7 @@ on:
       - assets/**
       - public/**
       - src/**
+      - api/**
       - package.json
       - package-lock.json
       - tsconfig.json
@@ -64,6 +66,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Install API runtime dependencies
+        run: npm ci --prefix api --omit=dev
+
       - name: Compile TypeScript
         run: npm run build
         env:
@@ -97,6 +102,8 @@ jobs:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           action: upload
           app_location: .swa-deploy
+          api_location: api
+          skip_api_build: true
           skip_app_build: true
           production_branch: main
 
@@ -243,6 +250,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Install API runtime dependencies
+        run: npm ci --prefix api --omit=dev
+
       - name: Compile TypeScript
         run: npm run build
         env:
@@ -276,6 +286,8 @@ jobs:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           action: upload
           app_location: .swa-deploy
+          api_location: api
+          skip_api_build: true
           skip_app_build: true
           production_branch: main
 

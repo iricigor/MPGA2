@@ -83,6 +83,33 @@ Vite's own build mode does not select the authentication environment.
 
 ## Development
 
+### API health
+
+The small circle to the left of the gallery's Log out button is hidden on the
+welcome screen. The app checks public `GET /api/health` immediately and every
+15 seconds, independently of sign-in. It is gray while checking, green for HTTP
+200 JSON `{"status":"ok"}`, and red for failure (including a five-second timeout).
+Hover over it or use its accessible label for the status. Each result triggers a
+one-second pulse unless reduced motion is enabled. This is API liveness only,
+not a storage-readiness check, and exposes no user or infrastructure details.
+
+The API uses Azure Static Web Apps managed Functions (Node.js 22); no separate
+Function App or application storage is needed for health. Clerk remains
+responsible for authentication. Future gallery APIs must verify Clerk tokens
+and album permissions server-side; the health endpoint intentionally stays public.
+
+For local API development, install Node.js 22 and
+[Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local).
+Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
+`api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
+`npm run dev` proxies `/api` to port 7071. Without the API running, the indicator
+correctly turns red; authentication and the browser-local demo still work.
+The health function needs no Azurite or application-storage connection.
+`npm run preview` does not proxy the API; use the Vite dev server for local
+full-stack checks, or an Azure deployment for the production routing.
+
+### Frontend
+
 ```sh
 npm ci          # install dependencies
 npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
@@ -280,7 +307,7 @@ The **🚀 Deploy to Azure Static Web Apps** workflow runs automatically when de
 
 | Event | Paths | Result |
 |---|---|---|
-| Push to `main` | `index.html`, `assets/**`, `public/**`, `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
+| Push to `main` | `index.html`, `assets/**`, `public/**`, `src/**`, `api/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, or the workflow file itself | Production deployment |
 | PR opened / reopened / synchronised targeting `main` (same-repo only) | same paths | Ephemeral preview deployment |
 | PR closed targeting `main` (same-repo only) | same paths | Preview environment removed |
 
@@ -309,6 +336,13 @@ To redeploy the current `main` branch to production without waiting for a new co
 
 ### What is deployed
 
-The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The deployed artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
+The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
+
+Both production and same-repo previews also install the API's locked runtime
+dependencies and deploy the ready-to-run `api/` directory with `skip_api_build`.
+The managed API runs Node.js 22 as selected in `public/staticwebapp.config.json`.
+API-only changes trigger the same deployment and preview lifecycle as frontend
+changes. After deployment, `/api/health` must return HTTP 200 JSON without sign-in;
+the status circle must also work for demo and authenticated users.
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.

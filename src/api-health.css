@@ -1,0 +1,18 @@
+.api-health {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #737373;
+  box-shadow: 0 0 0 1px #525252;
+}
+
+.api-health[data-state="alive"] {
+  background: #107c10;
+}
+
+.api-health[data-state="unavailable"] {
+  background: #b91c1c;
+}
