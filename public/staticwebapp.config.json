@@ -1,6 +1,14 @@
 {
   "routes": [
     {
+      "route": "/privacy",
+      "rewrite": "/privacy.html"
+    },
+    {
+      "route": "/terms",
+      "rewrite": "/terms.html"
+    },
+    {
       "route": "/sso-callback",
       "rewrite": "/index.html"
     }

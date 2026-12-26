@@ -1,0 +1,76 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  padding: 24px;
+  color: #242424;
+  background: #f3f6fa;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.legal-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(20px, 5vw, 48px);
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 16px;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+a {
+  color: #005a9e;
+  text-underline-offset: 3px;
+}
+
+a:focus-visible {
+  outline: 3px solid #005a9e;
+  outline-offset: 3px;
+}
+
+h1,
+h2 {
+  line-height: 1.25;
+}
+
+h1 {
+  margin: 24px 0 12px;
+  font-size: clamp(1.75rem, 6vw, 2.5rem);
+}
+
+h2 {
+  margin-top: 32px;
+  font-size: 1.3rem;
+}
+
+.review-date {
+  color: #525252;
+}
+
+footer {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid #d1d1d1;
+}
+
+@media (max-width: 420px) {
+  body {
+    padding: 12px;
+  }
+}

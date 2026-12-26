@@ -2,17 +2,46 @@
 
 My Photo Gallery App, attempt two
 
-> ⚠️ **Temporary development-instance notice**
-> Localhost, Azure PR previews, and the public **production** deployment all
-> currently use a single Clerk **Development** instance.  
-> Clerk development instances have a relaxed security posture, a **100-user
-> cap**, a shared identity pool across all three environments, **non-migratable
-> users**, shared provider credentials, and cannot be treated as
-> production-grade.  
-> This setup is intentional and temporary; it will be replaced in a future
-> issue.
+> **Separate authentication environments**
+> Localhost and Azure PR previews use **PhotoGalleryApp Development**.
+> Production deployment builds use **PhotoGalleryApp Production**.
+> Development users and sessions do not migrate to production; users must
+> sign in to create a production account. Development instances are not
+> production-grade and must never be used as a production fallback.
 
 The full product is described in the [product requirements](docs/PRD.md).
+
+## Galleb public policies
+
+The public homepage identifies Galleb and describes the current browser-local
+gallery. Its privacy, terms and support links remain visible without JavaScript
+or working authentication.
+
+The owner-reviewed policies cover Google sign-in, Microsoft sign-in and demo
+use. The standalone pages do not load Clerk or require a session:
+
+| Page | Intended production URL |
+|---|---|
+| Privacy policy | https://galleb.iric.online/privacy |
+| Terms of service | https://galleb.iric.online/terms |
+
+Vite copies `public/privacy.html`, `public/terms.html` and `public/legal.css` to
+the build output. `public/staticwebapp.config.json` maps the extensionless policy
+paths to those files and preserves the OAuth callback rewrite. Vite preview does
+not emulate Azure routing; use the `.html` paths for a local static-page preview.
+
+Before publishing substantive policy changes, verify actual application data
+handling and obtain owner approval of the text. Do not invent provider retention
+periods or account-deletion services. The monitored support group is public;
+users must not post credentials, private photos or sensitive account information.
+
+After the reviewed changes reach `main`, verify the deployment workflow succeeds
+and the production homepage and both policy URLs return the correct content over
+HTTPS without a session. These intended URLs are not proof of deployment.
+Record verified URLs and any remaining blockers in #21. The owner then manually
+updates Google Auth Platform Branding and retries publishing; policy publication
+alone does not establish provider verification or working production sign-in.
+Public policy pages remain independent of Clerk-key configuration.
 
 ## Current state
 
@@ -39,48 +68,97 @@ Current limits, for every login:
 ## Authentication overview
 
 Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK.
-The app supports **Microsoft** and **Google** social sign-in via Clerk's
-shared development credentials — no custom Google Cloud or Microsoft Entra
-registration is required during this phase.
+The app supports **Microsoft** and **Google** social sign-in. Development uses
+Clerk's shared provider credentials; production uses the operator-owned
+Google and Microsoft connections configured in PhotoGalleryApp Production.
 
 `VITE_CLERK_PUBLISHABLE_KEY` is a **browser-side, environment-specific** key
-(it begins with `pk_test_…`).  It is safe to embed in the built JavaScript
+(it begins with `pk_test_…` or `pk_live_…`). It is safe to embed in the built JavaScript
 bundle but must **not** be committed to source control because it is tied to a
-specific Clerk instance.  The app validates at startup that the key is present
-and is a development key, and otherwise shows a configuration error.
+specific Clerk instance. Both the build and frontend validate the key's class
+and encoded hostname. Missing, malformed or wrong-class configuration fails
+the build before deployment and shows a configuration error at runtime.
+`VITE_CLERK_ENVIRONMENT` selects `development` (the default) or `production`;
+Vite's own build mode does not select the authentication environment.
 
 ## Development
 
 ```sh
 npm ci          # install dependencies
 npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
-npm run build   # type-check and build a production bundle into dist/
+npm run build   # type-check and bundle into dist/; defaults to development auth
 npm run preview # preview the production build locally
 npm test        # run the unit tests (needs a Node.js version that runs TypeScript directly, such as 24)
 ```
 
 `npm run dev` needs a valid `.env.local` file (see the user-setup section
-below) for Microsoft and Google login.  Without one, the page displays a
-configuration error and only the demo admin login works.
+below) for Microsoft and Google login. Without one, the dev server displays a
+configuration error and only the demo admin login works. A build without valid
+configuration fails; demo login does not bypass deployment validation.
+
+## Production authentication deployment
+
+| Use | `VITE_CLERK_ENVIRONMENT` | GitHub repository variable |
+|---|---|---|
+| Localhost | `development` (default) | None; use `.env.local` |
+| PR preview build | `development` | `CLERK_DEVELOPMENT_PUBLISHABLE_KEY` (`pk_test_...`) |
+| Production build on `main` | `production` | `CLERK_PRODUCTION_PUBLISHABLE_KEY` (`pk_live_...`) |
+
+1. Open [Clerk Dashboard](https://dashboard.clerk.com), select **PhotoGalleryApp**,
+   then **Production -> API keys**. Copy the public publishable key, not a secret
+   key. Verify the configured production domain and provider connections.
+2. In GitHub **Settings -> Secrets and variables -> Actions -> Variables**,
+   set `CLERK_PRODUCTION_PUBLISHABLE_KEY` to that `pk_live_...` value.
+   Set `CLERK_DEVELOPMENT_PUBLISHABLE_KEY` from **PhotoGalleryApp ->
+   Development -> API keys** to its `pk_test_...` value. Provider client secrets
+   remain only in Clerk; no `sk_live_...` key or backend API is needed.
+3. For localhost, copy `.env.local.example` and fill in the same PhotoGalleryApp
+   development key. Earlier builds used **My Application** development instead:
+   its users and sessions do not transfer. Existing testers must sign in again
+   and create a PhotoGalleryApp development account as needed. Preview testers
+   share that development pool, not the production pool.
+4. Review a PR preview before merging. The workflow explicitly selects
+   development auth even though `vite build` defaults to Vite production mode.
+   It never injects the live repository variable into preview builds.
+5. Merge the reviewed change to `main` to deploy production, or dispatch the
+   workflow with **Branch: main**. Dispatching from another branch fails before
+   checkout/build/deployment. Production builds require the live key; there is
+   no fallback to the development variable.
+6. Verify both providers, profile display, linking, session restoration, visible
+   errors/retry and logout on the owned HTTPS domain. Confirm preview users appear
+   only in Development and production users only in Production. Build validation
+   does not prove DNS, provider credentials or interactive sign-in are working.
+
+To replace a publishable key, copy the replacement from the same application's
+correct instance, update its repository variable and rebuild that environment.
+Changing a variable alone does not update an already deployed bundle. If a
+production promotion fails, restore a reviewed production-capable revision on
+`main` and rebuild with the valid live key. Never roll back to a development-key
+production deployment or change preview keys to live keys.
+
+See [Clerk environments](https://clerk.com/docs/guides/development/managing-environments),
+[production deployment](https://clerk.com/docs/guides/development/deployment/production),
+and [GitHub Actions variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables).
 
 ## User setup required outside the repository
 
 For owned Microsoft credentials in the Clerk **production** instance, see the
 [Microsoft OAuth script and operator guide](docs/MICROSOFT-OAUTH.md).
-This is separate from the development-instance setup below and does not change
-the frontend key or deployment. Google production configuration remains manual.
+Provider registration is separate from the frontend key and deployment.
+Google production configuration remains manual.
 
 > **Who performs these steps:** the repository operator (human).
 > The developer (AI agent) does not create Clerk accounts, copy real keys, or
 > run interactive OAuth flows.
 
-Complete every step below before testing authentication on localhost, a PR
-preview, or production.
+Complete every step below before testing authentication on localhost or a PR
+preview. Use the production deployment section for the live environment.
 
 ### Step 1 — Create or select a Clerk application
 
 1. Go to [https://dashboard.clerk.com](https://dashboard.clerk.com) and sign in or create a free account.
-2. Create a new application (or open an existing one).
+2. Open the existing **PhotoGalleryApp**, rather than creating or selecting a
+   different application.
 3. Clerk automatically creates a **Development** instance.  Confirm you are
    viewing the Development instance in the top-left environment switcher.
 4. **No credit card or paid plan is required.**  Stay on the **Hobby** tier.
@@ -132,8 +210,7 @@ provider buttons are visible.
 
 ### Step 6 — Add the key as a GitHub repository variable
 
-This makes the key available to PR-preview and production builds in GitHub
-Actions.
+This makes the key available only to PR-preview builds in GitHub Actions.
 
 1. In the GitHub repository, go to **Settings → Secrets and variables →
    Actions → Variables** tab.
@@ -142,7 +219,7 @@ Actions.
    Value: your `pk_test_…` key (same value as `.env.local`).
 4. Click **Add variable**.
 
-**Expected result:** the next PR-preview or production workflow build succeeds
+**Expected result:** the next PR-preview workflow build succeeds
 and the deployed site accepts sign-in.
 
 > **Note:** This is a **repository variable** (`vars.`), not a secret.
@@ -161,10 +238,11 @@ After completing steps 1–6, perform these checks and report results.
   option.
 - [ ] Google sign-in on PR preview (after developer confirms deployment).
 - [ ] Microsoft sign-in on PR preview.
-- [ ] After merge: Google sign-in on production URL.
-- [ ] After merge: Microsoft sign-in on production URL.
+- [ ] After production promotion: Google and Microsoft sign-in on the owned
+  domain, using PhotoGalleryApp Production and the live key.
 - [ ] Verify that all users appear in **Clerk Dashboard → Users** under the
-  Development instance.
+  PhotoGalleryApp Development instance for localhost/previews, and Production
+  for the owned production domain.
 - [ ] Confirm Clerk remains on Hobby with no billing or payment method added.
 
 Report results to the developer without sharing tokens, raw provider error
@@ -175,11 +253,11 @@ messages, or the key itself.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | "VITE_CLERK_PUBLISHABLE_KEY is missing" on page load | `.env.local` not created or key not set | Create `.env.local` from `.env.local.example` and add your key |
-| "not a development key" error | Using a `pk_live_` production key | Use only a `pk_test_…` key during this phase |
+| Wrong-class key error | Key does not match `VITE_CLERK_ENVIRONMENT` | Use `pk_test_...` for development and `pk_live_...` only for production |
 | OAuth redirect fails or loops | Clerk Dashboard origin not auto-detected | In Development mode Clerk accepts all localhost/preview origins automatically; if still failing confirm you are using a `pk_test_…` key |
 | Page not found (404) at `/sso-callback` | The host does not serve the app at the OAuth callback path | Confirm `staticwebapp.config.json` was deployed; it is copied from `public/` into `dist/` |
 | 100-user limit reached | Clerk Development instance cap | Remove test users in Clerk Dashboard → Users |
-| GitHub Actions build fails with "key missing" | GitHub repository variable not set | Follow Step 6 above |
+| GitHub Actions build fails with "key missing" | Environment's repository variable not set | Set the development or production variable according to the environment table |
 | Sign-in modal shows an error about the strategy | Social connection not enabled in Clerk | Follow Step 2 above |
 
 ## Deploy to Azure Static Web Apps

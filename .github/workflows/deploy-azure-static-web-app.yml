@@ -67,6 +67,7 @@ jobs:
       - name: Compile TypeScript
         run: npm run build
         env:
+          VITE_CLERK_ENVIRONMENT: development
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
@@ -220,6 +221,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Require main for production deployment
+        shell: bash
+        env:
+          DEPLOY_REF: ${{ github.ref }}
+        run: |
+          if [[ "$DEPLOY_REF" != "refs/heads/main" ]]; then
+            echo "::error::Production deployment must run from main."
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v6
 
@@ -235,7 +246,8 @@ jobs:
       - name: Compile TypeScript
         run: npm run build
         env:
-          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
+          VITE_CLERK_ENVIRONMENT: production
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
 
       - name: Stage deployment files
         shell: bash
