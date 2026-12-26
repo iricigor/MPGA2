@@ -6,6 +6,38 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 const homepage = read("../index.html");
 const config = JSON.parse(read("../public/staticwebapp.config.json"));
 
+test("all public pages declare favicon assets with matching formats and dimensions", () => {
+  for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
+    assert.match(page, /<link rel="icon" href="\/favicon\.ico" type="image\/x-icon" \/>/);
+    for (const size of [16, 32, 128, 256]) {
+      assert.ok(
+        page.includes(`<link rel="icon" href="/favicon-${size}.png" type="image/png" sizes="${size}x${size}" />`),
+        `Missing ${size}px favicon declaration`,
+      );
+    }
+  }
+  for (const size of [16, 32, 128, 256]) {
+    const png = readFileSync(new URL(`../public/favicon-${size}.png`, import.meta.url));
+    assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    assert.equal(png.toString("ascii", 12, 16), "IHDR");
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), 4);
+  const dimensions = [];
+  for (let index = 0; index < 4; index++) {
+    const offset = 6 + index * 16;
+    const width = ico[offset] || 256;
+    assert.equal(ico[offset + 1] || 256, width);
+    assert.ok(ico.readUInt32LE(offset + 12) + ico.readUInt32LE(offset + 8) <= ico.length);
+    dimensions.push(width);
+  }
+  assert.deepEqual(dimensions, [16, 32, 48, 256]);
+});
+
 test("public policy routes serve standalone documents without authentication", () => {
   for (const path of ["/privacy", "/terms"]) {
     const route = config.routes.find((candidate: { route: string }) => candidate.route === path);
