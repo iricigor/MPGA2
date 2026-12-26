@@ -1,5 +1,6 @@
 node_modules/
 dist/
+test-results/
 .swa-deploy/
 .env.local
 .env.*.local
