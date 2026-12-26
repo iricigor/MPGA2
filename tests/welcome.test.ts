@@ -70,14 +70,21 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   let openDemo: () => void = () => {};
   const galleryState = { albums: ["Existing album"] };
   const user = {
+    id: "user_alex",
     firstName: "Alex",
     lastName: "Example",
     primaryEmailAddress: { emailAddress: "alex@example.com" },
     externalAccounts: [{ verification: { strategy: `oauth_${provider}` } }],
     imageUrl: "",
   };
+  type AccountListener = (resources: { user: { id: string } | null | undefined }) => void;
+  const listeners = new Set<AccountListener>();
   const clerk = {
     user: returningUser ? user : null,
+    addListener(listener: AccountListener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     async load() {},
     async handleRedirectCallback() { this.user = user; },
     async signOut() {
@@ -125,6 +132,11 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     galleryStarts: () => galleryStarts,
     galleryIdentity: () => galleryIdentity,
     signOuts: () => signOuts,
+    changeAccount(id: string | null | undefined) {
+      const next = id ? { ...user, id } : id;
+      clerk.user = next ?? null;
+      for (const listener of [...listeners]) listener({ user: next });
+    },
     logout: () => galleryLogout(),
     openDemo: () => openDemo(),
   };
@@ -201,4 +213,23 @@ test("restoring a session opens the gallery without another welcome", async () =
   assert.equal(page.galleryStarts(), 1);
   assert.equal(page.node("#gallery").hidden, false);
   assert.equal(page.node("#welcome-popup").shown, 0);
+});
+
+test("a session changed in another tab closes the previous user's gallery without signing out the next", async () => {
+  const page = await signedInPage("/");
+  page.changeAccount(undefined);
+  page.changeAccount("user_alex");
+  assert.equal(page.galleryStarts(), 1);
+  assert.deepEqual(page.galleryState.albums, ["Existing album"]);
+
+  page.changeAccount("user_blair");
+  assert.deepEqual(page.galleryState.albums, []);
+  assert.equal(page.galleryStarts(), 2);
+  assert.equal(page.node("#gallery").hidden, false);
+
+  page.changeAccount(null);
+  assert.equal(page.galleryStarts(), 2);
+  assert.equal(page.node("#gallery").hidden, true);
+  assert.equal(page.node("#login-section").hidden, false);
+  assert.equal(page.signOuts(), 0);
 });
