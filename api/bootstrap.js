@@ -18,7 +18,12 @@ async function bootstrap(env = process.env) {
   const table = TableClient.fromConnectionString(env.TABLE_STORAGE_CONNECTION_STRING, env.TABLE_STORAGE_TABLE, {
     allowInsecureConnection: mode === "local",
   });
+  await seed(table, { subject, email, name, title });
+}
+
+async function seed(table, { subject, email, name, title }, deployment = false) {
   for await (const entity of table.listEntities({ queryOptions: { filter: `PartitionKey eq '${partitionKey}' and kind eq 'album'` } })) {
+    if (deployment) return false;
     if (entity) throw new Error("This table already has an album. Bootstrap is only for an empty gallery.");
   }
   const id = randomUUID();
@@ -33,13 +38,27 @@ async function bootstrap(env = process.env) {
       subject, name, email, role: "Admin",
     }],
   ]);
+  return true;
+}
+
+async function seedProduction(env, connect = TableClient.fromConnectionString) {
+  const email = env.BOOTSTRAP_EMAIL?.trim().toLowerCase();
+  const connection = env.BOOTSTRAP_TABLE_CONNECTION_STRING;
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !connection || !/^TableEndpoint=https:\/\/[^;]+;SharedAccessSignature=.+$/i.test(connection)) {
+    throw new Error("Production bootstrap requires an email and an HTTPS Table SAS connection.");
+  }
+  const table = connect(connection, "Mpga2Production");
+  // As with any email assignment, only a verified Clerk identity can claim it.
+  return seed(table, { subject: "", email, name: "Gallery Admin", title: "First album" }, true);
 }
 
 if (require.main === module) {
-  bootstrap().then(
-    () => console.log("The first album and Admin membership were seeded."),
+  const deployment = process.argv[2] === "--production-deploy";
+  (deployment ? seedProduction(process.env) : bootstrap()).then(
+    (created) => console.log(created === false ? "Gallery already initialized; no changes." : "The first album and Admin membership were seeded."),
     () => { console.error("Bootstrap failed. Check the target table, configuration, verified identity and whether the gallery is already seeded."); process.exitCode = 1; },
   );
 }
 
-module.exports = { bootstrap };
+module.exports = { bootstrap, seedProduction };

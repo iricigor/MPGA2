@@ -130,7 +130,19 @@ settings and the relevant SWA environment's application settings. These
 credentials must not appear in frontend bundles, source, issue comments or logs.
 Use separate least-privilege operator credentials to create the table.
 
-To seed the first album, verify the target environment and an existing Clerk
+For automatic production seeding, set the GitHub Actions secret
+`GALLERY_PRODUCTION_ADMIN_EMAIL` to the intended verified address. For the
+initial deployment only, set `GALLERY_PRODUCTION_BOOTSTRAP_SAS` to a short-lived
+read/add SAS connection string scoped to `Mpga2Production`, in the format
+`TableEndpoint=https://<account>.table.core.windows.net;SharedAccessSignature=<sas>`.
+After the site deploys from main, the workflow creates "First album" and its
+Admin membership together if the gallery is empty. The first matching verified
+Clerk identity claims the membership on access. This grants no global role.
+Existing albums are left untouched, including after a change of administrator.
+Remove the bootstrap SAS after seeding; without it the step reports a skip.
+No Clerk secret is needed by this step. Previews never run it.
+
+Alternatively, for manual seeding, verify the target environment and an existing Clerk
 user's ID and verified email in that environment. Set `BOOTSTRAP_USER_ID`,
 `BOOTSTRAP_EMAIL`, `BOOTSTRAP_NAME`, `BOOTSTRAP_ALBUM_TITLE` and
 `MPGA2_BOOTSTRAP_CONFIRM=yes` in the operator process, alongside the above

@@ -42,7 +42,7 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
   let started = false;
-  for (let attempt = 0; attempt < 60; attempt++) {
+  for (let attempt = 0; attempt < 300; attempt++) {
     if (emulator.exitCode !== null) assert.fail(logs);
     try { await table.createTable(); started = true; break; }
     catch (error) {
@@ -52,7 +52,7 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
     }
   }
   assert.ok(started, logs);
-  const { bootstrap } = require("./bootstrap");
+  const { bootstrap, seedProduction } = require("./bootstrap");
   const bootstrapTable = TableClient.fromConnectionString(connection, "Mpga2LocalBootstrapTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
@@ -74,6 +74,29 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   assert.equal(initial.find((entity) => entity.kind === "membership").role, "Admin");
   assert.equal(initial.find((entity) => entity.kind === "membership").email, "first@example.com");
   await assert.rejects(bootstrap(bootstrapEnv), /already has an album/);
+  const deploymentTable = TableClient.fromConnectionString(connection, "Mpga2Production", {
+    allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
+  });
+  await deploymentTable.createTable();
+  const deploy = {
+    BOOTSTRAP_EMAIL: "ADA@example.com",
+    BOOTSTRAP_TABLE_CONNECTION_STRING: "TableEndpoint=https://example.table.core.windows.net;SharedAccessSignature=test",
+  };
+  const connect = (_connection: string, name: string) => {
+    assert.equal(name, "Mpga2Production");
+    return deploymentTable;
+  };
+  await assert.rejects(seedProduction({ ...deploy, BOOTSTRAP_EMAIL: "" }, connect), /requires/);
+  assert.equal(await seedProduction(deploy, connect), true);
+  assert.equal(await seedProduction({ ...deploy, BOOTSTRAP_EMAIL: bob.emails[0] }, connect), false);
+  const load = (identity: typeof ada) => createGalleryApi({
+    table: deploymentTable, authenticate: async () => identity,
+  })({ method: "GET", params: {}, url: "http://localhost/api/albums" });
+  assert.equal((await load(bob)).jsonBody.canCreate, false);
+  const owner = await load(ada);
+  assert.equal(owner.jsonBody.items.length, 1);
+  assert.equal(owner.jsonBody.items[0].role, "Admin");
+  assert.equal((await load({ ...ada, subject: "user_other" })).jsonBody.canCreate, false);
   const seedAlbum = (id: string, title = "Private title") => ({
     partitionKey, rowKey: albumKey(id), kind: "album", id, title,
     description: "private description", location: "private location", date: "2026-12-26",

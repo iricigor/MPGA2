@@ -299,6 +299,19 @@ jobs:
             exit 1
           fi
 
+      - name: Seed the first production album if storage is ready
+        shell: bash
+        env:
+          BOOTSTRAP_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
+          BOOTSTRAP_TABLE_CONNECTION_STRING: ${{ secrets.GALLERY_PRODUCTION_BOOTSTRAP_SAS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BOOTSTRAP_TABLE_CONNECTION_STRING" ]]; then
+            echo "::notice::No bootstrap SAS configured; production gallery seeding skipped."
+            exit 0
+          fi
+          node api/bootstrap.js --production-deploy
+
       - name: Post or update production comment on merged PR
         if: github.event_name == 'push'
         uses: actions/github-script@v7
