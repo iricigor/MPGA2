@@ -87,6 +87,7 @@ test("missing sessions and denied access never become an empty successful galler
   assert.equal(mock.mock.callCount(), 0);
   const denied = createApiStore(currentUser, async () => "token");
   await assert.rejects(denied.load!(), (error: unknown) => error instanceof GalleryApiError && error.status === 403);
+  await assert.rejects(denied.load!(), (error: unknown) => error instanceof GalleryApiError && !error.noAccess);
   assert.deepEqual(denied.albums(), []);
   assert.equal(denied.canCreateAlbum!(), false);
 });

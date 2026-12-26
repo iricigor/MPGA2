@@ -4,6 +4,7 @@ import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
 import type { Album, Field, GalleryStore, Photo, Role, User } from "./store";
+import { GalleryApiError } from "./gallery-api";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 
@@ -83,6 +84,12 @@ export function startGallery(
   signedInUser: Omit<User, "id"> & ProfileInformation,
   onLogout: () => void,
   galleryStore?: GalleryStore,
+  session?: {
+    /** Called once, after the server first confirms access to the gallery. */
+    onReady?: () => void;
+    /** Leaves the signed-in gallery and opens the demo. */
+    onDemo: () => void;
+  },
 ): () => void {
   const healthPosition = document.getElementById("api-health-position");
   const healthIndicator = document.getElementById("api-health");
@@ -94,6 +101,7 @@ export function startGallery(
   let view: View = { name: "albums" };
   let active = true;
   let navigation = 0;
+  let ready = false;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -129,6 +137,10 @@ export function startGallery(
         else await store.loadAlbum?.(next.name === "album" ? next.id : next.albumId);
       } catch (reason) {
         if (!active || current !== navigation) return;
+        if (reason instanceof GalleryApiError && reason.noAccess) {
+          showNoAccess();
+          return;
+        }
         announce(reason instanceof Error ? reason.message : "The gallery could not be loaded.", true);
         content.replaceChildren(
           backButton("All albums", { name: "albums" }),
@@ -145,9 +157,32 @@ export function startGallery(
     if (next.name === "album" && next.photoId) {
       openViewer(next.id, next.photoId);
     }
+    if (!ready) {
+      ready = true;
+      session?.onReady?.();
+    }
+  }
+
+  function showNoAccess(): void {
+    announce("");
+    profileButton.hidden = true;
+    notice.hidden = true;
+    content.replaceChildren(
+      pageHeader("You don't have access"),
+      el("p", {}, `You're signed in as ${profile.email}, but you aren't a member of any album.`),
+      el("p", {}, "Ask an album Admin to add this email address, then reload this page."),
+      el("div", { className: "access-actions" },
+        el("button", { type: "button", className: "button primary", onclick: logOut }, "Sign out"),
+        ...(session ? [el("button", { type: "button", className: "button", onclick: () => leave(session.onDemo) },
+          "Sign out and try the demo")] : []),
+      ),
+    );
+    content.querySelector<HTMLElement>("h1")?.focus();
   }
 
   function render(): void {
+    profileButton.hidden = false;
+    notice.hidden = false;
     const albumId = view.name === "album" ? view.id : "";
     const usersAlbumId = view.name === "users" ? view.albumId : "";
     const album = store.album(albumId || usersAlbumId);
@@ -266,9 +301,7 @@ export function startGallery(
         el(
           "p",
           { className: "empty-state" },
-          store.persistent
-            ? "No albums yet. An operator must seed the first album and Admin membership."
-            : "No albums yet. Create your first album to start adding photos.",
+          "No albums yet. Create your first album to start adding photos.",
         ),
       ];
     }
@@ -726,15 +759,24 @@ export function startGallery(
       ?.focus();
   }
 
-  const logOut = (): void => {
+  const notice = el(
+    "p",
+    { className: "session-notice" },
+    store.persistent
+      ? "Signed-in gallery: albums and memberships are saved on the server. Roles apply per album. Photo uploads and media access are not available yet."
+      : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
+  );
+
+  const leave = (next: () => void): void => {
     active = false;
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
     healthPosition.append(healthIndicator);
     container.replaceChildren();
-    onLogout();
+    next();
   };
+  const logOut = (): void => leave(onLogout);
 
   container.replaceChildren(
     el(
@@ -749,13 +791,7 @@ export function startGallery(
         "Log out",
       ),
     ),
-    el(
-      "p",
-      { className: "session-notice" },
-      store.persistent
-        ? "Signed-in gallery: albums and memberships are saved on the server. Roles apply per album. Photo uploads and media access are not available yet."
-        : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
-    ),
+    notice,
     status,
     content,
   );

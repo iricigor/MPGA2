@@ -56,7 +56,8 @@ errors can scroll naturally; content is not clipped to enforce a fixed height.
 Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
-from live Clerk authentication.
+from live Clerk authentication. `npm run test:access` checks the "You don't have
+access" page in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -112,22 +113,27 @@ The approved #29 policy is:
   and its Admin membership; there is no first-user HTTP bypass.
 - An Admin's assignment confirms the member's album role; no self-confirmation
   or application-wide Admin role is introduced.
-- Signed-in users with verified email may see **album IDs and titles** even when
-  not members. Descriptions, dates, locations, counts, cover IDs, photos and users
+- A signed-in user may enter the gallery only with a membership in at least one
+  album (#32). Members of any album may see the **IDs and titles** of all albums,
+  including those they do not belong to. Descriptions, dates, locations, counts, cover IDs, photos and users
   require membership. Admins and Contributors may edit details; only Admins may
   add users, change another member's role or remove another member.
 - Adding a user sends no invitation and creates no Clerk account. The server
   binds an unassigned membership once to a matching **verified** Clerk email.
   Bound memberships follow the Clerk user ID when email changes and cannot be
   taken over by a different account that later acquires the same email.
-- Application-wide sign-in admission/approval remains separate in #32.
+- Adding someone to an album therefore also admits them to the application, and
+  removing them from their last album closes it from their next API request.
+  There is no application-wide administrator, block list or approval request.
+  Unknown users can still create a Clerk account, but see "You don't have access"
+  with options to sign out or try the demo.
 
 ### Table API operation and setup
 
 Before running the deployment workflow, the
 operator must approve updated public privacy/terms text reflecting durable
-gallery records, identity-bound membership access and title-only non-member
-visibility. The currently published policy text describes the previous local-only
+gallery records, identity-bound membership access and title-only visibility
+for members of other albums. The currently published policy text describes the previous local-only
 gallery and must not accompany enabled persistent processing unchanged.
 
 Use a standard general-purpose v2 account shared with future private Blob
@@ -252,9 +258,12 @@ not a snapshot across concurrent writes.
 The API verifies a Bearer session JWT's signature, expiry, issuer and authorized
 party, then retrieves the Clerk user to use only verified emails and reject
 banned/locked users. No browser-supplied identity/role, demo token or SWA identity
-header is trusted. It does not contact Blob Storage. Membership changes take
-effect on the next API authorization check; session-token revocation beyond
-Clerk token expiry and application-wide revocation are not implemented by #29.
+header is trusted. It does not contact Blob Storage. Before any routing, every
+gallery request requires a membership bound to the Clerk user, or an unassigned
+one matching a verified email; otherwise it returns 403 with
+`code: "no_membership"` and no album data. This adds one indexed query per verified
+email, plus a partition scan only when no email matches. Membership changes take
+effect on the next API request; Clerk sessions themselves are not revoked.
 Do not cache these private responses.
 
 For local storage, run `npm ci --prefix api` and then

@@ -120,8 +120,7 @@ async function completeOAuth(): Promise<void> {
   window.history.replaceState(null, "", "/");
 
   if (clerk.user) {
-    openSignedInGallery();
-    showWelcomePopup();
+    openSignedInGallery(showWelcomePopup);
     return;
   }
   showLoginSection();
@@ -279,9 +278,10 @@ function showGallery(open: boolean): void {
 
 /**
  * Opens the gallery for the Clerk user and returns its logout function.
- * Album roles and all access decisions are loaded from the server.
+ * Album roles and all access decisions are loaded from the server; onReady runs
+ * once the server confirms that this user may open the gallery.
  */
-function openSignedInGallery(): () => void {
+function openSignedInGallery(onReady?: () => void): () => void {
   showGallery(true);
   return startGallery(
     getElement<HTMLElement>("#gallery"),
@@ -299,10 +299,17 @@ function openSignedInGallery(): () => void {
       email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
     }, () => clerk.session?.getToken() ?? Promise.resolve(null)),
+    {
+      onReady,
+      onDemo: async () => {
+        if (await signOut()) demoLogin.click();
+      },
+    },
   );
 }
 
-async function signOut(): Promise<void> {
+/** Returns whether the session ended. */
+async function signOut(): Promise<boolean> {
   showGallery(false);
   setVisible("#login-section", false);
   setVisible("#logout-loading", true);
@@ -328,6 +335,7 @@ async function signOut(): Promise<void> {
       true
     );
   }
+  return !failed;
 }
 
 const demoLogin = getElement<HTMLButtonElement>("#demo-login");
