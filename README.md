@@ -43,6 +43,21 @@ updates Google Auth Platform Branding and retries publishing; policy publication
 alone does not establish provider verification or working production sign-in.
 Public policy pages remain independent of Clerk-key configuration.
 
+### Welcome layout
+
+At default zoom, the normal welcome state fits without scrolling at mobile
+360x640, 375x667, 390x844 and 414x896; tablet 768x1024; and desktop 1024x768,
+1280x720 and 1366x768 CSS-pixel viewports. Desktop uses two columns; mobile
+uses a compact card and omits the decorative illustration on short screens.
+The demo disclosure, all three login controls and public policy/support links
+remain visible. Smaller viewports, enlarged text, browser zoom and expanded
+errors can scroll naturally; content is not clipped to enforce a fixed height.
+
+Run `npx playwright install chromium` once, then `npm run test:welcome` for
+browser checks of these sizes, keyboard access, loading/error states and
+small-screen/enlarged-text scrolling. These checks isolate the welcome document
+from live Clerk authentication.
+
 ## Current state
 
 ### Sign-in
