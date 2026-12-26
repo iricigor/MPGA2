@@ -52,43 +52,56 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
     }
   }
   assert.ok(started, logs);
-  const { bootstrap, seedProduction } = require("./bootstrap");
+  const { bootstrap, seedDeployment } = require("./bootstrap");
   const bootstrapTable = TableClient.fromConnectionString(connection, "Mpga2LocalBootstrapTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
   await bootstrapTable.createTable();
-  const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const bootstrapEnv = {
-    GALLERY_ENVIRONMENT: "local", TABLE_STORAGE_TABLE: "Mpga2LocalBootstrapTest",
-    TABLE_STORAGE_CONNECTION_STRING: connection, CLERK_SECRET_KEY: "sk_test_example",
-    CLERK_JWT_KEY: publicKey.export({ format: "pem", type: "spki" }).toString(),
-    CLERK_ISSUER: "https://clerk.example.com", CLERK_AUTHORIZED_PARTIES: "http://localhost:3000",
+    GALLERY_ENVIRONMENT: "local",
     MPGA2_BOOTSTRAP_CONFIRM: "yes", BOOTSTRAP_USER_ID: "user_first",
     BOOTSTRAP_EMAIL: "FIRST@example.com", BOOTSTRAP_NAME: "First user", BOOTSTRAP_ALBUM_TITLE: "Initial album",
   };
   await assert.rejects(bootstrap({ ...bootstrapEnv, MPGA2_BOOTSTRAP_CONFIRM: "" }), /CONFIRM/);
-  await bootstrap(bootstrapEnv);
+  await bootstrap(bootstrapEnv, () => bootstrapTable);
   const initial = [];
   for await (const entity of bootstrapTable.listEntities()) initial.push(entity);
   assert.equal(initial.length, 3);
   assert.equal(initial.find((entity) => entity.kind === "membership").role, "Admin");
   assert.equal(initial.find((entity) => entity.kind === "membership").email, "first@example.com");
-  await assert.rejects(bootstrap(bootstrapEnv), /already has an album/);
+  await assert.rejects(bootstrap(bootstrapEnv, () => bootstrapTable), /already has an album/);
   const deploymentTable = TableClient.fromConnectionString(connection, "Mpga2Production", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
   await deploymentTable.createTable();
   const deploy = {
     BOOTSTRAP_EMAIL: "ADA@example.com",
-    BOOTSTRAP_TABLE_CONNECTION_STRING: "TableEndpoint=https://example.table.core.windows.net;SharedAccessSignature=test",
+    GALLERY_ENVIRONMENT: "production",
   };
-  const connect = (_connection: string, name: string) => {
-    assert.equal(name, "Mpga2Production");
+  const connect = (_env: unknown, operator: boolean) => {
+    assert.equal(operator, true);
     return deploymentTable;
   };
-  await assert.rejects(seedProduction({ ...deploy, BOOTSTRAP_EMAIL: "" }, connect), /requires/);
-  assert.equal(await seedProduction(deploy, connect), true);
-  assert.equal(await seedProduction({ ...deploy, BOOTSTRAP_EMAIL: bob.emails[0] }, connect), false);
+  await assert.rejects(seedDeployment({ ...deploy, BOOTSTRAP_EMAIL: "" }, connect), /requires/);
+  assert.equal(await seedDeployment(deploy, connect), true);
+  assert.equal(await seedDeployment({ ...deploy, BOOTSTRAP_EMAIL: bob.emails[0] }, connect), false);
+  const reset = { ...deploy, RESET_CONFIRMATION: "RESET DEVELOPMENT" };
+  await assert.rejects(seedDeployment(reset, connect), /restricted/);
+  await assert.rejects(seedDeployment({ ...reset, GALLERY_ENVIRONMENT: "development" }, connect), /restricted/);
+  const dev = TableClient.fromConnectionString(connection, "Mpga2Development", { allowInsecureConnection: true });
+  await dev.createTable();
+  const devEnv = { ...deploy, GALLERY_ENVIRONMENT: "development" };
+  assert.equal(await seedDeployment(devEnv, () => dev), true);
+  for (let i = 0; i < 2; i++) {
+    await dev.submitTransaction(Array.from({ length: 60 }, (_, j) => ["create", { partitionKey, rowKey: `sample${i}-${j}` }]));
+  }
+  assert.equal(await seedDeployment(devEnv, () => dev), false);
+  await assert.rejects(seedDeployment({ ...devEnv, RESET_CONFIRMATION: "yes" }, () => dev), /restricted/);
+  assert.ok(await dev.getEntity(partitionKey, "sample1-59"));
+  assert.equal(await seedDeployment({ ...devEnv, RESET_CONFIRMATION: "RESET DEVELOPMENT" }, () => dev), true);
+  const remaining = [];
+  for await (const row of dev.listEntities()) remaining.push(row.kind);
+  assert.deepEqual(remaining.sort(), ["album", "bootstrap", "membership"]);
   const load = (identity: typeof ada) => createGalleryApi({
     table: deploymentTable, authenticate: async () => identity,
   })({ method: "GET", params: {}, url: "http://localhost/api/albums" });
@@ -275,20 +288,30 @@ test("authentication outages and missing sessions fail explicitly without exposi
 test("fails closed for wrong-environment storage and authentication configuration", () => {
   const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const env = {
-    GALLERY_ENVIRONMENT: "local", TABLE_STORAGE_TABLE: "Mpga2Local", TABLE_STORAGE_CONNECTION_STRING: "UseDevelopmentStorage=true",
+    GALLERY_ENVIRONMENT: "local",
     CLERK_SECRET_KEY: "sk_test_example", CLERK_JWT_KEY: publicKey.export({ format: "pem", type: "spki" }).toString(), CLERK_ISSUER: "https://clerk.example.com",
     CLERK_AUTHORIZED_PARTIES: "http://localhost:3000",
   };
   assert.equal(configuration(env).mode, "local");
   assert.throws(() => configuration({ ...env, GALLERY_ENVIRONMENT: "production" }));
-  assert.throws(() => configuration({ ...env, TABLE_STORAGE_TABLE: "Mpga2Production" }));
+  assert.throws(() => configuration({ ...env, WEBSITE_SITE_NAME: "cloud" }));
   assert.throws(() => configuration({ ...env, CLERK_AUTHORIZED_PARTIES: "*" }));
+  assert.throws(() => configuration({ ...env, CLERK_AUTHORIZED_PARTIES: "https://*.example.com" }));
   assert.throws(() => configuration({ ...env, CLERK_SECRET_KEY: "sk_live_wrong" }));
   const cloud = {
-    ...env, GALLERY_ENVIRONMENT: "preview", TABLE_STORAGE_TABLE: "Mpga2PreviewPR123",
-    TABLE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=https;AccountName=test;AccountKey=test",
+    ...env, GALLERY_ENVIRONMENT: "development", GALLERY_STORAGE_ACCOUNT: "testaccount",
     CLERK_AUTHORIZED_PARTIES: "https://preview.example.com",
   };
   assert.throws(() => configuration(cloud), /policy/);
-  assert.equal(configuration({ ...cloud, GALLERY_POLICY_APPROVED: "true" }).mode, "preview");
+  assert.equal(configuration({ ...cloud, GALLERY_POLICY_APPROVED: "true" }).mode, "development");
+  const { galleryTable } = require("./storage");
+  assert.throws(() => galleryTable(cloud), /managed identity/);
+  const settings = { ...cloud, GALLERY_IDENTITY_CLIENT_ID: "00000000-0000-0000-0000-000000000001" };
+  assert.equal(galleryTable(settings).tableName, "Mpga2Development");
+  assert.equal(galleryTable({ ...settings, GALLERY_ENVIRONMENT: "production" }).tableName, "Mpga2Production");
+  const { parameters } = require("../scripts/gallery-parameters.cjs");
+  const input = { ...settings, GALLERY_POLICY_APPROVED: "true", GROUP: "dev", APP_NAME: "dev-api",
+    PRINCIPAL: "principal", ISSUER: env.CLERK_ISSUER, ORIGINS: "https://preview.example.com" };
+  assert.deepEqual(parameters(input).origins.value, [input.ORIGINS]);
+  assert.throws(() => parameters({ ...input, GALLERY_ENVIRONMENT: "production", RESET_CONFIRMATION: "RESET DEVELOPMENT" }), /confirmed/);
 });

@@ -1,16 +1,5 @@
 {
-  "platform": {
-    "apiRuntime": "node:22"
-  },
   "routes": [
-    {
-      "route": "/api/health",
-      "methods": ["GET"],
-      "allowedRoles": ["anonymous"],
-      "headers": {
-        "Cache-Control": "no-store"
-      }
-    },
     {
       "route": "/privacy",
       "rewrite": "/privacy.html"

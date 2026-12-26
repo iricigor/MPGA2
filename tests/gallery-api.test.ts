@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
 import { ValidationError } from "../src/store.ts";
+import { apiOrigin } from "../src/api-origin.ts";
+
+test("only standalone HTTPS Function App origins or the local proxy are accepted", () => {
+  assert.equal(apiOrigin(), "");
+  assert.equal(apiOrigin("https://gallery-dev.azurewebsites.net"), "https://gallery-dev.azurewebsites.net");
+  for (const origin of ["http://gallery.azurewebsites.net", "https://other.example.com", "https://gallery.azurewebsites.net/api"]) {
+    assert.throws(() => apiOrigin(origin));
+  }
+});
 
 const currentUser = { id: "user_ada", name: "Ada", email: "ada@example.com", role: "Reader" } as const;
 const album = { id: "one", title: "Album", description: "", location: "", date: "", role: "Admin", photoCount: 0, coverPhotoId: null, etag: "v1" };

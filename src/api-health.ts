@@ -1,3 +1,5 @@
+import { galleryOrigin } from "./api-origin.ts";
+
 export interface HealthResult {
   alive: boolean;
   message: string;
@@ -14,7 +16,7 @@ export function monitorApiHealth(onResult: (result: HealthResult) => void): () =
     pending = controller;
     const timeout = setTimeout(() => controller.abort(), 5_000);
     try {
-      const response = await fetch("/api/health", {
+      const response = await fetch(`${galleryOrigin}/api/health`, {
         cache: "no-store",
         credentials: "omit",
         redirect: "error",

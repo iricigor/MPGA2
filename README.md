@@ -91,7 +91,7 @@ The approved #29 policy is:
 
 ### Table API operation and setup
 
-No storage resource is provisioned by this code. Before cloud activation, the
+Before running the deployment workflow, the
 operator must approve updated public privacy/terms text reflecting durable
 gallery records, identity-bound membership access and title-only non-member
 visibility. The currently published policy text describes the previous local-only
@@ -106,47 +106,76 @@ Blob usage and taxes; confirm region/redundancy pricing before provisioning.
 Queries, membership binding and transaction guard writes also incur operations.
 Azurite is free for local development.
 
-Configure these **server-side** app settings separately in the production SWA
-environment and each preview environment. These are runtime settings, not Vite
-variables, repository variables, or build-time secret injection:
+Static Web Apps hosts the frontend only. The built-in managed Functions do not
+support managed identity, so `infra/gallery.bicep` deploys standalone Node 22
+Flex Consumption Function Apps, one per environment. Each has a dedicated
+user-assigned managed identity, gallery account and separate host/package
+storage. Shared keys are disabled. The app gets Storage Table Data Contributor
+on its gallery table only and Storage Blob Data Owner on its own host account.
+No storage key, connection string or SAS is needed for deployment or runtime.
+
+In GitHub Settings -> Environments, create `development` and `production`,
+restrict deployments to `main`, and protect production with approval where
+available. Use a different Entra application and resource group for each.
+Create an OIDC federated credential for each application with issuer
+`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`,
+and subject `repo:iricigor/MPGA2:environment:development` or
+`repo:iricigor/MPGA2:environment:production`. Give each deployment principal
+Contributor on its dedicated existing resource group in a Flex-supported region
+and permission to assign the required roles there (restrict role assignments
+to the required roles and principals). No subscription-wide grants are needed.
+Deployment grants the corresponding OIDC principal table access for seeding.
+
+Set these **environment variables** in each GitHub environment:
 
 | Setting | Required value |
 |---|---|
-| `GALLERY_ENVIRONMENT` | `local`, `preview` or `production` |
-| `TABLE_STORAGE_TABLE` | An existing table starting with `Mpga2Local`, `Mpga2Preview` or `Mpga2Production`, matching the environment |
-| `TABLE_STORAGE_CONNECTION_STRING` | Server-only connection to that account/table; `UseDevelopmentStorage=true` for local Azurite |
-| `CLERK_SECRET_KEY` | Development `sk_test_...` for local/preview; production `sk_live_...` for production |
+| `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Deployment directory and subscription |
+| `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | OIDC application client ID and its enterprise application's service principal object ID, respectively |
+| `AZURE_RESOURCE_GROUP`, `GALLERY_FUNCTION_APP` | Existing dedicated resource group and globally unique Function App name |
 | `CLERK_JWT_KEY` | PEM JWT public key from the same Clerk instance |
 | `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
 | `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
 
-Use a **distinct table per preview** (for example `Mpga2PreviewPR123`) and
-`Mpga2Production` for production; do not grant previews production credentials.
-Prefer a table-scoped service SAS connection string with read/add/update/delete
-permissions and HTTPS, rather than an account-wide key; no list-tables or
-create-table permission is needed by the API. Keep secrets only in ignored local
-settings and the relevant SWA environment's application settings. These
-credentials must not appear in frontend bundles, source, issue comments or logs.
-Use separate least-privilege operator credentials to create the table.
+In Clerk Dashboard -> PhotoGalleryApp -> select the matching instance -> API
+keys -> Secret keys, copy or create a dedicated **backend secret key**. In
+GitHub Settings -> Environments -> select the matching environment -> Environment
+secrets -> Add environment secret, use `CLERK_SECRET_KEY` in both environments:
+`sk_test_...` in development and `sk_live_...` in production. This lets the API
+look up verified emails in Clerk, not access Azure. Never put this key in
+`VITE_*`, variables, logs or commits. The JWT PEM and issuer above are public
+verification settings from the same Clerk instance, not this secret.
 
-For automatic production seeding, set the GitHub Actions secret
-`GALLERY_PRODUCTION_ADMIN_EMAIL` to the intended verified address. For the
-initial deployment only, set `GALLERY_PRODUCTION_BOOTSTRAP_SAS` to a short-lived
-read/add SAS connection string scoped to `Mpga2Production`, in the format
-`TableEndpoint=https://<account>.table.core.windows.net;SharedAccessSignature=<sas>`.
-After the site deploys from main, the workflow creates "First album" and its
-Admin membership together if the gallery is empty. The first matching verified
-Clerk identity claims the membership on access. This grants no global role.
-Existing albums are left untouched, including after a change of administrator.
-Remove the bootstrap SAS after seeding; without it the step reports a skip.
-No Clerk secret is needed by this step. Previews never run it.
+Set `GALLERY_DEVELOPMENT_ADMIN_EMAIL` as a development environment secret.
+Production uses the existing `GALLERY_PRODUCTION_ADMIN_EMAIL` Actions secret.
+The workflow creates "First album" and its initial Admin for an empty gallery
+only. The first matching verified Clerk identity claims that membership.
+
+Run **Actions -> Gallery API -> Run workflow** on `main` for development.
+Leave reset blank for a normal deployment. Copy the HTTPS API origin from
+the job summary into the repository **variable** `GALLERY_DEVELOPMENT_API_ORIGIN`.
+All trusted PR frontends use this one API and persistent `Mpga2Development`
+table. Add the exact approved preview URLs to development `CLERK_AUTHORIZED_PARTIES`
+and rerun Gallery API to update CORS and Clerk origin checks. Remove expired
+origins. PRs do not deploy backend code or get cloud deployment identities.
+Use fictional data: all approved previews share it. Closing a PR removes only
+the frontend preview. The main site workflow deploys the production API and
+`Mpga2Production` before building its frontend with the returned API origin.
+
+To wipe the development gallery, stop testing and run **Gallery API** with
+`RESET DEVELOPMENT`. This deletes the development gallery partition in batches
+then recreates the initial album and Admin; the table, permissions, Clerk users
+and production data remain intact. A reset is not atomic across batches; if
+interrupted, rerun the confirmed reset before resuming testing. There is no
+production reset input.
 
 Alternatively, for manual seeding, verify the target environment and an existing Clerk
 user's ID and verified email in that environment. Set `BOOTSTRAP_USER_ID`,
 `BOOTSTRAP_EMAIL`, `BOOTSTRAP_NAME`, `BOOTSTRAP_ALBUM_TITLE` and
-`MPGA2_BOOTSTRAP_CONFIRM=yes` in the operator process, alongside the above
-settings. Run `node api/bootstrap.js`. This explicitly seeds records, does not
+`MPGA2_BOOTSTRAP_CONFIRM=yes` in the operator process. Set `GALLERY_ENVIRONMENT=local`
+for Azurite or the cloud mode and `GALLERY_STORAGE_ACCOUNT` for an authorized
+Azure CLI session. Run `node api/bootstrap.js`. This explicitly seeds records, does not
 provision the account/table or create an authentication account, and refuses an
 already populated gallery. Do not put actual identities in committed scripts.
 
@@ -161,7 +190,7 @@ the `a!` RowKey range. A single partition permits atomic membership/permission
 guard transactions but limits scale to one partition's throughput; reassess the
 design before high-volume use.
 
-The managed API exposes:
+The standalone API exposes:
 
 | Route | Methods |
 |---|---|
@@ -242,8 +271,8 @@ Hover over it or use its accessible label for the status. Each result triggers a
 one-second pulse unless reduced motion is enabled. This is API liveness only,
 not a storage-readiness check, and exposes no user or infrastructure details.
 
-The API uses Azure Static Web Apps managed Functions (Node.js 22); no separate
-Function App or application storage is needed for health. Clerk remains
+The health endpoint runs on the same standalone Function App as the gallery,
+without accessing application storage. Clerk remains
 responsible for authentication. Gallery APIs verify Clerk tokens
 and album permissions server-side; the health endpoint intentionally stays public.
 
@@ -286,9 +315,9 @@ configuration fails; demo login does not bypass deployment validation.
 2. In GitHub **Settings -> Secrets and variables -> Actions -> Variables**,
    set `CLERK_PRODUCTION_PUBLISHABLE_KEY` to that `pk_live_...` value.
    Set `CLERK_DEVELOPMENT_PUBLISHABLE_KEY` from **PhotoGalleryApp ->
-   Development -> API keys** to its `pk_test_...` value.    Provider client secrets
-      remain only in Clerk. The gallery API separately needs the matching server-side
-      Clerk secret/JWT configuration described above; never use a secret as a Vite key.
+   Development -> API keys** to its `pk_test_...` value. Provider client secrets
+   remain only in Clerk. The gallery API separately needs the matching server-side
+   Clerk secret/JWT configuration described above; never use a secret as a Vite key.
 3. For localhost, copy `.env.local.example` and fill in the same PhotoGalleryApp
    development key. Earlier builds used **My Application** development instead:
    its users and sessions do not transfer. Existing testers must sign in again
@@ -488,11 +517,10 @@ To redeploy the current `main` branch to production without waiting for a new co
 
 The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
 
-Both production and same-repo previews also install the API's locked runtime
-dependencies and deploy the ready-to-run `api/` directory with `skip_api_build`.
-The managed API runs Node.js 22 as selected in `public/staticwebapp.config.json`.
-API-only changes trigger the same deployment and preview lifecycle as frontend
-changes. After deployment, `/api/health` must return HTTP 200 JSON without sign-in;
-the status circle must also work for demo and authenticated users.
+The separate Gallery API workflow packages the Node.js 22 runtime dependencies
+and deploys to Azure Functions using OIDC. Production runs it before deploying
+the frontend; PR frontends use the last manually deployed development API.
+Both health polling and authenticated requests use `VITE_GALLERY_API_ORIGIN`
+in cloud builds. Local development uses the Vite proxy when the origin is unset.
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.

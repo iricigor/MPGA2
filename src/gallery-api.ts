@@ -1,6 +1,7 @@
 import { ValidationError, roles } from "./store.ts";
 import type { Album, AlbumDetails, Field, GalleryStore, Photo, Role, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
+import { galleryOrigin } from "./api-origin.ts";
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -34,7 +35,7 @@ export function createApiStore(
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (input !== undefined) headers["Content-Type"] = "application/json";
     if (etag) headers["If-Match"] = etag;
-    const response = await fetcher(`/api${path}`, {
+    const response = await fetcher(`${galleryOrigin}/api${path}`, {
       method, headers, body: input === undefined ? undefined : JSON.stringify(input),
       cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(15_000),
     });
