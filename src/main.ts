@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { Clerk } from "@clerk/clerk-js";
+import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
@@ -46,29 +47,17 @@ function setStatusMessage(
 let clerk: Clerk;
 
 function createClerk(): Clerk {
-  const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as
-    | string
-    | undefined;
-
-  if (!publishableKey) {
-    throw new Error(
-      "Authentication is not configured: VITE_CLERK_PUBLISHABLE_KEY is missing. " +
-        "Copy .env.local.example to .env.local and fill in your Clerk pk_test_... key."
-    );
-  }
-  if (publishableKey.startsWith("pk_live_")) {
-    throw new Error(
-      "VITE_CLERK_PUBLISHABLE_KEY is not a development key. " +
-        "This phase requires a pk_test_... key from your Clerk Development instance."
-    );
-  }
+  const publishableKey = validateClerkPublishableKey(
+    import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
+    import.meta.env.VITE_CLERK_ENVIRONMENT,
+  );
   try {
-    if (publishableKey.startsWith("pk_test_")) return new Clerk(publishableKey);
+    return new Clerk(publishableKey);
   } catch {
     // Reported below, without the SDK message, which repeats the key.
   }
   throw new Error(
-    "VITE_CLERK_PUBLISHABLE_KEY is malformed. Copy the pk_test_... key again from the Clerk Dashboard."
+    "VITE_CLERK_PUBLISHABLE_KEY is malformed. Copy the publishable key again from the Clerk Dashboard."
   );
 }
 
