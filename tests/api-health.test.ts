@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
+import { test } from "node:test";
+import { createRequire } from "node:module";
+import { monitorApiHealth, showApiHealth } from "../src/api-health.ts";
+import type { HealthResult } from "../src/api-health.ts";
+
+const { health } = createRequire(import.meta.url)("../api/health.js");
+const healthy = () => Response.json({ status: "ok" });
+
+test("public health returns only uncached liveness without request identity or storage", () => {
+  assert.deepEqual(health(), {
+    status: 200,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    jsonBody: { status: "ok" },
+  });
+});
+
+test("checks immediately and every 15 seconds, recovering from failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const results: HealthResult[] = [];
+  const responses = [healthy(), new Response("", { status: 503 }), healthy()];
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => responses.shift()!);
+  const stop = monitorApiHealth((result) => results.push(result));
+  t.after(stop);
+  await setImmediate();
+  assert.deepEqual(results.map((result) => result.alive), [true]);
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, "/api/health");
+  assert.equal(options.cache, "no-store");
+  assert.equal(options.credentials, "omit");
+  assert.equal(options.redirect, "error");
+
+  t.mock.timers.tick(14_999);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(results.map((result) => result.alive), [true, false]);
+  assert.match(results[1].message, /503/);
+  t.mock.timers.tick(15_000);
+  await setImmediate();
+  assert.deepEqual(results.map((result) => result.alive), [true, false, true]);
+  stop();
+  t.mock.timers.tick(30_000);
+  assert.equal(fetchMock.mock.callCount(), 3);
+});
+
+test("rejects HTML fallbacks, malformed JSON, invalid contracts and network failures", async (t) => {
+  const failures = [
+    () => Promise.resolve(new Response("<html>fallback</html>")),
+    () => Promise.resolve(new Response("{", { headers: { "Content-Type": "application/json" } })),
+    () => Promise.resolve(Response.json({ status: "down" })),
+    () => Promise.resolve(Response.json(null)),
+    () => Promise.resolve(new Response(null, { status: 204 })),
+    () => Promise.reject(new TypeError("Failed to fetch")),
+  ];
+  for (const fail of failures) {
+    await t.test("reports unavailable", async (t) => {
+      t.mock.method(globalThis, "fetch", fail);
+      const results: HealthResult[] = [];
+      const stop = monitorApiHealth((result) => results.push(result));
+      t.after(stop);
+      await setImmediate();
+      assert.equal(results.length, 1);
+      assert.equal(results[0].alive, false);
+      assert.match(results[0].message, /^API is unavailable:/);
+    });
+  }
+});
+
+test("bounds a stalled request to five seconds and permits the next check", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const results: HealthResult[] = [];
+  const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>
+    new Promise<Response>((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason));
+    }),
+  );
+  const stop = monitorApiHealth((result) => results.push(result));
+  t.after(stop);
+  t.mock.timers.tick(4_999);
+  await setImmediate();
+  assert.equal(results.length, 0);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(results[0].alive, false);
+  assert.match(results[0].message, /timed out/);
+  t.mock.timers.tick(10_000);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  stop();
+  await setImmediate();
+  assert.equal(results.length, 1);
+});
+
+test("does not overlap requests or report a response after stopping", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let complete!: (response: Response) => void;
+  const fetchMock = t.mock.method(globalThis, "fetch", () =>
+    new Promise<Response>((resolve) => { complete = resolve; }),
+  );
+  const results: HealthResult[] = [];
+  const stop = monitorApiHealth((result) => results.push(result));
+  t.after(stop);
+  t.mock.timers.tick(30_000);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  stop();
+  complete(healthy());
+  await setImmediate();
+  assert.equal(results.length, 0);
+  assert.equal(fetchMock.mock.calls[0].arguments[1].signal.aborted, true);
+});
+
+test("renders readable state and a one-second pulse, respecting reduced motion", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let reducedMotion = false;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { matchMedia: () => ({ matches: reducedMotion }) },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  const responses = [healthy(), new Response("", { status: 503 }), healthy()];
+  t.mock.method(globalThis, "fetch", async () => responses.shift()!);
+  const attributes = new Map<string, string>();
+  const animations: KeyframeAnimationOptions[] = [];
+  const indicator = {
+    dataset: {},
+    title: "",
+    setAttribute: (name: string, value: string) => attributes.set(name, value),
+    animate: (_frames: Keyframe[], options: KeyframeAnimationOptions) => animations.push(options),
+  };
+  const stop = showApiHealth(indicator as unknown as HTMLElement);
+  t.after(stop);
+  await setImmediate();
+  assert.equal(indicator.dataset.state, "alive");
+  assert.equal(attributes.get("aria-label"), "API is alive");
+  assert.equal(animations[0].duration, 1_000);
+  t.mock.timers.tick(15_000);
+  await setImmediate();
+  assert.equal(indicator.dataset.state, "unavailable");
+  assert.match(indicator.title, /503/);
+  assert.equal(animations.length, 2);
+  reducedMotion = true;
+  t.mock.timers.tick(15_000);
+  await setImmediate();
+  assert.equal(indicator.dataset.state, "alive");
+  assert.equal(animations.length, 2);
+});

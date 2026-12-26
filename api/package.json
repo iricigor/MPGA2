@@ -1,0 +1,15 @@
+{
+  "name": "mpga2-api",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "func start --port 7071"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.0.0"
+  }
+}
