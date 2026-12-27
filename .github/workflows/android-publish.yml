@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-update-publication
+  group: android-production-release
   cancel-in-progress: false
 
 jobs:
@@ -69,7 +69,7 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/signed-run.json"
           jq -e --arg repo "$GH_REPO" '
             .path == ".github/workflows/android-release.yml" and
-            .event == "workflow_dispatch" and .head_branch == "main" and
+            (.event == "workflow_dispatch" or .event == "push") and .head_branch == "main" and
             .head_repository.full_name == $repo and .repository.full_name == $repo and
             .status == "completed" and .conclusion == "success"
           ' "$RUNNER_TEMP/signed-run.json" > /dev/null

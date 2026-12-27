@@ -656,8 +656,9 @@ and retain their development settings even when release preparation is enabled.
 The permanent package remains `online.iric.galleb`.
 
 The **Android signed APK** Actions workflow automatically builds, tests, signs
-and publishes a stable GitHub Release when changes to `android/`, its own workflow
-or `tests/android-workflows.test.ts` reach `main`. Web-only and documentation-only
+and publishes a stable GitHub Release when changes to `android/`, either Android
+release/publication workflow, the update metadata generator or their tests
+reach `main`. Web-only and documentation-only
 changes do not trigger it. A manual run on `main` is also available for recovery.
 There are no version inputs, per-run approval inputs or pull-request triggers.
 
@@ -688,8 +689,10 @@ out-of-order run cannot publish a downgrade. API failures stop the build instead
 of falling back to an assumed version.
 
 After unit tests, lint, signing and artifact upload succeed, a separate job
-creates `Galleb Android x.y.z`, tagged `android-vx.y.z` at the exact built commit,
-and attaches `galleb-release.apk`. It stages the release as a draft while uploading,
+creates `Galleb Android x.y.z`, tagged `android-vx.y.z-<versionCode>` at the exact
+built commit, and attaches `galleb-release.apk` and `galleb-update.json`. The shared
+metadata generator derives the version, size and SHA-256 from the actual APK.
+It stages the release as a draft while uploading,
 then publishes it as the latest stable release only after upload succeeds.
 Download the APK from **Releases**; `galleb-signed-apk` also remains in the run's
 **Artifacts** for 14 days. Only the final job has repository-content write
@@ -753,32 +756,31 @@ tag and filename in this repository. Downloads follow HTTPS redirects for GitHub
 asset hosting, never an HTTPS-to-HTTP downgrade. An unpublished update is
 distinguished from network failures and an already-current installation.
 
-**Publication is separate from signed-test builds.** The existing **Android signed
-APK** workflow remains non-publishing. After these changes reach `main`:
+The **Android signed APK** workflow automatically publishes both assets as
+described above. Its metadata uses this exact download URL format, and publication
+checks the APK's version against the version allocated before building. For the
+first update-capable version, install the APK manually; an older app without the
+update screen cannot discover it.
 
-1. Run **Android signed APK** as documented above with a code greater than every
-   installed release/test build. Keep the same permanent key.
-2. Verify production Google/Microsoft sign-in and an actual in-place signed update
-   on a real phone. For the first update-capable version, install the signed test
-   APK manually; an older app without the update screen cannot discover it.
-3. Manually run **Publish Android update** on `main`, supply the successful signed
-   workflow run ID while its artifact is still available, explicitly confirm
-   publication after phone verification, and approve the `android-release`
-   protected environment.
-4. The publishing job accepts only a successful manual `android-release.yml` run
-   from this repository's `main`. It downloads the signed artifact, verifies its
-   APK signature and production package, derives metadata from the actual APK,
-   and requires a code greater than every previously published stable Android
-   release. Both assets upload to a draft before it becomes the latest release.
-   A failed publication may leave a draft for maintainer inspection; it does not
-   replace the app's public channel with a partially uploaded update.
+The separate **Publish Android update** workflow remains available for eligible
+historical signed artifacts that have not already been published. Run it manually
+on `main`, supply a successful signed workflow run ID while its artifact is still
+available, and explicitly approve publication. It accepts successful main push
+or manual runs of `android-release.yml` from this repository, verifies the APK
+signature and production package, and generates metadata from the actual APK.
+It rejects codes not greater than every already published stable Android release.
+Manual and automatic publication share the same concurrency group so they cannot
+race to replace the public update channel. Both assets upload to a draft before
+publication; a failure can leave a draft for inspection, not a partially uploaded
+public update.
 
 Published APKs are durable public release assets rather than expiring Actions
 artifacts. Do not edit an existing release's APK, metadata or tag; publish a
 higher-code release instead. The workflow never changes production auth settings
-and does not expose signing secrets to the publication job. No release is published
-just by merging. Preserve the environment's required reviewer, no-bypass and
-main-only protections.
+and does not expose signing secrets to the publication job. Android-related merges
+to `main` publish automatically; manual publication retains its explicit approval
+input. Preserve the environment's main-only and no-administrator-bypass settings;
+per-release reviewer approval is intentionally disabled for automation.
 
 Update APKs are stored only under the app's private cache and shared with the
 installer via a read-granted content URI, never a public storage path. Failed or
