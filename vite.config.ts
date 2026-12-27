@@ -1,23 +1,40 @@
 import { defineConfig, loadEnv } from 'vite'
+import basicSsl from '@vitejs/plugin-basic-ssl'
 import { validateClerkPublishableKey } from './src/clerk-config'
 import { apiOrigin } from './src/api-origin.ts'
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, '.', 'VITE_')
   if (command === 'build') {
-    apiOrigin(env.VITE_GALLERY_API_ORIGIN)
     validateClerkPublishableKey(
       env.VITE_CLERK_PUBLISHABLE_KEY,
       env.VITE_CLERK_ENVIRONMENT,
     )
+    if (!apiOrigin(env.VITE_GALLERY_API_ORIGIN)) {
+      throw new Error('VITE_GALLERY_API_ORIGIN is required for builds.')
+    }
+    return {}
   }
+  if (isPreview) return { preview: { port: 3000, open: true } }
+
+  const local = mode === 'local-api'
+  const key = env.VITE_CLERK_PUBLISHABLE_KEY ?? 'pk_test_ZW5hYmxpbmctc2tpbmstOTkzMy5jbGVyay5hY2NvdW50cy5kZXYk'
+  validateClerkPublishableKey(key, 'development')
+  const origin = local ? '' : apiOrigin(env.VITE_GALLERY_API_ORIGIN || 'https://func-galleb-dev.azurewebsites.net')
   return {
+    plugins: local ? [] : [basicSsl()],
+    define: {
+      'import.meta.env.VITE_CLERK_ENVIRONMENT': JSON.stringify('development'),
+      'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(key),
+      'import.meta.env.VITE_GALLERY_API_ORIGIN': JSON.stringify(origin),
+    },
     server: {
       port: 3000,
+      strictPort: true,
       open: true,
-      proxy: {
-        '/api': 'http://localhost:7071',
-      },
+      proxy: local ? {
+        '^/api/(health|albums)(/|\\?|$)': 'http://localhost:7071',
+      } : undefined,
     },
   }
 })

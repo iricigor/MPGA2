@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "vite --mode local-api",
     "dev:api": "npm --prefix api start",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -14,6 +15,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
   },

@@ -425,6 +425,22 @@ Vite's own build mode does not select the authentication environment.
 
 ## Development
 
+Run `npm ci` and then `npm run dev`. Vite opens `https://localhost:3000`
+with PhotoGalleryApp development sign-in and the deployed development API.
+No local API or environment file is needed. **Signed-in edits, uploads and
+deletions affect the shared development gallery.** Use the browser-local demo
+for isolated experiments.
+
+Vite automatically generates a self-signed certificate and caches it with its
+private key under ignored `node_modules/.vite`. Expect a browser warning:
+verify the address is `https://localhost:3000` before accepting the local
+exception. Both dev commands stop if port 3000 is busy; free that port rather
+than changing the trusted origin.
+
+To override the public development defaults, set `VITE_CLERK_PUBLISHABLE_KEY`
+(`pk_test_...`) or `VITE_GALLERY_API_ORIGIN` (HTTPS Function App origin) in
+`.env.local` and restart Vite. Never put secrets in `VITE_*` variables.
+
 ### API health
 
 The small circle to the left of the gallery's Log out button is hidden on the
@@ -444,7 +460,9 @@ For local API development, install Node.js 22 and
 [Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local).
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
-`npm run dev` proxies `/api` to port 7071. Without the API running, the indicator
+Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
+origin and proxies only `/api/health` and `/api/albums` routes to
+`http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
 `npm run preview` does not proxy the API; use the Vite dev server for local
@@ -454,28 +472,28 @@ full-stack checks, or an Azure deployment for the production routing.
 
 ```sh
 npm ci          # install dependencies
-npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
+npm run dev     # HTTPS with the shared development API
+npm run dev:local # HTTP with the local Functions API
 npm run build   # type-check and bundle into dist/; defaults to development auth
 npm run preview # preview the production build locally
 npm ci --prefix api  # install API dependencies, including Azurite
 npm test        # run unit, storage and offline PowerShell checks with Node.js 24 and PowerShell 7
 ```
 
+Dev server defaults do not apply to builds. Set `VITE_GALLERY_API_ORIGIN`
+and `VITE_CLERK_PUBLISHABLE_KEY` for `npm run build`; missing settings fail
+the build even when using demo login.
+
 The **Pull request tests** workflow runs `npm test`, `npm run test:access` and
 `npm run test:welcome` on every pull request targeting `main`, regardless of
 which files changed. It uses Chromium for the browser suites and needs no
 Azure sign-in or deployment secrets.
 
-`npm run dev` needs a valid `.env.local` file (see the user-setup section
-below) for Microsoft and Google login. Without one, the dev server displays a
-configuration error and only the demo admin login works. A build without valid
-configuration fails; demo login does not bypass deployment validation.
-
 ## Production authentication deployment
 
 | Use | `VITE_CLERK_ENVIRONMENT` | GitHub repository variable |
 |---|---|---|
-| Localhost | `development` (default) | None; use `.env.local` |
+| Localhost | `development` | None; public defaults in Vite config |
 | PR preview build | `development` | `CLERK_DEVELOPMENT_PUBLISHABLE_KEY` (`pk_test_...`) |
 | Production build on `main` | `production` | `CLERK_PRODUCTION_PUBLISHABLE_KEY` (`pk_live_...`) |
 
@@ -488,8 +506,8 @@ configuration fails; demo login does not bypass deployment validation.
    Development -> API keys** to its `pk_test_...` value. Provider client secrets
    remain only in Clerk. The gallery API separately needs the matching server-side
    Clerk secret/JWT configuration described above; never use a secret as a Vite key.
-3. For localhost, copy `.env.local.example` and fill in the same PhotoGalleryApp
-   development key. Earlier builds used **My Application** development instead:
+3. Keep the public localhost defaults in `vite.config.ts` aligned with the
+   development variables. Earlier builds used **My Application** development instead:
    its users and sessions do not transfer. Existing testers must sign in again
    and create a PhotoGalleryApp development account as needed. Preview testers
    share that development pool, not the production pool.
@@ -532,8 +550,8 @@ Google production configuration remains manual.
 > The developer (AI agent) does not create Clerk accounts, copy real keys, or
 > run interactive OAuth flows.
 
-Complete every step below before testing authentication on localhost or a PR
-preview. Use the production deployment section for the live environment.
+These are one-time operator steps, not prerequisites for each checkout.
+Use the production deployment section for the live environment.
 
 ### Step 1 — Create or select a Clerk application
 
@@ -568,9 +586,9 @@ preview. Use the production deployment section for the live environment.
 
 1. In the Clerk Dashboard, open **Configure → API keys**.
 2. Copy the **Publishable key** — it begins with `pk_test_`.
-3. **Do not share this key in chat, an issue, a PR, or a tracked file.**
+3. Only this browser publishable key is public. Never commit a Clerk secret key.
 
-### Step 5 — Create your local environment file
+### Step 5 — Optionally override local defaults
 
 1. In the repository root, copy the example file:
 
@@ -578,7 +596,7 @@ preview. Use the production deployment section for the live environment.
    cp .env.local.example .env.local
    ```
 
-2. Open `.env.local` and replace the placeholder with your real key:
+2. Open `.env.local` and uncomment and replace the key if needed:
 
    ```
    VITE_CLERK_PUBLISHABLE_KEY=pk_test_YOUR_REAL_KEY_HERE
@@ -597,7 +615,7 @@ This makes the key available only to PR-preview builds in GitHub Actions.
    Actions → Variables** tab.
 2. Click **New repository variable**.
 3. Name: `CLERK_DEVELOPMENT_PUBLISHABLE_KEY`  
-   Value: your `pk_test_…` key (same value as `.env.local`).
+   Value: your `pk_test_…` key (same value as the localhost default).
 4. Click **Add variable**.
 
 **Expected result:** the next PR-preview workflow build succeeds
@@ -633,7 +651,7 @@ messages, or the key itself.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| "VITE_CLERK_PUBLISHABLE_KEY is missing" on page load | `.env.local` not created or key not set | Create `.env.local` from `.env.local.example` and add your key |
+| "VITE_CLERK_PUBLISHABLE_KEY is missing" | Empty override or missing build variable | Remove the empty local override or configure the build variable |
 | Wrong-class key error | Key does not match `VITE_CLERK_ENVIRONMENT` | Use `pk_test_...` for development and `pk_live_...` only for production |
 | OAuth redirect fails or loops | Clerk Dashboard origin not auto-detected | In Development mode Clerk accepts all localhost/preview origins automatically; if still failing confirm you are using a `pk_test_…` key |
 | Page not found (404) at `/sso-callback` | The host does not serve the app at the OAuth callback path | Confirm `staticwebapp.config.json` was deployed; it is copied from `public/` into `dist/` |
@@ -705,6 +723,6 @@ origin returned by Bicep. Otherwise the workflows use the existing production
 `https://<GALLERY_FUNCTION_APP>.azurewebsites.net` hostname. PR frontends use
 the last manually deployed development API.
 Both health polling and authenticated requests use `VITE_GALLERY_API_ORIGIN`
-in cloud builds. Local development uses the Vite proxy when the origin is unset.
+in cloud builds. Only `npm run dev:local` uses the Vite proxy.
 
 The Free plan has an expected Azure hosting cost of $0, but it has no SLA and currently limits an app to 250 MB, two custom domains, and three staging environments. Evaluate the hourly billed Standard plan if you need an SLA, private endpoints, custom authentication registration, or higher limits.

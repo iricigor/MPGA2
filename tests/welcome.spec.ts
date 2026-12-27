@@ -1,6 +1,34 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { createServer } from "vite";
+
+test.describe("Vite development startup", () => {
+  test.use({ ignoreHTTPSErrors: true });
+
+  for (const mode of ["development", "local-api"]) {
+    test(`${mode} loads the app without a running local API`, async ({ page }) => {
+      const server = await createServer({ mode, server: { open: false, port: 0 } });
+      try {
+        await server.listen();
+        const url = server.resolvedUrls!.local[0];
+        const local = mode === "local-api";
+        expect(new URL(url).protocol).toBe(local ? "http:" : "https:");
+        const health = local ? `${url}api/health` : "https://func-galleb-dev.azurewebsites.net/api/health";
+        await page.route("**/*", (route) => {
+          const request = route.request().url();
+          if (request === health) return route.fulfill({ json: { status: "ok" } });
+          return request.startsWith(url) ? route.continue() : route.abort();
+        });
+        await page.goto(url);
+        // Only the entry module starts health polling, after all its imports load.
+        await expect(page.locator("#api-health")).toHaveAttribute("data-state", "alive");
+      } finally {
+        await server.close();
+      }
+    });
+  }
+});
 
 const homepage = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const illustration = readFileSync(
