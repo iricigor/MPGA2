@@ -73,6 +73,8 @@ Smaller icons are resampled from the full-size artwork using premultiplied alpha
 so their antialiased edges do not carry a white background fringe.
 All PNG and ICO sizes have transparent backgrounds, preserving the aperture
 artwork and its internal white separators on light and dark browser tabs.
+The same application artwork appears at the top left of the sign-in card and
+gallery header in both the web and Android apps, beside the application name.
 
 ## Current state
 
@@ -538,7 +540,9 @@ reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery.
 Appearance can be System (the default), Light or Dark, selected before sign-in
 or in Profile and restored before the first screen. System follows live phone
-theme changes. Global administrators can open Storage from the page header,
+theme changes. The sun/moon button on the sign-in page and gallery header
+switches directly between Light and Dark and saves that choice on the phone.
+Global administrators can open Storage from the page header,
 with measured file totals, per-album and unassigned usage, and a separate
 application-wide Table estimate. Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.

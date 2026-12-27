@@ -53,6 +53,19 @@
           0 16px 40px rgba(44, 62, 80, 0.12);
       }
 
+      .start-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        text-align: left;
+      }
+
+      .app-icon {
+        flex: none;
+        width: 32px;
+        height: 32px;
+      }
+
       h1 {
         margin: 0;
         font-size: clamp(2rem, 7vw, 2.75rem);
@@ -381,7 +394,10 @@
     </div>
     <main class="start-page" id="welcome">
       <header>
-        <h1>Galleb</h1>
+        <div class="start-brand">
+          <img class="app-icon" src="/favicon-128.png" width="32" height="32" alt="" />
+          <h1>Galleb</h1>
+        </div>
         <p class="intro">
           <strong>Demo:</strong> Explore photos in this browser tab.
           Nothing is uploaded. Refreshing or logging out clears the demo.

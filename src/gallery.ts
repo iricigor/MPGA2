@@ -1018,7 +1018,10 @@ export function startGallery(
     el(
       "header",
       { className: "gallery-header" },
-      el("span", { className: "gallery-brand" }, "Photo Gallery App"),
+      el("span", { className: "gallery-brand" },
+        el("img", { className: "app-icon", src: "/favicon-128.png", width: 32, height: 32, alt: "" }),
+        "Photo Gallery App",
+      ),
       ...(appearance ? [appearance] : []),
       storageButton,
       profileButton,

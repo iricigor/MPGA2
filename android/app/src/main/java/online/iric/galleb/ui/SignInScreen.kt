@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -62,6 +63,7 @@ import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.ui.theme.palette
 import online.iric.galleb.ui.theme.AppearanceSelector
+import online.iric.galleb.ui.theme.AppearanceToggle
 
 private const val WEBSITE = "https://galleb.iric.online"
 private const val SUPPORT = "https://groups.google.com/g/iric-apps-support"
@@ -95,7 +97,14 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
                     .padding(margin),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIcon()
+                    Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
+                }
                 Introduction(isShort)
                 SignInSection(session, onSignIn, onRetry, Modifier.padding(top = margin))
                 WebLinks(Modifier.padding(top = margin))
@@ -218,6 +227,7 @@ private fun WebLinks(modifier: Modifier = Modifier) {
         WebLink(stringResource(R.string.privacy_policy), "$WEBSITE/privacy")
         WebLink(stringResource(R.string.terms_of_service), "$WEBSITE/terms")
         WebLink(stringResource(R.string.support), SUPPORT)
+        AppearanceToggle()
     }
 }
 

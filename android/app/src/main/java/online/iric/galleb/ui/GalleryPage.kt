@@ -46,6 +46,7 @@ import online.iric.galleb.auth.Account
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.ui.theme.palette
+import online.iric.galleb.ui.theme.AppearanceToggle
 
 /** What the header of every page needs. */
 class Header(
@@ -131,10 +132,22 @@ fun HeaderRow(onSignOut: () -> Unit, profile: @Composable () -> Unit = {}) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.gallery_name), fontWeight = FontWeight.Bold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon()
+                Text(stringResource(R.string.gallery_name), fontWeight = FontWeight.Bold)
+            }
             profile()
         }
-        ActionButton(stringResource(R.string.log_out), onSignOut)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppearanceToggle()
+            ActionButton(stringResource(R.string.log_out), onSignOut)
+        }
     }
 }
 

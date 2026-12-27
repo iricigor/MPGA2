@@ -4,6 +4,8 @@
     <string name="appearance_system">System</string>
     <string name="appearance_light">Light</string>
     <string name="appearance_dark">Dark</string>
+    <string name="switch_to_light_theme">Switch to light theme</string>
+    <string name="switch_to_dark_theme">Switch to dark theme</string>
     <string name="storage_title">Storage</string>
     <string name="storage_unavailable">Storage access is unavailable. Refresh albums to check permission.</string>
     <string name="storage_measurement_unavailable">Storage measurements are unavailable from this API.</string>
