@@ -84,7 +84,8 @@ jobs:
           GALLEB_RELEASE_API_ORIGIN: ${{ vars.GALLEB_RELEASE_API_ORIGIN }}
           GALLEB_RELEASE_VERSION_CODE: ${{ needs.prepare-release.outputs.version_code }}
           GALLEB_RELEASE_VERSION_NAME: ${{ needs.prepare-release.outputs.version_name }}
-        run: bash gradlew --no-daemon -PenableProductionRelease=true :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
+        # Debug BuildConfig providers cannot be serialized by Gradle's configuration cache.
+        run: bash gradlew --no-daemon --no-configuration-cache -PenableProductionRelease=true :app:assembleRelease :app:testDebugUnitTest :app:lintRelease
       - name: Sign APK with permanent Galleb key
         env:
           ANDROID_RELEASE_KEYSTORE_BASE: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE }}

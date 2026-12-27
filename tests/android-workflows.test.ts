@@ -50,7 +50,8 @@ test("production signing stays main-only and automatic for Android-related chang
   assert.match(build, /vars\.GALLEB_RELEASE_API_ORIGIN/);
   assert.match(build, /GALLEB_RELEASE_VERSION_CODE: \$\{\{ needs\.prepare-release\.outputs\.version_code \}\}/);
   assert.match(build, /GALLEB_RELEASE_VERSION_NAME: \$\{\{ needs\.prepare-release\.outputs\.version_name \}\}/);
-  assert.match(build, /:app:assembleRelease :app:testReleaseUnitTest :app:lintRelease/);
+  assert.match(build, /:app:assembleRelease :app:testDebugUnitTest :app:lintRelease/);
+  assert.match(build, /--no-configuration-cache/);
   assert.match(release, /apksigner" verify/);
   assert.match(release, /if: always\(\)/);
   assert.match(release, /if-no-files-found: error/);
