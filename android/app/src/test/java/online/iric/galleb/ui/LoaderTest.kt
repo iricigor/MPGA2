@@ -43,4 +43,20 @@ class LoaderTest {
         request.join()
         assertEquals(Load("album and photos", attempt = 1), loader.state.value)
     }
+
+    @Test
+    fun `mutation cancels an older read before refreshing`() = runTest {
+        var calls = 0
+        val loader = Loader<String>(this) {
+            val number = ++calls
+            delay(1.seconds)
+            "read $number"
+        }
+        val old = loader.refresh()
+        runCurrent()
+        val fresh = loader.reload()
+        assertEquals(true, old.isCancelled)
+        fresh.join()
+        assertEquals(Load("read 2", attempt = 2), loader.state.value)
+    }
 }

@@ -44,7 +44,15 @@ class Loader<T>(
             } catch (e: GalleryException) {
                 _state.update { it.copy(data = it.data.takeIf { e.problem.isTemporary }, problem = e.problem) }
             }
+
         }.also { running = it }
+    }
+
+    /** A confirmed mutation invalidates even a read that began before it. */
+    fun reload(): Job {
+        running?.cancel()
+        running = null
+        return refresh()
     }
 
     private fun show(data: T) = _state.update { it.copy(data = data) }
