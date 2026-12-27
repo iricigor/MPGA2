@@ -1,0 +1,38 @@
+package online.iric.galleb.ui
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.Problem
+
+data class MutationState(
+    val busy: Boolean = false, val problem: Problem? = null,
+    val completed: Boolean = false, val cleanupPending: Boolean = false,
+)
+
+class Mutations(private val scope: CoroutineScope, private val refresh: suspend () -> Unit) {
+    private val _state = MutableStateFlow(MutationState())
+    val state = _state.asStateFlow()
+
+    fun reportCleanup(pending: Boolean) {
+        _state.value = MutationState(completed = true, cleanupPending = pending)
+    }
+
+    fun run(onSuccess: () -> Unit = {}, change: suspend () -> Boolean) {
+        if (_state.value.busy) return
+        _state.value = MutationState(busy = true)
+        scope.launch {
+            try {
+                val pending = change()
+                refresh()
+                _state.value = MutationState(completed = true, cleanupPending = pending)
+                onSuccess()
+            } catch (e: GalleryException) {
+                _state.value = MutationState(problem = e.problem)
+                if (e.problem == Problem.NoAccess || e.problem is Problem.SignedOut) refresh()
+            }
+        }
+    }
+}

@@ -22,6 +22,12 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Authentication
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SignInResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okio.Buffer
 
 /** Signs everybody in as the same user. */
 class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
@@ -48,7 +54,7 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
 }
 
 /** Answers like the gallery API and the photo storage, for an album with [photoCount] photos. */
-class FakeGallery(private val photoCount: Int = 5) : Interceptor {
+class FakeGallery(private val photoCount: Int = 5, private val role: String = "Admin") : Interceptor {
     class Answer(val status: Int, val body: String)
 
     @Volatile
@@ -76,14 +82,16 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
     /** Counts the links given out for each image. */
     private val links = ConcurrentHashMap<List<String>, Int>()
 
-    private val albums = mapOf(
-        "split" to """{"id":"split","title":"Summer in Split","role":"Admin","location":"Split, Croatia","date":"2026-06-14",
+    val requests = CopyOnWriteArrayList<okhttp3.Request>()
+    private val removedPhotos = ConcurrentHashMap.newKeySet<String>()
+    private val albums = ConcurrentHashMap(mapOf(
+        "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1"}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1"}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
             "description":"","photoCount":0,"coverPhotoId":null}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
-    )
+    ))
 
     override fun intercept(chain: Interceptor.Chain): Response {
         if (isOffline) throw IOException("The test is offline.")
@@ -97,7 +105,9 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
             val (photoId, variant) = url.pathSegments
             return response.code(200).body(image(photoId.toInt(), variant).toResponseBody("image/jpeg".toMediaType())).build()
         }
-        val answer = onlyAnswer ?: answer(url.pathSegments.drop(1))
+        requests += chain.request()
+        val path = url.pathSegments.drop(1)
+        val answer = onlyAnswer ?: if (chain.request().method == "GET") answer(path) else mutate(path, chain.request())
         return response.code(answer.status).body(answer.body.toResponseBody("application/json".toMediaType())).build()
     }
 
@@ -106,12 +116,20 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
         val album = path.getOrNull(1)
         val photo = path.getOrNull(3)
         val body = when (path.size) {
-            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canViewStorage":$canViewStorage}"""
+            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canCreate":${role != "Reader"},"canViewStorage":$canViewStorage}"""
             2 -> albums[album]
             3 -> {
-                val photos = if (album == "split") List(photoCount) { """{"id":"${it + 1}","name":"IMG_${it + 1}.jpg"}""" } else emptyList()
-                """{"items":[${photos.joinToString()}],"cursor":null}"""
+                if (path[2] == "users") {
+                    """{"items":[{"id":"self","name":"Ada","email":"ada@example.com","role":"$role","isSelf":true,"etag":"u1"},
+                        {"id":"other","name":"Other","email":"other@example.com","role":"Reader","isSelf":false,"etag":"u2"}],"cursor":null}"""
+                } else {
+                    val photos = if (album == "split") (1..photoCount).filter { it.toString() !in removedPhotos }.map {
+                        """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},"contentType":"image/jpeg"}"""
+                    } else emptyList()
+                    """{"items":[${photos.joinToString()}],"cursor":null}"""
+                }
             }
+
             4 -> """{"name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
                 "properties":[["Camera","Pixel 9"],["GPS position","43.508133, 16.440193"]]}"""
             else -> {
@@ -120,6 +138,34 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
             }
         }
         return if (body == null) Answer(404, """{"error":"Album not found."}""") else Answer(200, body)
+    }
+
+    private fun mutate(path: List<String>, request: okhttp3.Request): Answer {
+        val albumId = path.getOrNull(1)
+        val raw = request.body?.let { body -> Buffer().also(body::writeTo).readUtf8() }
+        if (path.size == 2 && request.method == "PATCH") {
+            val previous = Json.parseToJsonElement(albums.getValue(albumId!!)).jsonObject
+            val changes = Json.parseToJsonElement(raw!!).jsonObject
+            val updated = buildJsonObject { previous.forEach { (key, value) -> put(key, changes[key] ?: value) } }.toString()
+            albums[albumId] = updated
+            return Answer(200, updated)
+        }
+        if (path.getOrNull(2) == "cover") {
+            val previous = Json.parseToJsonElement(albums.getValue(albumId!!)).jsonObject
+            val cover = Json.parseToJsonElement(raw!!).jsonObject.getValue("photoId")
+            val updated = buildJsonObject { previous.forEach { (key, value) -> put(key, if (key == "coverPhotoId") cover else value) } }.toString()
+            albums[albumId] = updated
+            return Answer(200, updated)
+        }
+        if (path.getOrNull(2) == "photos" && request.method == "DELETE") {
+            removedPhotos += path[3]
+            return Answer(200, """{"cleanupPending":false,"album":${albums[albumId]}}""")
+        }
+        if (path.getOrNull(2) == "users" && request.method == "PATCH") {
+            val selected = Json.parseToJsonElement(raw!!).jsonObject.getValue("role").jsonPrimitive.content
+            return Answer(200, """{"id":"other","name":"Other","email":"other@example.com","role":"$selected","isSelf":false,"etag":"u3"}""")
+        }
+        return Answer(405, """{"error":"Unsupported test mutation."}""")
     }
 
     /** A colorful photo with its number and size, in landscape or portrait format. */

@@ -527,17 +527,25 @@ Azure sign-in or deployment secrets. It does not build or test the Android app.
 
 `android/` holds a native Kotlin and Jetpack Compose app that resembles the
 website and uses the same Clerk accounts, gallery API and album permissions.
-So far it is view-only: people sign in with Google or Microsoft, browse albums
-and photos, and read photo properties. Creating, editing, uploading, sharing and
-deleting still need the website. Appearance can be System (the default), Light or
-Dark, selected before sign-in or in Profile and restored before the first screen.
-System follows live phone theme changes. Global administrators can open Storage
-from the page header, with measured file totals, per-album and unassigned usage,
-and a separate application-wide Table estimate. Storage permission comes only
-from `canViewStorage: true` on the album list, never an album role.
-The app has no demo, and keeps photos in memory only, never in the phone's storage.
+People sign in with Google or Microsoft, browse albums and photos, and read
+photo properties. The app now creates and edits albums, manages members and
+roles, selects covers, deletes photos/albums and uploads phone photos using the
+same server permissions as the website. Readers cannot edit or upload.
+Contributors can delete only photos the server marks as their own; Admins can
+delete any photo and manage other members, never their own membership.
+Updates and membership removal send the record ETag, so concurrent changes are
+reported rather than overwritten. Deletion requires confirmation and reports
+pending file cleanup separately from removal from the gallery.
+Appearance can be System (the default), Light or Dark, selected before sign-in
+or in Profile and restored before the first screen. System follows live phone
+theme changes. Global administrators can open Storage from the page header,
+with measured file totals, per-album and unassigned usage, and a separate
+application-wide Table estimate. Storage permission comes only from
+`canViewStorage: true` on the album list, never an album role.
+The app has no demo, and keeps photos
+and upload history in memory only, never in the phone's storage.
 
-There is only a debug build, named **Galleb Dev** on the phone. It uses
+Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
 PhotoGalleryApp Development and the deployed development API. Production does not
 accept the app: Clerk's Native API and `CLERK_ALLOW_NATIVE` are both off there.
 
@@ -566,6 +574,89 @@ registered, and its gallery API needs `CLERK_ALLOW_NATIVE=true`.
 Live Storage testing requires a development API revision containing #76 and an
 authorized global administrator. Unit/UI tests do not replace real-device
 Google/Microsoft sign-in, session restoration, sign-out and theme/contrast checks.
+
+**Phone uploads:** choose **Upload photos**, review the metadata notice, then
+select still JPEG, PNG, WebP or HEIC images with the Android photo picker (the
+system document-picker fallback is used on older phones). The app reads each
+selection without transcoding or writing a local copy, at most 25,000,000 bytes
+and 50,000,000 pixels per file. The API remains authoritative for corrupt images,
+HEIC codecs/sequences, dimensions, metadata and permissions. The displayed WebP
+preview does not need a phone HEIC decoder. **View original** uses native decoding;
+**View preview** remains available when the phone cannot decode the original.
+No client-side orientation correction is added: the server's WebP derivative
+already accounts for container and EXIF rotation (#75/#77).
+
+The metadata notice explicitly warns that original bytes can contain GPS and
+that album members can read it. **Request original GPS metadata** requests
+`ACCESS_MEDIA_LOCATION` on Android 10+, then asks the provider for the unredacted
+original. A denied permission or unsupported provider is an explicit error,
+not a silent fallback. Without that option the app sends exactly the bytes the
+provider exposes, which may still contain metadata or may have been redacted or
+transformed by the provider. This is not a promise that the picker preserves GPS
+or HEIC on every phone. No broad photo-library permission or persisted URI grant
+is requested.
+
+Selections are queued across albums in the current account and uploaded one at
+a time, preserving batch/file-index order. Network progress distinguishes sent
+bytes from server processing. Transient failures retry twice with backoff;
+manual **Retry** keeps the same batch/index (and never adds another history row).
+Corrupt, unsupported and permission-denied files are not retried automatically.
+Signing out, switching accounts or losing application access clears the queue.
+Restarting the process loses pending selections; select those files again.
+
+**Outstanding device/development gates:** real-phone Google/Microsoft sign-in
+and session restore, picker GPS preservation, and an original HEIC upload compared
+with the web gallery must still be confirmed by the maintainer. Check that the
+deployed development API includes #77 before this comparison. Inspect WebP
+thumbnail/preview orientation and color, capture date, camera and permitted GPS,
+and compare the downloaded original bytes with the selected source. Emulator
+and unit tests do not establish these real-phone/provider checks.
+
+#### Preparing a signed release (not publishing one)
+
+Production release variants are disabled unless Gradle receives
+`-PenableProductionRelease=true`. Even with that flag, the build requires all
+four explicit environment settings, with no `.env.local` or development fallback:
+
+| Setting | Value |
+|---|---|
+| `GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY` | Production public key starting `pk_live_`; never a Clerk secret |
+| `GALLEB_RELEASE_API_ORIGIN` | Approved production HTTPS API origin, without a path |
+| `GALLEB_RELEASE_VERSION_CODE` | Integer at least 2, greater than every previously installed release |
+| `GALLEB_RELEASE_VERSION_NAME` | Version in `x.y.z` form |
+
+Run `gradlew.bat -PenableProductionRelease=true :app:assembleRelease :app:lintRelease`
+in `android/` (or `bash gradlew` on Linux). This produces an **unsigned** APK,
+not an approved production release. Debug builds still reject production keys
+and retain their development settings even when release preparation is enabled.
+The permanent package remains `online.iric.galleb`.
+
+The **Android signed APK** Actions workflow is manual, accepts only `main`, has
+no pull-request trigger, and checks an explicit production-approval input. Before
+its first use, configure the `android-release` GitHub environment with required
+maintainer reviewers and a main-only deployment policy. Naming an environment
+alone does **not** configure that protection. Set the public Actions variable
+`GALLEB_RELEASE_API_ORIGIN`; the production publishable key comes from the
+existing `CLERK_PRODUCTION_PUBLISHABLE_KEY` variable. Do not dispatch until the
+maintainer approves production Native API enablement and the development/device
+gates in #61. The workflow does not enable Clerk/Azure settings or publish a release.
+
+Signing occurs only in a trusted, approved workflow step using the existing
+`ANDROID_RELEASE_KEYSTORE_BASE` (base64 keystore), `ANDROID_RELEASE_STORE_PASSWORD`,
+`ANDROID_RELEASE_KEY_ALIAS` and `ANDROID_RELEASE_KEY_PASSWORD` Actions secrets.
+Unsigned build steps and PR jobs receive none of them. The workflow decodes the
+keystore only into a restrictive runner-temporary file, zipaligns/signs/verifies
+the APK with Android build tools, removes transient files even on failure, and
+uploads only the signed APK as a short-lived workflow artifact. Never place a
+keystore, passwords or signing backup in Git, logs, or artifacts.
+
+Install the approved signed APK with `adb install -r <signed-apk-path>` or open
+it on the phone. A debug-signed installation must first be uninstalled because
+its certificate differs. Future signed updates require the same permanent key
+and a greater version code. The maintainer must confirm production provider
+sign-in and an actual signed update on a real phone before release. Production
+Native API approval, registration, backend enablement and phone approval remain
+open; preparing the workflow grants none of those approvals.
 
 ## Production authentication deployment
 

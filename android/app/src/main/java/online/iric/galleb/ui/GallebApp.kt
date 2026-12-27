@@ -59,17 +59,17 @@ fun GallebApp(services: Services) {
     val context = LocalContext.current.applicationContext
     val appearance = remember(context) { AppearanceSettings(context) }
     CompositionLocalProvider(LocalAppearance provides appearance) {
-            GallebTheme(appearance.selected) {
-                Box(Modifier.fillMaxSize().pageBackground()) {
-                    val status = session.status
-                    when {
-                        status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
-                            key(status.account.id) { Gallery(services, status.account, session.provider) }
-                        status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
-                        else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
-                    }
-            }
+        GallebTheme(appearance.selected) {
+            Box(Modifier.fillMaxSize().pageBackground()) {
+                val status = session.status
+                when {
+                    status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
+                        key(status.account.id) { Gallery(services, status.account, session.provider) }
+                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
+                    else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
         }
+        }
+                }
         }
 }
 
@@ -93,6 +93,9 @@ private fun Gallery(services: Services, account: Account, provider: Provider?) {
         val context = LocalContext.current.applicationContext
         val gallery = viewModel { GalleryViewModel(services, context) }
         val albums by gallery.albums.state.collectAsStateWithLifecycle()
+        LaunchedEffect(albums.problem) {
+            if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) gallery.uploads.clear()
+        }
         if (albums.problem == Problem.NoAccess) {
             NoAccessScreen(gallery, account, services.signIn::signOut)
         } else {

@@ -17,10 +17,25 @@ data class AlbumDetails(
     val date: LocalDate?,
     val photoCount: Int,
     val coverPhotoId: String?,
+    val etag: String = "",
 )
 
 @Serializable
-data class Photo(val id: String, val name: String)
+data class Photo(val id: String, val name: String, val canDelete: Boolean = false, val contentType: String? = null)
+
+@Serializable
+data class AlbumInput(val title: String, val description: String, val location: String, val date: String)
+
+@Serializable
+data class Member(val id: String, val name: String, val email: String, val role: Role, val isSelf: Boolean, val etag: String)
+
+@Serializable
+data class MemberInput(val name: String, val email: String, val role: Role)
+
+@Serializable
+data class Deletion(val cleanupPending: Boolean = false)
+
+val Role.canEdit: Boolean get() = this == Role.Admin || this == Role.Contributor
 
 data class PhotoDetails(
     val name: String,

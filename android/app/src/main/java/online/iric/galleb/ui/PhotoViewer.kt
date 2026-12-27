@@ -83,6 +83,7 @@ fun PhotoViewer(
     details: (photoId: String) -> Loader<PhotoDetails>,
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
+    tools: @Composable () -> Unit = {},
 ) {
     val currentPhotos by rememberUpdatedState(photos)
     val currentOnShow by rememberUpdatedState(onShow)
@@ -137,6 +138,7 @@ fun PhotoViewer(
                     Modifier.semantics { selected = showsProperties },
                 )
                 ToolButton(stringResource(R.string.close), onClose)
+                tools()
             }
             if (isWide) {
                 Row(Modifier.weight(1f)) {

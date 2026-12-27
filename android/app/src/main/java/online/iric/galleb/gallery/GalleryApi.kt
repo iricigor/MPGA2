@@ -14,6 +14,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import kotlinx.serialization.encodeToString
 
 /**
  * Reads the gallery as the signed-in user. Every failure is a [GalleryException].
@@ -40,7 +44,7 @@ class GalleryApi(
         var canViewStorage = false
         val items = list(url("albums")) {
             val page = json.decodeFromString<Page<AlbumJson>>(it)
-            canCreate = page.canCreate == true
+            canCreate = canCreate || page.canCreate == true
             val storage = page.canViewStorage as? JsonPrimitive
             canViewStorage = storage != null && !storage.isString && storage.booleanOrNull == true
             page.map(AlbumJson::toAlbum)
@@ -51,6 +55,55 @@ class GalleryApi(
 
     suspend fun storage(): StorageUsage =
         get(url("storage"), storageHttp) { json.decodeFromString<StorageUsage>(it).validated() }
+
+    suspend fun members(albumId: String): List<Member> =
+        list(url("albums", albumId, "users")) { json.decodeFromString<Page<Member>>(it) }.distinctBy(Member::id)
+
+    suspend fun createAlbum(input: AlbumInput): Album =
+        change(url("albums"), "POST", jsonBody(input)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
+
+    suspend fun updateAlbum(album: Album, input: AlbumInput): Album =
+        change(url("albums", album.id), "PATCH", jsonBody(input), album.details?.etag) {
+            json.decodeFromString<AlbumJson>(it).toAlbum()
+        }
+
+    suspend fun setCover(albumId: String, photoId: String): Album =
+        change(url("albums", albumId, "cover"), "PUT", jsonBody(CoverInput(photoId))) {
+            json.decodeFromString<AlbumJson>(it).toAlbum()
+        }
+
+    suspend fun deleteAlbum(album: Album): Deletion = try {
+        change(url("albums", album.id), "DELETE", etag = album.details?.etag) {
+            if (it.isBlank() || it == "null") Deletion() else json.decodeFromString<Deletion>(it)
+        }
+    } catch (e: GalleryException) {
+        if ((e.problem as? Problem.Failed)?.status == 404) Deletion() else throw e
+    }
+
+    suspend fun deletePhoto(albumId: String, photoId: String): Deletion =
+        change(url("albums", albumId, "photos", photoId), "DELETE") { json.decodeFromString<Deletion>(it) }
+
+    suspend fun addMember(albumId: String, input: MemberInput): Member =
+        change(url("albums", albumId, "users"), "POST", jsonBody(input)) { json.decodeFromString<Member>(it) }
+
+    suspend fun setRole(albumId: String, member: Member, role: Role): Member =
+        change(url("albums", albumId, "users", member.id), "PATCH", jsonBody(RoleInput(role)), member.etag) {
+            json.decodeFromString<Member>(it)
+        }
+
+    suspend fun removeMember(albumId: String, member: Member) {
+        change(url("albums", albumId, "users", member.id), "DELETE", etag = member.etag) { Unit }
+    }
+
+    suspend fun upload(albumId: String, batch: String, index: Int, name: String, body: RequestBody): Photo {
+        val target = url("albums", albumId, "photos").newBuilder()
+            .addQueryParameter("batch", batch).addQueryParameter("index", index.toString()).build()
+        val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        return change(target, "POST", body, photoName = encodedName, upload = true) { json.decodeFromString<Photo>(it) }
+    }
+
+    private inline fun <reified T> jsonBody(value: T): RequestBody =
+        json.encodeToString(value).toRequestBody("application/json".toMediaType())
 
     suspend fun album(id: String): Album =
         get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
@@ -88,9 +141,21 @@ class GalleryApi(
     }
 
     private suspend fun <T> get(url: HttpUrl, client: OkHttpClient = http, read: (String) -> T): T {
-        var reply = send(url, fresh = false, client)
+        return change(url, "GET", client = client, read = read)
+    }
+
+    private suspend fun <T> change(
+        url: HttpUrl, method: String, body: RequestBody? = null, etag: String? = null,
+        photoName: String? = null, upload: Boolean = false, client: OkHttpClient = http, read: (String) -> T,
+    ): T {
+        val request = Request.Builder().url(url).method(method, body)
+        etag?.let { request.header("If-Match", it) }
+        photoName?.let { request.header("X-Photo-Name", it) }
+        val requestClient = if (upload) client.newBuilder().callTimeout(Duration.ofSeconds(180))
+            .readTimeout(Duration.ofSeconds(180)).build() else client
+        var reply = send(request, fresh = false, requestClient)
         // The token may have expired on the way, or a new one may reflect a change to the session.
-        if (reply.status == 401) reply = send(url, fresh = true, client)
+        if (reply.status == 401) reply = send(request, fresh = true, requestClient)
         if (reply.status !in 200..299) throw GalleryException(problem(reply))
         return try {
             read(reply.body)
@@ -103,9 +168,9 @@ class GalleryApi(
         }
     }
 
-    private suspend fun send(url: HttpUrl, fresh: Boolean, client: OkHttpClient): Reply = try {
+    private suspend fun send(builder: Request.Builder, fresh: Boolean, client: OkHttpClient): Reply = try {
         val bearer = token(fresh) ?: throw GalleryException(Problem.SignedOut(null))
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $bearer").build()
+        val request = builder.header("Authorization", "Bearer $bearer").build()
         client.newCall(request).await { Reply(it.code, it.body.string()) }
     } catch (e: IOException) {
         throw GalleryException(Problem.Offline, e)
@@ -147,6 +212,7 @@ private class AlbumJson(
     val date: String? = null,
     val photoCount: Int? = null,
     val coverPhotoId: String? = null,
+    val etag: String = "",
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -157,6 +223,7 @@ private class AlbumJson(
         date = requireNotNull(date).takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
         photoCount = requireNotNull(photoCount),
         coverPhotoId = coverPhotoId,
+        etag = etag,
     )
 }
 
@@ -189,3 +256,9 @@ private class PhotoLinkJson(val url: String, val expiresOn: String) {
 
 @Serializable
 private class ErrorJson(val error: String? = null, val code: String? = null)
+
+@Serializable
+private class CoverInput(val photoId: String)
+
+@Serializable
+private class RoleInput(val role: Role)
