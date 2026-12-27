@@ -538,10 +538,9 @@ delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery.
-Appearance can be System (the default), Light or Dark, selected before sign-in
-or in Profile and restored before the first screen. System follows live phone
-theme changes. The sun/moon button on the sign-in page and gallery header
-switches directly between Light and Dark and saves that choice on the phone.
+As on the website, the sun/moon button on the sign-in page and in the gallery
+header switches between Light and Dark. The phone's theme sets the initial
+choice only, also for installations that used the former System option.
 Global administrators can open Storage from the page header,
 with measured file totals, per-album and unassigned usage, and a separate
 application-wide Table estimate. Albums can be searched by title and sorted as on

@@ -1,16 +1,13 @@
 package online.iric.galleb.ui.theme
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -23,23 +20,24 @@ import androidx.compose.ui.unit.dp
 import online.iric.galleb.R
 
 enum class Appearance {
-    System, Light, Dark;
-
-    fun isDark(systemDark: Boolean): Boolean = when (this) {
-        System -> systemDark
-        Light -> false
-        Dark -> true
-    }
+    Light, Dark;
 
     companion object {
-        fun restore(saved: String?): Appearance = entries.find { it.name == saved } ?: System
+        /** Without a saved choice, which includes the former "System", the theme of the device is used. */
+        fun restore(saved: String?, isDeviceDark: Boolean): Appearance =
+            entries.find { it.name == saved } ?: if (isDeviceDark) Dark else Light
     }
 }
 
+/** Like the website, saves the first appearance at once, so that later changes of the device theme have no effect. */
 class AppearanceSettings(context: Context) {
     private val preferences = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-    var selected by mutableStateOf(Appearance.restore(preferences.getString("mode", null)))
+    var selected by mutableStateOf(Appearance.restore(preferences.getString("mode", null), context.isDeviceDark()))
         private set
+
+    init {
+        select(selected)
+    }
 
     fun select(value: Appearance) {
         preferences.edit().putString("mode", value.name).apply()
@@ -47,12 +45,15 @@ class AppearanceSettings(context: Context) {
     }
 }
 
+private fun Context.isDeviceDark() =
+    resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
 val LocalAppearance = staticCompositionLocalOf<AppearanceSettings?> { null }
 
 @Composable
 fun AppearanceToggle() {
     val settings = LocalAppearance.current ?: return
-    val dark = settings.selected.isDark(isSystemInDarkTheme())
+    val dark = settings.selected == Appearance.Dark
     OutlinedIconButton(
         onClick = { settings.select(if (dark) Appearance.Light else Appearance.Dark) },
         modifier = Modifier.size(48.dp),
@@ -70,25 +71,5 @@ fun AppearanceToggle() {
             ),
             modifier = Modifier.size(24.dp),
         )
-    }
-}
-
-@Composable
-fun AppearanceSelector() {
-    val settings = LocalAppearance.current ?: return
-    Text(stringResource(R.string.appearance))
-    FlowRow {
-        Appearance.entries.forEach { mode ->
-            val label = when (mode) {
-                Appearance.System -> R.string.appearance_system
-                Appearance.Light -> R.string.appearance_light
-                Appearance.Dark -> R.string.appearance_dark
-            }
-            FilterChip(
-                selected = settings.selected == mode,
-                onClick = { settings.select(mode) },
-                label = { Text(stringResource(label)) },
-            )
-        }
     }
 }

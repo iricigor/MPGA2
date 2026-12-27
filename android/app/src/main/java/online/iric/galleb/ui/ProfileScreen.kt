@@ -34,7 +34,6 @@ import online.iric.galleb.R
 import online.iric.galleb.auth.Account
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.ui.theme.palette
-import online.iric.galleb.ui.theme.AppearanceSelector
 
 /** @param usedProvider what the user signed in with, when that is known. */
 @Composable
@@ -50,7 +49,6 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
             PageHeader(header)
             LinkButton(stringResource(R.string.return_to_gallery), onBack)
             PageTitle(stringResource(R.string.profile_title))
-            AppearanceSelector()
             val shape = RoundedCornerShape(14.dp)
             Column(
                 Modifier

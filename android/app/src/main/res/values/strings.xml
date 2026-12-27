@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="appearance">Appearance</string>
-    <string name="appearance_system">System</string>
-    <string name="appearance_light">Light</string>
-    <string name="appearance_dark">Dark</string>
     <string name="switch_to_light_theme">Switch to light theme</string>
     <string name="switch_to_dark_theme">Switch to dark theme</string>
     <string name="storage_title">Storage</string>

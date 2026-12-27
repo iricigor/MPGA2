@@ -4,7 +4,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -92,10 +91,10 @@ private val typography = Typography().run {
     copy(bodyLarge = body, labelLarge = body.copy(fontWeight = FontWeight.SemiBold))
 }
 
-/** Looks like the website, in the light or dark colors that the phone is set to. */
+/** Looks like the website, in its light or dark colors. */
 @Composable
-fun GallebTheme(appearance: Appearance = Appearance.System, content: @Composable () -> Unit) {
-    val isDark = appearance.isDark(isSystemInDarkTheme())
+fun GallebTheme(appearance: Appearance, content: @Composable () -> Unit) {
+    val isDark = appearance == Appearance.Dark
     val colors = if (isDark) dark else light
     val activity = LocalActivity.current as? ComponentActivity
     SideEffect {
