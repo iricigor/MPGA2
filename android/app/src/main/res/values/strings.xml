@@ -75,7 +75,7 @@
     <string name="demo_open_note">Demo only: no real authentication, and nothing you add is saved.</string>
     <string name="demo_instead">Sign out and try the demo</string>
     <string name="demo_notice">Demo session: everything you add stays in this app\'s memory and is lost when you log out or the app closes.</string>
-    <string name="demo_provider">Browser-local demo (no account)</string>
+    <string name="demo_provider">Local demo (no account)</string>
     <string name="demo_add_photos">Add photos</string>
     <string name="demo_upload_notice">Add still JPEG, PNG, WebP or HEIC photos: at most 25 MB and 50,000,000 pixels each. They stay in this app\'s memory and are not uploaded. The provider may remove location or transform files; GPS preservation depends on permission and provider support.</string>
     <string name="demo_upload_totals">Photos: selected %1$d · added %2$d · failed %3$d</string>
