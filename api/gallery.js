@@ -1,4 +1,5 @@
 const { randomUUID, createHash } = require("node:crypto");
+const { describeUploaders } = require("./uploaders");
 
 const roles = ["Admin", "Contributor", "Reader"];
 const partitionKey = "gallery";
@@ -145,7 +146,7 @@ function nextCursor(scope, token) {
 }
 
 /** One environment-specific table/partition keeps permission checks and writes atomic. */
-function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
+function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map() }) {
   const globalAdmin = globalAdminEmail?.trim().toLowerCase();
   /** Set by the operator, never by an album role. Identity emails are verified; without a setting nobody qualifies. */
   const isGlobalAdmin = (identity) => Boolean(globalAdmin) && identity.emails.includes(globalAdmin);
@@ -251,16 +252,35 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
     return undefined;
   }
 
-  /** Admins may delete any photo; Contributors only photos from batches they uploaded. */
-  function deletionRule(albumId, member, identity) {
+  /** Finds the account that uploaded a photo's batch, reading each batch once. The oldest photos have none. */
+  function batchUploader(albumId) {
     const batches = new Map();
     return async ({ id }) => {
-      if (member.role === "Admin") return true;
-      if (member.role !== "Contributor" || !orderedPhotoId.test(id)) return false;
+      if (!orderedPhotoId.test(id)) return undefined;
       const key = batchKey(albumId, id.slice(22));
-      if (!batches.has(key)) batches.set(key, (await get(key))?.subject === identity.subject);
+      if (!batches.has(key)) batches.set(key, (await get(key))?.subject);
       return batches.get(key);
     };
+  }
+
+  /** Admins may delete any photo; Contributors only photos from batches they uploaded. */
+  function deletionRule(albumId, member, identity, uploadedBy = batchUploader(albumId)) {
+    return async (photo) => member.role === "Admin" ||
+      (member.role === "Contributor" && await uploadedBy(photo) === identity.subject);
+  }
+
+  async function photoDtos(albumId, photos, member, identity) {
+    const uploadedBy = batchUploader(albumId);
+    const canDelete = deletionRule(albumId, member, identity, uploadedBy);
+    const uploader = await describeUploaders(photos, identity, { uploadedBy, people, listMembers: async () => {
+      const members = [];
+      const filter = `${baseFilter} and RowKey ge 'm!' and RowKey lt 'm!~' and albumId eq ${quote(albumId)}`;
+      for await (const entry of table.listEntities({ queryOptions: { filter } })) members.push(entry);
+      return members;
+    } });
+    const items = [];
+    for (const photo of photos) items.push({ ...photoDto(photo, await canDelete(photo)), uploader: uploader(photo) });
+    return items;
   }
 
   async function page(request, scope, filter) {
@@ -325,7 +345,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
       return { cleanupPending, album: albumDto(album, member) };
     } else if (resource === "bin") {
       return require("./recycle-bin").binRoute(request, identity,
-        { table, media, access, guard, findPhoto, deletionRule, page, photoDto, albumDto });
+        { table, media, access, guard, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover" && method === "PUT" && !recordId) {
@@ -341,28 +361,22 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
       const { photoIds, date } = photoDatesInput(await body(request));
       const { album, member, photos } = await require("./photos").setDate(albumId, photoIds, date, identity,
         { table, access, guard, findPhoto });
-      const canDelete = deletionRule(albumId, member, identity);
-      const items = [];
-      for (const photo of photos) items.push(photoDto(photo, await canDelete(photo)));
-      return { items, album: albumDto(album, member) };
+      return { items: await photoDtos(albumId, photos, member, identity), album: albumDto(album, member) };
     } else if (resource === "photos" && method === "POST" && !recordId) {
       return require("./photos").upload(request, identity, { table, media, get, access, guard });
     } else if (resource === "photos" && method === "GET") {
       const { member } = await access(albumId, identity);
-      const canDelete = deletionRule(albumId, member, identity);
       if (!recordId) {
         const prefix = photoPrefix(albumId);
         const result = await page(request, `photos:${albumId}`,
           `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)} and state eq 'ready'`);
-        const items = [];
-        for (const photo of result.items) items.push(photoDto(photo, await canDelete(photo)));
-        return { items, cursor: result.cursor };
+        return { items: await photoDtos(albumId, result.items, member, identity), cursor: result.cursor };
       }
       const { variant } = request.params;
       if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
       const photo = await readyPhoto(albumId, recordId, Boolean(variant));
       if (!photo) throw new ApiError(404, "Photo not found.");
-      return variant ? media.link(photo.blobPrefix, variant) : photoDto(photo, await canDelete(photo));
+      return variant ? media.link(photo.blobPrefix, variant) : (await photoDtos(albumId, [photo], member, identity))[0];
     } else if (resource === "users") {
       const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
       if (method === "GET" && !recordId) {

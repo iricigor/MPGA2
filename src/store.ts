@@ -12,6 +12,15 @@ export interface User {
   readonly etag?: string;
 }
 
+/** Who added a photo, as far as members of the album may know. */
+export interface Uploader {
+  /** The same for one person in every album. */
+  readonly id: string;
+  readonly name: string;
+  readonly imageUrl?: string;
+  readonly isSelf: boolean;
+}
+
 export interface Photo extends PhotoDates {
   readonly id: string;
   readonly name: string;
@@ -25,6 +34,8 @@ export interface Photo extends PhotoDates {
   readonly height?: number;
   /** SHA-256 of the original file; empty for photos stored before it was recorded. */
   readonly digest?: string;
+  /** Absent when nobody recorded it, as for the oldest photos. */
+  readonly uploader?: Uploader;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -227,7 +238,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
-      const added = photos.map((photo) => ({ id: nextId(), canDelete: true, ...photo }));
+      const uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
+      const added = photos.map((photo) => ({ id: nextId(), canDelete: true, uploader, ...photo }));
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });

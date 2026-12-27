@@ -819,6 +819,80 @@ test("photo dates are corrected together by editors without losing the upload da
   assert.equal((await photo(dated)).uploadedAt, uploadedAt);
 });
 
+test("photos name their uploader to members only, also after that person left the album", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, upload, call, send, rows } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"], [outsider, "Admin"]]);
+  const rename = async (identity: typeof ada, name: string, albumId = "a") => table.updateEntity(
+    { partitionKey, rowKey: memberKey(albumId, identity.emails[0]), name }, "Merge");
+  await rename(ada, "Ada L.");
+  await rename(bob, "Bob B.");
+
+  const lookups: string[][] = [];
+  let people = async (subjects: string[]) => {
+    lookups.push(subjects);
+    return new Map([ada, bob].map(({ subject }) => [subject, { name: "Account name", imageUrl: `https://img.example/${subject}` }]));
+  };
+  const get = (identity: typeof ada, albumId: string, recordId?: string) =>
+    createGalleryApi({ table, media, people: (subjects: string[]) => people(subjects), authenticate: async () => identity })({
+      method: "GET", params: { albumId, resource: "photos", recordId }, headers: new Headers(), url: "http://localhost/api/albums?limit=50",
+    });
+  const photo = async (identity: typeof ada, id: string, albumId = "a") => (await get(identity, albumId, id)).jsonBody.uploader;
+  const key = (id: string) => `${photoPrefix("a")}${id.slice(0, 21)}!${id}`;
+
+  const batch = crypto.randomUUID();
+  const byAda = (await upload(ada, "a", crypto.randomUUID())).jsonBody.id;
+  const byBob = (await upload(bob, "a", batch)).jsonBody.id;
+  const older = (await upload(bob, "a", batch, 1)).jsonBody.id;
+  const elsewhere = (await upload(ada, "b", crypto.randomUUID())).jsonBody.id;
+  // Photos from before this feature have only their batch, and the oldest not even that.
+  const { uploadedBy: _, uploaderName: __, ...row } = await table.getEntity(partitionKey, key(older));
+  await table.updateEntity(row, "Replace");
+  await table.createEntity({ partitionKey, rowKey: `${photoPrefix("a")}old!old`, kind: "photo", albumId: "a", id: "old", name: "Old.jpg", state: "ready" });
+
+  const list = (await get(carol, "a")).jsonBody.items;
+  assert.deepEqual(new Map(list.map((item: { id: string; uploader: { name: string } | null }) => [item.id, item.uploader?.name ?? null])),
+    new Map([[byAda, "Ada L."], [byBob, "Bob B."], [older, "Bob B."], ["old", null]]));
+  assert.equal(lookups.length, 1, "one lookup serves the whole page");
+  assert.deepEqual([...lookups[0]!].sort(), [ada.subject, bob.subject].sort());
+
+  const bobs = await photo(carol, byBob);
+  assert.deepEqual(Object.keys(bobs).sort(), ["id", "imageUrl", "isSelf", "name"]);
+  assert.equal(bobs.imageUrl, `https://img.example/${bob.subject}`);
+  assert.equal(bobs.isSelf, false);
+  assert.equal((await photo(bob, older)).isSelf, true);
+  assert.ok(!bobs.id.includes(bob.subject) && !JSON.stringify(list).includes(bob.emails[0]!));
+  assert.equal((await photo(ada, elsewhere, "b")).id, (await photo(carol, byAda)).id, "one person has one ID in every album");
+  for (const denied of [await get(outsider, "a"), await get(outsider, "a", byBob)]) {
+    assert.equal(denied.status, 403);
+    assert.equal(denied.jsonBody.uploader, undefined);
+  }
+
+  await table.deleteEntity(partitionKey, memberKey("a", bob.emails[0]));
+  assert.deepEqual(await photo(carol, byBob), { ...bobs, imageUrl: "" }, "the photo keeps the name, not the picture");
+  assert.equal((await photo(carol, older)).name, "Account name");
+  people = async () => { throw new Error("The account service is down."); };
+  assert.equal((await photo(carol, byBob)).name, "Bob B.");
+  assert.equal(await photo(carol, older), null, "an unknown name is not an error");
+
+  // Accounts without a name use their email address as one. Members can see it, but it is not kept.
+  await rename(ada, ada.emails[0]!);
+  const unnamed = { ...ada, name: ada.emails[0]! };
+  const anonymous = (await upload(unnamed, "a", crypto.randomUUID())).jsonBody.id;
+  assert.equal((await photo(carol, anonymous)).name, ada.emails[0]);
+  assert.equal((await table.getEntity(partitionKey, key(anonymous))).uploaderName, "");
+  await table.deleteEntity(partitionKey, memberKey("a", ada.emails[0]));
+  people = async (subjects) => new Map(subjects.map((subject) => [subject, { name: unnamed.name, imageUrl: "" }]));
+  assert.equal(await photo(carol, anonymous), null);
+
+  await rename(outsider, outsider.emails[0]!, "b");
+  assert.equal((await call({ ...outsider, name: outsider.emails[0]! }, "DELETE", "b", elsewhere)).status, 200);
+  assert.equal((await rows()).find((entry: { id?: string }) => entry.id === elsewhere).deletedBy, "", "nor is it kept with a deletion");
+  assert.equal((await send(outsider, "DELETE", "b", "bin", { recordId: elsewhere })).status, 200);
+  assert.ok(!(await rows()).some((entry: { id?: string; uploadedBy?: string }) => entry.id === elsewhere && entry.uploadedBy),
+    "a deleted photo keeps nothing about its uploader");
+});
+
 test("deleting a chosen cover returns the album to an automatic cover", { timeout: 60_000 }, async (t) => {
   const { addAlbum, call, upload, choose, album } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);

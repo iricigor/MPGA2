@@ -1,5 +1,6 @@
 const { ApiError, binDays, photoPrefix, orderedPhotoId } = require("./gallery");
 const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum } = require("./photos");
+const { publicName } = require("./uploaders");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -34,7 +35,8 @@ async function moveToBin(request, identity, { table, access, guard, findPhoto, d
     }
     // The count changes only together with leaving "ready", so a retry cannot decrement twice.
     await table.submitTransaction([guard({ ...album, ...changes }), ["update", {
-      ...photo, state: "binned", deletedAt: new Date().toISOString(), deletedBy: member.name || identity.name || "",
+      ...photo, state: "binned", deletedAt: new Date().toISOString(),
+      deletedBy: publicName(member.name) || publicName(identity.name),
       // This write replaces the row timestamp, so keep the upload date it stood for.
       uploadedAt: photo.uploadedAt || photo.timestamp || "",
     }, "Replace", { etag: photo.etag }]]);
@@ -143,7 +145,7 @@ async function findDuplicates(albumId, input, identity, { table, access, deletio
 }
 
 async function binRoute(request, identity, tools) {
-  const { table, media, access, findPhoto, deletionRule, page, photoDto, albumDto } = tools;
+  const { table, media, access, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto } = tools;
   const { albumId, recordId, variant } = request.params;
   const { method } = request;
   const withAlbum = async (result) => {
@@ -168,7 +170,8 @@ async function binRoute(request, identity, tools) {
   }
   if (method === "POST" && recordId && variant === "restore") {
     const photo = await restore(albumId, recordId, identity, tools);
-    return withAlbum({ photo: photoDto(photo, true) });
+    const { member } = await access(albumId, identity);
+    return withAlbum({ photo: (await photoDtos(albumId, [photo], member, identity))[0] });
   }
   if (method === "DELETE" && recordId && !variant) return withAlbum(await deletePermanently(albumId, recordId, identity, tools));
   if (method === "DELETE" && !recordId) return withAlbum(await emptyBin(request, albumId, identity, tools));

@@ -82,6 +82,28 @@ test("choosing a cover updates the album but keeps its photos, and a failure kee
   assert.deepEqual(puts[1], ["/api/albums/one/cover", { photoId: "second" }]);
 });
 
+test("photos keep a complete uploader, and only pictures from HTTPS addresses", async (t) => {
+  const uploader = { id: "u1", name: "Ana", isSelf: false };
+  const items = [
+    { ...uploader, imageUrl: "https://img.example.com/ana" }, { ...uploader, imageUrl: "javascript:alert(1)" },
+    { ...uploader, name: "" }, null, undefined,
+  ].map((value, index) => ({ id: `photo-${index}`, name: "a.jpg", uploader: value }));
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const path = String(url);
+    if (path.endsWith("/albums")) return Response.json({ items: [album], cursor: null, canCreate: true });
+    if (path.endsWith("/photos")) return Response.json({ items, cursor: null });
+    if (path.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    return Response.json(album);
+  });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  assert.deepEqual(store.album("one")!.photos.map((photo) => photo.uploader), [
+    { ...uploader, imageUrl: "https://img.example.com/ana" }, { ...uploader, imageUrl: undefined },
+    undefined, undefined, undefined,
+  ]);
+});
+
 test("loads only Table metadata and membership properties, never fake Files or Blob reads", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (url) => {

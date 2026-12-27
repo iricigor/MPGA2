@@ -2,8 +2,10 @@ package online.iric.galleb.ui
 
 import android.content.res.Resources
 import android.text.format.DateFormat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -19,6 +21,14 @@ fun Resources.formatDate(value: String): String = when (value.length) {
     4 -> value
     7 -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(YearMonth.parse(value))
     else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(LocalDate.parse(value))
+}
+
+/** @return the date and time of an ISO instant where the phone is, or null when there is none. */
+fun Resources.formatMoment(instant: String): String? = if (instant.isEmpty()) {
+    null
+} else {
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale)
+        .format(Instant.parse(instant).atZone(ZoneId.systemDefault()))
 }
 
 /** @param month from 1 to 12. */

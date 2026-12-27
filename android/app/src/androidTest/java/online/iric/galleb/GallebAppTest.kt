@@ -33,6 +33,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -402,9 +403,9 @@ class GallebAppTest {
         gallery.requests.clear()
         gallery.downloads.clear()
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
-        waitFor("No albums yet")
+        waitFor("Sample weekend")
         compose.onNodeWithText("Demo session", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Create your first album").performClick()
+        compose.onNodeWithText("Create album").performClick()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Demo album")
         compose.onNodeWithText("Save").performClick()
         waitFor("This album is empty.")
@@ -416,7 +417,7 @@ class GallebAppTest {
         val bitmap = Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888)
         val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         runBlocking {
-            val album = demo.albumListing().items.single().id
+            val album = demo.albumListing().items.single { it.title == "Demo album" }.id
             demo.addPhoto(album, "batch", 0, UploadFile("demo.png", bytes)) {}
         }
         compose.onNodeWithText("Demo album").performClick()
@@ -446,7 +447,7 @@ class GallebAppTest {
         compose.onNodeWithText("Log out").performClick()
         waitFor("Continue as demo admin")
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
-        waitFor("No albums yet")
+        waitFor("Sample weekend")
         assertEquals(emptyList<Any>(), gallery.requests + gallery.downloads)
     }
 
@@ -456,10 +457,10 @@ class GallebAppTest {
         authentication.status.value = AuthStatus.Loading
         waitFor("Continue as demo admin")
         compose.onNodeWithText("Continue as demo admin").performClick()
-        waitFor("No albums yet")
+        waitFor("Sample weekend")
         authentication.status.value = AuthStatus.SignedOut
         compose.waitForIdle()
-        compose.onNodeWithText("No albums yet").assertIsDisplayed()
+        compose.onNodeWithText("Sample weekend").assertIsDisplayed()
     }
 
     @Test
@@ -469,7 +470,7 @@ class GallebAppTest {
         compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
         waitFor("Sign out and try the demo")
         compose.onNodeWithText("Sign out and try the demo").performClick()
-        waitFor("No albums yet")
+        waitFor("Sample weekend")
         assertEquals(AuthStatus.SignedOut, authentication.status.value)
     }
 
@@ -592,6 +593,43 @@ class GallebAppTest {
         compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
         goBack()
         waitFor("June 2026")
+    }
+
+    @Test
+    fun showsUploadersAsChosenInTheProfile() {
+        val ana = hasContentDescription("Uploaded by Ana Kova")
+        val self = hasContentDescription("Uploaded by You")
+        openAlbum()
+        compose.onNode(ana).assertDoesNotExist()
+        // A mouse, as the finger of openAlbum() cannot hover.
+        compose.onNodeWithContentDescription("IMG_1.jpg").performMouseInput { moveTo(center) }
+        compose.waitUntilExactlyOneExists(ana, TIMEOUT)
+
+        chooseUploader("Always")
+        compose.waitUntilExactlyOneExists(ana, TIMEOUT)
+        compose.onNode(self).assertDoesNotExist()
+        chooseUploader("Only for other people's photos")
+        compose.waitUntilExactlyOneExists(ana, TIMEOUT)
+        compose.onNode(self).assertExists()
+
+        chooseUploader("Never")
+        compose.onNode(ana).assertDoesNotExist()
+        compose.onNodeWithContentDescription("IMG_1.jpg").performClick()
+        waitForPhoto(1)
+        compose.onNodeWithContentDescription("Photo information").performClick()
+        waitFor("Ana Kova")
+        compose.onNodeWithContentDescription("Previous photo").performClick()
+        waitForPhoto(40)
+        waitFor("Unknown")
+    }
+
+    /** Changes a setting of the profile, and returns to the album. */
+    private fun chooseUploader(text: String) {
+        compose.onNodeWithContentDescription(PROFILE).performClick()
+        waitFor("Show who uploaded a photo")
+        compose.onNodeWithText(text).performScrollTo().performClick()
+        goBack()
+        compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
     }
 
     @Test

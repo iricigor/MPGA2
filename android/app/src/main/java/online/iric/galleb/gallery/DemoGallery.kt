@@ -5,6 +5,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
 
@@ -13,6 +15,11 @@ private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
 
 /** The gallery service keeps deleted photos for as many days. */
 private const val BIN_DAYS = 30
+
+class StoredFile(val details: PhotoDetails, val bytes: ByteArray)
+
+/** @property draw makes the file when somebody first looks at the photo. */
+class SamplePhoto(val photo: Photo, val draw: () -> StoredFile)
 
 /**
  * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
@@ -29,9 +36,22 @@ class DemoGallery(
     private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
     private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
 ) : GallerySource {
+    /** The user of the demo, as the one who added a photo. */
+    val self = Uploader(newId(), name, isSelf = true)
+
     /** @property number tells the position in the album, also after the photo was deleted and restored. */
-    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray, val number: Int) {
-        fun dated(date: String) = StoredPhoto(photo.copy(date = date), details, bytes, number)
+    private class StoredPhoto(private val described: Photo, val number: Int, private val file: Lazy<StoredFile>) {
+        val details get() = file.value.details
+        val bytes get() = file.value.bytes
+        val digest by lazy { described.digest.ifEmpty { sha256(bytes) } }
+
+        /** Leaves out a sample that nobody has looked at yet, which is not drawn just to measure it. */
+        val usedBytes get() = if (file.isInitialized()) bytes.size.toLong() else 0
+
+        /** A sample that nobody has looked at yet is not drawn for its digest. It has no copies, so any other text will do. */
+        val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number")
+
+        fun dated(date: String) = StoredPhoto(described.copy(date = date), number, file)
     }
 
     private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
@@ -64,10 +84,15 @@ class DemoGallery(
     override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
 
     override suspend fun createAlbum(input: AlbumInput): Album {
-        val self = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
-        val album = StoredAlbum(newId(), input.checked(), listOf(self))
+        val album = StoredAlbum(newId(), input.checked(), listOf(admin()))
         albums += album
         return album.toAlbum()
+    }
+
+    /** Adds an album that the demo opens with, shared by fictional [others]. */
+    fun addSample(input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>) {
+        val stored = photos.map { StoredPhoto(it.photo, ++addedPhotos, lazy(it.draw)) }
+        albums += StoredAlbum(newId(), input, listOf(admin()) + others, stored)
     }
 
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
@@ -137,9 +162,7 @@ class DemoGallery(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo {
         find(albumId)
-        val used = albums.sumOf { album ->
-            (album.photos + album.bin.map { it.stored }).sumOf { it.bytes.size.toLong() }
-        }
+        val used = albums.sumOf { album -> (album.photos + album.bin.map { it.stored }).sumOf { it.usedBytes } }
         if (used + file.bytes.size > capacity) {
             reject("The demo has no memory left for this photo. Delete other photos first, also from the recycle bin.")
         }
@@ -151,11 +174,12 @@ class DemoGallery(
             uploadedAt = Instant.now().toString(),
             width = details.width,
             height = details.height,
-            digest = sha256(file.bytes),
+            uploader = self,
         )
-        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes, ++addedPhotos)) }
+        val stored = StoredPhoto(photo, ++addedPhotos, lazyOf(StoredFile(details, file.bytes)))
+        change(albumId) { it.copy(photos = it.photos + stored) }
         progress(100)
-        return photo
+        return stored.photo
     }
 
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {
@@ -193,8 +217,11 @@ class DemoGallery(
 
     override suspend fun findPhotos(albumId: String, digests: Collection<String>): List<KnownPhoto> {
         val album = find(albumId)
-        val known = album.photos.map { KnownPhoto(it.photo.digest, it.photo.id, it.photo.name) } +
-            album.bin.map { KnownPhoto(it.stored.photo.digest, it.stored.photo.id, it.stored.photo.name, inBin = true) }
+        // Comparing a sample that nobody has looked at yet draws it.
+        val known = withContext(Dispatchers.Default) {
+            album.photos.map { KnownPhoto(it.digest, it.photo.id, it.photo.name) } +
+                album.bin.map { KnownPhoto(it.stored.digest, it.stored.photo.id, it.stored.photo.name, inBin = true) }
+        }
         return known.filter { it.digest in digests }.distinctBy(KnownPhoto::digest)
     }
 
@@ -255,6 +282,8 @@ class DemoGallery(
         }
         return checked
     }
+
+    private fun admin() = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
 
     private fun newId() = UUID.randomUUID().toString()
 

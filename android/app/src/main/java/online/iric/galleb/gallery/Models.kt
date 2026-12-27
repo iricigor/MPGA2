@@ -43,9 +43,20 @@ data class Photo(
     /** Zero when the size is not known. */
     val width: Int = 0,
     val height: Int = 0,
+    /** Null for older photos, for which nobody was recorded. */
+    val uploader: Uploader? = null,
     /** The SHA-256 of the file. Photos from before it was stored have none. */
     val digest: String = "",
 )
+
+/**
+ * Whoever added a photo, also after leaving the album.
+ *
+ * @property id is the same in every album.
+ * @property imageUrl is empty when there is no picture.
+ */
+@Serializable
+data class Uploader(val id: String, val name: String, val imageUrl: String = "", val isSelf: Boolean = false)
 
 @Serializable
 data class AlbumInput(val title: String, val description: String, val location: String, val date: String)

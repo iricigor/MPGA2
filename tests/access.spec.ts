@@ -741,8 +741,10 @@ async function mockLibrary(page: import("@playwright/test").Page, { role = "Cont
     { id: "two", title: "Garden", description: "", location: "", date: "2021", role, photoCount: 0, coverPhotoId: null, etag: "v1" },
   ];
   const photos = [
-    { id: "a", name: "Lake.jpg", width: 400, height: 300, date: "", properties: [["Date taken", "2024-07-09 10:00"]] },
-    { id: "b", name: "Scan 1.jpg", width: 300, height: 400, date: "", uploadedAt: "2026-02-03T10:00:00.000Z" },
+    { id: "a", name: "Lake.jpg", width: 400, height: 300, date: "", properties: [["Date taken", "2024-07-09 10:00"]],
+      uploadedAt: "2026-02-03T10:00:00.000Z", uploader: { id: "u1", name: "Ana Kova", imageUrl: "", isSelf: false } },
+    { id: "b", name: "Scan 1.jpg", width: 300, height: 400, date: "", uploadedAt: "2026-02-03T10:00:00.000Z",
+      uploader: { id: "u2", name: "Bob", imageUrl: "", isSelf: true } },
     { id: "c", name: "Scan 2.jpg", width: 300, height: 400, date: "", uploadedAt: "2026-02-03T10:00:00.000Z" },
   ];
   const changes: unknown[] = [];
@@ -838,6 +840,83 @@ test("full screen leaves only the photo, and Escape steps back one level at a ti
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Scan 1.jpg" })).toBeFocused();
+});
+
+const openProfile = (page: import("@playwright/test").Page) =>
+  page.getByRole("button", { name: /Open your profile/ }).click();
+
+test("each setting changes which photos show their uploader; the photo information always does", async ({ page }) => {
+  await mockLibrary(page);
+  await startGallery(page);
+  await openAlbum(page, "Trip").click();
+  const uploaders = page.locator(".photo-uploader");
+  const lake = page.locator('[data-photo-id="a"]');
+  await expect(uploaders.locator(".uploader-name")).toHaveText(["Ana Kova"]);
+  await expect(uploaders).toHaveCSS("opacity", "0");
+  await expect(lake).toHaveAccessibleName("Lake.jpg Uploaded by Ana Kova");
+  await lake.hover();
+  await expect(uploaders).toHaveCSS("opacity", "1");
+  await page.mouse.move(0, 0);
+  await expect(uploaders).toHaveCSS("opacity", "0");
+  await lake.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(lake).toBeFocused();
+  await expect(uploaders).toHaveCSS("opacity", "1");
+
+  await openProfile(page);
+  const others = page.getByLabel("Only for other people's photos");
+  await expect(page.getByRole("radio", { name: "On hover or focus" })).toBeChecked();
+  await expect(others).toBeChecked();
+  await page.getByRole("radio", { name: "Always" }).check({ force: true });
+  await others.uncheck();
+
+  await startGallery(page);
+  await openAlbum(page, "Trip").click();
+  await expect(uploaders.locator(".uploader-name")).toHaveText(["You", "Ana Kova"]);
+  for (const uploader of await uploaders.all()) await expect(uploader).toHaveCSS("opacity", "1");
+
+  await openProfile(page);
+  await page.getByRole("radio", { name: "Never" }).check({ force: true });
+  await expect(others).toBeDisabled();
+  await page.goBack();
+  await expect(lake).toHaveAccessibleName("Lake.jpg");
+  await expect(uploaders).toHaveCount(0);
+  await lake.click();
+  const upload = page.locator(".viewer-upload dd");
+  await expect(upload).toHaveText([/Ana Kova$/, /2026/]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(upload).toHaveText(["Unknown", /2026/]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(upload.first()).toHaveText(/You$/);
+});
+
+test("on a touch screen only the Always setting shows uploaders in the grid", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 640 } });
+  const page = await context.newPage();
+  await mockLibrary(page);
+  await startGallery(page);
+  await openAlbum(page, "Trip").tap();
+  await expect(page.locator('[data-photo-id="a"]')).toBeVisible();
+  await expect(page.locator(".photo-uploader")).toBeHidden();
+  await openProfile(page);
+  await page.getByRole("radio", { name: "Always" }).check({ force: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.goBack();
+  await expect(page.locator(".photo-uploader")).toBeVisible();
+  await context.close();
+});
+
+test("the demo has photos from several people and does not call the API for them", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", (request) => { if (request.url().includes("/api/albums")) calls.push(request.url()); });
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await openAlbum(page, "Sample weekend").click();
+  await expect(page.locator(".photo-button")).toHaveCount(6);
+  expect(new Set(await page.locator(".photo-uploader .uploader-name").allTextContents()))
+    .toEqual(new Set(["Nora Sample", "Luka Sample"]));
+  expect(calls).toEqual([]);
 });
 
 test("on a phone the menu is a drawer that keeps focus and opens albums", async ({ page }) => {
