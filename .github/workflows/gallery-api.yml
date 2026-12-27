@@ -53,6 +53,15 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Check that the deployment identity may create the required role assignments
+        if: inputs.infrastructure || !inputs.production
+        shell: pwsh
+        env:
+          PRINCIPAL: ${{ vars.AZURE_PRINCIPAL_ID }}
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: >-
+          ./scripts/Set-GalleryDelegation.ps1 -Environment $env:GALLERY_ENVIRONMENT -SubscriptionId $env:SUBSCRIPTION
+          -ResourceGroup $env:GROUP -DeploymentPrincipalId $env:PRINCIPAL
       - name: Configure Function App, identity and table permissions
         if: inputs.infrastructure || !inputs.production
         id: infra
