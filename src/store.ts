@@ -59,6 +59,23 @@ export interface Deletion {
   readonly cleanupPending: boolean;
 }
 
+export interface MediaUsage {
+  readonly original: number;
+  readonly preview: number;
+  readonly thumbnail: number;
+  readonly total: number;
+}
+
+/** One application-wide measurement; every size is in bytes. */
+export interface StorageUsage {
+  readonly measuredAt: Date;
+  readonly albums: readonly (MediaUsage & { readonly id: string; readonly title: string })[];
+  /** Files that belong to no current album, such as those awaiting cleanup. */
+  readonly unassigned: MediaUsage;
+  readonly blobs: MediaUsage;
+  readonly tableEstimate: number;
+}
+
 export type Store = ReturnType<typeof createStore>;
 
 export interface GalleryStore {
@@ -67,6 +84,8 @@ export interface GalleryStore {
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
+  canViewStorage?(): boolean;
+  storageUsage?(): Promise<StorageUsage>;
   load?(): Promise<void>;
   loadAlbum?(id: string): Promise<void>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;

@@ -12,6 +12,7 @@ app.http("health", {
 });
 
 for (const [name, route, methods] of [
+  ["storage", "{resource:regex(^storage$)}", ["GET"]],
   ["albums", "albums", ["GET", "POST"]],
   ["album", "albums/{albumId}", ["GET", "PATCH", "DELETE"]],
   ["cover", "albums/{albumId}/{resource:regex(^cover$)}", ["PUT"]],

@@ -225,3 +225,24 @@ test("deletions update the cached album, survive a racing load and treat a missi
   assert.equal(deletes[0].path, "/api/albums/one/photos/first");
   assert.ok(deletes[1].match);
 });
+
+test("storage usage is offered only when the server says so, and malformed sizes are never shown as zero", async (t) => {
+  const sizes = { original: 5, preview: 3, thumbnail: 1, total: 9 };
+  const usage = { measuredAt: "2026-01-02T03:04:05.000Z", albums: [{ id: "one", title: "Album", ...sizes }],
+    unassigned: { original: 0, preview: 0, thumbnail: 0, total: 0 }, blobs: sizes, tableEstimate: 100 };
+  let list: object = { items: [album], cursor: null, canCreate: true };
+  let body: object = usage;
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(String(url).endsWith("/api/storage") ? body : list));
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  assert.equal(store.canViewStorage!(), false, "an older API does not send the permission");
+  list = { ...list, canViewStorage: true };
+  await store.load!();
+  assert.equal(store.canViewStorage!(), true);
+  assert.deepEqual(await store.storageUsage!(), { ...usage, measuredAt: new Date(usage.measuredAt) });
+  for (const change of [{ blobs: undefined }, { tableEstimate: -1 }, { tableEstimate: null }, { measuredAt: "soon" },
+    { albums: [{ id: "one", title: "Album", ...sizes, preview: "3" }] }]) {
+    body = { ...usage, ...change };
+    await assert.rejects(store.storageUsage!(), /invalid response/, JSON.stringify(change));
+  }
+});

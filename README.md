@@ -87,7 +87,25 @@ Click the name in the gallery header (or activate it with Enter or Space) to ope
 and per-album memberships. Missing account information is labeled as unavailable.
 **Return to gallery** and the browser Back button retain the current gallery view,
 albums and photos without signing you out. This works in demo mode too; it does
-not edit your account or introduce an application-wide role.
+not edit your account or change any role.
+
+### Storage overview
+
+The global administrator sees **Storage overview** in the gallery header. It lists
+the originals, previews and thumbnails stored for each album, with search and
+sorting. Files left by deleted albums and awaiting cleanup are shown separately.
+
+- Blob sizes are the exact sizes of all stored files, including unfinished uploads.
+  Sizes use binary units: 1 GiB = 1,073,741,824 bytes.
+- The size of Table records is an estimate from their contents, for the whole
+  application. It is not physical Azure allocation and is not assigned to albums.
+- Service overhead and billing are excluded.
+- Storage is measured when the page opens and on **Refresh measurement**; the time
+  is shown. A failed measurement is an error, never a zero or a partial total.
+
+The global administrator is the user whose verified email matches the server's
+`GALLERY_GLOBAL_ADMIN_EMAIL`. This grants only the storage overview: album
+roles still come from memberships, and an album Admin does not get this view.
 
 ### Demo and persistent galleries
 
@@ -134,7 +152,7 @@ The approved #29 policy is:
   A creator becomes Admin of the new album. An operator seeds the first album
   and its Admin membership; there is no first-user HTTP bypass.
 - An Admin's assignment confirms the member's album role; no self-confirmation
-  or application-wide Admin role is introduced.
+  or application-wide role over albums is introduced.
 - A signed-in user may enter the gallery only with a membership in at least one
   album (#32). Members of any album may see the **IDs and titles** of all albums,
   including those they do not belong to. Descriptions, dates, locations, counts, cover IDs, photos and users
@@ -146,7 +164,8 @@ The approved #29 policy is:
   taken over by a different account that later acquires the same email.
 - Adding someone to an album therefore also admits them to the application, and
   removing them from their last album closes it from their next API request.
-  There is no application-wide administrator, block list or approval request.
+  There is no block list or approval request, and the global administrator's
+  only extra right is the [storage overview](#storage-overview).
   Unknown users can still create a Clerk account, but see "You don't have access"
   with options to sign out or try the demo.
 
@@ -266,6 +285,8 @@ signing keys. Local tests can supply `CLERK_JWT_KEY` for offline verification.
 Both environments use the existing `GALLERY_PRODUCTION_ADMIN_EMAIL` Actions secret.
 The workflow creates "First album" and its initial Admin for an empty gallery
 only. The first matching verified Clerk identity claims that membership.
+A full deployment also stores this email as `GALLERY_GLOBAL_ADMIN_EMAIL`, which opens the
+[storage overview](#storage-overview) to that user. If it is empty, nobody has access.
 
 Run **Actions -> Gallery API -> Run workflow** on `main` for development.
 Leave reset blank for a normal deployment. Copy the HTTPS API origin from
@@ -313,6 +334,7 @@ The standalone API exposes:
 | Route | Methods |
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
+| `/api/storage` | GET storage usage in bytes (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
@@ -374,7 +396,7 @@ Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and
 future ingestion tools must also honor the album guard when editing memberships.
 List endpoints return `{items,cursor}` (`GET /api/albums` also returns
-`canCreate`), accept `limit=1..50`, and use query-scoped continuation cursors.
+`canCreate` and `canViewStorage`), accept `limit=1..50`, and use query-scoped continuation cursors.
 Clients must follow non-null cursors even when a page is empty. Pagination is
 not a snapshot across concurrent writes.
 

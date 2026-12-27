@@ -9,6 +9,8 @@ param clerkIssuer string
 param clerkSecret string
 param policyApproved bool = false
 param allowNative bool = false
+@secure()
+param globalAdminEmail string = ''
 
 var suffix = uniqueString(resourceGroup().id, mode)
 var tableName = mode == 'production' ? 'Mpga2Production' : 'Mpga2Development'
@@ -164,6 +166,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'CLERK_ISSUER', value: clerkIssuer }
         { name: 'CLERK_AUTHORIZED_PARTIES', value: join(origins, ',') }
         { name: 'CLERK_ALLOW_NATIVE', value: allowNative ? 'true' : 'false' }
+        { name: 'GALLERY_GLOBAL_ADMIN_EMAIL', value: globalAdminEmail }
       ]
     }
   }

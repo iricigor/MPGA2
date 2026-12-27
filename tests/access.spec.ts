@@ -386,3 +386,70 @@ test("editors choose the album cover in the photo viewer; readers only see it", 
   await page.keyboard.press("ArrowRight");
   await expect(status).toHaveText("Album cover");
 });
+
+test("the storage overview is for the global administrator and never replaces a measurement with a failure", async ({ page }) => {
+  const MiB = 1024 ** 2;
+  const sizes = (original: number, preview: number, thumbnail: number) =>
+    ({ original, preview, thumbnail, total: original + preview + thumbnail });
+  const albums = [
+    { id: "one", title: "Beach", ...sizes(3 * MiB, MiB, 512) },
+    { id: "two", title: "Alps", ...sizes(6 * MiB, MiB, 1024) },
+  ];
+  const full = { measuredAt: "2026-01-02T03:04:05.000Z", albums, unassigned: sizes(MiB, 0, 0),
+    blobs: sizes(10 * MiB, 2 * MiB, 1536), tableEstimate: 2048 };
+  const zero = sizes(0, 0, 0);
+  let canViewStorage = false;
+  let status = 503;
+  let usage: object = full;
+  await page.route("**/api/albums", (route) => route.fulfill({ json: { ...member, canViewStorage } }));
+  await page.route("**/api/storage", (route) =>
+    route.fulfill({ status, json: status === 200 ? usage : { error: "Gallery storage is unavailable." } }));
+  const open = page.getByRole("button", { name: "Storage overview" });
+  const table = page.getByRole("table");
+  const names = page.locator(".storage-table tbody th");
+
+  await startGallery(page);
+  await expect(page.getByText("Secret album")).toBeVisible();
+  await expect(open).toBeHidden();
+
+  canViewStorage = true;
+  await startGallery(page);
+  await open.click();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(page.getByText(/0 B/)).toHaveCount(0);
+
+  status = 200;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("heading", { name: "Storage by album" })).toBeVisible();
+  await expect(names).toHaveText(["Alps", "Beach", "Files outside current albums"]);
+  const bars = await page.locator(".storage-bar").evaluateAll((all) =>
+    all.map((bar) => Math.round(bar.firstElementChild!.getBoundingClientRect().width / bar.getBoundingClientRect().width * 100)));
+  expect(bars, "each bar shows the share of all files").toEqual([58, 33, 8, 100]);
+  await expect(page.locator(".storage-summary")).toContainText("Table records~2 KiB estimated");
+  await expect(page.locator(".storage-table tfoot")).toContainText("12 MiB");
+
+  await table.getByRole("button", { name: "Album", exact: true }).click();
+  await table.getByRole("button", { name: "Album", exact: true }).click();
+  await expect(names).toHaveText(["Beach", "Alps", "Files outside current albums"]);
+  await expect(page.getByRole("columnheader", { name: "Album" })).toHaveAttribute("aria-sort", "descending");
+  await expect(page.getByLabel("Sort by")).toHaveValue("title:descending");
+  await page.getByLabel("Find an album").fill("alp");
+  await expect(names).toHaveText(["Alps"]);
+
+  // A failed refresh keeps the earlier numbers, their time and the search.
+  const measured = await page.getByText(/^Measured at/).textContent();
+  status = 503;
+  await page.getByRole("button", { name: "Refresh measurement" }).click();
+  await expect(page.getByText(/earlier measurement is still shown/)).toBeVisible();
+  await expect(names).toHaveText(["Alps"]);
+  await expect(page.getByText(/^Measured at/)).toHaveText(measured!);
+  await page.getByLabel("Find an album").fill("nothing");
+  await expect(page.getByText("No albums match your search.")).toBeVisible();
+
+  status = 200;
+  usage = { ...full, albums: albums.map(({ id, title }) => ({ id, title, ...zero })), unassigned: zero, blobs: zero };
+  await page.getByRole("button", { name: "Refresh measurement" }).click();
+  await expect(page.getByText("No photo files are stored.")).toBeVisible();
+  await expect(table).toBeHidden();
+});

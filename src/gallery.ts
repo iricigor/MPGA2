@@ -3,8 +3,9 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
-import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, User } from "./store";
+import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, StorageUsage, User } from "./store";
 import { loadMedia } from "./media";
+import { storageView } from "./storage-view";
 import { createUploadHistory } from "./upload-history";
 import { GalleryApiError } from "./gallery-api";
 import { profileInformation } from "./user-profile";
@@ -13,7 +14,8 @@ import type { ProfileInformation } from "./user-profile";
 type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
-  | { name: "users"; albumId: string };
+  | { name: "users"; albumId: string }
+  | { name: "storage" };
 
 type View = GalleryView | { name: "profile"; returnTo: GalleryView };
 
@@ -127,6 +129,7 @@ export function startGallery(
   let active = true;
   let navigation = 0;
   let ready = false;
+  let usage: StorageUsage | undefined;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -139,6 +142,13 @@ export function startGallery(
       if (view.name !== "profile") navigate({ name: "profile", returnTo: view });
     },
   });
+
+  const storageButton = el("button", {
+    type: "button",
+    className: "back-link",
+    hidden: true,
+    onclick: () => { if (view.name !== "storage") navigate({ name: "storage" }); },
+  }, "Storage overview");
 
   function announce(message: string, isError = false): void {
     status.textContent = message;
@@ -155,11 +165,15 @@ export function startGallery(
     view = next;
     closeDialogs();
     if (store.persistent) {
-      content.replaceChildren(el("p", { className: "empty-state" }, "Loading gallery…"));
-      announce("Loading…");
+      content.replaceChildren(el("p", { className: "empty-state" },
+        next.name === "storage" ? "Measuring storage…" : "Loading gallery…"));
+      announce(next.name === "storage" ? "Measuring storage…" : "Loading…");
       try {
         if (next.name === "albums" || next.name === "profile") await store.load?.();
-        else await store.loadAlbum?.(next.name === "album" ? next.id : next.albumId);
+        else if (next.name === "storage") {
+          const measured = await store.storageUsage?.();
+          if (current === navigation) usage = measured;
+        } else await store.loadAlbum?.(next.name === "album" ? next.id : next.albumId);
       } catch (reason) {
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
@@ -199,6 +213,7 @@ export function startGallery(
     uploads.clear();
     announce("");
     profileButton.hidden = true;
+    storageButton.hidden = true;
     notice.hidden = true;
     content.replaceChildren(
       pageHeader("You don't have access"),
@@ -218,6 +233,8 @@ export function startGallery(
     observer.disconnect();
     thumbnails.clear();
     profileButton.hidden = false;
+    storageButton.hidden = !store.canViewStorage?.();
+    storageButton.setAttribute("aria-current", view.name === "storage" ? "page" : "false");
     notice.hidden = false;
     const albumId = view.name === "album" ? view.id : "";
     const usersAlbumId = view.name === "users" ? view.albumId : "";
@@ -231,6 +248,16 @@ export function startGallery(
     profileButton.setAttribute("aria-current", view.name === "profile" ? "page" : "false");
     if (view.name === "profile") {
       content.replaceChildren(...profileView(view.returnTo));
+    } else if (view.name === "storage" && usage) {
+      content.replaceChildren(
+        backButton("All albums", { name: "albums" }),
+        pageHeader("Storage by album"),
+        ...storageView(usage, {
+          onAlbum: (id) => navigate({ name: "album", id }),
+          measure: () => store.storageUsage!(),
+          announce,
+        }),
+      );
     } else if (!album) {
       content.replaceChildren(...albumsView());
     } else if (usersAlbumId) {
@@ -993,6 +1020,7 @@ export function startGallery(
       { className: "gallery-header" },
       el("span", { className: "gallery-brand" }, "Photo Gallery App"),
       ...(appearance ? [appearance] : []),
+      storageButton,
       profileButton,
       healthIndicator,
       el(

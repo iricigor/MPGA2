@@ -72,6 +72,7 @@ jobs:
           ISSUER: ${{ vars.CLERK_ISSUER }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           GALLERY_POLICY_APPROVED: ${{ vars.GALLERY_POLICY_APPROVED }}
+          GALLERY_GLOBAL_ADMIN_EMAIL: ${{ secrets.GALLERY_PRODUCTION_ADMIN_EMAIL }}
           RESET_CONFIRMATION: ${{ inputs.reset }}
         run: |
           set -euo pipefail
