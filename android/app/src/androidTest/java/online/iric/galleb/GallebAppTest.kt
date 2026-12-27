@@ -412,7 +412,7 @@ class GallebAppTest {
         waitFor("This cannot be undone.")
         compose.onNodeWithText("Delete", substring = false).performClick()
         waitFor("This album is empty.")
-        compose.onNodeWithText("Demo Admin · Profile").performClick()
+        compose.onNodeWithText("Demo Admin · Album role: Admin").performClick()
         waitFor("demo.admin@example.com")
         compose.onNodeWithText("Browser-local demo (no account)").assertExists()
 
