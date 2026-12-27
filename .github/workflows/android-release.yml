@@ -1,54 +1,67 @@
 name: Android signed APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - android/**
+      - .github/workflows/android-release.yml
+      - tests/android-workflows.test.ts
   workflow_dispatch:
-    inputs:
-      production_approved:
-        description: Maintainer explicitly approved live production Native API enablement in issue 61; build a test APK and draft release only
-        type: boolean
-        required: true
-        default: false
-      version_code:
-        description: New integer version code, greater than every previously installed release (at least 2)
-        required: true
-      version_name:
-        description: Release version (x.y.z)
-        required: true
+
+concurrency:
+  group: android-production-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  validate-dispatch:
-    if: github.event_name == 'workflow_dispatch'
+  prepare-release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    outputs:
+      version_code: ${{ steps.version.outputs.version_code }}
+      version_name: ${{ steps.version.outputs.version_name }}
     steps:
-      - name: Require main and explicit Native API approval
+      - name: Allocate a main-only increasing release version
+        id: version
         env:
-          PRODUCTION_APPROVED: ${{ inputs.production_approved }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          VERSION_NAME: ${{ inputs.version_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != "refs/heads/main" || "$PRODUCTION_APPROVED" != "true" ]]; then
-            echo "::error::Select main and confirm the maintainer's explicit production Native API approval in issue 61."
+          if [[ "$GITHUB_REF" != "refs/heads/main" || ! "$GITHUB_EVENT_NAME" =~ ^(push|workflow_dispatch)$ ]]; then
+            echo "::error::Production Android releases require a push or manual run on main."
             exit 1
           fi
-          if [[ ! "$VERSION_CODE" =~ ^[0-9]{1,10}$ || ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Supply an integer version code and an x.y.z version name."
+          if [[ ! "$GITHUB_RUN_NUMBER" =~ ^[0-9]{1,10}$ ]]; then
+            echo "::error::The workflow run number must be a positive integer."
             exit 1
           fi
-          if (( 10#$VERSION_CODE < 2 || 10#$VERSION_CODE > 2147483647 )); then
-            echo "::error::Version code must be between 2 and 2147483647."
+          run_number=$((10#$GITHUB_RUN_NUMBER))
+          if (( run_number < 1 || run_number > 2147483646 )); then
+            echo "::error::The workflow run number is outside the supported Android version range."
             exit 1
           fi
+          # Run 1 shipped 0.1.0/code 2. Retries keep their version; failed runs can leave gaps.
+          version_code=$((run_number + 1))
+          version_name="0.1.$((run_number - 1))"
+          existing_versions=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | .tag_name | select(test("^android-v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("android-v")')
+          latest_version=$(printf '%s\n' "$existing_versions" "$version_name" | sort -Vu | tail -n 1)
+          if [[ "$latest_version" != "$version_name" ]] || grep -Fxq "$version_name" <<< "$existing_versions"; then
+            echo "::error::Version $version_name is already released or superseded. Start a new workflow run; releases are never overwritten or downgraded."
+            exit 1
+          fi
+          printf 'version_code=%s\nversion_name=%s\n' "$version_code" "$version_name" | tee -a "$GITHUB_OUTPUT"
 
   signed-apk:
-    needs: validate-dispatch
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.production_approved
+    needs: prepare-release
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    # Required reviewer iricigor, no admin bypass, and a main-only branch policy.
+    # Main-only environment policy; the maintainer approved unattended signing.
     environment: android-release
     steps:
       - uses: actions/checkout@v6
@@ -69,9 +82,9 @@ jobs:
         env:
           GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
           GALLEB_RELEASE_API_ORIGIN: ${{ vars.GALLEB_RELEASE_API_ORIGIN }}
-          GALLEB_RELEASE_VERSION_CODE: ${{ inputs.version_code }}
-          GALLEB_RELEASE_VERSION_NAME: ${{ inputs.version_name }}
-        run: bash gradlew --no-daemon -PenableProductionRelease=true :app:assembleRelease :app:lintRelease
+          GALLEB_RELEASE_VERSION_CODE: ${{ needs.prepare-release.outputs.version_code }}
+          GALLEB_RELEASE_VERSION_NAME: ${{ needs.prepare-release.outputs.version_name }}
+        run: bash gradlew --no-daemon -PenableProductionRelease=true :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
       - name: Sign APK with permanent Galleb key
         env:
           ANDROID_RELEASE_KEYSTORE_BASE: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE }}
@@ -108,27 +121,24 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/galleb-release.jks" "$RUNNER_TEMP/galleb-aligned.apk" "$RUNNER_TEMP/galleb-release.apk" "$RUNNER_TEMP/galleb-release.apk.idsig"
 
-  draft-release:
-    needs: signed-apk
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.production_approved
+  publish-release:
+    needs: [prepare-release, signed-apk]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
-    concurrency:
-      group: android-release-${{ inputs.version_name }}
-      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: galleb-signed-apk
           path: release
-      - name: Create draft GitHub Release with signed APK
+      - name: Publish GitHub Release with signed APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ needs.prepare-release.outputs.version_code }}
+          VERSION_NAME: ${{ needs.prepare-release.outputs.version_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -142,4 +152,5 @@ jobs:
           gh release create "$tag" release/galleb-release.apk \
             --repo "$GH_REPO" --target "$GITHUB_SHA" \
             --title "Galleb Android $VERSION_NAME" --draft --latest=false \
-            --notes "Signed production Android test APK. Version code: $VERSION_CODE. Built from $GITHUB_SHA. Keep this release in draft until production phone sign-in and signed-update verification are complete."
+            --notes "Signed production Android APK. Version code: $VERSION_CODE. Built from $GITHUB_SHA."
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false --latest
