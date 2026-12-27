@@ -20,6 +20,9 @@ function clerkConfiguration(env) {
       throw new Error("Authorized parties must be exact trusted origins.");
     }
   }
+  if (env.CLERK_ALLOW_NATIVE && !["true", "false"].includes(env.CLERK_ALLOW_NATIVE)) {
+    throw new Error("CLERK_ALLOW_NATIVE must be true or false.");
+  }
   if (mode !== "local" && env.GALLERY_POLICY_APPROVED !== "true") {
     throw new Error("The operator must approve current persistent-gallery policy text before cloud activation.");
   }
@@ -42,7 +45,9 @@ function createAuthentication(env, parties, clerk, verify = verifyToken) {
     } catch {
       throw new ApiError(401, "Your session is invalid or expired. Sign in again.");
     }
-    if (claims.iss !== env.CLERK_ISSUER || !parties.includes(claims.azp) ||
+    // Clerk copies azp from the browser's Origin header, so a mobile app's token has none.
+    const native = env.CLERK_ALLOW_NATIVE === "true" && claims.azp === undefined;
+    if (claims.iss !== env.CLERK_ISSUER || !(native || parties.includes(claims.azp)) ||
         typeof claims.sub !== "string" || !claims.sub.startsWith("user_") || !claims.sid) {
       throw new ApiError(401, "Your session does not belong to this application.");
     }
