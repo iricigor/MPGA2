@@ -84,6 +84,9 @@ private fun Gallery(services: Services, account: Account, provider: Provider?) {
         val context = LocalContext.current.applicationContext
         val gallery = viewModel { GalleryViewModel(services, context) }
         val albums by gallery.albums.state.collectAsStateWithLifecycle()
+        LaunchedEffect(albums.problem) {
+            if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) gallery.uploads.clear()
+        }
         if (albums.problem == Problem.NoAccess) {
             NoAccessScreen(gallery, account, services.signIn::signOut)
         } else {

@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -185,6 +187,56 @@ class GallebAppTest {
         gallery.onlyAnswer = null
         compose.onNodeWithText("Try again").performClick()
         waitFor("Summer in Split")
+    }
+
+    @Test
+    fun editsAlbumAndUsesTheRecordEtag() {
+        openAlbum()
+        compose.onNodeWithText("Edit album").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Updated album")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("Updated album")
+        assertEquals("album1", gallery.requests.first { it.method == "PATCH" }.header("If-Match"))
+    }
+
+    @Test
+    fun selectsCoverAndDeletesPhotoAfterConfirmation() {
+        openPhoto()
+        compose.onNodeWithContentDescription("Next photo").performClick()
+        waitFor("IMG_2.jpg (2 of 40)")
+        compose.onNodeWithText("Set as cover").performClick()
+        compose.waitUntil(TIMEOUT) { gallery.requests.any { it.method == "PUT" } }
+        waitFor("Album cover")
+        compose.onNodeWithText("Delete photo").performClick()
+        waitFor("Delete photo IMG_2.jpg?")
+        assertTrue(gallery.requests.none { it.method == "DELETE" })
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("Summer in Split")
+        compose.onNodeWithContentDescription("IMG_2.jpg").assertDoesNotExist()
+        compose.onNodeWithContentDescription("IMG_1.jpg").assertExists()
+    }
+
+    @Test
+    fun membersCanBeReadButSelfRoleCannotBeChanged() {
+        openAlbum()
+        compose.onNodeWithText("Members").performClick()
+        waitFor("other@example.com")
+        compose.onNodeWithText("Contributor", substring = false).performClick()
+        compose.waitUntil(TIMEOUT) { gallery.requests.any { it.method == "PATCH" } }
+        val request = gallery.requests.first { it.method == "PATCH" }
+        assertEquals("/api/albums/split/users/other", request.url.encodedPath)
+        assertEquals("u2", request.header("If-Match"))
+    }
+
+    @Test
+    fun readerCannotEditUploadOrDelete() {
+        waitFor("Family weekend")
+        compose.onNodeWithText("Family weekend").performClick()
+        waitFor("This album is empty.")
+        compose.onNodeWithText("Edit album").assertDoesNotExist()
+        compose.onNodeWithText("Upload photos").assertDoesNotExist()
+        compose.onNodeWithText("Delete album").assertDoesNotExist()
+        compose.onNodeWithText("Members").assertExists()
     }
 
     private fun openAlbum() {

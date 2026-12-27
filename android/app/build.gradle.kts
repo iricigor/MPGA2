@@ -7,6 +7,13 @@ plugins {
 }
 
 val websiteSettings = providers.fileContents(rootProject.layout.projectDirectory.file("../.env.local")).asText
+val productionRelease = providers.gradleProperty("enableProductionRelease").map { it == "true" }.orElse(false)
+
+fun releaseSetting(name: String, valid: (String) -> Boolean): BuildConfigField<String> {
+    val value = providers.environmentVariable(name).orNull.orEmpty()
+    if (!valid(value)) throw GradleException("$name must be explicitly supplied and valid for a production release.")
+    return BuildConfigField("String", "\"$value\"", null)
+}
 
 /**
  * Reads a public setting shared with the website: the environment first, then the repository's .env.local,
@@ -72,10 +79,33 @@ android {
 }
 
 androidComponents {
-    // There is no production app yet: production sign-in needs its own approval (#61, Part 4).
-    beforeVariants(selector().withBuildType("release")) { it.enable = false }
+    // Ordinary builds remain dev-only. This opt-in prepares an unsigned APK, not production approval.
+    beforeVariants(selector().withBuildType("release")) { it.enable = productionRelease.get() }
 
     onVariants { variant ->
+        if (variant.buildType == "release") {
+            variant.buildConfigFields?.put(
+                "CLERK_PUBLISHABLE_KEY",
+                releaseSetting("GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY") { it.matches(Regex("pk_live_[A-Za-z0-9+/=_-]+")) },
+            )
+            variant.buildConfigFields?.put(
+                "GALLERY_API_ORIGIN",
+                releaseSetting("GALLEB_RELEASE_API_ORIGIN") {
+                    it.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")) &&
+                        !it.contains("-dev.", ignoreCase = true)
+                },
+            )
+            val code = providers.environmentVariable("GALLEB_RELEASE_VERSION_CODE").orNull?.toIntOrNull()
+            val name = providers.environmentVariable("GALLEB_RELEASE_VERSION_NAME").orNull.orEmpty()
+            if (code == null || code < 2 || !name.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) {
+                throw GradleException("Supply GALLEB_RELEASE_VERSION_CODE >= 2 and GALLEB_RELEASE_VERSION_NAME (x.y.z).")
+            }
+            variant.outputs.forEach {
+                it.versionCode.set(code)
+                it.versionName.set(name)
+            }
+            return@onVariants
+        }
         variant.buildConfigFields?.put(
             "CLERK_PUBLISHABLE_KEY",
             setting(

@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /** The colors of the website, from public/appearance.css and the page background in index.html. */
@@ -84,7 +83,7 @@ val palette: Palette
     get() = LocalPalette.current
 
 private val typography = Typography().run {
-    val body = bodyLarge.copy(fontSize = 16.sp, lineHeight = 1.5.em, letterSpacing = 0.sp)
+    val body = bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp)
     copy(bodyLarge = body, labelLarge = body.copy(fontWeight = FontWeight.SemiBold))
 }
 

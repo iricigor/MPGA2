@@ -15,6 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +38,7 @@ import online.iric.galleb.ui.theme.palette
 @Composable
 fun AlbumsScreen(gallery: GalleryViewModel, header: Header, onOpen: (Album) -> Unit) {
     val albums by gallery.albums.state.collectAsStateWithLifecycle()
+    var creating by rememberSaveable { mutableStateOf(false) }
     LifecycleStartEffect(gallery) {
         gallery.albums.refresh()
         onStopOrDispose { }
@@ -46,6 +51,11 @@ fun AlbumsScreen(gallery: GalleryViewModel, header: Header, onOpen: (Album) -> U
         top = {
             PageHeader(header)
             PageTitle(stringResource(R.string.albums_title))
+            if (albums.data != null && gallery.api.canCreateAlbums) {
+                TextButton(onClick = { creating = true }) { Text(stringResource(R.string.create_album)) }
+            }
+            MutationMessage(gallery.mutations)
+            UploadHistory(gallery)
             albums.problem?.let { ProblemMessage(it, onRetry = { gallery.albums.refresh() }, header.onSignOut) }
             when {
                 albums.data == null && albums.problem == null -> EmptyBox(stringResource(R.string.loading_gallery))
@@ -55,6 +65,13 @@ fun AlbumsScreen(gallery: GalleryViewModel, header: Header, onOpen: (Album) -> U
     ) {
         items(albums.data.orEmpty(), key = { it.id }) { album ->
             AlbumCard(album, gallery.images, albums.attempt, onOpen = { onOpen(album) }, Modifier.padding(bottom = 20.dp))
+        }
+    }
+    if (creating) AlbumEditor(null, gallery.mutations, onClose = { creating = false }) { input, close ->
+        var created: Album? = null
+        gallery.mutations.run(onSuccess = { close(); created?.let(onOpen) }) {
+            created = gallery.api.createAlbum(input)
+            false
         }
     }
 }

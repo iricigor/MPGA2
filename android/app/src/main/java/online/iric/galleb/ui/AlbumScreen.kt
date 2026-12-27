@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,6 +37,12 @@ import online.iric.galleb.ui.theme.palette
 @Composable
 fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, onBack: () -> Unit) {
     val load by album.page.state.collectAsStateWithLifecycle()
+    val albumId = load.data?.album?.id
+    DisposableEffect(album, gallery, albumId) {
+        val id = albumId
+        if (id != null) gallery.observeAlbum(id) { album.page.reload().join() }
+        onDispose { if (id != null) gallery.observeAlbum(id, null) }
+    }
     LifecycleStartEffect(album) {
         album.page.refresh()
         onStopOrDispose { }
@@ -50,7 +57,7 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
     val photos = page?.photos.orEmpty()
     val index = photos.indexOfFirst { it.id == viewedId }
     if (page == null || index < 0) {
-        PhotoGrid(album, load, grid, gallery.images, header, onOpen = { viewedId = it.id }, onBack)
+        PhotoGrid(album, gallery, load, grid, gallery.images, header, onOpen = { viewedId = it.id }, onBack)
     } else {
         PhotoViewer(
             album = page.album,
@@ -62,6 +69,10 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
             onClose = {
                 grid.show(item = index + 1)
                 viewedId = null
+            },
+            tools = {
+                val current = photos.find { it.id == viewedId }
+                if (current != null) PhotoActions(album, gallery, page.album, current, onDeleted = { viewedId = null })
             },
         )
     }
@@ -75,6 +86,7 @@ private fun LazyGridState.show(item: Int) {
 @Composable
 private fun PhotoGrid(
     album: AlbumViewModel,
+    gallery: GalleryViewModel,
     load: Load<AlbumPage>,
     state: LazyGridState,
     images: ImageLoader,
@@ -94,6 +106,8 @@ private fun PhotoGrid(
             PageHeader(header, page?.album?.details?.role)
             LinkButton(stringResource(R.string.all_albums), onBack)
             if (page != null) Description(page)
+            if (page != null) AlbumActions(album, gallery, page.album, onBack)
+            UploadHistory(gallery)
             load.problem?.let { ProblemMessage(it, onRetry = { album.page.refresh() }, header.onSignOut) }
             when {
                 page != null && page.album.details == null -> EmptyBox(stringResource(R.string.album_private))

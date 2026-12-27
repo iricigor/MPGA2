@@ -49,7 +49,7 @@ class GalleryApiTest {
         reply(album(date = "2026-07-14", cover = "\"p\""))
         reply(album(date = "", cover = "null"))
 
-        val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p")
+        val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p", "1")
         assertEquals(Album("a", "Alps", details), api.album("a"))
         assertEquals(Album("a", "Alps", details.copy(date = null, coverPhotoId = null)), api.album("a"))
     }
@@ -125,6 +125,72 @@ class GalleryApiTest {
             reply("""{"url":"$url","expiresOn":"2026-07-14T10:05:00Z"}""")
             assertEquals(url, Problem.InvalidResponse, problem { api.photoLink(image) })
         }
+    }
+
+    @Test
+    fun `mutations use record etags and server permissions`() = runBlocking {
+        val albumJson = """{"id":"a","title":"Alps","role":"Admin","description":"","location":"","date":"","photoCount":0,"etag":"v2"}"""
+        reply("""{"items":[$albumJson],"cursor":null,"canCreate":true}""")
+        val album = api.albums().single()
+        org.junit.Assert.assertTrue(api.canCreateAlbums)
+        server.takeRequest()
+        reply(albumJson)
+        api.updateAlbum(album, AlbumInput("New", "", "", ""))
+        val edit = server.takeRequest()
+        assertEquals("PATCH", edit.method)
+        assertEquals("v2", edit.headers["If-Match"])
+        assertEquals("""{"title":"New","description":"","location":"","date":""}""", edit.body!!.utf8())
+
+        reply("""{"items":[{"id":"m","name":"Member","email":"member@example.com","role":"Reader","isSelf":false,"etag":"m1"}],"cursor":null}""")
+        val member = api.members("a").single()
+        assertEquals("/api/albums/a/users", server.takeRequest().url.encodedPath)
+        reply("""{"id":"m","name":"Member","email":"member@example.com","role":"Contributor","isSelf":false,"etag":"m2"}""")
+        assertEquals(Role.Contributor, api.setRole("a", member, Role.Contributor).role)
+        val role = server.takeRequest()
+        assertEquals("m1", role.headers["If-Match"])
+        assertEquals("""{"role":"Contributor"}""", role.body!!.utf8())
+        reply("", 204)
+        api.removeMember("a", member)
+        assertEquals("m1", server.takeRequest().headers["If-Match"])
+        reply("", 204)
+        assertEquals(Deletion(), api.deleteAlbum(album))
+        assertEquals("v2", server.takeRequest().headers["If-Match"])
+    }
+
+    @Test
+    fun `uploads original bytes with stable ordering and encoded filename`() = runBlocking {
+        val bytes = byteArrayOf(0, 1, 2, 127, 0xff.toByte())
+        reply("""{"id":"ordered-p","name":"été + photo.heic","canDelete":true,"contentType":"image/heic"}""", 201)
+        val progress = mutableListOf<Int>()
+        val photo = api.upload("album/id", "batch-uuid", 7, "été + photo.heic", UploadFile("photo", bytes).body(progress::add))
+        org.junit.Assert.assertTrue(photo.canDelete)
+        val request = server.takeRequest()
+        assertEquals("/api/albums/album%2Fid/photos", request.url.encodedPath)
+        assertEquals("batch-uuid", request.url.queryParameter("batch"))
+        assertEquals("7", request.url.queryParameter("index"))
+        assertEquals("%C3%A9t%C3%A9%20%2B%20photo.heic", request.headers["X-Photo-Name"])
+        assertEquals("application/octet-stream", request.headers["Content-Type"])
+        org.junit.Assert.assertArrayEquals(bytes, request.body!!.toByteArray())
+        assertEquals(listOf(100), progress)
+    }
+
+    @Test
+    fun `cover and photo deletion keep server errors and cleanup status`() = runBlocking {
+        reply("""{"id":"a","title":"Alps","role":"Reader","description":"","location":"","date":"","photoCount":1}""")
+        reply("""{"error":"Only Admins and Contributors may edit this album."}""", 403)
+        api.album("a")
+        assertEquals(Problem.Failed(403, "Only Admins and Contributors may edit this album."), problem { api.setCover("a", "p") })
+        server.takeRequest()
+        val cover = server.takeRequest()
+        assertEquals("PUT", cover.method)
+        assertEquals("""{"photoId":"p"}""", cover.body!!.utf8())
+        reply("""{"cleanupPending":true,"album":{}}""")
+        assertEquals(Deletion(true), api.deletePhoto("a", "p"))
+        assertEquals("DELETE", server.takeRequest().method)
+        reply("""{"error":"The album or membership changed. Reload before retrying."}""", 412)
+        assertEquals(Problem.Failed(412, "The album or membership changed. Reload before retrying."), problem {
+            api.updateAlbum(Album("a", "Alps", null), AlbumInput("New", "", "", ""))
+        })
     }
 
     private fun reply(body: String, status: Int = 200) = server.enqueue(MockResponse(code = status, body = body))

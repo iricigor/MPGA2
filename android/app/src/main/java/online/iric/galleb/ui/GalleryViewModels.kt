@@ -10,12 +10,28 @@ import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
 import online.iric.galleb.gallery.PhotoLinks
 import online.iric.galleb.gallery.photoImageLoader
+import online.iric.galleb.gallery.UploadQueue
 
 /** Keeps the albums and images of one user, until that user signs out. */
 class GalleryViewModel(services: Services, context: Context) : ViewModel() {
     val api = services.api
     val images = photoImageLoader(context, PhotoLinks(api::photoLink), services.http)
     val albums = Loader(viewModelScope) { api.albums() }
+    val mutations = Mutations(viewModelScope) { albums.reload().join() }
+    private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
+    val uploads = UploadQueue(
+        viewModelScope,
+        send = { item, file, progress -> api.upload(item.albumId, item.batch, item.index, file.name, file.body(progress)) },
+        changed = { id ->
+            albumRefreshers[id]?.invoke()
+            albums.reload().join()
+        },
+        lostAccess = { albums.reload() },
+    )
+
+    fun observeAlbum(id: String, refresh: (suspend () -> Unit)?) {
+        if (refresh == null) albumRefreshers.remove(id) else albumRefreshers[id] = refresh
+    }
 
     override fun onCleared() = images.shutdown()
 }
@@ -36,6 +52,11 @@ class AlbumViewModel(private val api: GalleryApi, private val albumId: String, k
     }
 
     private val details = mutableMapOf<String, Loader<PhotoDetails>>()
+    val members = Loader(viewModelScope) { api.members(albumId) }
+    val mutations = Mutations(viewModelScope) {
+        page.reload().join()
+        if (members.state.value.data != null) members.reload().join()
+    }
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }

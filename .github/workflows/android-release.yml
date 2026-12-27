@@ -1,0 +1,81 @@
+name: Android signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      production_approved:
+        description: Maintainer has approved production Native API and release/device gates in issue 61
+        type: boolean
+        required: true
+        default: false
+      version_code:
+        description: New integer version code, greater than every previously installed release (at least 2)
+        required: true
+      version_name:
+        description: Release version (x.y.z)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.production_approved
+    runs-on: ubuntu-latest
+    # Configure required reviewers and main-only deployment rules before the first dispatch.
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-37.2" "build-tools;36.0.0"
+      - name: Build unsigned production APK
+        working-directory: android
+        env:
+          GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
+          GALLEB_RELEASE_API_ORIGIN: ${{ vars.GALLEB_RELEASE_API_ORIGIN }}
+          GALLEB_RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+          GALLEB_RELEASE_VERSION_NAME: ${{ inputs.version_name }}
+        run: bash gradlew --no-daemon -PenableProductionRelease=true :app:assembleRelease :app:lintRelease
+      - name: Sign APK with permanent Galleb key
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_RELEASE_KEYSTORE_BASE"
+          test -n "$ANDROID_RELEASE_STORE_PASSWORD"
+          test -n "$ANDROID_RELEASE_KEY_ALIAS"
+          test -n "$ANDROID_RELEASE_KEY_PASSWORD"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/galleb-release.jks"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE" | base64 --decode > "$RUNNER_TEMP/galleb-release.jks"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -p -f 4 \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/galleb-aligned.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/galleb-release.jks" \
+            --ks-key-alias "$ANDROID_RELEASE_KEY_ALIAS" \
+            --ks-pass env:ANDROID_RELEASE_STORE_PASSWORD \
+            --key-pass env:ANDROID_RELEASE_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/galleb-release.apk" "$RUNNER_TEMP/galleb-aligned.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$RUNNER_TEMP/galleb-release.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galleb-signed-apk
+          path: ${{ runner.temp }}/galleb-release.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove transient signing files
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/galleb-release.jks" "$RUNNER_TEMP/galleb-aligned.apk" "$RUNNER_TEMP/galleb-release.apk" "$RUNNER_TEMP/galleb-release.apk.idsig"
