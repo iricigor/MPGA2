@@ -3,5 +3,6 @@
     <!-- Seen only until the first screen is drawn. -->
     <style name="Theme.Galleb" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowDisablePreview">true</item>
     </style>
 </resources>

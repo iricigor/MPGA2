@@ -1,10 +1,15 @@
 package online.iric.galleb
 
 import android.content.Intent
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
@@ -14,10 +19,13 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -29,8 +37,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import online.iric.galleb.auth.AuthStatus
+import online.iric.galleb.auth.Account
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,10 +51,11 @@ class GallebAppTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as TestApplication
     private val gallery = FakeGallery(photoCount = 40)
+    private val authentication = FakeSignIn()
 
     init {
         // The rule opens the app before the test begins.
-        app.connect(FakeSignIn(), gallery)
+        app.connect(authentication, gallery)
     }
 
     @get:Rule
@@ -61,7 +72,118 @@ class GallebAppTest {
         waitFor("Your profile")
         compose.onNodeWithText("ada@example.com").assertIsDisplayed()
         compose.onNodeWithText("Microsoft").assertIsDisplayed()
-        compose.onNodeWithText("Summer in Split: Admin").assertIsDisplayed()
+        compose.onNodeWithText("Summer in Split: Admin").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun restoresAppearanceBeforeAndAfterSignIn() {
+        waitFor("Albums")
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Appearance")
+        compose.onNodeWithText("Dark").performClick()
+        compose.activityRule.scenario.recreate()
+        waitFor("Appearance")
+        compose.onNodeWithText("Dark").assertIsSelected()
+        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() < 0.1f)
+        compose.onNodeWithText("Log in with Google").performClick()
+        waitFor("Albums")
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Your profile")
+        compose.onNodeWithText("Dark").assertIsSelected()
+        compose.onNodeWithText("Light").performClick()
+        compose.activityRule.scenario.recreate()
+        waitFor("Your profile")
+        compose.onNodeWithText("Light").assertIsSelected()
+        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() > 0.8f)
+        compose.onNodeWithText("System").performClick()
+    }
+
+    @Test
+    fun onlySystemAppearanceFollowsLiveDeviceChanges() {
+        fun shell(command: String): String =
+            instrumentation.uiAutomation.executeShellCommand(command).use {
+                ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString()
+            }
+        assumeFalse("This system image locks night mode.", shell("dumpsys uimode").contains("mNightModeLocked=true"))
+        waitFor("Albums")
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Appearance")
+        compose.onNodeWithText("System").performClick()
+        fun night(value: String) {
+            shell("cmd uimode night $value")
+        }
+        fun waitForBrightness(dark: Boolean) {
+            compose.waitUntil(TIMEOUT) {
+                val brightness = compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance()
+                if (dark) brightness < 0.1f else brightness > 0.8f
+            }
+        }
+        try {
+            night("yes")
+            waitForBrightness(dark = true)
+            night("no")
+            waitForBrightness(dark = false)
+            compose.onNodeWithText("Light").performClick()
+            night("yes")
+            waitFor("Appearance")
+            waitForBrightness(dark = false)
+            compose.onNodeWithText("Dark").performClick()
+            night("no")
+            waitFor("Appearance")
+            waitForBrightness(dark = true)
+        } finally {
+            night("no")
+            compose.onNodeWithText("System").performClick()
+        }
+    }
+
+    @Test
+    fun storageRequiresCapabilityAndClearsOnDenialAndSignOut() {
+        waitFor("Albums")
+        compose.onNodeWithText("Storage").assertDoesNotExist()
+        gallery.canViewStorage = true
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Storage")
+        compose.onNodeWithText("Storage").performClick()
+        waitFor("No photo files are stored.")
+        compose.onAllNodesWithText("Total: 0 B")[0].assertIsDisplayed()
+        gallery.storageAnswer = FakeGallery.Answer(503, """{"error":"Measurement failed."}""")
+        compose.onNodeWithText("Refresh measurement").performClick()
+        waitFor("Measurement failed.")
+        compose.onNodeWithText("Total: 0 B").assertDoesNotExist()
+        gallery.storageAnswer = FakeGallery.Answer(200, """{"measuredAt":"2026-12-27T12:00:00Z",
+            "albums":[{"id":"a","title":"Alps storage","original":1024,"preview":512,"thumbnail":128,"total":1664}],
+            "blobs":{"original":1024,"preview":512,"thumbnail":128,"total":1664},
+            "unassigned":{"original":0,"preview":0,"thumbnail":0,"total":0},"tableEstimate":1024}""")
+        compose.onNodeWithText("Retry").performClick()
+        waitFor("Originals: 1 KiB")
+        compose.onAllNodesWithText("Previews: 512 B")[0].assertIsDisplayed()
+        compose.onAllNodesWithText("Thumbnails: 128 B")[0].assertIsDisplayed()
+        gallery.storageAnswer = FakeGallery.Answer(403, """{"error":"Storage denied."}""")
+        compose.onNodeWithText("Refresh measurement").performClick()
+        waitFor("Storage denied.")
+        compose.onNodeWithText("Total: 0 B").assertDoesNotExist()
+        gallery.canViewStorage = false
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Log in with Google")
+        compose.onNodeWithText("Log in with Google").performClick()
+        waitFor("Albums")
+        compose.onNodeWithText("Storage").assertDoesNotExist()
+    }
+
+    @Test
+    fun storageDoesNotSurviveAnAccountChange() {
+        waitFor("Albums")
+        gallery.canViewStorage = true
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Storage")
+        compose.onNodeWithText("Storage").performClick()
+        waitFor("No photo files are stored.")
+        gallery.canViewStorage = false
+        authentication.status.value = AuthStatus.SignedIn(Account("different", "Other account", "", null, emptyList()))
+        waitFor("Albums")
+        compose.onNodeWithText("Storage").assertDoesNotExist()
+        compose.onNodeWithText("No photo files are stored.").assertDoesNotExist()
     }
 
     @Test

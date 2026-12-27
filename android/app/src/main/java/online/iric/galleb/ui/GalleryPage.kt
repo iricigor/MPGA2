@@ -48,7 +48,12 @@ import online.iric.galleb.gallery.Role
 import online.iric.galleb.ui.theme.palette
 
 /** What the header of every page needs. */
-class Header(val account: Account, val onProfile: () -> Unit, val onSignOut: () -> Unit)
+class Header(
+    val account: Account,
+    val onProfile: () -> Unit,
+    val onSignOut: () -> Unit,
+    val onStorage: (() -> Unit)? = null,
+)
 
 /**
  * The frame of a page, which loads again when pulled down.
@@ -113,6 +118,7 @@ fun PageHeader(header: Header, role: Role? = null) {
     val description = "$profile. ${stringResource(R.string.open_profile)}"
     HeaderRow(header.onSignOut) {
         LinkButton(profile, header.onProfile, Modifier.semantics { contentDescription = description })
+        header.onStorage?.let { LinkButton(stringResource(R.string.storage_title), it) }
     }
     MessageBox(stringResource(R.string.members_notice), palette.warning, Modifier.padding(bottom = 16.dp))
 }

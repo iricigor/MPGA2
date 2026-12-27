@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import online.iric.galleb.Services
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.GalleryApi
+import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
 import online.iric.galleb.gallery.PhotoLinks
@@ -16,7 +17,17 @@ import online.iric.galleb.gallery.UploadQueue
 class GalleryViewModel(services: Services, context: Context) : ViewModel() {
     val api = services.api
     val images = photoImageLoader(context, PhotoLinks(api::photoLink), services.http)
-    val albums = Loader(viewModelScope) { api.albums() }
+    val storage = StorageController(viewModelScope, api::storage)
+    val albums = Loader(viewModelScope) {
+        try {
+            val listing = api.albumListing()
+            storage.permit(listing.canViewStorage)
+            listing.items
+        } catch (e: GalleryException) {
+            if (!e.problem.isTemporary) storage.permit(false)
+            throw e
+        }
+    }
     val mutations = Mutations(viewModelScope) { albums.reload().join() }
     private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
     val uploads = UploadQueue(
@@ -33,7 +44,10 @@ class GalleryViewModel(services: Services, context: Context) : ViewModel() {
         if (refresh == null) albumRefreshers.remove(id) else albumRefreshers[id] = refresh
     }
 
-    override fun onCleared() = images.shutdown()
+    override fun onCleared() {
+        storage.permit(false)
+        images.shutdown()
+    }
 }
 
 /** @property photos null until they are loaded, and always for a user who is not a member of the album. */

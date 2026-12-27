@@ -37,6 +37,8 @@ import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.ui.theme.GallebTheme
+import online.iric.galleb.ui.theme.AppearanceSettings
+import online.iric.galleb.ui.theme.LocalAppearance
 import online.iric.galleb.ui.theme.pageBackground
 
 @Serializable
@@ -48,20 +50,27 @@ internal data class AlbumRoute(val id: String)
 @Serializable
 internal data object ProfileRoute
 
+@Serializable
+internal data object StorageRoute
+
 @Composable
 fun GallebApp(services: Services) {
     val session by services.signIn.state.collectAsStateWithLifecycle()
-    GallebTheme {
-        Box(Modifier.fillMaxSize().pageBackground()) {
-            val status = session.status
-            when {
-                status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
-                    key(status.account.id) { Gallery(services, status.account, session.provider) }
-                status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
-                else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
-            }
+    val context = LocalContext.current.applicationContext
+    val appearance = remember(context) { AppearanceSettings(context) }
+    CompositionLocalProvider(LocalAppearance provides appearance) {
+        GallebTheme(appearance.selected) {
+            Box(Modifier.fillMaxSize().pageBackground()) {
+                val status = session.status
+                when {
+                    status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
+                        key(status.account.id) { Gallery(services, status.account, session.provider) }
+                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
+                    else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
         }
-    }
+        }
+                }
+        }
 }
 
 /** Usually takes a moment only, so the text waits to avoid a flash. */
@@ -98,10 +107,12 @@ private fun Gallery(services: Services, account: Account, provider: Provider?) {
 @Composable
 private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provider?, onSignOut: () -> Unit) {
     val navigation = rememberNavController()
+    val storage by gallery.storage.state.collectAsStateWithLifecycle()
     val header = Header(
         account,
         onProfile = { navigation.navigate(ProfileRoute) { launchSingleTop = true } },
         onSignOut = onSignOut,
+        onStorage = if (storage.allowed) ({ navigation.navigate(StorageRoute) { launchSingleTop = true } }) else null,
     )
     NavHost(
         navigation,
@@ -126,6 +137,9 @@ private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provide
         }
         composable<ProfileRoute> {
             ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
+        }
+        composable<StorageRoute> {
+            StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
         }
     }
 }

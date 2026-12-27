@@ -536,7 +536,13 @@ delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery.
-The app follows the phone's light or dark theme, has no demo, and keeps photos
+Appearance can be System (the default), Light or Dark, selected before sign-in
+or in Profile and restored before the first screen. System follows live phone
+theme changes. Global administrators can open Storage from the page header,
+with measured file totals, per-album and unassigned usage, and a separate
+application-wide Table estimate. Storage permission comes only from
+`canViewStorage: true` on the album list, never an album role.
+The app has no demo, and keeps photos
 and upload history in memory only, never in the phone's storage.
 
 Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
@@ -564,6 +570,10 @@ same `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_GALLERY_API_ORIGIN` overrides, from 
 environment or `.env.local`. It refuses production Clerk keys. Another Clerk
 instance must have its Native API enabled and the package name `online.iric.galleb`
 registered, and its gallery API needs `CLERK_ALLOW_NATIVE=true`.
+
+Live Storage testing requires a development API revision containing #76 and an
+authorized global administrator. Unit/UI tests do not replace real-device
+Google/Microsoft sign-in, session restoration, sign-out and theme/contrast checks.
 
 **Phone uploads:** choose **Upload photos**, review the metadata notice, then
 select still JPEG, PNG, WebP or HEIC images with the Android photo picker (the

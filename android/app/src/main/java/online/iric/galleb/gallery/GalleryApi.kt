@@ -7,6 +7,9 @@ import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -27,21 +30,31 @@ class GalleryApi(
     private val token: suspend (fresh: Boolean) -> String?,
 ) {
     private val http = http.newBuilder().callTimeout(Duration.ofSeconds(30)).build()
+    private val storageHttp = http.newBuilder().callTimeout(Duration.ofSeconds(120))
+        .readTimeout(Duration.ofSeconds(120)).build()
     private val json = Json { ignoreUnknownKeys = true }
-
     var canCreateAlbums: Boolean = false
         private set
 
-    suspend fun albums(): List<Album> {
-        var allowed = false
-        val albums = list(url("albums")) {
+    suspend fun albums(): List<Album> = albumListing().items
+
+    suspend fun albumListing(): AlbumListing {
+        canCreateAlbums = false
+        var canCreate = false
+        var canViewStorage = false
+        val items = list(url("albums")) {
             val page = json.decodeFromString<Page<AlbumJson>>(it)
-            allowed = allowed || page.canCreate == true
+            canCreate = canCreate || page.canCreate == true
+            val storage = page.canViewStorage as? JsonPrimitive
+            canViewStorage = storage != null && !storage.isString && storage.booleanOrNull == true
             page.map(AlbumJson::toAlbum)
         }.distinctBy(Album::id)
-        canCreateAlbums = allowed
-        return albums
+        canCreateAlbums = canCreate
+        return AlbumListing(items, canCreate, canViewStorage)
     }
+
+    suspend fun storage(): StorageUsage =
+        get(url("storage"), storageHttp) { json.decodeFromString<StorageUsage>(it).validated() }
 
     suspend fun members(albumId: String): List<Member> =
         list(url("albums", albumId, "users")) { json.decodeFromString<Page<Member>>(it) }.distinctBy(Member::id)
@@ -119,7 +132,7 @@ class GalleryApi(
         do {
             val pageUrl = url.newBuilder().addQueryParameter("limit", "50")
             if (cursor.isNotEmpty()) pageUrl.addQueryParameter("cursor", cursor)
-            val page = get(pageUrl.build(), read)
+            val page = get(pageUrl.build(), read = read)
             items += page.items
             cursor = page.cursor.orEmpty()
             if (cursor.isNotEmpty() && !cursors.add(cursor)) throw GalleryException(Problem.InvalidResponse)
@@ -127,20 +140,22 @@ class GalleryApi(
         return items
     }
 
-    private suspend fun <T> get(url: HttpUrl, read: (String) -> T): T {
-        return change(url, "GET", read = read)
+    private suspend fun <T> get(url: HttpUrl, client: OkHttpClient = http, read: (String) -> T): T {
+        return change(url, "GET", client = client, read = read)
     }
 
     private suspend fun <T> change(
         url: HttpUrl, method: String, body: RequestBody? = null, etag: String? = null,
-        photoName: String? = null, upload: Boolean = false, read: (String) -> T,
+        photoName: String? = null, upload: Boolean = false, client: OkHttpClient = http, read: (String) -> T,
     ): T {
         val request = Request.Builder().url(url).method(method, body)
         etag?.let { request.header("If-Match", it) }
         photoName?.let { request.header("X-Photo-Name", it) }
-        var reply = send(request, fresh = false, upload)
+        val requestClient = if (upload) client.newBuilder().callTimeout(Duration.ofSeconds(180))
+            .readTimeout(Duration.ofSeconds(180)).build() else client
+        var reply = send(request, fresh = false, requestClient)
         // The token may have expired on the way, or a new one may reflect a change to the session.
-        if (reply.status == 401) reply = send(request, fresh = true, upload)
+        if (reply.status == 401) reply = send(request, fresh = true, requestClient)
         if (reply.status !in 200..299) throw GalleryException(problem(reply))
         return try {
             read(reply.body)
@@ -148,14 +163,14 @@ class GalleryApi(
             throw GalleryException(Problem.InvalidResponse, e)
         } catch (e: DateTimeException) {
             throw GalleryException(Problem.InvalidResponse, e)
+        } catch (e: ArithmeticException) {
+            throw GalleryException(Problem.InvalidResponse, e)
         }
     }
 
-    private suspend fun send(builder: Request.Builder, fresh: Boolean, upload: Boolean): Reply = try {
+    private suspend fun send(builder: Request.Builder, fresh: Boolean, client: OkHttpClient): Reply = try {
         val bearer = token(fresh) ?: throw GalleryException(Problem.SignedOut(null))
         val request = builder.header("Authorization", "Bearer $bearer").build()
-        val client = if (upload) http.newBuilder().callTimeout(Duration.ofSeconds(180))
-            .readTimeout(Duration.ofSeconds(180)).build() else http
         client.newCall(request).await { Reply(it.code, it.body.string()) }
     } catch (e: IOException) {
         throw GalleryException(Problem.Offline, e)
@@ -178,7 +193,12 @@ class GalleryApi(
 }
 
 @Serializable
-private class Page<T>(val items: List<T>, val cursor: String?, val canCreate: Boolean? = null) {
+private class Page<T>(
+    val items: List<T>,
+    val cursor: String?,
+    val canCreate: Boolean? = null,
+    val canViewStorage: JsonElement? = null,
+) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
 }
 
