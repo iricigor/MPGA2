@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       production_approved:
-        description: Maintainer explicitly approved live production Native API enablement in issue 61; build a test APK, not publish a release
+        description: Maintainer explicitly approved live production Native API enablement in issue 61; build a test APK and draft release only
         type: boolean
         required: true
         default: false
@@ -26,11 +26,21 @@ jobs:
       - name: Require main and explicit Native API approval
         env:
           PRODUCTION_APPROVED: ${{ inputs.production_approved }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != "refs/heads/main" || "$PRODUCTION_APPROVED" != "true" ]]; then
             echo "::error::Select main and confirm the maintainer's explicit production Native API approval in issue 61."
+            exit 1
+          fi
+          if [[ ! "$VERSION_CODE" =~ ^[0-9]{1,10}$ || ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Supply an integer version code and an x.y.z version name."
+            exit 1
+          fi
+          if (( 10#$VERSION_CODE < 2 || 10#$VERSION_CODE > 2147483647 )); then
+            echo "::error::Version code must be between 2 and 2147483647."
             exit 1
           fi
 
@@ -97,3 +107,39 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/galleb-release.jks" "$RUNNER_TEMP/galleb-aligned.apk" "$RUNNER_TEMP/galleb-release.apk" "$RUNNER_TEMP/galleb-release.apk.idsig"
+
+  draft-release:
+    needs: signed-apk
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.production_approved
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: android-release-${{ inputs.version_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: galleb-signed-apk
+          path: release
+      - name: Create draft GitHub Release with signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="android-v$VERSION_NAME"
+          existing_ref=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")
+          if [[ -n "$existing_ref" ]]; then
+            echo "::error::Tag $tag already exists. Choose a new version; existing releases are never overwritten."
+            exit 1
+          fi
+          gh release create "$tag" release/galleb-release.apk \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" \
+            --title "Galleb Android $VERSION_NAME" --draft --latest=false \
+            --notes "Signed production Android test APK. Version code: $VERSION_CODE. Built from $GITHUB_SHA. Keep this release in draft until production phone sign-in and signed-update verification are complete."

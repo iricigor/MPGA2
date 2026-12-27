@@ -546,8 +546,9 @@ The app has no demo, and keeps photos
 and upload history in memory only, never in the phone's storage.
 
 Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
-PhotoGalleryApp Development and the deployed development API. Production does not
-accept the app: Clerk's Native API and `CLERK_ALLOW_NATIVE` are both off there.
+PhotoGalleryApp Development and the deployed development API. Installing a debug
+APK never switches it to production. Use the separately signed production APK
+below for production accounts and data.
 
 Building needs JDK 17 or later and the Android SDK with platform 37.2
 (`sdkmanager "platforms;android-37.2"`). Set `JAVA_HOME` and `ANDROID_HOME`,
@@ -674,7 +675,21 @@ then approve the protected environment job. Download `galleb-signed-apk` from
 the run's **Artifacts** and extract `galleb-release.apk`. Production Android
 registration and backend native enablement must be completed by the operator
 after development verification and before testing production sign-in.
-The workflow itself never changes live Clerk/Azure settings or publishes a release.
+The workflow itself never changes live Clerk/Azure settings.
+
+After signing and artifact upload succeed, a separate job creates a **draft**
+GitHub Release named `Galleb Android x.y.z`, tagged `android-vx.y.z` at the exact
+built commit, and attaches `galleb-release.apk` as a release asset. The existing
+14-day Actions artifact remains available too. Only this final job has
+repository-content write permission; it has no signing credentials. Dispatch
+validation rejects malformed versions before signing, and release creation fails
+on an existing tag or release instead of overwriting it. Choose a new version
+for another build. Release creation is serialized per version.
+
+The draft is visible to repository collaborators under **Releases**. Keep it
+unpublished until real-phone production sign-in and signed-update checks pass;
+publication is a separate manual maintainer action. Failed signing or artifact
+upload never creates a release.
 
 Signing occurs only in a trusted, approved workflow step using the existing
 `ANDROID_RELEASE_KEYSTORE_BASE` (base64 keystore), `ANDROID_RELEASE_STORE_PASSWORD`,

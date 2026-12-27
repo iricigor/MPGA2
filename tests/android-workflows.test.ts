@@ -26,7 +26,7 @@ test("production APK dispatch requires main and Native API approval, not complet
     for (const approved of ["true", "false", ""]) {
       const result = spawnSync("bash", ["-c", guard(release)], {
         encoding: "utf8",
-        env: { ...process.env, GITHUB_REF: ref, PRODUCTION_APPROVED: approved },
+        env: { ...process.env, GITHUB_REF: ref, PRODUCTION_APPROVED: approved, VERSION_CODE: "2", VERSION_NAME: "0.1.0" },
       });
       assert.ifError(result.error);
       assert.equal(result.status, ref === "refs/heads/main" && approved === "true" ? 0 : 1,
@@ -37,7 +37,8 @@ test("production APK dispatch requires main and Native API approval, not complet
 
 test("production signing stays behind the validated manual main-only protected job", () => {
   assert.match(release, /on:\r?\n  workflow_dispatch:/);
-  assert.doesNotMatch(release, /pull_request|push:|id-token:|contents: write|gh release/);
+  assert.doesNotMatch(release, /pull_request|push:|id-token:/);
+  assert.doesNotMatch(release.slice(0, release.indexOf("  draft-release:")), /contents: write|gh release/);
   assert.match(release, /signed-apk:\r?\n    needs: validate-dispatch\r?\n    if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && inputs\.production_approved/);
   assert.match(release, /environment: android-release/);
   const build = release.slice(release.indexOf("- name: Build unsigned"), release.indexOf("- name: Sign APK"));
@@ -47,6 +48,62 @@ test("production signing stays behind the validated manual main-only protected j
   assert.match(release, /apksigner" verify/);
   assert.match(release, /if: always\(\)/);
   assert.match(release, /if-no-files-found: error/);
+});
+
+test("production dispatch rejects malformed versions before signing", () => {
+  for (const [code, name] of [
+    ["1", "0.1.0"], ["2147483648", "0.1.0"], ["999999999999", "0.1.0"],
+    ["", "0.1.0"], ["2; echo unsafe", "0.1.0"], ["2", ""], ["2", "v0.1.0"],
+    ["2", "0.1.0\nunsafe"], ["2", "0.1.0; echo unsafe"],
+  ]) {
+    const result = spawnSync("bash", ["-c", guard(release)], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_REF: "refs/heads/main", PRODUCTION_APPROVED: "true", VERSION_CODE: code, VERSION_NAME: name },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, `${code}, ${name}: ${result.stdout}${result.stderr}`);
+  }
+});
+
+test("draft release uses only the signed artifact from this run and the exact built revision", () => {
+  const job = release.slice(release.indexOf("  draft-release:"));
+  assert.match(job, /needs: signed-apk/);
+  assert.match(job, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && inputs\.production_approved/);
+  assert.match(job, /permissions:\r?\n      contents: write\r?\n      actions: read/);
+  assert.match(job, /concurrency:\r?\n      group: android-release-\$\{\{ inputs\.version_name \}\}\r?\n      cancel-in-progress: false/);
+  assert.match(job, /uses: actions\/download-artifact@v8\r?\n        with:\r?\n          name: galleb-signed-apk\r?\n          path: release/);
+  assert.doesNotMatch(job, /secrets\.|run-id:|repository:|--clobber/);
+
+  const script = guard(job);
+  const mock = `gh() {
+    if [[ "$1" == "api" ]]; then
+      printf '%s' "$EXISTING_REF"
+      return "$API_STATUS"
+    fi
+    printf '%s\\n' "$@"
+    return 0
+  }\n`;
+  for (const [existingRef, apiStatus] of [["", "0"], ["refs/tags/android-v0.1.0", "0"], ["", "1"]]) {
+    const result = spawnSync("bash", ["-c", mock + script], {
+      encoding: "utf8",
+      env: {
+        ...process.env, GH_REPO: "iricigor/MPGA2", GITHUB_SHA: "a".repeat(40),
+        VERSION_CODE: "2", VERSION_NAME: "0.1.0", EXISTING_REF: existingRef, API_STATUS: apiStatus,
+      },
+    });
+    assert.ifError(result.error);
+    const success = existingRef === "" && apiStatus === "0";
+    assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
+    if (success) {
+      const args = result.stdout.trim().split(/\r?\n/);
+      assert.deepEqual(args.slice(0, 4), ["release", "create", "android-v0.1.0", "release/galleb-release.apk"]);
+      assert.equal(args[args.indexOf("--target") + 1], "a".repeat(40));
+      assert.ok(args.includes("--draft"));
+      assert.ok(args.includes("--latest=false"));
+    } else {
+      assert.doesNotMatch(result.stdout, /^create$/m);
+    }
+  }
 });
 
 test("development artifact requires main without any production approval or signing secrets", () => {
