@@ -125,14 +125,24 @@ Google/Microsoft sign-in now loads the server-backed gallery. Albums, membership
 and photo metadata are stored in Azure Table Storage and survive reload
 and logout. Missing server configuration or denied access is shown as an error,
 never silently replaced by demo data. Admins and Contributors can upload still
-JPEG, PNG and WebP files (25,000,000 bytes and 50,000,000 pixels maximum per file;
-HEIC is not supported). The server decodes the image and stores the original
+JPEG, PNG, WebP and HEIC files (25,000,000 bytes and 50,000,000 pixels maximum per file).
+Only single HEVC stills are supported for HEIC, not sequences, video or other HEIF codecs.
+The server decodes the image and stores the original
 unchanged in private Blob Storage. It applies EXIF orientation and strips
 metadata for WebP thumbnails (512 px, quality 80) and viewer previews (2048 px,
 quality 85), preserving aspect ratio without enlarging smaller photos.
 All album members can view original files and saved camera/GPS properties.
 A photo that decodes but has unreadable EXIF is accepted without those properties.
 Downloaded originals retain embedded metadata, including location.
+
+For HEIC the viewer shows the WebP preview and offers **Download original**,
+so the browser needs no HEIC codec. The API checks dimensions with sharp before
+decoding pixels in a disposable `libheif-js` WebAssembly worker. It processes
+one HEIC at a time per Node process to bound memory use (one 50 MP RGBA buffer
+alone takes about 191 MiB). This adds about 9 MB unpacked and trades some speed
+for avoiding custom native libvips builds on Linux and Windows. Review bundled
+LGPL notices when updating or distributing the decoder; open-source licensing
+does not establish HEVC patent clearance.
 
 Upload results appear in a collapsed footer below the gallery, with live totals
 such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
@@ -431,9 +441,11 @@ tests; deployment continues installing only runtime dependencies.
 
 ## Authentication overview
 
-Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK.
-The app supports **Microsoft** and **Google** social sign-in. Development uses
-Clerk's shared provider credentials; production uses the operator-owned
+Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK
+on the website and Clerk's Android SDK in the [Android app](#android-app).
+The app supports **Microsoft** and **Google** social sign-in. Development defaults
+to Clerk's shared credentials, with an optional dedicated Microsoft registration.
+Production uses the operator-owned
 Google and Microsoft connections configured in PhotoGalleryApp Production.
 
 `VITE_CLERK_PUBLISHABLE_KEY` is a **browser-side, environment-specific** key
@@ -509,7 +521,42 @@ the build even when using demo login.
 The **Pull request tests** workflow runs `npm test`, `npm run test:access` and
 `npm run test:welcome` on every pull request targeting `main`, regardless of
 which files changed. It uses Chromium for the browser suites and needs no
-Azure sign-in or deployment secrets.
+Azure sign-in or deployment secrets. It does not build or test the Android app.
+
+### Android app
+
+`android/` holds a native Kotlin and Jetpack Compose app that resembles the
+website and uses the same Clerk accounts, gallery API and album permissions.
+So far it is view-only: people sign in with Google or Microsoft, browse albums
+and photos, and read photo properties. Creating, editing, uploading, sharing and
+deleting still need the website. The app follows the phone's light or dark theme,
+has no demo, and keeps photos in memory only, never in the phone's storage.
+
+There is only a debug build, named **Galleb Dev** on the phone. It uses
+PhotoGalleryApp Development and the deployed development API. Production does not
+accept the app: Clerk's Native API and `CLERK_ALLOW_NATIVE` are both off there.
+
+Building needs JDK 17 or later and the Android SDK with platform 37.2
+(`sdkmanager "platforms;android-37.2"`). Set `JAVA_HOME` and `ANDROID_HOME`,
+then run in `android/`:
+
+```sh
+./gradlew :app:assembleDebug              # build the APK
+./gradlew :app:testDebugUnitTest          # unit tests
+./gradlew :app:lintDebug                  # Android lint
+./gradlew :app:connectedDebugAndroidTest  # UI tests on a connected device or emulator; uninstalls the app
+```
+
+The APK is `android/app/build/outputs/apk/debug/app-debug.apk`. Copy it to a phone
+with Android 8 or later and open it there, or run `adb install -r` with its path.
+Each computer signs debug builds with its own key, so uninstall the app before
+installing a build from another computer.
+
+The build has the same public development defaults as the website and accepts the
+same `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_GALLERY_API_ORIGIN` overrides, from the
+environment or `.env.local`. It refuses production Clerk keys. Another Clerk
+instance must have its Native API enabled and the package name `online.iric.galleb`
+registered, and its gallery API needs `CLERK_ALLOW_NATIVE=true`.
 
 ## Production authentication deployment
 
@@ -528,8 +575,9 @@ Azure sign-in or deployment secrets.
    Development -> API keys** to its `pk_test_...` value. Provider client secrets
    remain only in Clerk. The gallery API separately needs the matching server-side
    Clerk secret/JWT configuration described above; never use a secret as a Vite key.
-3. Keep the public localhost defaults in `vite.config.ts` aligned with the
-   development variables. Earlier builds used **My Application** development instead:
+3. Keep the public development defaults in `vite.config.ts` and
+   `android/app/build.gradle.kts` aligned with the development variables.
+   Earlier builds used **My Application** development instead:
    its users and sessions do not transfer. Existing testers must sign in again
    and create a PhotoGalleryApp development account as needed. Preview testers
    share that development pool, not the production pool.
@@ -590,9 +638,10 @@ Use the production deployment section for the live environment.
 2. Enable **Google** for all users.  
    - Select **Use Clerk credentials** (shared development credentials — no
      Google Cloud project or OAuth client ID is required).
-3. Enable **Microsoft** for all users.  
-   - Select **Use Clerk credentials** (shared development credentials — no
-     Microsoft Entra app registration is required).
+3. Enable **Microsoft** for all users. Shared Clerk credentials require no
+   Entra registration. If returning testers repeatedly see the same permission
+   request, follow the [optional Development Microsoft setup](docs/OAUTH-MAINTENANCE.md#development-microsoft-consent).
+   Keep any existing custom credentials in place when setting up a new checkout.
 4. Under **Configure → Restrictions → Sign-in and sign-up**, confirm that
    social sign-up is allowed.
 
@@ -712,7 +761,7 @@ run failed or was cancelled, everything is deployed because it may have applied
 only some of its changes. A missing or unusable baseline, re-running the entire
 workflow, or a manual run also triggers a full deployment. The
 **Detect production changes** job summary shows each decision.
-Changes only to documentation or developer tooling (e.g. `README.md`, `.vscode/`) do not trigger a build or deployment.
+Changes only to documentation, the Android app or developer tooling (e.g. `README.md`, `android/`, `.vscode/`) do not trigger a build or deployment.
 
 ### PR preview lifecycle
 

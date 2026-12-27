@@ -246,6 +246,7 @@ export function createApiStore(
         const photoId = string(value.id);
         return {
           id: photoId, name: string(value.name), url: "", media: media(id, photoId), canDelete: value.canDelete === true,
+          contentType: typeof value.contentType === "string" ? value.contentType : undefined,
           loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
         };
       });

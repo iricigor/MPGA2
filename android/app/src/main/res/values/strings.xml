@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Galleb</string>
+
+    <!-- Start page -->
+    <string name="start_title">Galleb</string>
+    <string name="start_signed_in_label">Signed in:</string>
+    <string name="start_signed_in">Albums and photos stay in the cloud after logout. Album Admins manage sharing. Members can see originals and GPS details.</string>
+    <string name="start_members_only">Sign-in opens only for album members, who can see all album IDs and titles. Only members of an album can see its other details, member list and photo metadata.</string>
+    <string name="start_illustration">A tranquil gallery window surrounded by floating photo memories.</string>
+    <string name="start_heading">Open your gallery</string>
+    <string name="sign_in_microsoft">Log in with Microsoft</string>
+    <string name="sign_in_google">Log in with Google</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="terms_of_service">Terms of service</string>
+    <string name="support">Support</string>
+    <string name="no_link_app">No app can open this link.</string>
+
+    <!-- Session -->
+    <string name="loading_authentication">Loading authentication…</string>
+    <string name="completing_sign_in">Completing sign-in…</string>
+    <string name="logging_out">Logging out…</string>
+    <string name="sign_in_unavailable">Sign-in could not be loaded. Check your internet connection and try again.</string>
+    <string name="session_ended">Your session ended. Please sign in again.</string>
+    <string name="sign_in_incomplete">Sign-in could not be completed. Please try again.</string>
+    <string name="sign_in_failed">Sign-in failed. Please try again.</string>
+    <string name="sign_in_failed_reason">Sign-in failed: %1$s. Please try again.</string>
+
+    <!-- Every gallery page -->
+    <string name="gallery_name">Photo Gallery App</string>
+    <string name="header_profile">%1$s · Profile</string>
+    <string name="header_album_role">%1$s · Album role: %2$s</string>
+    <string name="open_profile">Open your profile</string>
+    <string name="log_out">Log out</string>
+    <string name="members_notice">Album members can see original photos and GPS details.</string>
+    <string name="loading_gallery">Loading gallery…</string>
+    <string name="retry">Retry</string>
+    <string name="sign_in_again">Sign in again</string>
+
+    <!-- Problems -->
+    <string name="problem_offline">You appear to be offline. Check your connection and try again.</string>
+    <string name="problem_signed_out">Your session ended. Sign in again.</string>
+    <string name="problem_failed">Gallery request failed (%1$d).</string>
+    <string name="problem_invalid_response">The gallery API returned an invalid response.</string>
+    <string name="problem_photo">Photo could not be displayed.</string>
+
+    <!-- No access -->
+    <string name="no_access_title">You don\'t have access</string>
+    <string name="no_access_account">You\'re signed in as %1$s, but you aren\'t a member of any album.</string>
+    <string name="no_access_advice">Ask an album Admin to add this email address, then try again.</string>
+    <string name="try_again">Try again</string>
+    <string name="sign_out">Sign out</string>
+
+    <!-- Albums -->
+    <string name="albums_title">Albums</string>
+    <string name="albums_empty">No albums yet. You can create one on the website.</string>
+    <string name="album_not_member">Not a member · title only</string>
+    <string name="cover_private">Private photos</string>
+    <string name="cover_unavailable">Cover unavailable</string>
+    <string name="cover_empty">No photos</string>
+    <plurals name="photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="role_admin">Admin</string>
+    <string name="role_contributor">Contributor</string>
+    <string name="role_reader">Reader</string>
+
+    <!-- Album -->
+    <string name="all_albums">← All albums</string>
+    <string name="album_empty">This album is empty.</string>
+    <string name="album_private">You are not a member of this album. Only its title is visible; photos, details and users are private.</string>
+
+    <!-- Photo viewer -->
+    <string name="viewer">Photo viewer</string>
+    <string name="viewer_caption">%1$s (%2$d of %3$d)</string>
+    <string name="photo_problem">%1$s · %2$s</string>
+    <string name="album_cover">Album cover</string>
+    <string name="view_original">View original</string>
+    <string name="view_preview">View preview</string>
+    <string name="previous_photo">Previous photo</string>
+    <string name="next_photo">Next photo</string>
+    <string name="close">Close</string>
+    <string name="properties">Properties</string>
+    <string name="properties_loading">Reading properties…</string>
+    <string name="property_name">File name</string>
+    <string name="property_type">Type</string>
+    <string name="property_size">Size</string>
+    <string name="property_dimensions">Dimensions</string>
+    <string name="dimensions">%1$d × %2$d pixels</string>
+
+    <!-- Profile -->
+    <string name="return_to_gallery">← Return to gallery</string>
+    <string name="profile_title">Your profile</string>
+    <string name="profile_avatar">Avatar for %1$s</string>
+    <string name="profile_name">Name</string>
+    <string name="profile_email">Email</string>
+    <string name="profile_provider">Sign-in provider</string>
+    <string name="profile_roles">Album roles</string>
+    <string name="profile_roles_note">Roles apply to individual albums, not to the application as a whole.</string>
+    <string name="profile_role">%1$s: %2$s</string>
+    <string name="profile_no_roles">You do not belong to any albums yet.</string>
+    <string name="current_user">Current user</string>
+    <string name="no_email">No email available</string>
+    <string name="provider_google">Google</string>
+    <string name="provider_microsoft">Microsoft</string>
+    <string name="provider_linked">%1$s (linked accounts)</string>
+    <string name="provider_unknown">Sign-in provider unavailable</string>
+</resources>

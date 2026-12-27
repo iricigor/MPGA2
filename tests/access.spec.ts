@@ -91,8 +91,8 @@ test("the gallery closes when access is missing or lost, unlike an outage", asyn
 
 test("covers and grids use thumbnails; navigation uses previews and shows revoked access after refresh", async ({ page }) => {
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Contributor",
-    photoCount: 1, coverPhotoId: "first", etag: "v1" };
-  const photos = [{ id: "first", name: "Lake.jpg" }];
+    photoCount: 2, coverPhotoId: "first", etag: "v1" };
+  const photos = [{ id: "first", name: "Lake.jpg" }, { id: "phone", name: "Phone.jpg", contentType: "image/heic" }];
   let secondReads = 0;
   await page.route("**/api/albums**", async (route) => {
     const url = new URL(route.request().url());
@@ -115,6 +115,10 @@ test("covers and grids use thumbnails; navigation uses previews and shows revoke
   });
   await page.route("https://test.blob.core.windows.net/**", (route) => route.request().url().endsWith("/second/preview")
     ? route.fulfill({ status: 403 }) : route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  await page.route("https://test.blob.core.windows.net/**/phone/original", (route) => route.fulfill({
+    headers: { "Content-Disposition": 'attachment; filename="photo.heic"' }, contentType: "image/heic",
+    path: fileURLToPath(new URL("./synthetic.heic", import.meta.url)),
+  }));
   await startGallery(page);
   await expect(page.locator(".album-cover")).toHaveAttribute("src", /first\/thumbnail$/);
   await page.getByRole("button", { name: /Trip/ }).click();
@@ -126,8 +130,15 @@ test("covers and grids use thumbnails; navigation uses previews and shows revoke
   await page.getByRole("button", { name: "View original" }).click();
   await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/original$/);
   await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".viewer-image")).toHaveAttribute("src", /phone\/preview$/);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download original" }).click();
+  expect((await download).suggestedFilename()).toBe("photo.heic");
+  await expect(page.locator(".viewer-image")).toHaveAttribute("src", /phone\/preview$/);
+  await page.keyboard.press("ArrowRight");
   await expect(page.locator(".viewer-caption")).toContainText("Access revoked");
   expect(secondReads).toBe(2);
+  await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
   await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/preview$/);
 });

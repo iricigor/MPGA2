@@ -1,0 +1,134 @@
+package online.iric.galleb.gallery
+
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.Headers.Companion.headersOf
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+
+class GalleryApiTest {
+    private val server = MockWebServer()
+    private var token: (fresh: Boolean) -> String? = { fresh -> if (fresh) "fresh" else "cached" }
+    private val api by lazy { GalleryApi(server.url("/"), galleryHttpClient()) { token(it) } }
+
+    @Before
+    fun startServer() = server.start()
+
+    @After
+    fun stopServer() = server.close()
+
+    @Test
+    fun `reads all pages as the signed-in user`() = runBlocking {
+        reply("""{"items":[{"id":"a","title":"Alps","role":null}],"cursor":"next/1","canCreate":false}""")
+        reply("""{"items":[],"cursor":"next/2","canCreate":false}""")
+        reply("""{"items":[{"id":"a","title":"Alps","role":null},{"id":"b","title":"Baltic","role":null}],"cursor":null}""")
+
+        assertEquals(listOf(Album("a", "Alps", null), Album("b", "Baltic", null)), api.albums())
+
+        val requests = List(3) { server.takeRequest() }
+        assertEquals(listOf(null, "next/1", "next/2"), requests.map { it.url.queryParameter("cursor") })
+        requests.forEach {
+            assertEquals("/api/albums", it.url.encodedPath)
+            assertEquals("50", it.url.queryParameter("limit"))
+            assertEquals("Bearer cached", it.headers["Authorization"])
+        }
+    }
+
+    @Test
+    fun `reads what a member may know about an album`() = runBlocking {
+        fun album(date: String, cover: String) =
+            """{"id":"a","title":"Alps","role":"Contributor","description":"Hiking","location":"Chamonix",
+                "date":"$date","photoCount":3,"coverPhotoId":$cover,"etag":"1"}"""
+        reply(album(date = "2026-07-14", cover = "\"p\""))
+        reply(album(date = "", cover = "null"))
+
+        val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p")
+        assertEquals(Album("a", "Alps", details), api.album("a"))
+        assertEquals(Album("a", "Alps", details.copy(date = null, coverPhotoId = null)), api.album("a"))
+    }
+
+    @Test
+    fun `asks once for a fresh token when the API refuses the cached one`() = runBlocking {
+        reply("""{"error":"Your session is invalid or expired. Sign in again."}""", status = 401)
+        reply("""{"items":[],"cursor":null}""")
+        assertEquals(emptyList<Album>(), api.albums())
+        assertEquals("Bearer cached", server.takeRequest().headers["Authorization"])
+        assertEquals("Bearer fresh", server.takeRequest().headers["Authorization"])
+
+        repeat(2) { reply("""{"error":"Your session does not belong to this application."}""", status = 401) }
+        assertEquals(Problem.SignedOut("Your session does not belong to this application."), problem { api.albums() })
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `sends nothing without a token`() {
+        token = { null }
+        assertEquals(Problem.SignedOut(null), problem { api.albums() })
+        token = { throw IOException("No connection to the sign-in service") }
+        assertEquals(Problem.Offline, problem { api.albums() })
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `tells failures apart`() {
+        reply("""{"error":"Join an album.","code":"no_membership"}""", status = 403)
+        assertEquals(Problem.NoAccess, problem { api.albums() })
+        reply("""{"error":"Album not found."}""", status = 404)
+        assertEquals(Problem.Failed(404, "Album not found."), problem { api.album("a") })
+        reply("<html>Bad gateway</html>", status = 502)
+        assertEquals(Problem.Failed(502, null), problem { api.albums() })
+        server.close()
+        assertEquals(Problem.Offline, problem { api.albums() })
+    }
+
+    @Test
+    fun `never takes the token to another address`() {
+        server.enqueue(MockResponse(302, headersOf("Location", server.url("/elsewhere").toString())))
+        assertEquals(Problem.Failed(302, null), problem { api.albums() })
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `refuses replies that make no sense`() {
+        reply("not JSON")
+        assertEquals(Problem.InvalidResponse, problem { api.albums() })
+        // A member's album has more than an ID and a title.
+        reply("""{"id":"a","title":"Alps","role":"Reader"}""")
+        assertEquals(Problem.InvalidResponse, problem { api.album("a") })
+        // The same page again and again would never end.
+        repeat(2) { reply("""{"items":[],"cursor":"same"}""") }
+        assertEquals(Problem.InvalidResponse, problem { api.photos("a") })
+    }
+
+    @Test
+    fun `accepts photo links to Azure storage only`() = runBlocking {
+        val image = PhotoImage("a", "p", PhotoVariant.Preview)
+        reply("""{"url":"https://galleb.blob.core.windows.net/photos/p?sig=1","expiresOn":"2026-07-14T10:05:00.000Z"}""")
+        val link = api.photoLink(image)
+        assertEquals("/api/albums/a/photos/p/preview", server.takeRequest().url.encodedPath)
+        assertEquals("galleb.blob.core.windows.net", link.url.host)
+        assertEquals(Instant.parse("2026-07-14T10:05:00Z"), link.expires)
+
+        for (url in listOf(
+            "http://galleb.blob.core.windows.net/p",
+            "https://blob.core.windows.net.example.com/p",
+            "https://example.com/p",
+            "file:///p",
+        )) {
+            reply("""{"url":"$url","expiresOn":"2026-07-14T10:05:00Z"}""")
+            assertEquals(url, Problem.InvalidResponse, problem { api.photoLink(image) })
+        }
+    }
+
+    private fun reply(body: String, status: Int = 200) = server.enqueue(MockResponse(code = status, body = body))
+
+    private fun problem(call: suspend () -> Unit): Problem =
+        assertThrows(GalleryException::class.java) { runBlocking { call() } }.problem
+}

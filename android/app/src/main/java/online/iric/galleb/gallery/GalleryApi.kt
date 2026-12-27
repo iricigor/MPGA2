@@ -1,0 +1,161 @@
+package online.iric.galleb.gallery
+
+import java.io.IOException
+import java.time.DateTimeException
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Reads the gallery as the signed-in user. Every failure is a [GalleryException].
+ *
+ * @param token returns null when nobody is signed in, and throws [IOException] when it cannot tell.
+ */
+class GalleryApi(
+    private val origin: HttpUrl,
+    http: OkHttpClient,
+    private val token: suspend (fresh: Boolean) -> String?,
+) {
+    private val http = http.newBuilder().callTimeout(Duration.ofSeconds(30)).build()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun albums(): List<Album> =
+        list(url("albums")) { json.decodeFromString<Page<AlbumJson>>(it).map(AlbumJson::toAlbum) }
+            .distinctBy(Album::id)
+
+    suspend fun album(id: String): Album =
+        get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
+
+    suspend fun photos(albumId: String): List<Photo> =
+        list(url("albums", albumId, "photos")) { json.decodeFromString<Page<Photo>>(it) }
+            .distinctBy(Photo::id)
+
+    suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
+        get(url("albums", albumId, "photos", photoId)) {
+            json.decodeFromString<PhotoDetailsJson>(it).toDetails()
+        }
+
+    suspend fun photoLink(image: PhotoImage): PhotoLink =
+        get(url("albums", image.albumId, "photos", image.photoId, image.variant.path)) {
+            json.decodeFromString<PhotoLinkJson>(it).toLink()
+        }
+
+    private fun url(vararg path: String): HttpUrl =
+        origin.newBuilder().addPathSegment("api").apply { path.forEach(::addPathSegment) }.build()
+
+    private suspend fun <T> list(url: HttpUrl, read: (String) -> Page<T>): List<T> {
+        val items = mutableListOf<T>()
+        val cursors = mutableSetOf<String>()
+        var cursor = ""
+        do {
+            val pageUrl = url.newBuilder().addQueryParameter("limit", "50")
+            if (cursor.isNotEmpty()) pageUrl.addQueryParameter("cursor", cursor)
+            val page = get(pageUrl.build(), read)
+            items += page.items
+            cursor = page.cursor.orEmpty()
+            if (cursor.isNotEmpty() && !cursors.add(cursor)) throw GalleryException(Problem.InvalidResponse)
+        } while (cursor.isNotEmpty())
+        return items
+    }
+
+    private suspend fun <T> get(url: HttpUrl, read: (String) -> T): T {
+        var reply = send(url, fresh = false)
+        // The token may have expired on the way, or a new one may reflect a change to the session.
+        if (reply.status == 401) reply = send(url, fresh = true)
+        if (reply.status !in 200..299) throw GalleryException(problem(reply))
+        return try {
+            read(reply.body)
+        } catch (e: IllegalArgumentException) {
+            throw GalleryException(Problem.InvalidResponse, e)
+        } catch (e: DateTimeException) {
+            throw GalleryException(Problem.InvalidResponse, e)
+        }
+    }
+
+    private suspend fun send(url: HttpUrl, fresh: Boolean): Reply = try {
+        val bearer = token(fresh) ?: throw GalleryException(Problem.SignedOut(null))
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $bearer").build()
+        http.newCall(request).await { Reply(it.code, it.body.string()) }
+    } catch (e: IOException) {
+        throw GalleryException(Problem.Offline, e)
+    }
+
+    private fun problem(reply: Reply): Problem {
+        val error = try {
+            json.decodeFromString<ErrorJson>(reply.body)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        return when {
+            reply.status == 401 -> Problem.SignedOut(error?.error)
+            reply.status == 403 && error?.code == "no_membership" -> Problem.NoAccess
+            else -> Problem.Failed(reply.status, error?.error)
+        }
+    }
+
+    private class Reply(val status: Int, val body: String)
+}
+
+@Serializable
+private class Page<T>(val items: List<T>, val cursor: String?) {
+    fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
+}
+
+@Serializable
+private class AlbumJson(
+    val id: String,
+    val title: String,
+    val role: Role?,
+    val description: String? = null,
+    val location: String? = null,
+    val date: String? = null,
+    val photoCount: Int? = null,
+    val coverPhotoId: String? = null,
+) {
+    fun toAlbum() = Album(id, title, role?.let(::details))
+
+    private fun details(role: Role) = AlbumDetails(
+        role = role,
+        description = requireNotNull(description),
+        location = requireNotNull(location),
+        date = requireNotNull(date).takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
+        photoCount = requireNotNull(photoCount),
+        coverPhotoId = coverPhotoId,
+    )
+}
+
+@Serializable
+private class PhotoDetailsJson(
+    val name: String,
+    val contentType: String,
+    val size: Long,
+    val width: Int,
+    val height: Int,
+    val properties: List<List<String>>,
+) {
+    fun toDetails() = PhotoDetails(
+        name, contentType, size, width, height,
+        properties.map { row ->
+            require(row.size == 2)
+            row[0] to row[1]
+        },
+    )
+}
+
+@Serializable
+private class PhotoLinkJson(val url: String, val expiresOn: String) {
+    fun toLink(): PhotoLink {
+        val url = url.toHttpUrl()
+        require(url.isHttps && url.host.endsWith(".blob.core.windows.net"))
+        return PhotoLink(url, Instant.parse(expiresOn))
+    }
+}
+
+@Serializable
+private class ErrorJson(val error: String? = null, val code: String? = null)

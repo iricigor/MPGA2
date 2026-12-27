@@ -629,7 +629,7 @@ export function startGallery(
     }
     const picker = el("input", {
       type: "file",
-      accept: store.persistent ? "image/jpeg,image/png,image/webp" : "image/*",
+      accept: store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*",
       multiple: true,
       hidden: true,
       onchange: () => {
@@ -994,7 +994,7 @@ export function startGallery(
     "p",
     { className: "session-notice" },
     store.persistent
-      ? "Album members can see original photos and GPS details. Upload JPEG, PNG or WebP up to 25 MB and 50 megapixels."
+      ? "Album members can see original photos and GPS details. Upload still JPEG, PNG, WebP or HEIC photos up to 25 MB and 50 megapixels."
       : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
   );
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,6 +16,8 @@ const ada = { subject: "user_ada", name: "Ada", emails: ["ada@example.com"] };
 const bob = { subject: "user_bob", name: "Bob", emails: ["bob@example.com"] };
 const carol = { subject: "user_carol", name: "Carol", emails: ["carol@example.com"] };
 const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outsider@example.com"] };
+// Generated red/blue halves, 90-degree container rotation, EXIF 6 and fictional tags.
+const heic = readFileSync(new URL("./synthetic.heic", import.meta.url));
 
 async function azurite(t: TestContext, service: "table" | "blob") {
   const socket = createServer();
@@ -432,6 +435,17 @@ test("Blob uploads publish once in selection order and protect ready media durin
   // Pinning the photo that is already the automatic cover makes it an explicit choice.
   assert.equal((await choose(id, ada)).jsonBody.coverPhotoId, id);
   assert.equal((await album()).coverPosition, "");
+  const beforeInvalid = await names();
+  assert.equal((await upload(5, bob, batch, heic.subarray(0, 600))).status, 400);
+  assert.deepEqual(await names(), beforeInvalid);
+  assert.equal((await album()).photoCount, 10);
+  const still = await upload(5, bob, batch, heic); // Deliberately named .jpg.
+  assert.equal(still.status, 201, JSON.stringify(still.jsonBody));
+  assert.equal((await upload(5, bob, batch, heic)).jsonBody.id, still.jsonBody.id);
+  const saved = await fetch((await read(still.jsonBody.id, "original")).jsonBody.url);
+  assert.equal(saved.headers.get("content-type"), "image/heic");
+  assert.match(saved.headers.get("content-disposition")!, /^attachment/);
+  assert.deepEqual(Buffer.from(await saved.arrayBuffer()), heic);
   await table.deleteEntity(partitionKey, memberKey("a", carol.emails[0]));
   assert.equal((await read(id, "preview")).status, 403);
 });
@@ -722,6 +736,46 @@ test("cloud links delegate HTTPS read access to one blob and renew the signing k
   t.mock.method(Date, "now", () => now + 59 * 60_000);
   await media.link("album/photo", "preview");
   assert.equal(issue.mock.callCount(), 2);
+});
+
+test("HEIC preserves properties and applies container or EXIF orientation once, even after a failed decode", async () => {
+  const { processPhoto } = require("./photos");
+  const sharp = require("sharp");
+  const corrupt = Buffer.from(heic);
+  corrupt.fill(0, corrupt.indexOf("mdat") + 4);
+  const exifOnly = Buffer.from(heic);
+  exifOnly.write("free", exifOnly.indexOf("irot"));
+  const [, ...photos] = await Promise.all([
+    assert.rejects(processPhoto(corrupt), { status: 400, message: /Cannot decode/ }),
+    processPhoto(heic), processPhoto(exifOnly),
+  ]);
+  for (const photo of photos) {
+    assert.equal(photo.metadata.contentType, "image/heic");
+    assert.deepEqual(JSON.parse(photo.metadata.properties), [
+      ["Date taken", "2020-01-02 03:04"], ["Camera", "Acme Test"], ["Location", "0.00000, 0.00000"],
+    ]);
+    for (const [bytes, height] of [[photo.preview, 640], [photo.thumbnail, 512]] as const) {
+      const info = await sharp(bytes).metadata();
+      assert.deepEqual([info.format, info.width, info.height, info.exif], ["webp", height / 2, height, undefined]);
+      const pixels = await sharp(bytes).raw().toBuffer();
+      assert.ok(pixels[0] > 230 && pixels[2] < 20, "red at top");
+      assert.ok(pixels.at(-3) < 20 && pixels.at(-1) > 230, "blue at bottom");
+    }
+  }
+});
+
+test("HEIC rejects over-limit headers, sequences and unsupported HEIF codecs", async () => {
+  const { processPhoto } = require("./photos");
+  const oversized = Buffer.from(heic);
+  const dimensions = oversized.indexOf("ispe") + 8;
+  oversized.writeUInt32BE(10000, dimensions);
+  oversized.writeUInt32BE(5001, dimensions + 4);
+  await assert.rejects(processPhoto(oversized), { status: 413, message: /50 megapixels/ });
+  const sequence = Buffer.from(heic);
+  sequence.write("msf1", sequence.indexOf("miaf"));
+  await assert.rejects(processPhoto(sequence), { status: 415, message: /sequence/ });
+  const avif = await require("sharp")({ create: { width: 10, height: 8, channels: 3, background: "blue" } }).avif().toBuffer();
+  await assert.rejects(processPhoto(avif), { status: 415 });
 });
 
 test("image validation uses decoded content, enforces limits and never enlarges small photos", async () => {

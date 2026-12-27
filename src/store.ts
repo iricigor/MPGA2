@@ -16,6 +16,7 @@ export interface Photo {
   readonly url: string;
   readonly file?: File;
   readonly media?: MediaLink;
+  readonly contentType?: string;
   readonly canDelete?: boolean;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }

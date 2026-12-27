@@ -16,6 +16,7 @@
     "@azure/storage-blob": "^12.34.0",
     "@clerk/backend": "^2.0.0",
     "exifreader": "^4.59.0",
+    "libheif-js": "1.23.7",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
