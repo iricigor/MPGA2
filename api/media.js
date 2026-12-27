@@ -20,7 +20,10 @@ function mediaStore(service, local = false) {
     async write(prefix, variant, data, contentType) {
       await blob(prefix, variant).uploadData(data, {
         conditions: { ifNoneMatch: "*" },
-        blobHTTPHeaders: { blobContentType: contentType, blobCacheControl: "private, no-store" },
+        blobHTTPHeaders: {
+          blobContentType: contentType, blobCacheControl: "private, no-store",
+          ...(contentType === "image/heic" && { blobContentDisposition: 'attachment; filename="photo.heic"' }),
+        },
       });
     },
     async remove(prefix) {

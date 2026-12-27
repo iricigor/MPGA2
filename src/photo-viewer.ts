@@ -21,14 +21,12 @@ interface ViewerOptions {
 export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   let photoId = options.photoId;
   let latestRead = 0;
-  let showingOriginal = false;
 
   const caption = el("p", { className: "viewer-caption" });
   caption.setAttribute("aria-live", "polite");
   let image = el("img", { className: "viewer-image" });
   const original = el("button", {
     type: "button", className: "viewer-button", hidden: true,
-    onclick: () => show(!showingOriginal),
   }, "View original");
   let savingCover = false;
   const coverStatus = el("p", { className: "viewer-cover", role: "status" });
@@ -148,10 +146,23 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     image.replaceWith(nextImage);
     image = nextImage;
     caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
-    showingOriginal = fullSize;
     original.hidden = !photo.media;
     deleteButton.hidden = !photo.canDelete;
-    original.textContent = fullSize ? "View preview" : "View original";
+    if (photo.contentType === "image/heic" && photo.media) {
+      const link = photo.media;
+      original.textContent = "Download original";
+      original.onclick = async () => {
+        try {
+          const url = await link("original");
+          if (image === nextImage && dialog.open) window.location.assign(url);
+        } catch (error) {
+          if (image === nextImage) caption.textContent = error instanceof Error ? error.message : "Photo access failed.";
+        }
+      };
+    } else {
+      original.textContent = fullSize ? "View preview" : "View original";
+      original.onclick = () => show(!fullSize);
+    }
     if (photo.media) {
       void loadMedia(image, photo.media, fullSize ? "original" : "preview", (message) => {
         caption.textContent = `${photo.name} · ${message}`;
