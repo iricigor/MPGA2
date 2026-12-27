@@ -273,6 +273,12 @@ async function retryConflict(action) {
   }
 }
 
+/** A file date is only a hint, so an unusable one is dropped instead of rejecting the photo. */
+function fileDate(value) {
+  const time = Date.parse(value || "");
+  return time > 0 && time < Date.now() + 86_400_000 ? new Date(time).toISOString() : "";
+}
+
 async function upload(request, identity, { table, media, get, access, guard }) {
   const { albumId } = request.params;
   const authorize = () => access(albumId, identity, allowed);
@@ -319,7 +325,8 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   }
   const { metadata, preview, thumbnail } = await processPhoto(data);
   const blobPrefix = `${albumId}/${id}/${randomUUID()}`;
-  const photo = { partitionKey, rowKey, albumId, id, kind: "photo", name: filename, digest, blobPrefix, ...metadata };
+  const photo = { partitionKey, rowKey, albumId, id, kind: "photo", name: filename, digest, blobPrefix,
+    uploadedAt: new Date().toISOString(), fileDate: fileDate(query.get("modified")), ...metadata };
   try {
     const { etag } = await table.createEntity({ ...photo, state: "pending" });
     await media.write(blobPrefix, "original", data, metadata.contentType);
@@ -356,4 +363,20 @@ async function setCover(albumId, photoId, identity, { table, access, readyPhoto,
   });
 }
 
-module.exports = { processPhoto, upload, setCover, deletePhoto, deleteAlbum, sweep };
+/** Corrects when photos were taken. The original files and their embedded metadata stay unchanged. */
+async function setDate(albumId, photoIds, date, identity, { table, access, guard, findPhoto }) {
+  await retryConflict(async () => {
+    const { album } = await access(albumId, identity, allowed);
+    // Read after the album: its guard then rejects a photo removed in the meantime.
+    const photos = await Promise.all(photoIds.map((id) => findPhoto(albumId, id)));
+    if (photos.some((photo) => photo?.state !== "ready")) throw new ApiError(404, "Some photos were not found in this album. Reload it before trying again.");
+    await table.submitTransaction([guard(album), ...photos.map((photo) => ["update",
+      // This write replaces the row timestamp, so keep the upload date it stood for.
+      { ...photo, date, uploadedAt: photo.uploadedAt || photo.timestamp || "" }, "Replace", { etag: photo.etag }])]);
+  });
+  const { album, member } = await access(albumId, identity);
+  const photos = await Promise.all(photoIds.map((id) => findPhoto(albumId, id)));
+  return { album, member, photos: photos.filter((photo) => photo?.state === "ready") };
+}
+
+module.exports = { processPhoto, upload, setCover, setDate, deletePhoto, deleteAlbum, sweep };
