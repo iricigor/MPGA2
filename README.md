@@ -17,7 +17,7 @@ The choice is saved in this browser and also applies to the policy pages.
 
 ## Galleb public policies
 
-The homepage and policies distinguish the browser-only demo from signed-in
+The homepage and policies distinguish the account-free demo from signed-in
 cloud albums and per-album sharing. Policy and support links remain visible without JavaScript
 or working authentication.
 
