@@ -23,6 +23,7 @@ import online.iric.galleb.auth.Authentication
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SignInResult
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -84,6 +85,7 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
 
     val requests = CopyOnWriteArrayList<okhttp3.Request>()
     private val removedPhotos = ConcurrentHashMap.newKeySet<String>()
+    private val photoDates = ConcurrentHashMap<String, String>()
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
@@ -124,13 +126,15 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
                         {"id":"other","name":"Other","email":"other@example.com","role":"Reader","isSelf":false,"etag":"u2"}],"cursor":null}"""
                 } else {
                     val photos = if (album == "split") (1..photoCount).filter { it.toString() !in removedPhotos }.map {
-                        """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},"contentType":"image/jpeg"}"""
+                        """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},
+                            "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}"}"""
                     } else emptyList()
                     """{"items":[${photos.joinToString()}],"cursor":null}"""
                 }
             }
 
-            4 -> """{"name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
+            4 -> """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
+                "date":"${photoDates[photo].orEmpty()}",
                 "properties":[["Camera","Pixel 9"],["GPS position","43.508133, 16.440193"]]}"""
             else -> {
                 val link = links.merge(path, 1, Int::plus)
@@ -156,6 +160,12 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
             val updated = buildJsonObject { previous.forEach { (key, value) -> put(key, if (key == "coverPhotoId") cover else value) } }.toString()
             albums[albumId] = updated
             return Answer(200, updated)
+        }
+        if (path.getOrNull(2) == "photos" && request.method == "PATCH") {
+            val change = Json.parseToJsonElement(raw!!).jsonObject
+            val date = change.getValue("date").jsonPrimitive.content
+            change.getValue("photoIds").jsonArray.forEach { photoDates[it.jsonPrimitive.content] = date }
+            return Answer(200, """{"items":[],"album":${albums[albumId]}}""")
         }
         if (path.getOrNull(2) == "photos" && request.method == "DELETE") {
             removedPhotos += path[3]

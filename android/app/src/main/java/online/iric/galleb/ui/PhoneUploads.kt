@@ -45,7 +45,7 @@ fun PhoneUploadButton(album: Album, gallery: GalleryViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { denied = false; choosing = false; pick() } else denied = true
     }
-    val add = stringResource(if (gallery.isDemo) R.string.demo_add_photos else R.string.upload_photos)
+    val add = stringResource(R.string.add_photos)
     ActionButton(add, { choosing = true; denied = false }, isPrimary = true)
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
@@ -85,7 +85,7 @@ fun UploadHistory(gallery: GalleryViewModel) {
     }
     if (expanded) AlertDialog(
         onDismissRequest = { expanded = false },
-        title = { Text(stringResource(if (gallery.isDemo) R.string.demo_add_photos else R.string.upload_photos)) },
+        title = { Text(stringResource(R.string.add_photos)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items.forEach { item ->

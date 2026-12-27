@@ -56,7 +56,7 @@ fun AlbumPhoto(
             },
         ) { close ->
             if (canEdit && photo.id != album.details.coverPhotoId) {
-                MenuItem(stringResource(R.string.set_cover), enabled = !state.busy) {
+                MenuAction(stringResource(R.string.set_cover), enabled = !state.busy) {
                     close()
                     mutations.run(onSuccess = { gallery.albums.reload() }) {
                         gallery.api.setCover(album.id, photo.id)
@@ -65,7 +65,7 @@ fun AlbumPhoto(
                 }
             }
             if (photo.canDelete) {
-                MenuItem(stringResource(R.string.delete_photo), enabled = !state.busy) {
+                MenuAction(stringResource(R.string.delete_photo), enabled = !state.busy) {
                     close()
                     mutations.clear()
                     isDeleting = true

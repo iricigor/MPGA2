@@ -191,7 +191,7 @@ private fun AlbumPage(
 
 @Composable
 private fun Introduction(page: AlbumPage) {
-    PageTitle(page.album.title)
+    PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
         page.dateLabel(),

@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -137,7 +138,9 @@ fun PhotoViewer(
     var informationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var isFullScreen by rememberSaveable { mutableStateOf(false) }
     var fingers by remember { mutableIntStateOf(0) }
-    val showsControls = showsControls(isFullScreen, isTouched = fingers > 0)
+    // Counted too, as a finger can come and go before anything notices.
+    var touches by remember { mutableIntStateOf(0) }
+    val showsControls = showsControls(isFullScreen, isTouched = fingers > 0, touches)
     BackHandler { if (isFullScreen) isFullScreen = false else onClose() }
     if (isFullScreen) HiddenSystemBars()
 
@@ -151,7 +154,11 @@ fun PhotoViewer(
             .windowInsetsPadding(if (isFullScreen) WindowInsets() else edges.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
-                    while (true) fingers = awaitPointerEvent(PointerEventPass.Initial).changes.count { it.pressed }
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        fingers = event.changes.count { it.pressed }
+                        if (event.type == PointerEventType.Press) touches++
+                    }
                 }
             },
     ) {
@@ -207,7 +214,7 @@ fun PhotoViewer(
                     onFullScreen = { isFullScreen = true },
                     onClose,
                 ) { close ->
-                    MenuItem(stringResource(if (showsOriginal) R.string.view_preview else R.string.view_original)) {
+                    MenuAction(stringResource(if (showsOriginal) R.string.view_preview else R.string.view_original)) {
                         close()
                         showsOriginal = !showsOriginal
                     }
@@ -231,13 +238,13 @@ fun PhotoViewer(
 
 /** Whether to show the buttons on the photo. In full screen they leave it alone after a while. */
 @Composable
-private fun showsControls(isFullScreen: Boolean, isTouched: Boolean): Boolean {
+private fun showsControls(isFullScreen: Boolean, isTouched: Boolean, touches: Int): Boolean {
     var isIdle by remember { mutableStateOf(false) }
     val usesKeys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     // Longer, or forever, for people who need more time or a screen reader.
     val patience = LocalAccessibilityManager.current
         ?.calculateRecommendedTimeoutMillis(IDLE_MILLIS, containsControls = true) ?: IDLE_MILLIS
-    LaunchedEffect(isFullScreen, isTouched, usesKeys) {
+    LaunchedEffect(isFullScreen, isTouched, touches, usesKeys) {
         isIdle = false
         if (isFullScreen && !isTouched && !usesKeys) {
             delay(patience)
@@ -293,7 +300,7 @@ private fun Bar(
 }
 
 @Composable
-fun MenuItem(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+fun MenuAction(text: String, enabled: Boolean = true, onClick: () -> Unit) =
     DropdownMenuItem({ Text(text) }, onClick, enabled = enabled)
 
 /**

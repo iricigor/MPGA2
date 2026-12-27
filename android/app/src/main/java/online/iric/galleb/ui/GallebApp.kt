@@ -93,10 +93,10 @@ fun GallebApp(services: Services) {
                         }
                     status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication(signIn::openDemo)
                     else -> SignInScreen(session, signIn::signIn, signIn::retry, signIn::openDemo)
-        }
-        }
                 }
+            }
         }
+    }
 }
 
 /** Usually takes a moment only, so the text waits to avoid a flash. When it takes longer, the demo is offered too. */
