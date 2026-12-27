@@ -1,4 +1,6 @@
 import com.android.build.api.variant.BuildConfigField
+import java.net.URI
+import java.util.Base64
 
 plugins {
     alias(libs.plugins.android.application)
@@ -8,6 +10,34 @@ plugins {
 
 val websiteSettings = providers.fileContents(rootProject.layout.projectDirectory.file("../.env.local")).asText
 val productionRelease = providers.gradleProperty("enableProductionRelease").map { it == "true" }.orElse(false)
+val requireDevelopmentSettings = providers.gradleProperty("requireDevelopmentSettings").map { it == "true" }.orElse(false)
+
+fun validHost(value: String): Boolean =
+    value.length <= 253 && value.contains('.') && value.split('.').all {
+        it.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"))
+    }
+
+fun validKey(value: String, prefix: String): Boolean {
+    if (!value.startsWith(prefix)) return false
+    val decoded = try {
+        String(Base64.getDecoder().decode(value.removePrefix(prefix)), Charsets.UTF_8)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return decoded.endsWith('$') && validHost(decoded.dropLast(1))
+}
+
+fun validOrigin(value: String): Boolean {
+    val uri = try {
+        URI(value)
+    } catch (_: java.net.URISyntaxException) {
+        return false
+    }
+    return uri.scheme == "https" && validHost(uri.host.orEmpty()) &&
+        uri.rawUserInfo == null && uri.rawPath.orEmpty().isEmpty() &&
+        uri.rawQuery == null && uri.rawFragment == null &&
+        (uri.port == -1 || uri.port in 1..65535)
+}
 
 fun releaseSetting(name: String, valid: (String) -> Boolean): BuildConfigField<String> {
     val value = providers.environmentVariable(name).orNull.orEmpty()
@@ -24,8 +54,16 @@ fun setting(
     default: String,
     expected: String,
     isValid: (String) -> Boolean,
-): Provider<BuildConfigField<String>> =
-    providers.environmentVariable(name)
+): Provider<BuildConfigField<String>> {
+    if (requireDevelopmentSettings.get()) {
+        val value = providers.environmentVariable(name).orNull.orEmpty()
+        if (!isValid(value) || (name == "VITE_GALLERY_API_ORIGIN" &&
+                value != "https://func-galleb-dev.azurewebsites.net")) {
+            throw GradleException("$name must be explicitly supplied and valid for the deployed development instance.")
+        }
+        return providers.provider { BuildConfigField("String", "\"$value\"", null) }
+    }
+    return providers.environmentVariable(name)
         .filter { it.isNotBlank() }
         .orElse(
             websiteSettings.map { text ->
@@ -46,6 +84,7 @@ fun setting(
             }
             BuildConfigField("String", "\"$value\"", null)
         }
+}
 
 android {
     namespace = "online.iric.galleb"
@@ -86,12 +125,12 @@ androidComponents {
         if (variant.buildType == "release") {
             variant.buildConfigFields?.put(
                 "CLERK_PUBLISHABLE_KEY",
-                releaseSetting("GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY") { it.matches(Regex("pk_live_[A-Za-z0-9+/=_-]+")) },
+                releaseSetting("GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY") { validKey(it, "pk_live_") },
             )
             variant.buildConfigFields?.put(
                 "GALLERY_API_ORIGIN",
                 releaseSetting("GALLEB_RELEASE_API_ORIGIN") {
-                    it.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")) &&
+                    validOrigin(it) &&
                         !it.contains("-dev.", ignoreCase = true)
                 },
             )
@@ -112,7 +151,7 @@ androidComponents {
                 name = "VITE_CLERK_PUBLISHABLE_KEY",
                 default = "pk_test_ZW5hYmxpbmctc2tpbmstOTkzMy5jbGVyay5hY2NvdW50cy5kZXYk",
                 expected = "a Clerk development key that starts with pk_test_",
-            ) { it.matches(Regex("pk_test_[A-Za-z0-9+/=_-]+")) },
+            ) { validKey(it, "pk_test_") },
         )
         variant.buildConfigFields?.put(
             "GALLERY_API_ORIGIN",
@@ -120,7 +159,7 @@ androidComponents {
                 name = "VITE_GALLERY_API_ORIGIN",
                 default = "https://func-galleb-dev.azurewebsites.net",
                 expected = "the HTTPS origin of the development gallery API, without a path",
-            ) { it.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")) },
+            ) { validOrigin(it) },
         )
     }
 }

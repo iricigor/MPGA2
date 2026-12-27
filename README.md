@@ -575,6 +575,25 @@ Live Storage testing requires a development API revision containing #76 and an
 authorized global administrator. Unit/UI tests do not replace real-device
 Google/Microsoft sign-in, session restoration, sign-out and theme/contrast checks.
 
+#### Downloading a development testing APK from GitHub
+
+After the combined app changes reach `main`, manually run **Android development
+APK** in Actions with **Branch: main**. Download `galleb-development-apk` from the
+completed run's **Artifacts**, extract `app-debug.apk`, and install it as above.
+The artifact expires after 14 days; a new manual run creates another.
+This workflow builds and checks the exact selected main commit, not unmerged PRs.
+It requires the existing public repository variables
+`CLERK_DEVELOPMENT_PUBLISHABLE_KEY` and `GALLERY_DEVELOPMENT_API_ORIGIN`.
+`-PrequireDevelopmentSettings=true` rejects missing/malformed values, production
+keys and any API origin other than the deployed development API; it never falls
+back to `.env.local` or defaults.
+
+No production Native API approval, production environment or permanent signing
+secret is used. The runner generates a disposable Android debug signing key.
+Uninstall a previous installation before installing a different run's APK:
+debug certificates differ, and uninstalling clears the local session.
+This is a sideloaded testing artifact, not a production release or publication.
+
 **Phone uploads:** choose **Upload photos**, review the metadata notice, then
 select still JPEG, PNG, WebP or HEIC images with the Android photo picker (the
 system document-picker fallback is used on older phones). The app reads each
@@ -632,14 +651,30 @@ and retain their development settings even when release preparation is enabled.
 The permanent package remains `online.iric.galleb`.
 
 The **Android signed APK** Actions workflow is manual, accepts only `main`, has
-no pull-request trigger, and checks an explicit production-approval input. Before
-its first use, configure the `android-release` GitHub environment with required
-maintainer reviewers and a main-only deployment policy. Naming an environment
-alone does **not** configure that protection. Set the public Actions variable
-`GALLEB_RELEASE_API_ORIGIN`; the production publishable key comes from the
-existing `CLERK_PRODUCTION_PUBLISHABLE_KEY` variable. Do not dispatch until the
-maintainer approves production Native API enablement and the development/device
-gates in #61. The workflow does not enable Clerk/Azure settings or publish a release.
+no pull-request trigger, and fails dispatch validation unless `production_approved`
+confirms the maintainer's **explicit live production Native API approval in #61**.
+That approval concerns Clerk's CAPTCHA-bypassing native sign-up route; it does not
+claim that production phone tests have passed. Build the signed **test APK first**,
+then use it for those tests. Production phone sign-in and signed-update verification
+remain prerequisites for a later release, not for creating the APK they require.
+
+The `android-release` GitHub environment is configured with required reviewer
+`iricigor`, no administrator bypass, and a custom main-only branch policy.
+Keep these protections: naming an environment alone does **not** configure them.
+Its public `GALLEB_RELEASE_API_ORIGIN` is
+`https://func-galleb-prod.azurewebsites.net` (health checked during setup);
+the production publishable key comes from the repository's existing
+`CLERK_PRODUCTION_PUBLISHABLE_KEY` variable. The signing key and four signing
+secrets are configured. These facts establish build preparation, not working
+native production authentication.
+
+Once the maintainer explicitly approves live Native API enablement, manually
+dispatch on `main` with that approval input, a new version code and version name,
+then approve the protected environment job. Download `galleb-signed-apk` from
+the run's **Artifacts** and extract `galleb-release.apk`. Production Android
+registration and backend native enablement must be completed by the operator
+after development verification and before testing production sign-in.
+The workflow itself never changes live Clerk/Azure settings or publishes a release.
 
 Signing occurs only in a trusted, approved workflow step using the existing
 `ANDROID_RELEASE_KEYSTORE_BASE` (base64 keystore), `ANDROID_RELEASE_STORE_PASSWORD`,
@@ -655,8 +690,8 @@ it on the phone. A debug-signed installation must first be uninstalled because
 its certificate differs. Future signed updates require the same permanent key
 and a greater version code. The maintainer must confirm production provider
 sign-in and an actual signed update on a real phone before release. Production
-Native API approval, registration, backend enablement and phone approval remain
-open; preparing the workflow grants none of those approvals.
+Native API enablement, production registration, backend enablement and phone
+verification require live evidence; preparing the workflow does not complete them.
 
 ## Production authentication deployment
 

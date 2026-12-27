@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       production_approved:
-        description: Maintainer has approved production Native API and release/device gates in issue 61
+        description: Maintainer explicitly approved live production Native API enablement in issue 61; build a test APK, not publish a release
         type: boolean
         required: true
         default: false
@@ -19,10 +19,26 @@ permissions:
   contents: read
 
 jobs:
+  validate-dispatch:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main and explicit Native API approval
+        env:
+          PRODUCTION_APPROVED: ${{ inputs.production_approved }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$PRODUCTION_APPROVED" != "true" ]]; then
+            echo "::error::Select main and confirm the maintainer's explicit production Native API approval in issue 61."
+            exit 1
+          fi
+
   signed-apk:
+    needs: validate-dispatch
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.production_approved
     runs-on: ubuntu-latest
-    # Configure required reviewers and main-only deployment rules before the first dispatch.
+    # Required reviewer iricigor, no admin bypass, and a main-only branch policy.
     environment: android-release
     steps:
       - uses: actions/checkout@v6
