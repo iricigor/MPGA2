@@ -414,7 +414,7 @@ class GallebAppTest {
         waitFor("This album is empty.")
         compose.onNodeWithText("Demo Admin · Album role: Admin").performClick()
         waitFor("demo.admin@example.com")
-        compose.onNodeWithText("Browser-local demo (no account)").assertExists()
+        compose.onNodeWithText("Local demo (no account)").assertExists()
 
         compose.onNodeWithText("Log out").performClick()
         waitFor("Continue as demo admin")
