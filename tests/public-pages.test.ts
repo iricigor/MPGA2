@@ -121,6 +121,26 @@ test("public policy routes serve standalone documents without authentication", (
   );
 });
 
+test("album and photo addresses open the app, and unknown addresses still do not", () => {
+  const route = config.routes.find((candidate: { route: string }) => candidate.route === "/albums/*");
+  assert.deepEqual(route, { route: "/albums/*", rewrite: "/index.html" });
+  assert.equal(config.navigationFallback, undefined);
+  // The page is served from deeper addresses too.
+  assert.doesNotMatch(homepage, /\b(?:src|href)="(?!\/|https:)/);
+});
+
+test("the published Android app may open links to this site", () => {
+  const manifest = read("../android/app/src/main/AndroidManifest.xml");
+  assert.match(manifest, /android:autoVerify="true"/);
+  const [statement, ...others] = JSON.parse(read("../public/.well-known/assetlinks.json"));
+  assert.deepEqual(others, []);
+  assert.deepEqual(statement.relation, ["delegate_permission/common.handle_all_urls"]);
+  assert.equal(statement.target.namespace, "android_app");
+  const [, application] = /applicationId = "([^"]+)"/.exec(read("../android/app/build.gradle.kts")) ?? [];
+  assert.equal(statement.target.package_name, application);
+  assert.match(statement.target.sha256_cert_fingerprints.join(), /^(?:[\dA-F]{2}:){31}[\dA-F]{2}$/);
+});
+
 test("homepage description and policy links are outside the hidden login section", () => {
   const loginStart = homepage.indexOf('<section id="login-section" hidden>');
   assert.ok(loginStart > 0);

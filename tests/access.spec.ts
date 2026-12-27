@@ -419,7 +419,18 @@ test("in the demo, deleted photos can be restored and identical files are pointe
     await page.locator("dialog.viewer").getByRole("button", { name: "Close" }).click();
     await expect(status).toHaveText(`"${name}" moved to the recycle bin.`);
   };
+  await page.locator(".photos-view").getByAltText("B.png", { exact: true }).click();
+  const address = page.url();
+  expect(address).toContain("/photos/demo-");
+  await page.goBack();
   await remove("B.png");
+  await page.evaluate((url) => {
+    history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, address);
+  await expect(page.getByRole("heading", { name: "Photo not found" })).toBeFocused();
+  await expect(page.getByAltText("B.png")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the album" }).click();
   await select(["B.png", "b"], ["C.png", "c"]);
   await expect(asked.getByRole("listitem")).toHaveText(["B.pngIn the recycle bin"]);
   await expect(asked.getByRole("checkbox", { name: "Restore the photo from the recycle bin" })).toBeChecked();

@@ -32,8 +32,10 @@ use. The standalone pages do not load Clerk or require a session:
 
 Vite copies `public/privacy.html`, `public/terms.html` and `public/legal.css` to
 the build output. `public/staticwebapp.config.json` maps the extensionless policy
-paths to those files and preserves the OAuth callback rewrite. Vite preview does
-not emulate Azure routing; use the `.html` paths for a local static-page preview.
+paths to those files and preserves the OAuth callback rewrite. It also answers
+`/albums/*` with the gallery page, for [links to albums and photos](#links-to-albums-and-photos).
+There is no fallback for other addresses, so an unknown file stays a 404. Vite preview
+does not emulate Azure routing; use the `.html` paths for a local static-page preview.
 
 Before publishing substantive policy changes, verify actual application data
 handling and obtain owner approval of the text. Do not invent provider retention
@@ -175,6 +177,30 @@ Admins and Contributors can correct one photo with **Edit date**, or many with
 never change the original files or the date the camera recorded, and **Use automatic
 date** removes them. Files uploaded before file dates were kept have none.
 
+### Links to albums and photos
+
+| Opens | Address |
+|---|---|
+| An album | `/albums/{albumId}` |
+| A photo in its album | `/albums/{albumId}/photos/{photoId}` |
+
+The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
+**Copy link** in an album and in the photo viewer copies the address.
+
+- **A link gives no access.** The API checks membership as always. Someone who is not a
+  member sees the title of the album and that they have no access.
+- **Signed out:** the sign-in page says what the link needs, and the album or photo opens
+  after sign-in, also after going through Google or Microsoft. Only album and photo
+  addresses of this site are remembered.
+- **Deleted or missing:** a message says so, with a way back to the album or the albums.
+  A photo in the [recycle bin](#recycle-bin) counts as deleted for everyone.
+- **Demo:** albums and photos have addresses while the demo is open. They are never used
+  again, so opening one later explains that demo content is temporary.
+
+The [Android app](#android-app) opens the same links. `public/.well-known/assetlinks.json`
+tells Android that the published app may do so; it holds the SHA-256 fingerprint of the
+release certificate and must change if that certificate ever does.
+
 ### Storage overview
 
 The global administrator sees **Storage overview** in the sidebar. It lists
@@ -240,7 +266,7 @@ Totals cover all albums in the current tab and are never saved: reloading,
 signing out, switching accounts or losing access clears them.
 
 The API issues read-only links for one blob at a time after checking membership.
-Links are bearer credentials: anyone holding one may use it for up to five
+Unlike links to albums and photos, these are bearer credentials: anyone holding one may use it for up to five
 minutes from issue, even after removal. Copies already saved cannot be revoked.
 A photo in the recycle bin gets no new links, except for people who may restore it.
 Deleting it permanently removes its files, so all its links stop working once cleanup
@@ -684,6 +710,13 @@ photo viewer has a filmstrip and a full screen that also hides the system bars.
 Touching the screen brings the buttons back; Back leaves full screen first. Unlike the
 website, the menu always opens over the page, also on tablets. **On hover or focus**
 works with a mouse, stylus or keyboard.
+[Links to albums and photos](#links-to-albums-and-photos) on `galleb.iric.online` open
+in the app when it is installed, also after signing in. Albums and photos have **Copy
+link** and **Share link**, which opens the phone's share sheet. Android checks
+`assetlinks.json` on the website when the app is installed or updated, so this works
+without a question for the published app only. For a debug build, turn the links on under
+**Open by default** in Android's settings for the app, or run
+`adb shell am start -a android.intent.action.VIEW -d <address> online.iric.galleb`.
 Global administrators can open Storage from the menu,
 with measured file totals, per-album and unassigned usage, and a separate
 application-wide Table estimate. Albums can be searched by title and sorted as on

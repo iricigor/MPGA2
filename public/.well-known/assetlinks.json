@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "online.iric.galleb",
+      "sha256_cert_fingerprints": [
+        "7B:E2:92:C4:78:15:F1:0A:A9:88:0E:4B:71:3F:B8:31:64:39:D3:3C:AC:7E:68:32:E4:0F:E8:46:E3:59:A4:9F"
+      ]
+    }
+  }
+]

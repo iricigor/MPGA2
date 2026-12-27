@@ -732,7 +732,8 @@ body.gallery-open {
 }
 
 .form-actions,
-.access-actions {
+.access-actions,
+.page-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -1332,7 +1333,8 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .viewer-step,
 .viewer-exit,
-.viewer-message {
+.viewer-message,
+.viewer-notice {
   position: absolute;
   z-index: 1;
   color: #ffffff;
@@ -1370,7 +1372,8 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   right: 16px;
 }
 
-.viewer-message {
+.viewer-message,
+.viewer-notice {
   right: 16px;
   bottom: 16px;
   left: 16px;
@@ -1378,6 +1381,11 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   margin: 0 auto;
   padding: 10px 14px;
   border-radius: 6px;
+}
+
+/* Not hidden, so that a screen reader announces the next text. */
+.viewer-notice:empty {
+  padding: 0;
 }
 
 .viewer-strip {

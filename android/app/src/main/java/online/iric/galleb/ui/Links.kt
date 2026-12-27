@@ -1,0 +1,132 @@
+package online.iric.galleb.ui
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import online.iric.galleb.R
+import online.iric.galleb.gallery.GalleryLink
+import online.iric.galleb.ui.theme.palette
+
+@Composable
+fun LinkButtons(link: GalleryLink) {
+    val context = LocalContext.current
+    FlowRow(Modifier.padding(bottom = 8.dp)) {
+        LinkButton(stringResource(R.string.copy_link), { context.copyLink(link) })
+        LinkButton(stringResource(R.string.share_link), { context.shareLink(link) })
+    }
+}
+
+/** The same for the menu of the photo viewer. */
+@Composable
+fun LinkMenuActions(link: GalleryLink, close: () -> Unit) {
+    val context = LocalContext.current
+    MenuAction(stringResource(R.string.copy_link)) {
+        close()
+        context.copyLink(link)
+    }
+    MenuAction(stringResource(R.string.share_link)) {
+        close()
+        context.shareLink(link)
+    }
+}
+
+private fun Context.copyLink(link: GalleryLink) {
+    val clipboard = getSystemService(ClipboardManager::class.java)
+    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), link.address))
+    tell(if (link.isDemo) R.string.link_copied_demo else R.string.link_copied)
+}
+
+private fun Context.shareLink(link: GalleryLink) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.address)
+    try {
+        startActivity(Intent.createChooser(send, null))
+        if (link.isDemo) tell(R.string.link_shared_demo)
+    } catch (_: ActivityNotFoundException) {
+        tell(R.string.no_link_app)
+    }
+}
+
+private fun Context.tell(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+/** Tells a signed-out user why the link that they opened is not on the screen yet. */
+@Composable
+fun LinkNote(link: GalleryLink, modifier: Modifier = Modifier) {
+    val text = when {
+        link.isDemo -> R.string.link_demo
+        link.photoId != null -> R.string.link_sign_in_photo
+        else -> R.string.link_sign_in_album
+    }
+    MessageBox(stringResource(text), palette.warning, modifier.announced())
+}
+
+/** For a link that leads into the demo from an account, or out of the open demo. */
+@Composable
+fun LinkElsewhereDialog(link: GalleryLink, onForget: () -> Unit, onLeaveDemo: () -> Unit) {
+    if (link.isDemo) {
+        AlertDialog(
+            onDismissRequest = onForget,
+            text = { Text(stringResource(R.string.link_demo)) },
+            confirmButton = { Button(onForget) { Text(stringResource(android.R.string.ok)) } },
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onForget,
+            title = { Text(stringResource(R.string.leave_demo_title)) },
+            text = { Text(stringResource(R.string.leave_demo)) },
+            confirmButton = { Button(onLeaveDemo) { Text(stringResource(R.string.log_out)) } },
+            dismissButton = { TextButton(onForget) { Text(stringResource(R.string.stay_in_demo)) } },
+        )
+    }
+}
+
+/** Stands in for an album that is gone, or that never existed. */
+@Composable
+fun MissingAlbum(header: Header, isDemo: Boolean, onRefresh: () -> Job, onAlbums: () -> Unit) {
+    val text = stringResource(if (isDemo) R.string.link_demo else R.string.album_missing)
+    MissingPage(header, stringResource(R.string.album_missing_title), text, onRefresh, onAlbums) {}
+}
+
+/** Stands in for a photo that is not, or no longer, in the album that a link names. */
+@Composable
+fun MissingPhoto(header: Header, albumTitle: String, onRefresh: () -> Job, onAlbums: () -> Unit, onAlbum: () -> Unit) {
+    val text = stringResource(R.string.photo_missing, albumTitle)
+    MissingPage(header, stringResource(R.string.photo_missing_title), text, onRefresh, onAlbums) {
+        ActionButton(stringResource(R.string.open_the_album), onAlbum, isPrimary = true)
+    }
+}
+
+@Composable
+private fun MissingPage(
+    header: Header,
+    title: String,
+    text: String,
+    onRefresh: () -> Job,
+    onAlbums: () -> Unit,
+    action: @Composable () -> Unit,
+) {
+    GalleryPage(
+        onRefresh,
+        bar = { PageBar(header) },
+        top = {
+            DemoNotice(header)
+            LinkButton(stringResource(R.string.all_albums), onAlbums)
+            EmptyState(text, title, action)
+        },
+    )
+}

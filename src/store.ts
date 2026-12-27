@@ -1,3 +1,4 @@
+import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 
 export const roles = ["Admin", "Contributor", "Reader"] as const;
@@ -179,10 +180,8 @@ function cleanDetails(details: AlbumDetails): AlbumDetails {
 
 /** Holds gallery data in memory only; discarding the store discards the data. */
 export function createStore(signedInUser: Omit<User, "id">) {
-  let lastId = 0;
-  const nextId = () => String(++lastId);
 
-  const currentUser: User = { id: nextId(), ...signedInUser };
+  const currentUser: User = { id: createDemoId(), ...signedInUser };
   let albums: Album[] = [];
   let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
 
@@ -223,7 +222,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
     createAlbum(details: AlbumDetails): Album {
       const album: Album = {
         ...cleanDetails(details),
-        id: nextId(),
+        id: createDemoId(),
         photos: [],
         users: [currentUser],
         createdAt: new Date().toISOString(),
@@ -239,7 +238,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
 
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
       const uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
-      const added = photos.map((photo) => ({ id: nextId(), canDelete: true, uploader, ...photo }));
+      const added = photos.map((photo) => ({ id: createDemoId(), canDelete: true, uploader, ...photo }));
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
@@ -332,7 +331,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
           "This album already has a user with this email address.",
         );
       }
-      const user: User = { id: nextId(), name, email, role: input.role };
+      const user: User = { id: createDemoId(), name, email, role: input.role };
       changeAlbum(albumId, { users: [...users, user] });
       return user;
     },
