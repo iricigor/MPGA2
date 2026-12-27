@@ -49,6 +49,24 @@ async function azurite(t: TestContext, service: "table" | "blob") {
   assert.fail(logs);
 }
 
+const exifPrefix = Buffer.from("Exif\0\0", "latin1");
+
+/** Replaces the EXIF chunk of a WebP file. */
+function webpWithExif(webp: Buffer, exif: Buffer) {
+  const chunks = [];
+  for (let offset = 12; offset < webp.length;) {
+    const size = webp.readUInt32LE(offset + 4);
+    const end = offset + 8 + size + (size % 2);
+    if (webp.toString("latin1", offset, offset + 4) !== "EXIF") chunks.push(webp.subarray(offset, end));
+    offset = end;
+  }
+  const header = Buffer.from("EXIF\0\0\0\0", "latin1");
+  header.writeUInt32LE(exif.length, 4);
+  const file = Buffer.concat([webp.subarray(0, 12), ...chunks, header, exif, Buffer.alloc(exif.length % 2)]);
+  file.writeUInt32LE(file.length - 8, 4);
+  return file;
+}
+
 test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
   const connection = await azurite(t, "table");
   const table = TableClient.fromConnectionString(connection, "Mpga2LocalTest", {
@@ -294,10 +312,10 @@ test("Blob uploads publish once in selection order and protect ready media durin
     .withMetadata({ orientation: 6 }).jpeg().toBuffer();
   const batch = crypto.randomUUID();
   const api = (identity: typeof ada) => createGalleryApi({ table, media, authenticate: async () => identity });
-  const upload = (index: number, identity = bob, selection = batch) => api(identity)({
+  const upload = (index: number, identity = bob, selection = batch, body = data) => api(identity)({
     method: "POST", params: { albumId: "a", resource: "photos" },
     headers: new Headers({ "X-Photo-Name": encodeURIComponent(`${index} café.jpg`) }),
-    url: `http://localhost/api/albums/a/photos?batch=${selection}&index=${index}`, arrayBuffer: async () => data,
+    url: `http://localhost/api/albums/a/photos?batch=${selection}&index=${index}`, arrayBuffer: async () => body,
   });
   const read = (recordId?: string, variant?: string, identity = carol) => api(identity)({
     method: "GET", params: { albumId: "a", resource: "photos", recordId, variant }, url: "http://localhost/api/albums/a/photos",
@@ -373,6 +391,14 @@ test("Blob uploads publish once in selection order and protect ready media durin
   assert.equal((await album()).photoCount, 5);
   assert.equal((await album()).coverPhotoId, id);
   assert.equal((await names()).length, 15);
+  const { exif } = await sharp(data).metadata();
+  const webp = webpWithExif(await sharp(data).keepExif().webp().toBuffer(), exif.subarray(exifPrefix.length));
+  const uploaded = await upload(4, bob, batch, webp);
+  assert.equal(uploaded.status, 201, JSON.stringify(uploaded.jsonBody));
+  const webpId = uploaded.jsonBody.id;
+  assert.deepEqual((await read(webpId)).jsonBody.properties, [["Camera", "Acme"], ["Location", "51.50000, 1.50000"]]);
+  const original = await fetch((await read(webpId, "original")).jsonBody.url);
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()), webp);
   await table.deleteEntity(partitionKey, memberKey("a", carol.emails[0]));
   assert.equal((await read(id, "preview")).status, 403);
 });
@@ -420,6 +446,36 @@ test("image validation uses decoded content, enforces limits and never enlarges 
   (await image(10000, 5000).jpeg().toBuffer()).copy(exact);
   assert.equal((await processPhoto(exact)).metadata.size, exact.length);
   await assert.rejects(processPhoto(await image(10000, 5001).jpeg().toBuffer()), { status: 413 });
+});
+
+test("EXIF is read with or without its prefix, and unreadable EXIF does not reject a decodable photo", async (t) => {
+  const { processPhoto } = require("./photos");
+  const sharp = require("sharp");
+  const encode = (format: string): Promise<Buffer> => sharp({ create: { width: 12, height: 9, channels: 3, background: "green" } })
+    .withExif({ IFD0: { Make: "Acme" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1", GPSLongitudeRef: "E", GPSLongitude: "1/1 30/1 0/1" } })
+    .withMetadata({ orientation: 6 }).toFormat(format).toBuffer();
+  const jpeg = await encode("jpeg");
+  const prefixed: Buffer = (await sharp(jpeg).metadata()).exif;
+  assert.deepEqual(prefixed.subarray(0, 6), exifPrefix);
+  const webp = await encode("webp");
+  const raw = webpWithExif(webp, prefixed.subarray(6));
+  assert.equal((await sharp(raw).metadata()).exif.toString("latin1", 0, 4), "II*\0");
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const [name, input] of Object.entries({
+    jpeg, "raw WebP": raw, "prefixed WebP": webpWithExif(webp, prefixed), png: await encode("png"),
+  })) {
+    const photo = await processPhoto(input);
+    assert.deepEqual(JSON.parse(photo.metadata.properties), [["Camera", "Acme"], ["Location", "51.50000, 1.50000"]], name);
+    for (const bytes of [photo.thumbnail, photo.preview]) {
+      const info = await sharp(bytes).metadata();
+      assert.deepEqual([info.format, info.width, info.height, info.exif, info.orientation], ["webp", 9, 12, undefined, undefined], name);
+    }
+  }
+  assert.equal(warn.mock.callCount(), 0);
+  const unreadable = await processPhoto(webpWithExif(webp, Buffer.from("not TIFF data")));
+  assert.equal(unreadable.metadata.properties, "[]");
+  assert.equal(warn.mock.callCount(), 1);
+  await assert.rejects(processPhoto(raw.subarray(0, 40)), { status: 400, message: /Cannot decode/ });
 });
 
 test("verifies real signed JWTs, expected issuer/origin and verified Clerk identities", async () => {
