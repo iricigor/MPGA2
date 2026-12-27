@@ -76,6 +76,37 @@ class GallebAppTest {
     }
 
     @Test
+    fun togglesAppearanceFromSignInAndGallery() {
+        waitFor("Albums")
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Appearance")
+        compose.onNodeWithText("Light").performClick()
+        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Dark").assertIsSelected()
+        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() < 0.1f)
+        compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed()
+        compose.activityRule.scenario.recreate()
+        waitFor("Appearance")
+        compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed()
+        compose.onNodeWithText("Log in with Google").performClick()
+        waitFor("Albums")
+        compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
+        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() > 0.8f)
+        compose.activityRule.scenario.recreate()
+        waitFor("Albums")
+        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Your profile")
+        compose.onNodeWithText("Light").assertIsSelected()
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Appearance")
+        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
+        compose.onNodeWithText("Light").assertIsSelected()
+        compose.onNodeWithText("System").performClick()
+    }
+
+    @Test
     fun restoresAppearanceBeforeAndAfterSignIn() {
         waitFor("Albums")
         compose.onNodeWithText("Log out").performClick()

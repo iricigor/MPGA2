@@ -62,6 +62,7 @@ import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.ui.theme.palette
 import online.iric.galleb.ui.theme.AppearanceSelector
+import online.iric.galleb.ui.theme.AppearanceToggle
 
 private const val WEBSITE = "https://galleb.iric.online"
 private const val SUPPORT = "https://groups.google.com/g/iric-apps-support"
@@ -218,6 +219,7 @@ private fun WebLinks(modifier: Modifier = Modifier) {
         WebLink(stringResource(R.string.privacy_policy), "$WEBSITE/privacy")
         WebLink(stringResource(R.string.terms_of_service), "$WEBSITE/terms")
         WebLink(stringResource(R.string.support), SUPPORT)
+        AppearanceToggle()
     }
 }
 
