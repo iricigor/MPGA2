@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -307,7 +309,7 @@ class GallebAppTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
         compose.onNode(isRoot()).performTouchInput { swipeUp(durationMillis = 1000) }
         val photo = compose.onNodeWithContentDescription("IMG_35.jpg")
-        val position = photo.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val position = photo.assertIsDisplayed().placeInWindow()
 
         // Only what the app saved is left, and the session has to be loaded again.
         val signIn = FakeSignIn(AuthStatus.Loading)
@@ -317,7 +319,7 @@ class GallebAppTest {
         compose.onNodeWithText("Summer in Split").assertDoesNotExist()
         signIn.status.value = FakeSignIn.ADA
         compose.waitUntilExactlyOneExists(hasContentDescription("IMG_35.jpg"), TIMEOUT)
-        assertEquals(position, photo.getUnclippedBoundsInRoot())
+        assertEquals(position, photo.placeInWindow())
     }
 
     @Test
@@ -510,6 +512,13 @@ class GallebAppTest {
 
     /** Where the photo begins, which is outside of the screen while it is enlarged. */
     private fun SemanticsNodeInteraction.leftEdge() = getUnclippedBoundsInRoot().left
+
+    /**
+     * Where the item is and how large, clipped or not. Not measured from the root: on Android 15 the
+     * root starts below the status bar after recreate(), but not after Android really closed the app.
+     */
+    private fun SemanticsNodeInteraction.placeInWindow() =
+        fetchSemanticsNode().let { Rect(it.positionInWindow, it.size.toSize()) }
 
     private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), TIMEOUT)
 
