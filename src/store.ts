@@ -1,3 +1,5 @@
+import type { PhotoDates } from "./photo-dates.ts";
+
 export const roles = ["Admin", "Contributor", "Reader"] as const;
 export type Role = (typeof roles)[number];
 
@@ -10,7 +12,7 @@ export interface User {
   readonly etag?: string;
 }
 
-export interface Photo {
+export interface Photo extends PhotoDates {
   readonly id: string;
   readonly name: string;
   readonly url: string;
@@ -18,6 +20,9 @@ export interface Photo {
   readonly media?: MediaLink;
   readonly contentType?: string;
   readonly canDelete?: boolean;
+  /** As stored, before any rotation the file asks for. */
+  readonly width?: number;
+  readonly height?: number;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -41,6 +46,9 @@ export interface Album extends AlbumDetails {
   readonly photoCount?: number;
   readonly coverPhotoId?: string | null;
   readonly cover?: MediaLink;
+  readonly createdAt?: string;
+  /** Known once `loadCoverDates` has read the cover photo. */
+  readonly coverDates?: PhotoDates;
   readonly etag?: string;
 }
 
@@ -93,6 +101,10 @@ export interface GalleryStore {
   updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
   addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
   setCover(albumId: string, photoId: string): void | Promise<void>;
+  /** Assigns yyyy, yyyy-mm or yyyy-mm-dd, or returns to the automatic date when empty. */
+  setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void | Promise<void>;
+  /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
+  loadCoverDates?(ids: readonly string[]): Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
   deletePhoto(albumId: string, photoId: string): Deletion | Promise<Deletion>;
   /** Deletes the album as last loaded, failing if it has changed since. */
@@ -144,6 +156,11 @@ export function createStore(signedInUser: Omit<User, "id">) {
     );
   }
 
+  function withCoverDates(album: Album): Album {
+    const cover = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
+    return cover ? { ...album, coverDates: cover } : album;
+  }
+
   function requireOtherUser(id: string, message: string): void {
     if (id === currentUser.id) {
       throw new ValidationError("role", message);
@@ -153,10 +170,10 @@ export function createStore(signedInUser: Omit<User, "id">) {
   return {
     currentUser,
 
-    albums: (): readonly Album[] => albums,
+    albums: (): readonly Album[] => albums.map(withCoverDates),
 
     album: (id: string): Album | undefined =>
-      albums.find((album) => album.id === id),
+      albums.filter((album) => album.id === id).map(withCoverDates)[0],
 
     /** Creates an album with the signed-in user as its first user. */
     createAlbum(details: AlbumDetails): Album {
@@ -165,6 +182,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         id: nextId(),
         photos: [],
         users: [currentUser],
+        createdAt: new Date().toISOString(),
       };
       albums = [...albums, album];
       return album;
@@ -199,6 +217,13 @@ export function createStore(signedInUser: Omit<User, "id">) {
         throw new Error("Photo not found in this album.");
       }
       changeAlbum(albumId, { coverPhotoId: photoId });
+    },
+
+    setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void {
+      const chosen = new Set(photoIds);
+      changeAlbum(albumId, {
+        photos: requireAlbum(albumId).photos.map((photo) => chosen.has(photo.id) ? { ...photo, date } : photo),
+      });
     },
 
     addUser(albumId: string, input: Omit<User, "id">): User {

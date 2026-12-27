@@ -1,6 +1,7 @@
 import { ValidationError, roles } from "./store.ts";
 import type { Album, Deletion, Field, GalleryStore, MediaLink, MediaUsage, Photo, Role, UploadProgress, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
+import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -25,6 +26,17 @@ function string(value: unknown): string { return typeof value === "string" ? val
 function bytes(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
 }
+/** Newer fields are absent from older services, which must not close the gallery. */
+const optional = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
+const pixels = (value: unknown): number | undefined => typeof value === "number" && value > 0 ? value : undefined;
+function datesFrom(value: ObjectValue): PhotoDates {
+  const taken: unknown = Array.isArray(value.properties)
+    ? value.properties.find((row: unknown) => Array.isArray(row) && row[0] === "Date taken")?.[1] : undefined;
+  return {
+    date: optional(value.date), fileDate: optional(value.fileDate), uploadedAt: optional(value.uploadedAt),
+    captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
+  };
+}
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
   return {
@@ -47,6 +59,7 @@ export function createApiStore(
   const links = new Map<string, { url: string; expires: number }>();
   // An album load already in flight must not bring a deleted photo back.
   const deletedPhotos = new Set<string>();
+  const coverDates = new Map<string, PhotoDates>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
     const token = await getToken();
@@ -130,10 +143,11 @@ export function createApiStore(
             progress(index, "Photos must be at most 25 MB.", "failed");
             continue;
           }
+          const modified = file.lastModified > 0 ? `&modified=${encodeURIComponent(new Date(file.lastModified).toISOString())}` : "";
           for (let attempt = 0; !session.signal.aborted; attempt++) {
             progress(index, attempt ? `Retrying (${attempt}/2)` : "Uploading…", "active");
             try {
-              const result = await request(`${path(id)}/photos?batch=${batch}&index=${index}`, "POST", file);
+              const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file);
               if (!object(result) || !string(result.id)) invalid();
               progress(index, "Uploaded", "succeeded");
               break;
@@ -171,6 +185,8 @@ export function createApiStore(
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
+      createdAt: optional(value.createdAt),
+      coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
   }
 
@@ -247,6 +263,7 @@ export function createApiStore(
         return {
           id: photoId, name: string(value.name), url: "", media: media(id, photoId), canDelete: value.canDelete === true,
           contentType: typeof value.contentType === "string" ? value.contentType : undefined,
+          width: pixels(value.width), height: pixels(value.height), ...datesFrom(value),
           loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
         };
       });
@@ -266,6 +283,47 @@ export function createApiStore(
       const album = albumFrom(await request(`${path(id)}/cover`, "PUT", { photoId }));
       const { photos, users } = requireAlbum(id);
       replace({ ...album, photos, users });
+    },
+    async setPhotoDate(id, photoIds, date) {
+      for (let start = 0; start < photoIds.length; start += 50) {
+        const chosen = photoIds.slice(start, start + 50);
+        let result: unknown;
+        try {
+          result = await request(`${path(id)}/photos`, "PATCH", { photoIds: chosen, date });
+        } catch (error) {
+          // Without a JSON explanation, the service itself does not know this operation.
+          if (error instanceof GalleryApiError && [404, 405].includes(error.status) && error.message.startsWith("Gallery request failed")) {
+            throw new GalleryApiError(error.status, "This gallery service cannot save photo dates yet. Nothing was changed.");
+          }
+          throw error;
+        }
+        if (!object(result) || !Array.isArray(result.items)) invalid();
+        const dates = new Map<string, PhotoDates>(result.items.map((item: unknown) => {
+          if (!object(item)) invalid();
+          return [string(item.id), datesFrom(item)];
+        }));
+        for (const [photoId, value] of dates) {
+          if (coverDates.has(`${id}/${photoId}`)) coverDates.set(`${id}/${photoId}`, value);
+        }
+        const { photos, users } = requireAlbum(id);
+        replace({ ...albumFrom(result.album), users, photos: photos.map((photo) => ({ ...photo, ...dates.get(photo.id) })) });
+      }
+    },
+    async loadCoverDates(ids) {
+      const waiting = albums.filter((album) => ids.includes(album.id) && album.coverPhotoId && !album.coverDates);
+      async function worker() {
+        for (let album = waiting.shift(); album; album = waiting.shift()) {
+          const key = `${album.id}/${album.coverPhotoId}`;
+          try {
+            const value = await request(`${path(album.id)}/photos/${encodeURIComponent(album.coverPhotoId!)}`);
+            if (object(value)) coverDates.set(key, datesFrom(value));
+          } catch {
+            // The album keeps its creation date, or none; the next visit asks again.
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: 4 }, worker));
+      albums = albums.map((album) => ({ ...album, coverDates: coverDates.get(`${album.id}/${album.coverPhotoId}`) }));
     },
     uploadPhotos,
     async deletePhoto(id, photoId): Promise<Deletion> {
@@ -291,7 +349,7 @@ export function createApiStore(
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);
