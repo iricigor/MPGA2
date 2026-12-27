@@ -1,0 +1,35 @@
+name: Pull request tests
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # The offline Microsoft OAuth tests exercise Windows DPAPI export.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm ci --prefix api
+      - name: Verify PowerShell for offline checks
+        shell: pwsh
+        run: |
+          #Requires -Version 7.0
+          $PSVersionTable.PSVersion
+      - run: npx playwright install chromium
+        id: chromium
+      - run: npm test
+      - run: npm run test:access
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+      - run: npm run test:welcome
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}

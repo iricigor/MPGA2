@@ -196,18 +196,47 @@ pwsh scripts/Set-GalleryDelegation.ps1 -Environment development `
   -DeploymentPrincipalId <AZURE_PRINCIPAL_ID> -Apply -WhatIf
 ```
 
-Repeat without `-WhatIf` to apply, then for `production`. The script works for
-existing and new environments: it creates the runtime identity and storage
-accounts if absent, then adds only the missing delegations, each limited to that
-environment's storage account and exact role and principal. The deployer cannot
-use them to give itself photo access or to delete assignments. Existing grants
-are neither removed nor narrowed, and repeated runs change nothing. No gallery
-reset is needed. Allow up to 10 minutes for role changes to take effect.
+Repeat without `-WhatIf` to apply, then for `production`. The script creates
+missing accounts and runtime identities. Each environment needs two conditional
+Role Based Access Control Administrator assignments **on the accounts**, not
+on the resource group. They deny deletion and allow only these recipients:
 
-Without `-Apply` the script only checks. The Gallery API workflow runs this check
-before each infrastructure deployment and, if a delegation is missing, stops and
-prints the operator command. Rerun the script when `infra/gallery.bicep` adds a
-role or a runtime identity is recreated. Never run `-Apply` as the deployment identity.
+| Account | Recipient | Roles the deployer may assign |
+|---|---|---|
+| Functions host | This environment's runtime | Storage Blob Data Owner |
+| Gallery | This environment's runtime | Storage Blob Data Contributor, Storage Blob Delegator, Storage Table Data Contributor |
+| Gallery | Deployment identity | Storage Table Data Contributor |
+
+These are account boundaries, not container or table restrictions. Bicep grants
+Blob Data Contributor on `photos` and Table Data Contributor on the gallery
+table. The deployment identity cannot grant itself a Blob role through these
+delegations. Group Contributor remains a separate risk: it can re-enable shared
+keys. Treat the deployment identity as trusted for photo data until that
+permission is restricted separately.
+
+**Migrating existing grants (operator only):**
+
+1. Run the preview and apply commands above for **both** environments before
+   the next infrastructure deployment. The script upgrades the existing runtime
+   Blob-only delegation in place and ignores inherited permissions. It never
+   deletes assignments. If a condition differs (including a stale runtime ID),
+   review the reported assignment and expected condition manually rather than
+   combining permissions. No gallery reset is needed.
+2. Allow up to 10 minutes for propagation. Repeat both commands without `-Apply`
+   or `-WhatIf`. This is the workflow's read-only preflight. Both must pass
+   independently of the broad grant. Warnings about additional grants mean
+   coverage is established only by the account policies, not that access is safe.
+3. In Azure Portal, open the resource group's **Access control (IAM) > Role
+   assignments**. Verify the deployment principal ID, group scope and legacy
+   RBAC Administrator condition (Blob Data Owner and Table Data Contributor for
+   any service principal). Remove only that assignment, not Contributor or the
+   account grants. Review other effective grants, including inherited, group and
+   custom roles, for additional role-assignment permissions. Never run `-Apply`
+   or remove delegations in CI or as the deployment identity.
+4. After propagation, confirm the group grant is absent and recheck both
+   environments. Run Gallery API on `main` with reset blank for development,
+   then manually run Deploy to Azure Static Web Apps on `main` for production.
+   Verify both infrastructure jobs succeed before closing the migration.
 
 Set `AZURE_*` as repository variables and the other variables per environment:
 
@@ -443,12 +472,18 @@ npm run dev     # HTTPS with the shared development API
 npm run dev:local # HTTP with the local Functions API
 npm run build   # type-check and bundle into dist/; defaults to development auth
 npm run preview # preview the production build locally
-npm test        # run the unit tests (needs a Node.js version that runs TypeScript directly, such as 24)
+npm ci --prefix api  # install API dependencies, including Azurite
+npm test        # run unit, storage and offline PowerShell checks with Node.js 24 and PowerShell 7
 ```
 
 Dev server defaults do not apply to builds. Set `VITE_GALLERY_API_ORIGIN`
 and `VITE_CLERK_PUBLISHABLE_KEY` for `npm run build`; missing settings fail
 the build even when using demo login.
+
+The **Pull request tests** workflow runs `npm test`, `npm run test:access` and
+`npm run test:welcome` on every pull request targeting `main`, regardless of
+which files changed. It uses Chromium for the browser suites and needs no
+Azure sign-in or deployment secrets.
 
 ## Production authentication deployment
 
