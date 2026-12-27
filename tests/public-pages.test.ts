@@ -137,7 +137,9 @@ test("homepage description and policy links are outside the hidden login section
 test("public pages distinguish temporary demo content from cloud records and album access", () => {
   for (const page of [homepage, read("../public/privacy.html"), read("../public/terms.html")]) {
     const text = page.split("<body>")[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    assert.match(text, /Demo.*browser tab.*Nothing is uploaded.*Refreshing or logging out clears the demo/);
+    assert.match(text, page === homepage
+      ? /Demo.*browser tab.*Nothing is uploaded.*Refreshing or logging out clears the demo/
+      : /Demo.*browser tab.*Android.*Nothing is uploaded.*Logging out, refreshing the page or closing the app clears the demo/);
     assert.match(text, /Signed in.*cloud.*after (logout|you refresh or log out)/);
     assert.match(text, /(opens only for album members|Only people who belong to at least one album can open)/);
     assert.match(text, /can see (all album IDs and titles|the IDs and titles of all albums)/);
