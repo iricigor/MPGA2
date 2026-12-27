@@ -4,6 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { showApiHealth } from "./api-health";
+import { demoIsTemporary, isDemoPlace, keepDestination, placeAt, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
@@ -110,7 +111,7 @@ async function completeOAuth(): Promise<void> {
     }
     setVisible("#callback-loading", false);
   }
-  window.history.replaceState(null, "", "/");
+  window.history.replaceState(null, "", takeDestination());
 
   if (clerk.user) {
     openSignedInGallery();
@@ -126,8 +127,17 @@ async function completeOAuth(): Promise<void> {
 
 // ── Login section ─────────────────────────────────────────────────────────────
 
+/** Says what the album or photo in the address needs. Signing in opens it. */
+function noteLink(): void {
+  const place = placeAt(window.location.pathname);
+  setStatusMessage("#link-note", !place ? ""
+    : isDemoPlace(place) ? demoIsTemporary
+    : `Sign in to open the linked ${place.photoId ? "photo" : "album"}. Only members of the album can see it.`);
+}
+
 function showLoginSection(): void {
   setVisible("#login-section", true);
+  noteLink();
 
   const loginButtons =
     document.querySelectorAll<HTMLButtonElement>("[data-login-provider]");
@@ -154,6 +164,7 @@ async function startOAuth(provider: Provider): Promise<void> {
   buttons.forEach((b) => (b.disabled = true));
   setStatusMessage("#login-error", "");
 
+  keepDestination(window.location.pathname);
   // Record selected provider for session restoration (non-sensitive)
   try {
     sessionStorage.setItem(PROVIDER_SESSION_KEY, provider);
@@ -275,6 +286,7 @@ let stopWatchingAccount = (): void => {};
 async function signOut(): Promise<boolean> {
   stopWatchingAccount();
   showGallery(false);
+  window.history.replaceState(null, "", "/");
   setVisible("#login-section", false);
   setVisible("#logout-loading", true);
   let failed = false;
@@ -304,6 +316,7 @@ async function signOut(): Promise<boolean> {
 
 const demoLogin = getElement<HTMLButtonElement>("#demo-login");
 demoLogin.addEventListener("click", () => {
+  window.history.replaceState(null, "", "/");
   showGallery(true);
   startGallery(
     getElement<HTMLElement>("#gallery"),
@@ -315,10 +328,14 @@ demoLogin.addEventListener("click", () => {
     },
     () => {
       showGallery(false);
+      window.history.replaceState(null, "", "/");
+      noteLink();
       demoLogin.focus();
     }
   );
 });
+
+window.addEventListener("popstate", noteLink);
 
 let stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"));
 window.addEventListener("pagehide", () => stopApiHealth());

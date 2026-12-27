@@ -61,15 +61,26 @@ import online.iric.galleb.R
 import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
+import online.iric.galleb.gallery.GalleryLink
+import online.iric.galleb.gallery.WEBSITE
 import online.iric.galleb.ui.theme.palette
 import online.iric.galleb.ui.theme.AppearanceToggle
 
-private const val WEBSITE = "https://galleb.iric.online"
 private const val SUPPORT = "https://groups.google.com/g/iric-apps-support"
 
-/** The start page of the website. */
+/**
+ * The start page of the website.
+ *
+ * @param link opens once the user is signed in.
+ */
 @Composable
-fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: () -> Unit, onDemo: () -> Unit) {
+fun SignInScreen(
+    session: SessionState,
+    link: GalleryLink?,
+    onSignIn: (Provider) -> Unit,
+    onRetry: () -> Unit,
+    onDemo: () -> Unit,
+) {
     val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(sides)) {
@@ -105,7 +116,7 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
                     Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
                 }
                 Introduction(isShort)
-                SignInSection(session, onSignIn, onRetry, onDemo, Modifier.padding(top = margin))
+                SignInSection(session, link, onSignIn, onRetry, onDemo, Modifier.padding(top = margin))
                 WebLinks(Modifier.padding(top = margin))
             }
         }
@@ -153,6 +164,7 @@ private fun IntroductionText(text: AnnotatedString, size: TextUnit, width: Dp) {
 @Composable
 private fun SignInSection(
     session: SessionState,
+    link: GalleryLink?,
     onSignIn: (Provider) -> Unit,
     onRetry: () -> Unit,
     onDemo: () -> Unit,
@@ -169,6 +181,7 @@ private fun SignInSection(
             Text(stringResource(text), Modifier.padding(bottom = 12.dp).announced(), color = palette.muted)
         }
         Heading(stringResource(R.string.start_heading), 20.sp)
+        if (link != null) LinkNote(link, Modifier.padding(top = 12.dp))
         DemoEntry(isEnabled = session.progress == null, onDemo, Modifier.padding(top = 12.dp))
         ProviderButton(
             R.drawable.logo_microsoft,

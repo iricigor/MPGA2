@@ -46,6 +46,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Gallery-centric UI:** centers around the albums, with a prominent primary action to create a new album. People choose between a list, a grid and a timeline of the same albums, and the choice is remembered.
 - **Navigation:** a sidebar, or a menu on small screens, holds all albums, a timeline of years and months, and the user's own albums. Photos get the rest of the screen.
 - **Album page:** photos come first, grouped by month and in their own proportions. People and details have pages of their own, and deleting the album is kept apart from everyday actions.
+- **Links:** every album and photo has an address of its own that can be copied, shared, opened in a new tab and refreshed. A link gives nobody access: a non-member sees only that they have no access. Someone who is signed out reaches the linked album or photo after signing in. On Android these links open in the app when it is installed.
 - **Dates:** every photo and album gets the best date available: set by an editor, recorded by the camera, the album date, the file date, the upload date, or when the album was created. The app says where a date came from. "No date yet" is only for items with none of these.
 - **Date correction:** Admins and Contributors can set a year, month or day for one or many photos. This never changes the original file.
 - **Album management:** albums can be renamed and have a description, location and date.

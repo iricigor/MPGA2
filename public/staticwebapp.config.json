@@ -11,6 +11,10 @@
     {
       "route": "/sso-callback",
       "rewrite": "/index.html"
+    },
+    {
+      "route": "/albums/*",
+      "rewrite": "/index.html"
     }
   ]
 }

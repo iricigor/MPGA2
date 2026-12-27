@@ -215,7 +215,7 @@ class DemoGallery(
 
     private fun admin() = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
 
-    private fun newId() = UUID.randomUUID().toString()
+    private fun newId() = GalleryLink.DEMO_PREFIX + UUID.randomUUID()
 
     private fun reject(message: String): Nothing = throw GalleryException(Problem.Failed(400, message))
 }

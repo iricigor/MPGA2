@@ -1,11 +1,12 @@
 import "./gallery.css";
+import { addressOf, copyLink, demoIsTemporary, isDemoPlace, placeAt } from "./addresses";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, submitForm } from "./forms";
-import { GalleryApiError } from "./gallery-api";
+import { GalleryApiError, isMissing } from "./gallery-api";
 import { icon } from "./icons";
 import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
 import { createPhotoGrid } from "./photo-grid";
@@ -35,6 +36,21 @@ function albumIdOf(view: View): string {
   if (view.name === "album") return view.id;
   return view.name === "users" || view.name === "details" ? view.albumId : "";
 }
+
+/** Albums and their photos have addresses; everything else is at the start page. */
+function addressOfView(view: View): string {
+  const albumId = albumIdOf(view);
+  return albumId ? addressOf({ albumId, photoId: view.name === "album" ? view.photoId : undefined }) : "/";
+}
+
+/** The view at the current address. Its history entry knows more, such as which page of the album was open. */
+function viewHere(): View {
+  const known = history.state as View | null;
+  if (known?.name && addressOfView(known) === window.location.pathname) return known;
+  const place = placeAt(window.location.pathname);
+  return place ? { name: "album", id: place.albumId, photoId: place.photoId } : { name: "albums" };
+}
+
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
 
@@ -89,6 +105,8 @@ export function startGallery(
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** A month chosen in the sidebar while another page was open. */
   let pendingPeriod: string | undefined;
+  /** The address leads to a photo that this album does not have, or not any more. */
+  let photoMissing = false;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -144,7 +162,7 @@ export function startGallery(
 
   function navigate(next: View, period?: string): void {
     pendingPeriod = period;
-    history.pushState(next, "");
+    history.pushState(next, "", addressOfView(next));
     void show(next);
   }
 
@@ -176,7 +194,7 @@ export function startGallery(
         else if (next.name === "storage") {
           const measured = await store.storageUsage?.();
           if (current === navigation) usage = measured;
-        } else await store.loadAlbum?.(albumIdOf(next));
+        } else await loadAlbum(albumIdOf(next));
       } catch (reason) {
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
@@ -197,8 +215,12 @@ export function startGallery(
     }
     if (!active || current !== navigation) return;
     announce("");
+    const album = store.album(albumIdOf(next));
+    photoMissing = next.name === "album" && next.photoId !== undefined && album !== undefined && album.role !== null &&
+      !album.photos.some(({ id }) => id === next.photoId);
     render();
-    if (sameAlbum) content.querySelector<HTMLElement>('.tabs [aria-current="page"]')?.focus();
+    const tab = sameAlbum && content.querySelector<HTMLElement>('.tabs [aria-current="page"]');
+    if (tab) tab.focus();
     else {
       window.scrollTo(0, 0);
       content.querySelector<HTMLElement>("h1")?.focus();
@@ -212,6 +234,19 @@ export function startGallery(
       openViewer(next.id, next.photoId);
     }
     if (next.name === "albums" || next.name === "profile") void loadCoverDates();
+  }
+
+  /** A link can lead to an album that is not in the list yet, or not any more. */
+  async function loadAlbum(id: string): Promise<void> {
+    if (!store.album(id)) await store.load?.();
+    if (!store.album(id)) return;
+    try {
+      await store.loadAlbum?.(id);
+    } catch (reason) {
+      if (!isMissing(reason)) throw reason;
+      await store.load?.();
+      if (store.album(id)) throw reason;
+    }
   }
 
   /** Undated albums take their place in time once the dates of their covers are known. */
@@ -273,6 +308,13 @@ export function startGallery(
           announce,
         }),
       );
+    } else if (!album && albumIdOf(view)) {
+      setContent(
+        backButton("All albums", { name: "albums" }),
+        pageHeader("Album not found"),
+        el("p", { className: "empty-state" }, isDemoPlace({ albumId: albumIdOf(view) }) ? demoIsTemporary
+          : "The album may have been deleted, or the link may be incomplete."),
+      );
     } else if (!album) {
       showAlbums();
     } else if (album.role === null) {
@@ -280,6 +322,16 @@ export function startGallery(
         backButton("All albums", { name: "albums" }),
         pageHeader(album.title),
         el("p", { className: "empty-state" }, "You are not a member of this album. Only its title is visible; photos, details and people are private."),
+      );
+    } else if (photoMissing) {
+      setContent(
+        backButton("All albums", { name: "albums" }),
+        pageHeader("Photo not found"),
+        el("div", { className: "empty-state" },
+          el("p", {}, `This photo is not in "${album.title}". It may have been deleted, or the link may be incomplete.`),
+          el("button", {
+            type: "button", className: "button primary", onclick: () => navigate({ name: "album", id: album.id }),
+          }, "Open the album")),
       );
     } else if (view.name === "users") {
       setContent(...albumHeader(album, "users"), ...usersView(album));
@@ -311,7 +363,7 @@ export function startGallery(
 
   function openPeriod(key: string): void {
     const id = albumIdOf(view);
-    if (id ? view.name === "album" : view.name === "albums") {
+    if (id ? view.name === "album" && !photoMissing : view.name === "albums") {
       (photoGrid ?? albumsPage)?.jump(key);
       return;
     }
@@ -655,7 +707,7 @@ export function startGallery(
         if (!active || navigation !== current) return;
         // Replace the entry, so Back does not return to the deleted album.
         const next: View = { name: "albums" };
-        history.replaceState(next, "");
+        history.replaceState(next, "", addressOfView(next));
         await show(next);
         if (active && view === next && !status.classList.contains("is-error")) {
           announce(deletedMessage(album.title, result));
@@ -687,7 +739,15 @@ export function startGallery(
     tabs.setAttribute("aria-label", "Album pages");
     return [
       backButton("All albums", { name: "albums" }),
-      pageHeader(album.title, ...actions),
+      pageHeader(album.title, el("div", { className: "page-actions" },
+        el("button", {
+          type: "button", className: "button",
+          onclick: async () => {
+            const { copied, message } = await copyLink({ albumId: album.id });
+            if (active) announce(message, !copied);
+          },
+        }, "Copy link"),
+        ...actions)),
       el("p", { className: "muted album-facts" }, joinDetails(
         albumDateLabel(album),
         album.location,
@@ -733,7 +793,7 @@ export function startGallery(
       load: thumbnails.add,
       onOpen: (photoId) => {
         view = { name: "album", id: album.id, photoId };
-        history.pushState(view, "");
+        history.pushState(view, "", addressOfView(view));
         openViewer(album.id, photoId);
       },
       onChangeDate: (photoIds) => changeDates(album.id, photoIds),
@@ -833,8 +893,9 @@ export function startGallery(
       } : undefined,
       onShow: (shownId) => {
         view = { name: "album", id: albumId, photoId: shownId };
-        history.replaceState(view, "");
+        history.replaceState(view, "", addressOfView(view));
       },
+      onCopyLink: async (shownId) => (await copyLink({ albumId, photoId: shownId })).message,
       onDelete: (photo, onDeleted) => {
         const album = store.album(albumId);
         if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
@@ -1051,9 +1112,10 @@ export function startGallery(
     ];
   }
 
-  function onPopState(event: PopStateEvent): void {
-    const next = (event.state as View | null) ?? { name: "albums" };
+  function onPopState(): void {
+    const next = viewHere();
     const closedPhotoId =
+      container.querySelector("dialog.viewer") !== null &&
       view.name === "album" &&
       next.name === "album" &&
       next.id === view.id &&
@@ -1107,7 +1169,14 @@ export function startGallery(
 
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
-  history.replaceState(view, "");
+  const opened = viewHere();
+  if (albumIdOf(opened)) view = opened;
+  if (view.name === "album" && view.photoId && !history.state) {
+    // A link to a photo opens it over its album, so closing the photo leads there.
+    const album: View = { name: "album", id: view.id };
+    history.replaceState(album, "", addressOfView(album));
+    history.pushState(view, "", addressOfView(view));
+  } else history.replaceState(view, "", addressOfView(view));
   window.addEventListener("popstate", onPopState);
   void show(view);
   return logOut;
