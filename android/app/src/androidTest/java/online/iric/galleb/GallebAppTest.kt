@@ -527,7 +527,7 @@ class GallebAppTest {
         openTool("Open recycle bin")
         compose.waitUntilExactlyOneExists(hasContentDescription("Delete IMG_1.jpg permanently"), TIMEOUT)
         compose.onNodeWithContentDescription("Delete IMG_1.jpg permanently").performClick()
-        waitFor("This cannot be undone.")
+        waitFor("This cannot be undone.", substring = true)
         assertTrue(gallery.requests.none { it.method == "DELETE" && it.url.encodedPath == "/api/albums/split/bin/1" })
         compose.onNodeWithText("Delete", substring = false).performClick()
         waitFor("“IMG_1.jpg” deleted.")
