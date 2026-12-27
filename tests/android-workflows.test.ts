@@ -14,7 +14,7 @@ function guard(workflow: string): string {
 
 test("both APK workflows override the retired Android tools package default", () => {
   for (const workflow of [development, release]) {
-    assert.match(workflow, /- uses: android-actions\/setup-android@v3\r?\n        with:\r?\n          packages: platform-tools\r?\n/);
+    assert.match(workflow, /- uses: android-actions\/setup-android@v4\r?\n        with:\r?\n          packages: platform-tools\r?\n/);
     assert.match(workflow, /run: sdkmanager "platforms;android-37\.2" "build-tools;36\.0\.0"/);
   }
 });
