@@ -39,7 +39,7 @@ fun photoDate(photo: Photo?, album: AlbumDetails, zone: ZoneId = ZoneId.systemDe
 fun albumDate(album: AlbumDetails, zone: ZoneId = ZoneId.systemDefault()): BestDate? =
     album.date?.let { BestDate(it.toString(), DateSource.Album) } ?: photoDate(album.cover, album, zone)
 
-private fun localDay(instant: String?, zone: ZoneId): String? = try {
+internal fun localDay(instant: String?, zone: ZoneId = ZoneId.systemDefault()): String? = try {
     instant?.takeIf { it.isNotEmpty() }?.let { Instant.parse(it).atZone(zone).toLocalDate().toString() }
 } catch (_: DateTimeException) {
     null

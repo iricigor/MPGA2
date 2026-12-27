@@ -111,30 +111,32 @@ fun AlbumsScreen(gallery: GalleryViewModel, header: Header, menu: MenuState, onO
         },
     ) { width ->
         val open = { album: OwnAlbum -> onOpen(album.album) }
-        when (view) {
-            AlbumsView.List -> items(arranged.own, key = { it.album.id }) {
-                AlbumRow(it, gallery.images, albums.attempt, { open(it) }, Modifier.animateItem())
+        {
+            when (view) {
+                AlbumsView.List -> items(arranged.own, key = { it.album.id }) {
+                    AlbumRow(it, gallery.images, albums.attempt, { open(it) }, Modifier.animateItem())
+                }
+                AlbumsView.Grid -> items(arranged.own, key = { it.album.id }) {
+                    AlbumTile(it, gallery.images, albums.attempt, { open(it) }, Modifier.animateItem())
+                }
+                AlbumsView.Timeline -> timeline(arranged.periods, isNarrow = width < 480.dp, gallery.images, albums.attempt, open)
             }
-            AlbumsView.Grid -> items(arranged.own, key = { it.album.id }) {
-                AlbumTile(it, gallery.images, albums.attempt, { open(it) }, Modifier.animateItem())
-            }
-            AlbumsView.Timeline -> timeline(arranged.periods, isNarrow = width < 480.dp, gallery.images, albums.attempt, open)
-        }
-        if (arranged.closed.isNotEmpty()) {
-            item(key = "closed", span = { GridItemSpan(maxLineSpan) }) {
-                Heading(stringResource(R.string.albums_closed), 17.sp, Modifier.animateItem().padding(top = 28.dp, bottom = 4.dp))
-            }
-            items(arranged.closed, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { album ->
-                Column(
-                    Modifier
-                        .animateItem()
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) { onOpen(album) }
-                        .padding(vertical = 10.dp),
-                ) {
-                    Text(album.title, fontWeight = FontWeight.SemiBold)
-                    MutedText(stringResource(R.string.album_not_member))
+            if (arranged.closed.isNotEmpty()) {
+                item(key = "closed", span = { GridItemSpan(maxLineSpan) }) {
+                    Heading(stringResource(R.string.albums_closed), 17.sp, Modifier.animateItem().padding(top = 28.dp, bottom = 4.dp))
+                }
+                items(arranged.closed, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { album ->
+                    Column(
+                        Modifier
+                            .animateItem()
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button) { onOpen(album) }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        Text(album.title, fontWeight = FontWeight.SemiBold)
+                        MutedText(stringResource(R.string.album_not_member))
+                    }
                 }
             }
         }

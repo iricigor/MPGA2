@@ -8,12 +8,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,15 +24,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.text.NumberFormat
 import online.iric.galleb.R
 import online.iric.galleb.gallery.MediaUsage
 import online.iric.galleb.gallery.Problem
-import online.iric.galleb.ui.theme.palette
 
 @Composable
 fun StorageScreen(gallery: GalleryViewModel, header: Header, onBack: () -> Unit) {
@@ -86,16 +79,17 @@ fun StorageScreen(gallery: GalleryViewModel, header: Header, onBack: () -> Unit)
             }
         },
     ) {
-        state.data?.let { usage ->
-            items(albums, key = { "album:${it.id}" }) { album ->
-                Usage(album.title, album.files)
+        {
+            state.data?.let { usage ->
+                items(albums, key = { "album:${it.id}" }) { album ->
+                    Usage(album.title, album.files)
+                }
+                item(key = "unassigned") { Usage(stringResource(R.string.storage_unassigned), usage.unassigned) }
             }
-            item(key = "unassigned") { Usage(stringResource(R.string.storage_unassigned), usage.unassigned) }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AlbumControls(
     query: String,
@@ -104,7 +98,6 @@ private fun AlbumControls(
     onSort: (StorageSort) -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    var isOpen by remember { mutableStateOf(false) }
     Column(
         Modifier.padding(vertical = 16.dp).widthIn(max = 480.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -118,29 +111,12 @@ private fun AlbumControls(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
         )
-        ExposedDropdownMenuBox(isOpen, { isOpen = it }) {
-            OutlinedTextField(
-                stringResource(sort.label),
-                {},
-                Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                readOnly = true,
-                label = { Text(stringResource(R.string.storage_sort)) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(isOpen) },
-                singleLine = true,
-            )
-            ExposedDropdownMenu(isOpen, { isOpen = false }, containerColor = palette.surface) {
-                StorageSort.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(option.label)) },
-                        onClick = {
-                            onSort(option)
-                            isOpen = false
-                        },
-                        contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                    )
-                }
-            }
-        }
+        ChoiceField(
+            stringResource(R.string.storage_sort),
+            StorageSort.entries.map { Option(it, stringResource(it.label)) },
+            sort,
+            onSort,
+        )
     }
 }
 

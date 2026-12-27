@@ -69,7 +69,7 @@ class Header(
  * @param isLoaded whether the [items] are there.
  * @param bar stays above the page.
  * @param top scrolls away together with the [items] below it.
- * @param items bring their own space between the rows, and get the width of the page.
+ * @param items bring their own space between the rows. They get the width of the page.
  */
 @Composable
 fun GalleryPage(
@@ -80,7 +80,7 @@ fun GalleryPage(
     isLoaded: Boolean = true,
     bar: @Composable () -> Unit,
     top: @Composable ColumnScope.() -> Unit,
-    items: LazyGridScope.(width: Dp) -> Unit = {},
+    items: @Composable (width: Dp) -> LazyGridScope.() -> Unit = { {} },
 ) {
     // After Android removed the app from memory, the grid would lose its place if it was shown without its items.
     val wasScrolled = remember { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 }
@@ -105,6 +105,7 @@ fun GalleryPage(
                     }
                 },
             ) {
+                val content = items(width)
                 key(shownState) {
                     LazyVerticalGrid(
                         columns = columns,
@@ -114,7 +115,7 @@ fun GalleryPage(
                         horizontalArrangement = Arrangement.spacedBy(columnGap),
                     ) {
                         item(key = "top", span = { GridItemSpan(maxLineSpan) }) { Column(content = top) }
-                        items(width)
+                        content()
                     }
                 }
             }
@@ -148,7 +149,7 @@ fun SignOutBar(onSignOut: () -> Unit) {
 }
 
 @Composable
-private fun BarRow(content: @Composable RowScope.() -> Unit) {
+fun BarRow(content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

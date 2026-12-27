@@ -93,6 +93,9 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         if (members.state.value.data != null) members.reload().join()
     }
 
+    /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */
+    suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
+
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }
 }

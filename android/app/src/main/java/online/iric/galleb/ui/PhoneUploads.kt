@@ -46,7 +46,7 @@ fun PhoneUploadButton(album: Album, gallery: GalleryViewModel) {
         if (granted) { denied = false; choosing = false; pick() } else denied = true
     }
     val add = stringResource(if (gallery.isDemo) R.string.demo_add_photos else R.string.upload_photos)
-    TextButton(onClick = { choosing = true; denied = false }) { Text(add) }
+    ActionButton(add, { choosing = true; denied = false }, isPrimary = true)
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(add) },

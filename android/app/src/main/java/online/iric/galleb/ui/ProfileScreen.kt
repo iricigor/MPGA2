@@ -92,7 +92,7 @@ fun Avatar(account: Account, images: ImageLoader, size: Dp, modifier: Modifier =
 }
 
 @Composable
-private fun Fact(label: String, value: String) {
+fun Fact(label: String, value: String) {
     Column(Modifier.padding(top = 16.dp).semantics(mergeDescendants = true) { }) {
         Text(label, fontWeight = FontWeight.SemiBold)
         Text(value, Modifier.padding(top = 4.dp))

@@ -29,11 +29,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -112,8 +118,13 @@ fun MutedText(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isPrimary: Boolean = false) =
-    BorderedButton(text, onClick, modifier, isPrimary, sidePadding = 18.dp, FontWeight.SemiBold)
+fun ActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isPrimary: Boolean = false,
+    enabled: Boolean = true,
+) = BorderedButton(text, onClick, modifier, isPrimary, sidePadding = 18.dp, FontWeight.SemiBold, enabled)
 
 /** The lighter button of the photo viewer. */
 @Composable
@@ -128,10 +139,12 @@ private fun BorderedButton(
     isPrimary: Boolean,
     sidePadding: Dp,
     weight: FontWeight,
+    enabled: Boolean = true,
 ) {
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 44.dp),
+        enabled = enabled,
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = if (isPrimary) palette.accent else palette.surface,
@@ -141,6 +154,21 @@ private fun BorderedButton(
         contentPadding = PaddingValues(horizontal = sidePadding, vertical = 8.dp),
     ) {
         Text(text, fontWeight = weight, textAlign = TextAlign.Center)
+    }
+}
+
+/** A button without a frame, for a row of tools. */
+@Composable
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    TextButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = palette.accent),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(text)
     }
 }
 
@@ -272,14 +300,25 @@ fun <T> Segments(options: List<Option<T>>, selected: T, onSelect: (T) -> Unit, m
     }
 }
 
-/** Opens a small sheet below itself. */
+/**
+ * Opens a small sheet below itself.
+ *
+ * @param description tells more than the [text], for a button that needs what is next to it.
+ */
 @Composable
-fun MenuButton(text: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+fun MenuButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    enabled: Boolean = true,
+    content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
     var isOpen by remember { mutableStateOf(false) }
     Box(modifier) {
         TextButton(
             onClick = { isOpen = true },
-            modifier = Modifier.heightIn(min = 48.dp),
+            modifier = Modifier.heightIn(min = 48.dp).semantics { if (description != null) contentDescription = description },
+            enabled = enabled,
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.textButtonColors(contentColor = palette.text),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -300,9 +339,11 @@ fun <T> Dropdown(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     selected: T? = null,
-) = MenuButton(text, modifier) { close ->
+    description: String? = null,
+    enabled: Boolean = true,
+) = MenuButton(text, modifier, description, enabled) { close ->
     options.forEach { option ->
-        val isSelected = option.value == selected
+        val isSelected = selected != null && option.value == selected
         DropdownMenuItem(
             text = { Text(option.label) },
             onClick = {
@@ -314,6 +355,45 @@ fun <T> Dropdown(
         )
     }
 }
+
+/** A form field that takes one of the [options]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> ChoiceField(
+    label: String,
+    options: List<Option<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var isOpen by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(isOpen, { isOpen = it && enabled }, modifier) {
+        OutlinedTextField(
+            value = options.find { it.value == selected }?.label.orEmpty(),
+            onValueChange = {},
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
+            enabled = enabled,
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(isOpen) },
+            singleLine = true,
+        )
+        ExposedDropdownMenu(isOpen, { isOpen = false }, containerColor = palette.surface) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        isOpen = false
+                        onSelect(option.value)
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Fills its place with a photo, or tells why it cannot be shown.
  *

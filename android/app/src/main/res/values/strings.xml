@@ -143,7 +143,7 @@
     <string name="albums_closed">Not shared with you</string>
     <string name="jump_to_date">Jump to date</string>
     <string name="create_album">Create album</string>
-    <string name="edit_album">Edit album</string>
+    <string name="edit_album">Edit details</string>
     <string name="album_title">Title</string>
     <string name="description">Description</string>
     <string name="location">Location</string>
@@ -152,11 +152,12 @@
     <string name="saved">Saved.</string>
     <string name="saving">Saving…</string>
     <string name="cancel">Cancel</string>
-    <string name="members">Members</string>
-    <string name="add_member">Add member</string>
-    <string name="remove_member">Remove member</string>
+    <string name="add_member">Add a person</string>
+    <string name="give_access">Give access</string>
+    <string name="remove_member">Remove</string>
+    <string name="remove_member_action">Remove %1$s</string>
     <string name="remove_member_named">Remove %1$s?</string>
-    <string name="members_add_notice">Adding a member sends no invitation and creates no account. They must sign in using a verified matching email.</string>
+    <string name="members_add_notice">They get access to this album only, after signing in with this email address. Adding someone does not send an invitation or create an account, so let them know yourself.</string>
     <string name="delete_album">Delete album</string>
     <string name="delete_album_named">Delete album %1$s?</string>
     <string name="delete_photo">Delete photo</string>
@@ -202,6 +203,52 @@
     <!-- Album -->
     <string name="all_albums">← All albums</string>
     <string name="album_empty">This album is empty.</string>
+    <string name="album_empty_advice">Add photos from your device.</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_people">People</string>
+    <string name="tab_details">Details</string>
+    <string name="view">View</string>
+    <string name="thumbnail_size">Thumbnail size</string>
+    <string name="whole_photo">Whole photo</string>
+    <string name="square_photo">Square</string>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="select_month">Select month</string>
+    <string name="select_month_named">Select month: %1$s</string>
+    <string name="selected_photos">%1$d selected</string>
+    <string name="change_date">Change date</string>
+    <string name="done">Done</string>
+    <string name="date_prompt">When were these taken?</string>
+    <plurals name="date_prompt_reason">
+        <item quantity="one">%1$d photo has no date from the camera, so the order is a best guess.</item>
+        <item quantity="other">%1$d photos have no date from the camera, so the order is a best guess.</item>
+    </plurals>
+    <string name="set_date">Set a date</string>
+    <string name="not_now">Not now</string>
+    <plurals name="date_question">
+        <item quantity="one">When was this taken?</item>
+        <item quantity="other">When were these %1$d photos taken?</item>
+    </plurals>
+    <string name="date_advice">Fill in only what you know. The original files are not changed.</string>
+    <string name="date_year">Year</string>
+    <string name="date_month">Month</string>
+    <string name="date_day">Day</string>
+    <string name="date_not_sure">Not sure</string>
+    <string name="date_wrong">Enter a four-digit year, and a date that has already happened.</string>
+    <string name="date_automatic">Use automatic date</string>
+    <string name="date_save">Save date</string>
+    <string name="people_with_access">People with access</string>
+    <string name="member_role">Role</string>
+    <string name="role_named">Role for %1$s: %2$s</string>
+    <string name="role_admin_can">Also manages people, and deletes any photo or the album.</string>
+    <string name="role_contributor_can">Also adds photos, edits details and dates, and deletes their own uploads.</string>
+    <string name="role_reader_can">Sees the photos, including originals and GPS details.</string>
+    <string name="details_date">Date</string>
+    <string name="details_date_estimated">%1$s, estimated from its photos or files</string>
+    <string name="details_created">Created</string>
+    <string name="details_not_set">Not set</string>
+    <string name="delete_this_album">Delete this album</string>
+    <string name="delete_this_album_note">Removes the album and all its photos for every member. This cannot be undone.</string>
     <string name="album_private">You are not a member of this album. Only its title is visible; photos, details and users are private.</string>
 
     <!-- Photo viewer -->

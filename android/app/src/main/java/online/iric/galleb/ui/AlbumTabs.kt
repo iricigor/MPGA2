@@ -1,0 +1,178 @@
+package online.iric.galleb.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import online.iric.galleb.R
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Member
+import online.iric.galleb.gallery.Role
+import online.iric.galleb.gallery.canEdit
+import online.iric.galleb.gallery.localDay
+import online.iric.galleb.ui.theme.palette
+
+/** Who can open the album. Its admins also decide about that here. */
+@Composable
+fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) {
+    val members by model.members.state.collectAsStateWithLifecycle()
+    val mutation by model.mutations.state.collectAsStateWithLifecycle()
+    val canManage = album.details?.role == Role.Admin
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(model) { model.members.refresh() }
+    SectionHeading(stringResource(R.string.people_with_access)) {
+        if (canManage) {
+            ActionButton(stringResource(R.string.add_member), { adding = true }, isPrimary = true, enabled = !mutation.busy)
+        }
+    }
+    MutedText(stringResource(R.string.members_notice), Modifier.padding(bottom = 8.dp))
+    members.problem?.let {
+        MessageBox(it.text(), palette.error, Modifier.announced())
+        ActionButton(stringResource(R.string.retry), { model.members.refresh() }, Modifier.padding(vertical = 8.dp))
+    }
+    if (members.data == null && members.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
+    members.data.orEmpty().forEach { member ->
+        Person(
+            member,
+            canManage = canManage && !member.isSelf,
+            enabled = !mutation.busy,
+            onRole = { role -> model.mutations.run { gallery.api.setRole(album.id, member, role); false } },
+            onRemove = { removing = member.id },
+        )
+    }
+    Role.entries.reversed().forEach { Fact(it.label(), it.meaning()) }
+
+    if (adding) MemberEditor(model.mutations, gallery.isDemo, onClose = { adding = false }) { input, close ->
+        model.mutations.run(onSuccess = close) { gallery.api.addMember(album.id, input); false }
+    }
+    val target = members.data?.find { it.id == removing }
+    if (target != null) ConfirmDeletion(stringResource(R.string.remove_member_named, target.name), model.mutations, { removing = null }, gallery.isDemo) {
+        model.mutations.run(onSuccess = { removing = null }) { gallery.api.removeMember(album.id, target); false }
+    }
+}
+
+@Composable
+private fun Person(member: Member, canManage: Boolean, enabled: Boolean, onRole: (Role) -> Unit, onRemove: () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.padding(end = 16.dp)) {
+            Text(joinFacts(member.name, if (member.isSelf) stringResource(R.string.current_user) else null), fontWeight = FontWeight.SemiBold)
+            MutedText(member.email)
+        }
+        if (canManage) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val role = stringResource(R.string.role_named, member.name, member.role.label())
+                Dropdown(
+                    member.role.label(),
+                    Role.entries.reversed().map { Option(it, it.label()) },
+                    onSelect = { if (it != member.role) onRole(it) },
+                    selected = member.role,
+                    description = role,
+                    enabled = enabled,
+                )
+                val remove = stringResource(R.string.remove_member_action, member.name)
+                QuietButton(
+                    stringResource(R.string.remove_member),
+                    onRemove,
+                    Modifier.semantics { contentDescription = remove },
+                    enabled,
+                )
+            }
+        } else {
+            Text(member.role.label())
+        }
+    }
+    HorizontalDivider(color = palette.border)
+}
+
+/** What a user with this role can do, in addition to the role before it. */
+@Composable
+fun Role.meaning(): String = stringResource(
+    when (this) {
+        Role.Admin -> R.string.role_admin_can
+        Role.Contributor -> R.string.role_contributor_can
+        Role.Reader -> R.string.role_reader_can
+    },
+)
+
+@Composable
+fun AlbumFacts(model: AlbumViewModel, gallery: GalleryViewModel, page: AlbumPage, onBack: () -> Unit) {
+    val album = page.album
+    val details = album.details ?: return
+    val mutation by model.mutations.state.collectAsStateWithLifecycle()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val notSet = stringResource(R.string.details_not_set)
+    SectionHeading(stringResource(R.string.tab_details)) {
+        if (details.role.canEdit) ActionButton(stringResource(R.string.edit_album), { editing = true }, enabled = !mutation.busy)
+    }
+    val date = page.dateLabel()
+    Fact(
+        stringResource(R.string.details_date),
+        when {
+            date.isEmpty() -> notSet
+            details.date != null -> date
+            else -> stringResource(R.string.details_date_estimated, date)
+        },
+    )
+    Fact(stringResource(R.string.location), details.location.ifBlank { notSet })
+    Fact(stringResource(R.string.description), details.description.ifBlank { notSet })
+    localDay(details.createdAt)?.let { Fact(stringResource(R.string.details_created), LocalResources.current.formatDate(it)) }
+    if (details.role == Role.Admin) {
+        Heading(stringResource(R.string.delete_this_album), 20.sp, Modifier.padding(top = 40.dp, bottom = 8.dp))
+        MutedText(stringResource(R.string.delete_this_album_note), Modifier.padding(bottom = 12.dp))
+        ActionButton(stringResource(R.string.delete_album), { deleting = true }, enabled = !mutation.busy)
+    }
+    if (editing) AlbumEditor(album, model.mutations, onClose = { editing = false }) { input, close ->
+        model.mutations.run(onSuccess = { close(); gallery.albums.reload() }) {
+            gallery.api.updateAlbum(album, input)
+            false
+        }
+    }
+    if (deleting) ConfirmDeletion(stringResource(R.string.delete_album_named, album.title), model.mutations, { deleting = false }, gallery.isDemo) {
+        model.mutations.run(onSuccess = {
+            deleting = false
+            gallery.mutations.reportCleanup(model.mutations.state.value.cleanupPending)
+            gallery.albums.reload()
+            onBack()
+        }) {
+            gallery.api.deleteAlbum(album).cleanupPending
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(text: String, action: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Heading(text, 20.sp)
+        action()
+    }
+}

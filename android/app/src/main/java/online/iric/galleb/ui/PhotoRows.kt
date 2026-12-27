@@ -1,5 +1,6 @@
 package online.iric.galleb.ui
 
+import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
 
 /** @property height in the unit of the width that the row fills. */
@@ -44,3 +45,30 @@ fun photoRows(ratios: List<Float>, width: Float, wanted: Float, gap: Float): Lis
 /** The shape of the photo in a row. Extreme panoramas are cropped, and a photo of unknown size gets a common shape. */
 val Photo.ratio: Float
     get() = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.5f, 3f) else 4f / 3
+
+/** A line of the photos of an album. */
+sealed interface PhotoLine {
+    data class Month(val period: Period<Photo>) : PhotoLine
+
+    /** Photos next to each other, each as wide as its share of the [height]. */
+    data class Row(val photos: List<Photo>, val height: Float, val isSquare: Boolean) : PhotoLine {
+        fun width(photo: Photo): Float = if (isSquare) height else height * photo.ratio
+    }
+}
+
+/** @param size the wanted height of a row, or the smallest size of a square. */
+fun photoLines(periods: List<Period<Photo>>, width: Float, size: Float, isSquare: Boolean, gap: Float): List<PhotoLine> =
+    periods.flatMap { period ->
+        val rows = if (isSquare) {
+            val columns = maxOf(1, ((width + gap) / (size + gap)).toInt())
+            val side = (width - gap * (columns - 1)) / columns
+            period.items.chunked(columns) { PhotoLine.Row(it.toList(), side, isSquare = true) }
+        } else {
+            var start = 0
+            photoRows(period.items.map { it.ratio }, width, size, gap).map { row ->
+                PhotoLine.Row(period.items.subList(start, start + row.count), row.height, isSquare = false)
+                    .also { start += row.count }
+            }
+        }
+        listOf(PhotoLine.Month(period)) + rows
+    }
