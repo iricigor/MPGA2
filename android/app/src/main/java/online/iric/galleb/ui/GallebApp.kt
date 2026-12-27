@@ -43,6 +43,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.toRoute
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import online.iric.galleb.auth.Account
@@ -50,6 +51,7 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
+import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.R
@@ -64,7 +66,7 @@ import online.iric.galleb.ui.theme.palette
 internal data object AlbumsRoute
 
 @Serializable
-internal data class AlbumRoute(val id: String)
+internal data class AlbumRoute(val id: String, val photo: String? = null)
 
 @Serializable
 internal data object ProfileRoute
@@ -75,6 +77,7 @@ internal data object StorageRoute
 @Composable
 fun GallebApp(services: Services) {
     val session by services.signIn.state.collectAsStateWithLifecycle()
+    val link by services.link.collectAsStateWithLifecycle()
     val context = LocalContext.current.applicationContext
     val appearance = remember(context) { AppearanceSettings(context) }
     CompositionLocalProvider(LocalAppearance provides appearance) {
@@ -83,16 +86,38 @@ fun GallebApp(services: Services) {
                 val status = session.status
                 val demo = session.demo
                 val signIn = services.signIn
+                // Not a link that arrived in the meantime.
+                val forget: (GalleryLink) -> Unit = { services.link.compareAndSet(it, null) }
+                val openDemo = {
+                    services.link.value = null
+                    signIn.openDemo()
+                }
                 when {
-                    demo != null -> key(demo) { Gallery(demo, demoAccount, provider = null, signIn::signOut) }
+                    demo != null -> key(demo) {
+                        Gallery(demo, demoAccount, provider = null, link, forget, signIn::signOut)
+                    }
                     status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
                         key(status.account.id) {
                             Gallery(
-                                services.api, status.account, session.provider, signIn::signOut, signIn::signOutAndOpenDemo,
+                                services.api, status.account, session.provider, link, forget, signIn::signOut,
+                                onDemo = {
+                                    services.link.value = null
+                                    signIn.signOutAndOpenDemo()
+                                },
                             )
                         }
-                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication(signIn::openDemo)
-                    else -> SignInScreen(session, signIn::signIn, signIn::retry, signIn::openDemo)
+                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication(openDemo)
+                    else -> SignInScreen(
+                        session,
+                        link,
+                        onSignIn = {
+                            // The page told already that this link opens nothing.
+                            if (link?.isDemo == true) services.link.value = null
+                            signIn.signIn(it)
+                        },
+                        signIn::retry,
+                        openDemo,
+                    )
                 }
             }
         }
@@ -121,12 +146,16 @@ private fun LoadingAuthentication(onDemo: () -> Unit) {
 /**
  * Everything that a signed-in user, or the user of the demo, sees. Its view models, and with them the photos, are
  * gone after signing out.
+ *
+ * @param link the link to open next.
  */
 @Composable
 private fun Gallery(
     source: GallerySource,
     account: Account,
     provider: Provider?,
+    link: GalleryLink?,
+    onLinkDone: (GalleryLink) -> Unit,
     onSignOut: () -> Unit,
     onDemo: () -> Unit = {},
 ) {
@@ -140,13 +169,23 @@ private fun Gallery(
         if (albums.problem == Problem.NoAccess) {
             NoAccessScreen(gallery, account, onSignOut, onDemo)
         } else {
-            Pages(gallery, account, provider, onSignOut)
+            Pages(gallery, account, provider, link?.takeIf { it.isDemo == gallery.isDemo }, onLinkDone, onSignOut)
+        }
+        if (link != null && link.isDemo != gallery.isDemo) {
+            LinkElsewhereDialog(link, onForget = { onLinkDone(link) }, onLeaveDemo = onSignOut)
         }
     }
 }
 
 @Composable
-private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provider?, onSignOut: () -> Unit) {
+private fun Pages(
+    gallery: GalleryViewModel,
+    account: Account,
+    provider: Provider?,
+    link: GalleryLink?,
+    onLinkDone: (GalleryLink) -> Unit,
+    onSignOut: () -> Unit,
+) {
     val navigation = rememberNavController()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val menu = remember { MenuState() }
@@ -230,9 +269,12 @@ private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provide
                 )
             }
             composable<AlbumRoute> { entry ->
-                val id = entry.toRoute<AlbumRoute>().id
+                val (id, photo) = entry.toRoute<AlbumRoute>()
                 val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
-                AlbumScreen(album, gallery, header, menu, onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) })
+                AlbumScreen(
+                    album, gallery, header, menu, photo,
+                    onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
+                )
             }
             composable<ProfileRoute> {
                 ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
@@ -241,6 +283,14 @@ private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provide
                 StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
             }
         }
+    }
+    LaunchedEffect(link) {
+        if (link == null) return@LaunchedEffect
+        if (!drawer.isClosed) drawer.close()
+        navigation.navigate(AlbumRoute(link.albumId, link.photoId)) { popUpTo(AlbumsRoute) }
+        // A user without access to any album leaves these pages. The link then opens once they were given access.
+        gallery.albums.state.first { it.data != null }
+        onLinkDone(link)
     }
 }
 

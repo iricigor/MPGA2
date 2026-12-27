@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { signInProvider } from "../src/user-profile.ts";
 import type { ProfileInformation } from "../src/user-profile.ts";
+import * as addresses from "../src/addresses.ts";
 
 const homepage = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = stripTypeScriptTypes(
@@ -14,7 +15,7 @@ const source = stripTypeScriptTypes(
 );
 
 async function signedInPage(path: string, provider = "google", returningUser = true, signOutFails = false,
-  publicMetadata: Record<string, unknown> = {}) {
+  publicMetadata: Record<string, unknown> = {}, destination = "") {
   type PageNode = {
     hidden: boolean;
     textContent: string;
@@ -43,6 +44,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   };
   let signOuts = 0;
   let galleryStarts = 0;
+  let openedAt = "";
   let galleryIdentity: ProfileInformation | undefined;
   let galleryLogout: () => void = () => {};
   let openDemo: () => void = () => {};
@@ -58,6 +60,15 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   };
   type AccountListener = (resources: { user: { id: string } | null | undefined }) => void;
   const listeners = new Set<AccountListener>();
+  const location = { pathname: path };
+  const saved = new Map([["clerk_selected_provider", provider]]);
+  const sessionStorage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+    removeItem: (key: string) => { saved.delete(key); },
+  };
+  Object.defineProperty(globalThis, "sessionStorage", { value: sessionStorage, configurable: true });
+  addresses.keepDestination(destination);
   const clerk = {
     user: returningUser ? user : null,
     addListener(listener: AccountListener) {
@@ -65,7 +76,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       return () => { listeners.delete(listener); };
     },
     async load() {},
-    async handleRedirectCallback() { this.user = user; },
+    async handleRedirectCallback() { if (provider !== "none") this.user = user; },
     async signOut() {
       signOuts++;
       if (signOutFails) throw new Error("Sign-out failed.");
@@ -75,6 +86,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     Clerk: class { constructor() { return clerk; } },
     validateClerkPublishableKey: () => "test-key",
     signInProvider,
+    ...addresses,
     environment: {},
     document: {
       querySelector: node,
@@ -82,15 +94,16 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       body: node("body"),
     },
     window: {
-      location: { pathname: path },
-      history: { replaceState() {} },
+      location,
+      history: { replaceState(_state: unknown, _title: string, address: string) { location.pathname = address; } },
       addEventListener() {},
     },
-    sessionStorage: { getItem: () => provider, removeItem() {} },
+    sessionStorage,
     createApiStore: () => ({ persistent: true }),
     startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }, session: { onDemo: () => void }) => {
       assert.equal(store.persistent, true);
       galleryStarts++;
+      openedAt = location.pathname;
       galleryIdentity = identity;
       galleryLogout = () => {
         galleryState.albums.length = 0;
@@ -106,6 +119,8 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   return {
     node, galleryState,
     galleryStarts: () => galleryStarts,
+    openedAt: () => openedAt,
+    address: () => location.pathname,
     galleryIdentity: () => galleryIdentity,
     signOuts: () => signOuts,
     changeAccount(id: string | null | undefined) {
@@ -145,6 +160,27 @@ for (const provider of ["google", "microsoft"]) {
     });
   }
 }
+
+test("a link opens after sign-in, and logging out leaves it", async () => {
+  const link = "/albums/album-1/photos/photo-1";
+  for (const returningUser of [false, true]) {
+    const page = await signedInPage("/sso-callback", "google", returningUser, false, {}, link);
+    assert.equal(page.openedAt(), link);
+    page.logout();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(page.address(), "/");
+  }
+  assert.equal((await signedInPage(link)).openedAt(), link);
+  assert.equal((await signedInPage("/sso-callback", "google", true, false, {}, "https://evil.example/")).openedAt(), "/");
+});
+
+test("a sign-in that fails keeps the link for the next attempt", async () => {
+  const page = await signedInPage("/sso-callback", "none", false, false, {}, "/albums/album-1");
+  assert.equal(page.galleryStarts(), 0);
+  assert.equal(page.address(), "/albums/album-1");
+  assert.match(page.node("#link-note").textContent, /^Sign in to open the linked album\./);
+  assert.match(page.node("#login-error").textContent, /could not be completed/);
+});
 
 test("the gallery shows provider badges only for a boolean true account flag", async () => {
   for (const value of [true, false, "true", undefined]) {

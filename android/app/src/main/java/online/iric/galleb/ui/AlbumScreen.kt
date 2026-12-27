@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
@@ -36,9 +37,20 @@ import online.iric.galleb.gallery.isUncertain
 import online.iric.galleb.gallery.photoDate
 import online.iric.galleb.ui.theme.palette
 
-/** The photos of an album, or the photo that the user is looking at. */
+/**
+ * The photos of an album, or the photo that the user is looking at.
+ *
+ * @param linkedPhoto the ID of the photo to open first.
+ */
 @Composable
-fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, menu: MenuState, onBack: () -> Unit) {
+fun AlbumScreen(
+    album: AlbumViewModel,
+    gallery: GalleryViewModel,
+    header: Header,
+    menu: MenuState,
+    linkedPhoto: String?,
+    onBack: () -> Unit,
+) {
     val load by album.page.state.collectAsStateWithLifecycle()
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
@@ -69,14 +81,21 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
     val place = rememberPhotoPlace()
     var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Only until it was shown, because a photo that the user then deletes was not a wrong link.
+    var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
     LaunchedEffect(menu.jump) {
         val jump = menu.jump ?: return@LaunchedEffect
         menu.jump = null
+        linkedId = null
         tab = AlbumTab.Photos
         place.showMonth(jump.key)
     }
-    val index = photos.indexOfFirst { it.id == viewedId }
-    if (page == null || index < 0) {
+    val index = photos.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    if (page == null && (load.problem as? Problem.Failed)?.status == 404) {
+        MissingAlbum(header, gallery.isDemo, album.page::refresh, onBack)
+    } else if (page != null && isLoaded && index < 0 && linkedId != null) {
+        MissingPhoto(header, page.album.title, album.page::refresh, onBack, onAlbum = { linkedId = null })
+    } else if (page == null || index < 0) {
         AlbumPage(
             album, gallery, load, periods, place, header, tab,
             onTab = { tab = it },
@@ -86,10 +105,14 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
     } else {
         AlbumPhoto(
             album, gallery, page.album, photos, index,
-            onShow = { viewedId = it.id },
+            onShow = {
+                viewedId = it.id
+                linkedId = null
+            },
             onClose = {
                 place.showPhoto(photos[index].id)
                 viewedId = null
+                linkedId = null
             },
         )
     }
@@ -201,6 +224,7 @@ private fun Introduction(page: AlbumPage) {
     )
     MutedText(facts, Modifier.padding(bottom = 16.dp))
     if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 16.dp))
+    LinkButtons(GalleryLink(page.album.id))
 }
 
 /** The date of the album, or the best guess from its cover and files. Empty when there is nothing to guess from. */

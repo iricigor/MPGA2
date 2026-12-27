@@ -273,6 +273,24 @@
     <string name="property_dimensions">Dimensions</string>
     <string name="dimensions">%1$d × %2$d pixels</string>
 
+    <!-- Links -->
+    <string name="copy_link">Copy link</string>
+    <string name="share_link">Share link</string>
+    <string name="link_copied">Link copied. Only members of the album can open it.</string>
+    <string name="link_copied_demo">Link copied. It works only while this demo is open.</string>
+    <string name="link_shared_demo">This link works only while this demo is open.</string>
+    <string name="link_sign_in_album">Sign in to open the linked album. Only members of the album can see it.</string>
+    <string name="link_sign_in_photo">Sign in to open the linked photo. Only members of the album can see it.</string>
+    <string name="link_demo">This link leads to demo content, which is temporary. It exists only while the demo where it was added is open.</string>
+    <string name="leave_demo_title">Leave the demo?</string>
+    <string name="leave_demo">This link leads to an album outside the demo. To open it, log out of the demo. Everything you added to the demo is lost.</string>
+    <string name="stay_in_demo">Stay in the demo</string>
+    <string name="album_missing_title">Album not found</string>
+    <string name="album_missing">The album may have been deleted, or the link may be incomplete.</string>
+    <string name="photo_missing_title">Photo not found</string>
+    <string name="photo_missing">This photo is not in “%1$s”. It may have been deleted, or the link may be incomplete.</string>
+    <string name="open_the_album">Open the album</string>
+
     <!-- Profile -->
     <string name="return_to_gallery">← Return to gallery</string>
     <string name="profile_title">Your profile</string>

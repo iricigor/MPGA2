@@ -21,6 +21,10 @@ export class GalleryApiError extends Error {
   }
 }
 
+/** The service itself says so; a 404 without its explanation can also be an outage. */
+export const isMissing = (reason: unknown): boolean =>
+  reason instanceof GalleryApiError && reason.status === 404 && !reason.message.startsWith("Gallery request failed");
+
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
 function string(value: unknown): string { return typeof value === "string" ? value : invalid(); }
 function bytes(value: unknown): number {

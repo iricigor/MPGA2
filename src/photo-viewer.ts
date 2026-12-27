@@ -22,6 +22,8 @@ interface ViewerOptions {
   /** Asks for a date and calls `onSaved` once `photos` has it. Omitted when the user may not edit. */
   onEditDate?: (photo: Photo, onSaved: () => void) => void;
   onShow: (photoId: string) => void;
+  /** Copies the address of the photo and returns what to say about it. */
+  onCopyLink: (photoId: string) => Promise<string>;
   /** Asks for confirmation and calls `onDeleted` once the photo has left `photos`. */
   onDelete: (photo: Photo, onDeleted: () => void) => void;
   onClose: () => void;
@@ -44,6 +46,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   // Full screen hides the caption, so problems are repeated on the stage there.
   const stageMessage = el("p", { className: "viewer-message" });
   stageMessage.setAttribute("aria-hidden", "true");
+  const notice = el("p", { className: "viewer-notice", role: "status" });
 
   function tool(label: string, glyph: IconName, onclick: () => void) {
     const text = el("span", {}, label);
@@ -52,6 +55,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
 
   const { button: original, text: originalText } = tool("View original", "original", () => {});
   original.hidden = true;
+  const { button: linkButton } = tool("Copy link", "link", () => void copyLink());
   const { button: informationButton } = tool("Info", "info", () => {
     information.value = panel.hidden ? "open" : "closed";
     showPanel(panel.hidden);
@@ -198,6 +202,19 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     showCover(error);
   }
 
+  let noticeTimer = 0;
+  function showNotice(message = ""): void {
+    window.clearTimeout(noticeTimer);
+    notice.textContent = message;
+    if (message) noticeTimer = window.setTimeout(showNotice, 6000);
+  }
+
+  async function copyLink(): Promise<void> {
+    const copied = photoId;
+    const message = await options.onCopyLink(copied);
+    if (dialog.open && photoId === copied) showNotice(message);
+  }
+
   /** Everything said about the photo, without loading the image again. */
   function describe(problem = ""): void {
     const photos = options.photos();
@@ -220,6 +237,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     image.replaceWith(nextImage);
     image = nextImage;
     describe();
+    showNotice();
     original.hidden = !photo.media;
     deleteButton.hidden = !photo.canDelete;
     if (photo.contentType === "image/heic" && photo.media) {
@@ -362,10 +380,10 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       swipe = undefined;
       if (Math.abs(across) > 50 && Math.abs(across) > 1.5 * Math.abs(down)) move(across < 0 ? 1 : -1);
     },
-  }, image, stageMessage, previous, next, exitButton);
+  }, image, stageMessage, notice, previous, next, exitButton);
 
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
-    el("div", { className: "viewer-bar" }, caption, original, informationButton, fullScreenButton, closeButton),
+    el("div", { className: "viewer-bar" }, caption, original, linkButton, informationButton, fullScreenButton, closeButton),
     el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
   frame.addEventListener("focusin", wake);
 
@@ -397,6 +415,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   dialog.addEventListener("close", () => {
     document.removeEventListener("fullscreenchange", onFullScreenChange);
     window.clearTimeout(idle);
+    window.clearTimeout(noticeTimer);
     immersive = false;
     thumbnails.clear();
   });

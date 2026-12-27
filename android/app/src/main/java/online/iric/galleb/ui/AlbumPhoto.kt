@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.ui.theme.DarkSurroundings
@@ -55,6 +56,7 @@ fun AlbumPhoto(
                 }
             },
         ) { close ->
+            LinkMenuActions(GalleryLink(album.id, photo.id), close)
             if (canEdit && photo.id != album.details.coverPhotoId) {
                 MenuAction(stringResource(R.string.set_cover), enabled = !state.busy) {
                     close()
