@@ -1,5 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="appearance">Appearance</string>
+    <string name="appearance_system">System</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="storage_title">Storage</string>
+    <string name="storage_unavailable">Storage access is unavailable. Refresh albums to check permission.</string>
+    <string name="storage_measurement_unavailable">Storage measurements are unavailable from this API.</string>
+    <string name="storage_loading">Measuring storage…</string>
+    <string name="storage_refresh">Refresh measurement</string>
+    <string name="storage_measured">Measured at: %1$s</string>
+    <string name="storage_files">Total file usage</string>
+    <string name="storage_empty">No photo files are stored.</string>
+    <string name="storage_unassigned">Files outside current albums</string>
+    <string name="storage_total">Total: %1$s</string>
+    <string name="storage_originals">Originals: %1$s</string>
+    <string name="storage_previews">Previews: %1$s</string>
+    <string name="storage_thumbnails">Thumbnails: %1$s</string>
+    <string name="storage_table">Gallery Table records: ~%1$s estimated, application-wide. Separate from file usage; not billed storage.</string>
     <string name="app_name">Galleb</string>
 
     <!-- Start page -->

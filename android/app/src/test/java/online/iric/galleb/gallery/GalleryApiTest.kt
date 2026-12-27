@@ -129,6 +129,52 @@ class GalleryApiTest {
 
     private fun reply(body: String, status: Int = 200) = server.enqueue(MockResponse(code = status, body = body))
 
+    @Test
+    fun `storage access requires true on the final album page and does not use album roles`() = runBlocking {
+        reply("""{"items":[],"cursor":null,"canCreate":true,"canViewStorage":true}""")
+        assertEquals(AlbumListing(emptyList(), true, true), api.albumListing())
+        assertEquals(true, api.canCreateAlbums)
+        reply("""{"items":[],"cursor":"next","canViewStorage":true}""")
+        reply("""{"items":[],"cursor":null}""")
+        assertEquals(false, api.albumListing().canViewStorage)
+        assertEquals(false, api.canCreateAlbums)
+        for (flag in listOf("", ""","canViewStorage":false""", ""","canViewStorage":null""")) {
+            reply("""{"items":[{"id":"a","title":"Alps","role":"Admin","description":"","location":"",
+                "date":"","photoCount":0,"coverPhotoId":null}],"cursor":null$flag}""")
+            assertEquals(false, api.albumListing().canViewStorage)
+        }
+        reply("""{"items":[],"cursor":null,"canViewStorage":"true"}""")
+        assertEquals(false, api.albumListing().canViewStorage)
+    }
+
+    @Test
+    fun `reads authenticated storage with separate table estimate and validates totals`() = runBlocking {
+        val files = """{"original":1024,"preview":512,"thumbnail":128,"total":1664}"""
+        val zero = """{"original":0,"preview":0,"thumbnail":0,"total":0}"""
+        val body = """{"measuredAt":"2026-12-27T12:00:00Z","albums":[
+            {"id":"a","title":"Alps","original":1024,"preview":512,"thumbnail":128,"total":1664}],
+            "unassigned":$zero,"blobs":$files,"tableEstimate":100}"""
+        reply(body)
+        val measured = api.storage()
+        assertEquals(1664L, measured.blobs.total)
+        assertEquals(100L, measured.tableEstimate)
+        val request = server.takeRequest()
+        assertEquals("/api/storage", request.url.encodedPath)
+        assertEquals("Bearer cached", request.headers["Authorization"])
+        for (invalid in listOf(
+            body.replace("2026-12-27T12:00:00Z", "invalid"),
+            body.replace("\"tableEstimate\":100", "\"tableEstimate\":-1"),
+            body.replace("\"total\":1664", "\"total\":0"),
+            body.replace("\"blobs\":$files", "\"blobs\":$zero"),
+            body.replace("\"original\":1024", "\"original\":9223372036854775807"),
+        )) {
+            reply(invalid)
+            assertEquals(Problem.InvalidResponse, problem { api.storage() })
+        }
+        reply("""{"error":"Global administrator only."}""", 403)
+        assertEquals(Problem.Failed(403, "Global administrator only."), problem { api.storage() })
+    }
+
     private fun problem(call: suspend () -> Unit): Problem =
         assertThrows(GalleryException::class.java) { runBlocking { call() } }.problem
 }

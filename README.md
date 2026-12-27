@@ -529,8 +529,13 @@ Azure sign-in or deployment secrets. It does not build or test the Android app.
 website and uses the same Clerk accounts, gallery API and album permissions.
 So far it is view-only: people sign in with Google or Microsoft, browse albums
 and photos, and read photo properties. Creating, editing, uploading, sharing and
-deleting still need the website. The app follows the phone's light or dark theme,
-has no demo, and keeps photos in memory only, never in the phone's storage.
+deleting still need the website. Appearance can be System (the default), Light or
+Dark, selected before sign-in or in Profile and restored before the first screen.
+System follows live phone theme changes. Global administrators can open Storage
+from the page header, with measured file totals, per-album and unassigned usage,
+and a separate application-wide Table estimate. Storage permission comes only
+from `canViewStorage: true` on the album list, never an album role.
+The app has no demo, and keeps photos in memory only, never in the phone's storage.
 
 There is only a debug build, named **Galleb Dev** on the phone. It uses
 PhotoGalleryApp Development and the deployed development API. Production does not
@@ -557,6 +562,10 @@ same `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_GALLERY_API_ORIGIN` overrides, from 
 environment or `.env.local`. It refuses production Clerk keys. Another Clerk
 instance must have its Native API enabled and the package name `online.iric.galleb`
 registered, and its gallery API needs `CLERK_ALLOW_NATIVE=true`.
+
+Live Storage testing requires a development API revision containing #76 and an
+authorized global administrator. Unit/UI tests do not replace real-device
+Google/Microsoft sign-in, session restoration, sign-out and theme/contrast checks.
 
 ## Production authentication deployment
 

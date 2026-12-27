@@ -1,5 +1,9 @@
 package online.iric.galleb.ui.theme
 
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -10,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -90,9 +95,16 @@ private val typography = Typography().run {
 
 /** Looks like the website, in the light or dark colors that the phone is set to. */
 @Composable
-fun GallebTheme(content: @Composable () -> Unit) {
-    val isDark = isSystemInDarkTheme()
+fun GallebTheme(appearance: Appearance = Appearance.System, content: @Composable () -> Unit) {
+    val isDark = appearance.isDark(isSystemInDarkTheme())
     val colors = if (isDark) dark else light
+    val activity = LocalActivity.current as? ComponentActivity
+    SideEffect {
+        activity?.enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { isDark },
+            navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { isDark },
+        )
+    }
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     MaterialTheme(
         colorScheme = base.copy(

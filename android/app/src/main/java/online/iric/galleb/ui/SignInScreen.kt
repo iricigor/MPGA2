@@ -61,6 +61,7 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.ui.theme.palette
+import online.iric.galleb.ui.theme.AppearanceSelector
 
 private const val WEBSITE = "https://galleb.iric.online"
 private const val SUPPORT = "https://groups.google.com/g/iric-apps-support"
@@ -98,6 +99,7 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
                 Introduction(isShort)
                 SignInSection(session, onSignIn, onRetry, Modifier.padding(top = margin))
                 WebLinks(Modifier.padding(top = margin))
+                AppearanceSelector()
             }
         }
     }

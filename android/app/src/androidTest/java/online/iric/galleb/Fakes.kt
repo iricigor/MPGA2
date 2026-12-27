@@ -58,6 +58,14 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
     @Volatile
     var onlyAnswer: Answer? = null
 
+    @Volatile
+    var canViewStorage = false
+
+    @Volatile
+    var storageAnswer = Answer(200, """{"measuredAt":"2026-12-27T12:00:00Z","albums":[],
+        "blobs":{"original":0,"preview":0,"thumbnail":0,"total":0},
+        "unassigned":{"original":0,"preview":0,"thumbnail":0,"total":0},"tableEstimate":1024}""")
+
     /** Whether the storage refuses the first link to each photo, as if it had expired. */
     @Volatile
     var refusesFirstLinks = false
@@ -94,10 +102,11 @@ class FakeGallery(private val photoCount: Int = 5) : Interceptor {
     }
 
     private fun answer(path: List<String>): Answer {
+        if (path == listOf("storage")) return storageAnswer
         val album = path.getOrNull(1)
         val photo = path.getOrNull(3)
         val body = when (path.size) {
-            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null}"""
+            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canViewStorage":$canViewStorage}"""
             2 -> albums[album]
             3 -> {
                 val photos = if (album == "split") List(photoCount) { """{"id":"${it + 1}","name":"IMG_${it + 1}.jpg"}""" } else emptyList()
