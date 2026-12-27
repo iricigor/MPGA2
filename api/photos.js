@@ -7,6 +7,20 @@ const maxBytes = 25_000_000;
 const maxPixels = 50_000_000;
 const allowed = ["Admin", "Contributor"];
 
+const exifPrefix = Buffer.from("Exif\0\0", "latin1");
+
+// JPEG APP1 data starts with "Exif\0\0"; WebP EXIF chunks may start directly with the TIFF header.
+function readExif(exif) {
+  const prefixed = exif.subarray(0, exifPrefix.length).equals(exifPrefix);
+  try {
+    return ExifReader.load(prefixed ? exif.subarray(exifPrefix.length) : exif, { expanded: true });
+  } catch (error) {
+    // The pixels already decoded, so unreadable metadata must not reject the photo.
+    console.warn("Photo metadata could not be read:", error.message);
+    return {};
+  }
+}
+
 async function processPhoto(data) {
   if (data.length > maxBytes) throw new ApiError(413, "Photos must be at most 25 MB.");
   const { describeMetadata } = await import("./metadata.mjs");
@@ -20,8 +34,7 @@ async function processPhoto(data) {
       .resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality }).toBuffer();
     const preview = await resize(2048, 85);
     const thumbnail = await resize(512, 80);
-    // Sharp returns the JPEG APP1 "Exif\0\0" prefix followed by the TIFF data.
-    const properties = exif ? describeMetadata(ExifReader.load(exif.subarray(6), { expanded: true })) : [];
+    const properties = exif ? describeMetadata(readExif(exif)) : [];
     if (properties.some(([, value]) => value.length > 1024)) throw new ApiError(400, "Photo metadata is too long.");
     return {
       metadata: { width, height, contentType: `image/${format}`, size: data.length, properties: JSON.stringify(properties) },

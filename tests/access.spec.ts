@@ -101,7 +101,7 @@ test("covers and grids use thumbnails; navigation uses previews and shows revoke
   await expect(page.locator(".album-cover")).toHaveAttribute("src", /first\/thumbnail$/);
   await page.getByRole("button", { name: /Trip/ }).click();
   await page.locator('input[type="file"]').setInputFiles({ name: "Hill.jpg", mimeType: "image/jpeg", buffer: Buffer.from("mock") });
-  await expect(page.getByText("Hill.jpg: Uploaded")).toBeVisible();
+  await expect(page.locator(".upload-history summary")).toHaveText("1 succeeded");
   await expect(page.getByAltText("Hill.jpg")).toHaveAttribute("src", /second\/thumbnail$/);
   await page.getByAltText("Lake.jpg").click();
   await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/preview$/);
@@ -207,4 +207,94 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await page.getByRole("button", { name: /Trip/ }).click();
   await expect(page.getByAltText("New.jpg")).toBeVisible();
   await expect(deleteAlbum).toBeHidden();
+});
+
+test("the upload footer counts files once across retries, batches and navigation, then resets", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const album = (id: string, title: string) => ({ id, title, description: "", location: "", date: "",
+    role: "Contributor" as string | null, photoCount: 0, coverPhotoId: null, etag: "v1" });
+  const trip = album("one", "Trip");
+  const party = album("two", "Party");
+  let denied = false;
+  let release: (() => void) | undefined;
+  const uploads: string[] = [];
+  await page.route("**/api/albums**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (denied) return route.fulfill({ status: 403, json: noMembership });
+    if (path.endsWith("/albums")) return route.fulfill({ json: { items: [trip, party], cursor: null, canCreate: true } });
+    if (route.request().method() === "POST") {
+      const name = decodeURIComponent(route.request().headers()["x-photo-name"]);
+      uploads.push(name);
+      const tries = uploads.filter((upload) => upload === name).length;
+      if (name.startsWith("bad") && tries === 1) return route.fulfill({ status: 400, json: { error: "This photo is damaged." } });
+      if (name.startsWith("bad") && tries === 2) await new Promise<void>((resolve) => { release = resolve; });
+      return route.fulfill({ status: 201, json: { id: name } });
+    }
+    if (/\/(photos|users)$/.test(path)) return route.fulfill({ json: { items: [], cursor: null } });
+    return route.fulfill({ json: path.endsWith("/one") ? trip : party });
+  });
+  const footer = page.locator(".upload-history");
+  const summary = footer.locator("summary");
+  const rows = footer.locator("li");
+  const bad = `bad-${"x".repeat(120)}.jpg`;
+  const select = (...names: string[]) => page.locator('input[type="file"]').setInputFiles(
+    names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from("mock") })));
+
+  await startGallery(page);
+  await page.getByRole("button", { name: /Trip/ }).click();
+  await expect(page.getByRole("heading", { name: "Trip" })).toBeFocused();
+  await expect(footer).toBeHidden();
+  await select("1.jpg", "2.jpg", bad, "4.jpg", "5.jpg");
+  await expect(summary).toHaveText("1 failed · 4 succeeded");
+  await expect(page.getByRole("status").filter({ hasText: "Photo uploads: 1 failed · 4 succeeded" })).toHaveCount(1);
+  await expect(rows.first()).toBeHidden();
+  await expect(page.locator(".gallery-content").getByText("1.jpg")).toHaveCount(0);
+
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  const failed = rows.filter({ hasText: bad });
+  await expect(failed).toContainText("Trip");
+  await expect(failed).toContainText("This photo is damaged.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: `Retry ${bad}` })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(summary).toHaveText("4 succeeded · 1 in progress");
+  await expect(failed).toBeFocused();
+  await expect.poll(() => release !== undefined).toBe(true);
+  release!();
+  await expect(summary).toHaveText("5 succeeded");
+  await expect(rows).toHaveCount(5);
+  expect(uploads).toHaveLength(6);
+
+  // Totals and the expanded choice survive navigation; reselecting a file counts again.
+  await page.getByRole("button", { name: "All albums" }).click();
+  await page.getByRole("button", { name: /Party/ }).click();
+  await expect(page.getByRole("heading", { name: "Party" })).toBeFocused();
+  await select("1.jpg");
+  await expect(summary).toHaveText("6 succeeded");
+  await expect(rows.last()).toBeVisible();
+  await expect(rows.last()).toContainText("Party");
+
+  trip.role = null;
+  await page.getByRole("button", { name: "All albums" }).click();
+  await expect(summary).toHaveText("1 succeeded");
+  await expect(rows).toHaveCount(1);
+
+  denied = true;
+  await page.getByRole("button", { name: /Open your profile/ }).click();
+  await expect(page.getByRole("heading", { name: "You don't have access" })).toBeVisible();
+  await expect(footer).toBeHidden();
+  await expect(rows).toHaveCount(0);
+
+  denied = false;
+  await startGallery(page);
+  await page.getByRole("button", { name: /Party/ }).click();
+  await select("1.jpg");
+  await expect(summary).toHaveText("1 succeeded");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(footer).toHaveCount(0);
+  await startGallery(page);
+  await expect(page.getByRole("button", { name: /Party/ })).toBeVisible();
+  await expect(footer).toBeHidden();
 });

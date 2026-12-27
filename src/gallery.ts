@@ -5,6 +5,7 @@ import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
 import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, User } from "./store";
 import { loadMedia } from "./media";
+import { createUploadHistory } from "./upload-history";
 import { GalleryApiError } from "./gallery-api";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
@@ -99,7 +100,7 @@ export function startGallery(
   }
   const store: GalleryStore = galleryStore ?? createStore(signedInUser);
   const photoUrls = new Set<string>();
-  const uploads = new Map<string, HTMLElement>();
+  const uploads = createUploadHistory();
   const thumbnails = new Map<HTMLImageElement, MediaLink>();
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
@@ -163,6 +164,8 @@ export function startGallery(
           showNoAccess();
           return;
         }
+        if (next.name === "album") forgetInaccessible(next.id, reason);
+        if (next.name === "users") forgetInaccessible(next.albumId, reason);
         announce(reason instanceof Error ? reason.message : "The gallery could not be loaded.", true);
         content.replaceChildren(
           backButton("All albums", { name: "albums" }),
@@ -185,7 +188,13 @@ export function startGallery(
     }
   }
 
+  /** The server answers an album load with 403 or 404 once the album is closed to this user. */
+  function forgetInaccessible(albumId: string, reason: unknown): void {
+    if (reason instanceof GalleryApiError && [403, 404].includes(reason.status)) uploads.removeAlbum(albumId);
+  }
+
   function showNoAccess(): void {
+    uploads.clear();
     announce("");
     profileButton.hidden = true;
     notice.hidden = true;
@@ -203,6 +212,7 @@ export function startGallery(
   }
 
   function render(): void {
+    uploads.sync(store.albums());
     observer.disconnect();
     thumbnails.clear();
     profileButton.hidden = false;
@@ -552,7 +562,7 @@ export function startGallery(
           await refresh();
           throw new Error("This album changed. Check the photo count above before deleting it.");
         }
-        uploads.delete(albumId);
+        uploads.removeAlbum(albumId);
         for (const photo of album.photos) {
           if (photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
         }
@@ -661,7 +671,6 @@ export function startGallery(
       header,
       meta,
       description,
-      ...(store.uploadPhotos && album.role !== "Reader" ? [uploadPanel(album.id)] : []),
       album.photos.length === 0
         ? el(
             "p",
@@ -719,16 +728,6 @@ export function startGallery(
     );
   }
 
-  function uploadPanel(id: string) {
-    let panel = uploads.get(id);
-    if (!panel) {
-      panel = el("ul", { className: "upload-list", hidden: true });
-      panel.setAttribute("aria-live", "polite");
-      uploads.set(id, panel);
-    }
-    return panel;
-  }
-
   async function refreshUploads(id: string) {
     if (!active || view.name !== "album" || view.id !== id) return;
     const current = navigation;
@@ -736,7 +735,14 @@ export function startGallery(
       await store.loadAlbum?.(id);
       if (active && navigation === current) render();
     } catch (error) {
-      if (active && navigation === current) announce(error instanceof Error ? error.message : "Reload the album.", true);
+      if (!active || navigation !== current) return;
+      if (error instanceof GalleryApiError && error.noAccess) {
+        closeDialogs();
+        showNoAccess();
+        return;
+      }
+      forgetInaccessible(id, error);
+      announce(error instanceof Error ? error.message : "Reload the album.", true);
     }
   }
 
@@ -745,19 +751,11 @@ export function startGallery(
       return;
     }
     if (store.uploadPhotos) {
-      const panel = uploadPanel(albumId);
-      panel.hidden = false;
-      const rows = files.map(() => el("li"));
-      panel.append(...rows);
-      await store.uploadPhotos(albumId, files, (index, message, retry) => {
-        const row = rows[index];
-        row.replaceChildren(`${files[index].name}: ${message} `);
-        if (retry) row.append(el("button", {
-          className: "button", type: "button",
-          onclick: async () => { await retry(); await refreshUploads(albumId); },
-        }, "Retry"));
-      });
-      await refreshUploads(albumId);
+      const album = store.album(albumId);
+      if (!album) return;
+      const refresh = () => refreshUploads(albumId);
+      await store.uploadPhotos(albumId, files, uploads.add(album, files, refresh));
+      await refresh();
       return;
     }
     announce("Adding photos…");
@@ -985,6 +983,7 @@ export function startGallery(
     notice,
     status,
     content,
+    ...uploads.elements,
   );
 
   // History entries let the browser's Back button move between views instead of

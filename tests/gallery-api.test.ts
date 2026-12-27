@@ -104,7 +104,7 @@ test("upload queue limits concurrency across selections and retries only failed 
   let retry: (() => Promise<void>) | undefined;
   const status: string[] = [];
   await Promise.all([
-    store.uploadPhotos!("one", files, (index, message, again) => {
+    store.uploadPhotos!("one", files, (index, message, _state, again) => {
       status[index] = message;
       if (again) retry = again;
     }),

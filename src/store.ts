@@ -21,7 +21,8 @@ export interface Photo {
 }
 
 export type MediaLink = (variant: "thumbnail" | "preview" | "original", refresh?: boolean) => Promise<string>;
-export type UploadProgress = (index: number, message: string, retry?: () => Promise<void>) => void;
+export type UploadState = "active" | "succeeded" | "failed";
+export type UploadProgress = (index: number, message: string, state: UploadState, retry?: () => Promise<void>) => void;
 
 export interface AlbumDetails {
   readonly title: string;
