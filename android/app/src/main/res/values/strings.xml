@@ -272,6 +272,11 @@
     <string name="property_size">Size</string>
     <string name="property_dimensions">Dimensions</string>
     <string name="dimensions">%1$d × %2$d pixels</string>
+    <string name="property_uploader">Uploaded by</string>
+    <string name="property_uploaded">Uploaded</string>
+    <string name="uploader_named">Uploaded by %1$s</string>
+    <string name="uploader_self">You</string>
+    <string name="uploader_unknown">Unknown</string>
 
     <!-- Profile -->
     <string name="return_to_gallery">← Return to gallery</string>
@@ -290,4 +295,10 @@
     <string name="provider_microsoft">Microsoft</string>
     <string name="provider_linked">%1$s (linked accounts)</string>
     <string name="provider_unknown">Sign-in provider unavailable</string>
+    <string name="uploader_setting">Show who uploaded a photo</string>
+    <string name="uploader_hover">On hover or focus</string>
+    <string name="uploader_always">Always</string>
+    <string name="uploader_never">Never</string>
+    <string name="uploader_others_only">Only for other people\'s photos</string>
+    <string name="uploader_note">Saved on this phone only. When you use touch, the first choice shows the uploader only in the photo\'s information.</string>
 </resources>

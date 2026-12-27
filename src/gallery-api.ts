@@ -1,5 +1,5 @@
 import { ValidationError, roles } from "./store.ts";
-import type { Album, Deletion, Field, GalleryStore, MediaLink, MediaUsage, Photo, Role, UploadProgress, User } from "./store.ts";
+import type { Album, Deletion, Field, GalleryStore, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
@@ -36,6 +36,15 @@ function datesFrom(value: ObjectValue): PhotoDates {
     date: optional(value.date), fileDate: optional(value.fileDate), uploadedAt: optional(value.uploadedAt),
     captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
   };
+}
+function uploaderFrom(value: unknown): Uploader | undefined {
+  if (!object(value)) return undefined;
+  const id = optional(value.id);
+  const name = optional(value.name);
+  const imageUrl = optional(value.imageUrl);
+  return id && name ? {
+    id, name, isSelf: value.isSelf === true, imageUrl: imageUrl?.startsWith("https://") ? imageUrl : undefined,
+  } : undefined;
 }
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
@@ -263,7 +272,7 @@ export function createApiStore(
         return {
           id: photoId, name: string(value.name), url: "", media: media(id, photoId), canDelete: value.canDelete === true,
           contentType: typeof value.contentType === "string" ? value.contentType : undefined,
-          width: pixels(value.width), height: pixels(value.height), ...datesFrom(value),
+          width: pixels(value.width), height: pixels(value.height), ...datesFrom(value), uploader: uploaderFrom(value.uploader),
           loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
         };
       });

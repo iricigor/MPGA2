@@ -55,17 +55,19 @@ class GalleryApiTest {
     }
 
     @Test
-    fun `reads every date of a photo`() = runBlocking {
+    fun `reads every date and the uploader of a photo`() = runBlocking {
         reply(
             """{"items":[{"id":"p","name":"p.jpg","canDelete":true,"contentType":"image/jpeg","date":"1987-07",
                 "fileDate":"2025-02-03T00:00:00.000Z","uploadedAt":"2026-09-01T00:00:00.000Z","width":4032,"height":3024,
-                "properties":[["Camera","X"],["Date taken","2025-01-02 03:04"]]},{"id":"q","name":"q.jpg"}],"cursor":null}""",
+                "properties":[["Camera","X"],["Date taken","2025-01-02 03:04"]],
+                "uploader":{"id":"u1","name":"Ana","imageUrl":"https://img.example.com/ana","isSelf":true}},
+                {"id":"q","name":"q.jpg","uploader":null},{"id":"r","name":"r.jpg"}],"cursor":null}""",
         )
         val photo = Photo(
             "p", "p.jpg", true, "image/jpeg", "1987-07", "2025-01-02 03:04", "2025-02-03T00:00:00.000Z",
-            "2026-09-01T00:00:00.000Z", 4032, 3024,
+            "2026-09-01T00:00:00.000Z", 4032, 3024, Uploader("u1", "Ana", "https://img.example.com/ana", isSelf = true),
         )
-        assertEquals(listOf(photo, Photo("q", "q.jpg")), api.photos("a"))
+        assertEquals(listOf(photo, Photo("q", "q.jpg"), Photo("r", "r.jpg")), api.photos("a"))
     }
 
     @Test
