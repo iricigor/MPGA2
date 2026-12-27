@@ -134,7 +134,7 @@ The approved #29 policy is:
 - A signed-in user may enter the gallery only with a membership in at least one
   album (#32). Members of any album may see the **IDs and titles** of all albums,
   including those they do not belong to. Descriptions, dates, locations, counts, cover IDs, photos and users
-  require membership. Admins and Contributors may edit details; only Admins may
+  require membership. Admins and Contributors may edit details and choose the cover; only Admins may
   add users, change another member's role or remove another member.
 - Adding a user sends no invitation and creates no Clerk account. The server
   binds an unassigned membership once to a matching **verified** Clerk email.
@@ -182,9 +182,32 @@ restrict deployments to `main`, and protect production with approval where
 available. Both environments use one deployment identity. GitHub's repository-wide
 OIDC template uses `repo,ref` with the immutable repository prefix and
 `:ref:refs/heads/main`. Any main job with `id-token: write` can manage both
-environments. Scope Contributor to the group and restrict RBAC delegation to
-the four storage roles above for service principals. Deployment grants the
+environments. Scope Contributor to the group. Deployment grants the
 deployer table access for seeding. Runtime identities remain separate.
+
+Contributor cannot create the role assignments in `infra/gallery.bicep`. An
+operator who can (Owner, or Contributor plus User Access Administrator on the
+group) must delegate them once per environment. Sign in with `az login` and use
+PowerShell 7, first with `-WhatIf` to preview:
+
+```powershell
+pwsh scripts/Set-GalleryDelegation.ps1 -Environment development `
+  -SubscriptionId <AZURE_SUBSCRIPTION_ID> -ResourceGroup <AZURE_RESOURCE_GROUP> `
+  -DeploymentPrincipalId <AZURE_PRINCIPAL_ID> -Apply -WhatIf
+```
+
+Repeat without `-WhatIf` to apply, then for `production`. The script works for
+existing and new environments: it creates the runtime identity and storage
+accounts if absent, then adds only the missing delegations, each limited to that
+environment's storage account and exact role and principal. The deployer cannot
+use them to give itself photo access or to delete assignments. Existing grants
+are neither removed nor narrowed, and repeated runs change nothing. No gallery
+reset is needed. Allow up to 10 minutes for role changes to take effect.
+
+Without `-Apply` the script only checks. The Gallery API workflow runs this check
+before each infrastructure deployment and, if a delegation is missing, stops and
+prints the operator command. Rerun the script when `infra/gallery.bicep` adds a
+role or a runtime identity is recreated. Never run `-Apply` as the deployment identity.
 
 Set `AZURE_*` as repository variables and the other variables per environment:
 
@@ -257,6 +280,7 @@ The standalone API exposes:
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
+| `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE photo |
@@ -269,7 +293,17 @@ three files in flight and two automatic retries for transient failures. Manual
 retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
 its uploader and a server-assigned sequence. A ready replay checks filename
 and content digest and returns the existing `{id}`. Positions sort by batch
-then selection index, so the earliest successful photo becomes the cover.
+then selection index, so the earliest successful photo becomes the cover
+until someone chooses one.
+
+Admins and Contributors choose a cover with **Set as album cover** in the photo
+viewer. PUT accepts only a ready photo of that album (404 otherwise) and returns
+the updated album. It needs no `If-Match`: the server retries when uploads change
+the album concurrently, and the last choice wins. Repeating a choice writes nothing.
+An automatic cover stores its sort position in `coverPosition`; a chosen cover
+leaves it empty, so later or out-of-order uploads never replace it. Deleting the
+cover, chosen or not, returns the album to an automatic cover: the same guarded
+transaction sets both fields to the first remaining photo, or empties both.
 
 All three writes use a unique attempt prefix. Publication updates `photoCount`,
 `coverPhotoId` and the ready photo atomically under album and photo ETags.

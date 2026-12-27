@@ -321,6 +321,10 @@ test("Blob uploads publish once in selection order and protect ready media durin
     method: "GET", params: { albumId: "a", resource: "photos", recordId, variant }, url: "http://localhost/api/albums/a/photos",
   });
   const album = () => table.getEntity(partitionKey, albumKey("a"));
+  const choose = (photoId: unknown, identity = bob) => api(identity)({
+    method: "PUT", params: { albumId: "a", resource: "cover" }, headers: new Headers(),
+    url: "http://localhost/api/albums/a/cover", text: async () => JSON.stringify({ photoId }),
+  });
   const names = async () => {
     const result = [];
     for await (const blob of container.listBlobsFlat()) result.push(blob.name);
@@ -375,6 +379,7 @@ test("Blob uploads publish once in selection order and protect ready media durin
   const failedId = `${id.slice(0, 12)}000000003-${batch}`;
   assert.equal((await read(failedId)).status, 404);
   assert.equal((await read(failedId, "thumbnail")).status, 404);
+  assert.equal((await choose(failedId)).status, 404, "an incomplete photo cannot be the cover");
   media.remove = remove;
   media.write = write;
   await sweep(table, media, Date.now() + 7200_000);
@@ -399,6 +404,34 @@ test("Blob uploads publish once in selection order and protect ready media durin
   assert.deepEqual((await read(webpId)).jsonBody.properties, [["Camera", "Acme"], ["Location", "51.50000, 1.50000"]]);
   const original = await fetch((await read(webpId, "original")).jsonBody.url);
   assert.deepEqual(Buffer.from(await original.arrayBuffer()), webp);
+
+  await table.createEntity({ partitionKey, rowKey: `${photoPrefix("b")}other`, kind: "photo", albumId: "b", id: "other", state: "ready", blobPrefix: "b/other" });
+  const order = async () => (await read()).jsonBody.items.map((p: { id: string }) => p.id);
+  const before = await order();
+  for (const [photoId, identity, status] of [
+    [before[1], carol, 403], [before[1], outsider, 403], ["other", bob, 404], ["missing", bob, 404], ["", bob, 400], [5, bob, 400],
+  ] as const) assert.equal((await choose(photoId, identity)).status, status, `${photoId} by ${identity.name}`);
+  assert.equal((await album()).coverPhotoId, id, "rejected choices keep the cover");
+
+  // Choosing the last photo of a batch, then completing its earlier photos, must keep the choice.
+  const late = crypto.randomUUID();
+  const chosen = (await upload(2, bob, late)).jsonBody.id;
+  const [choice, ...uploads] = await Promise.all([choose(chosen), upload(0, bob, late), upload(1, bob, late)]);
+  assert.equal(choice.status, 200, JSON.stringify(choice.jsonBody));
+  assert.equal(choice.jsonBody.coverPhotoId, chosen);
+  assert.deepEqual(uploads.map(({ status }) => status), [201, 201]);
+  assert.equal((await upload(3, bob, late)).status, 201);
+  assert.equal((await album()).coverPhotoId, chosen);
+  assert.equal((await album()).photoCount, 10);
+  assert.deepEqual((await order()).slice(0, before.length), before);
+
+  const { etag } = await album();
+  assert.equal((await choose(chosen, ada)).status, 200);
+  assert.equal((await album()).etag, etag, "repeating a choice writes nothing");
+
+  // Pinning the photo that is already the automatic cover makes it an explicit choice.
+  assert.equal((await choose(id, ada)).jsonBody.coverPhotoId, id);
+  assert.equal((await album()).coverPosition, "");
   await table.deleteEntity(partitionKey, memberKey("a", carol.emails[0]));
   assert.equal((await read(id, "preview")).status, 403);
 });
@@ -432,6 +465,11 @@ async function deletionGallery(t: TestContext) {
       method: "POST", params: { albumId, resource: "photos" }, headers: new Headers({ "X-Photo-Name": `${index}.jpg` }),
       url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}`, arrayBuffer: async () => data,
     });
+  const choose = (identity: typeof ada, albumId: string, photoId: string) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method: "PUT", params: { albumId, resource: "cover" }, headers: new Headers(),
+      url: `http://localhost/api/albums/${albumId}/cover`, text: async () => JSON.stringify({ photoId }),
+    });
   const album = (id: string) => table.getEntity(partitionKey, albumKey(id));
   const rows = async () => {
     const result = [];
@@ -443,7 +481,7 @@ async function deletionGallery(t: TestContext) {
     for await (const _ of container.listBlobsFlat()) result++;
     return result;
   };
-  return { table, media, sweep, addAlbum, call, upload, album, rows, blobCount };
+  return { table, media, sweep, addAlbum, call, upload, choose, album, rows, blobCount };
 }
 
 test("photo deletion checks ownership, keeps count and cover correct, and recovers from failed cleanup", { timeout: 60_000 }, async (t) => {
@@ -500,6 +538,37 @@ test("photo deletion checks ownership, keeps count and cover correct, and recove
   assert.equal(await blobCount(), 0);
   const next = await upload(bob, "a", crypto.randomUUID());
   assert.equal((await album("a")).coverPhotoId, next.jsonBody.id);
+});
+
+test("deleting a chosen cover returns the album to an automatic cover", { timeout: 60_000 }, async (t) => {
+  const { addAlbum, call, upload, choose, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  const cover = async () => { const { coverPhotoId, coverPosition } = await album("a"); return [coverPhotoId, coverPosition]; };
+  const batch = crypto.randomUUID();
+  const [second, third, fourth] = [
+    (await upload(bob, "a", batch, 1)).jsonBody.id, (await upload(bob, "a", batch, 2)).jsonBody.id,
+    (await upload(bob, "a", batch, 3)).jsonBody.id];
+
+  assert.equal((await choose(ada, "a", third)).status, 200);
+  assert.equal((await call(bob, "DELETE", "a", fourth)).jsonBody.album.coverPhotoId, third);
+  assert.deepEqual(await cover(), [third, ""], "deleting another photo keeps the choice");
+  assert.equal((await call(bob, "DELETE", "a", third)).jsonBody.album.coverPhotoId, second);
+  assert.deepEqual(await cover(), [second, second.slice(0, 21)]);
+  assert.equal((await choose(ada, "a", third)).status, 404, "a deleted photo cannot be chosen");
+  const first = (await upload(bob, "a", batch, 0)).jsonBody.id;
+  assert.deepEqual(await cover(), [first, first.slice(0, 21)], "the cover is automatic again");
+
+  // Whichever request wins, a photo chosen while being deleted must not stay the cover.
+  const [chosen, deleted] = await Promise.all([choose(ada, "a", second), call(bob, "DELETE", "a", second)]);
+  assert.ok([200, 404].includes(chosen.status), JSON.stringify(chosen.jsonBody));
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await cover(), [first, first.slice(0, 21)]);
+
+  assert.equal((await choose(ada, "a", first)).status, 200);
+  assert.equal((await call(ada, "DELETE", "a", first)).jsonBody.album.coverPhotoId, null);
+  assert.deepEqual(await cover(), ["", ""], "no photos remain");
+  const next = (await upload(bob, "a", crypto.randomUUID())).jsonBody.id;
+  assert.deepEqual(await cover(), [next, next.slice(0, 21)]);
 });
 
 test("album deletion is Admin-only, removes only that album and resumes interrupted cleanup", { timeout: 60_000 }, async (t) => {

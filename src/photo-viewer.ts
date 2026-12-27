@@ -8,6 +8,9 @@ interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
   photos: () => readonly Photo[];
   photoId: string;
+  coverId: () => string | undefined;
+  /** Omitted when the user may not change the album cover. */
+  onSetCover?: (photoId: string) => Promise<void>;
   onShow: (photoId: string) => void;
   /** Asks for confirmation and calls `onDeleted` once the photo has left `photos`. */
   onDelete: (photo: Photo, onDeleted: () => void) => void;
@@ -27,6 +30,12 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     type: "button", className: "viewer-button", hidden: true,
     onclick: () => show(!showingOriginal),
   }, "View original");
+  let savingCover = false;
+  const coverStatus = el("p", { className: "viewer-cover", role: "status" });
+  const coverButton = el("button", {
+    type: "button", className: "viewer-button",
+    onclick: () => void setCover(),
+  }, "Set as album cover");
   const properties = el("aside", { className: "viewer-properties", hidden: true });
   properties.setAttribute("aria-label", "Photo properties");
 
@@ -102,6 +111,32 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   const previous = stepButton("Previous photo", "‹", -1);
   const next = stepButton("Next photo", "›", 1);
 
+  function showCover(error = ""): void {
+    const isCover = photoId === options.coverId();
+    coverStatus.textContent = error || (isCover ? "Album cover" : "");
+    coverStatus.classList.toggle("is-error", Boolean(error));
+    const hide = !options.onSetCover || isCover;
+    // Hiding a focused button would drop focus and stop the arrow keys working.
+    if (hide && document.activeElement === coverButton) propertiesButton.focus();
+    coverButton.hidden = hide;
+  }
+
+  async function setCover(): Promise<void> {
+    const photo = options.photos().find(({ id }) => id === photoId);
+    if (savingCover || !photo || !options.onSetCover) return;
+    savingCover = true;
+    coverButton.setAttribute("aria-disabled", "true");
+    let error = "";
+    try {
+      await options.onSetCover(photo.id);
+    } catch (reason) {
+      error = `${photo.name} was not set as the album cover. ${reason instanceof Error ? reason.message : "Please retry."}`;
+    }
+    savingCover = false;
+    coverButton.removeAttribute("aria-disabled");
+    showCover(error);
+  }
+
   function show(fullSize = false): void {
     const photos = options.photos();
     const index = photos.findIndex((photo) => photo.id === photoId);
@@ -123,6 +158,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       });
     } else image.src = photo.url;
     previous.hidden = next.hidden = photos.length < 2;
+    showCover();
     void showProperties();
   }
 
@@ -228,6 +264,8 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       "div",
       { className: "viewer-bar" },
       caption,
+      coverStatus,
+      coverButton,
       original,
       propertiesButton,
       deleteButton,

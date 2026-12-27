@@ -121,8 +121,9 @@ test("photos and albums are deleted only after confirmation, and only where perm
   let role = "Admin";
   let deleted = false;
   const deletes: string[] = [];
+  let chosen: string | null = null;
   const album = () => ({ id: "one", title: "Trip", description: "", location: "", date: "", role,
-    photoCount: photos.length, coverPhotoId: photos[0]?.id ?? null, etag: `v${version}` });
+    photoCount: photos.length, coverPhotoId: photos.find(({ id }) => id === chosen)?.id ?? photos[0]?.id ?? null, etag: `v${version}` });
   const other = { id: "two", title: "Other", role: null };
   await page.route("**/api/albums**", async (route) => {
     const request = route.request();
@@ -137,6 +138,11 @@ test("photos and albums are deleted only after confirmation, and only where perm
       photos = photos.filter(({ id }) => !path.endsWith(`/${id}`));
       version++;
       return route.fulfill({ json: { cleanupPending: path.endsWith("/third"), album: album() } });
+    }
+    if (path.endsWith("/cover")) {
+      chosen = request.postDataJSON().photoId;
+      version++;
+      return route.fulfill({ json: album() });
     }
     if (path.endsWith("/albums")) return route.fulfill({ json: { items: deleted ? [other] : [album(), other], cursor: null, canCreate: true } });
     if (path.endsWith("/one")) return route.fulfill({ json: album() });
@@ -168,9 +174,12 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await expect(deletePhoto).toBeHidden();
   await expect(viewer.getByRole("button", { name: "Close" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  await viewer.getByRole("button", { name: "Set as album cover" }).click();
+  await expect(viewer.locator(".viewer-cover")).toHaveText("Album cover");
   await deletePhoto.click();
   await confirmation.getByRole("button", { name: "Delete photo" }).click();
   await expect(caption).toContainText("Hill.jpg");
+  await expect(viewer.locator(".viewer-cover")).toHaveText("Album cover");
   await viewer.getByRole("button", { name: "Close" }).click();
   await expect(page.getByText(/"Sea.jpg" deleted. Some stored files could not be removed yet/)).toBeVisible();
   await expect(page.locator("[data-photo-id]")).toHaveCount(1);
@@ -297,4 +306,65 @@ test("the upload footer counts files once across retries, batches and navigation
   await startGallery(page);
   await expect(page.getByRole("button", { name: /Party/ })).toBeVisible();
   await expect(footer).toBeHidden();
+});
+
+test("editors choose the album cover in the photo viewer; readers only see it", async ({ page }) => {
+  const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Contributor",
+    photoCount: 2, coverPhotoId: "first", etag: "v1" };
+  const photos = [{ id: "first", name: "Lake.jpg" }, { id: "second", name: "Hill.jpg" }];
+  let fail = true;
+  let puts = 0;
+  await page.route("**/api/albums**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/cover")) {
+      puts++;
+      if (fail) return route.fulfill({ status: 503, json: { error: "Storage is unavailable." } });
+      album.coverPhotoId = route.request().postDataJSON().photoId;
+      return route.fulfill({ json: album });
+    }
+    if (path.endsWith("/albums")) return route.fulfill({ json: { items: [album], cursor: null, canCreate: true } });
+    if (path.endsWith("/one")) return route.fulfill({ json: album });
+    if (path.endsWith("/users")) return route.fulfill({ json: { items: [], cursor: null } });
+    if (path.endsWith("/photos")) return route.fulfill({ json: { items: photos, cursor: null } });
+    return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await page.route("https://test.blob.core.windows.net/**", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  const button = page.getByRole("button", { name: "Set as album cover" });
+  const status = page.locator(".viewer-cover");
+  const card = page.locator(".album-cover");
+
+  await startGallery(page);
+  await page.getByRole("button", { name: /Trip/ }).click();
+  await page.getByAltText("Lake.jpg").click();
+  await expect(status).toHaveText("Album cover");
+  await expect(button).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(status).toBeEmpty();
+  await button.click();
+  await expect(status).toHaveText("Hill.jpg was not set as the album cover. Storage is unavailable.");
+  await expect(button).toBeVisible();
+
+  fail = false;
+  await button.click();
+  await expect(status).toHaveText("Album cover");
+  await expect(button).toBeHidden();
+  expect(puts).toBe(2);
+  // The keyboard still works after the focused button is hidden.
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/preview$/);
+  await expect(button).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".viewer-image")).toHaveCount(0);
+  await page.goBack();
+  await expect(card).toHaveAttribute("src", /second\/thumbnail$/);
+
+  album.role = "Reader";
+  await startGallery(page);
+  await expect(card).toHaveAttribute("src", /second\/thumbnail$/);
+  await page.getByRole("button", { name: /Trip/ }).click();
+  await page.getByAltText("Lake.jpg").click();
+  await expect(button).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(status).toHaveText("Album cover");
 });

@@ -42,6 +42,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
 - **Album management:** albums can be renamed and have a description, location and date.
 - **Deletion:** photos and whole albums can be permanently deleted after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
+- **Album cover:** the album card shows the first photo until an Admin or Contributor chooses another one in the photo viewer.
 - **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 

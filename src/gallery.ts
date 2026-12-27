@@ -349,8 +349,14 @@ export function startGallery(
     ];
   }
 
+  /** The server resolves its own default cover; the demo falls back to the first photo. */
+  function coverPhoto(album?: Album): Photo | undefined {
+    return album?.photos.find(({ id }) => id === album.coverPhotoId) ??
+      (store.persistent ? undefined : album?.photos[0]);
+  }
+
   function albumCard(album: Album): HTMLElement {
-    const cover = album.photos[0];
+    const cover = coverPhoto(album);
     return el(
       "button",
       {
@@ -710,22 +716,33 @@ export function startGallery(
     if (!photos().some((photo) => photo.id === photoId)) {
       return;
     }
-    openDialog(
-      createPhotoViewer({
-        photos,
-        photoId,
-        onShow: (shownId) => {
-          view = { name: "album", id: albumId, photoId: shownId };
-          history.replaceState(view, "");
-        },
-        onDelete: (photo, onDeleted) => {
-          const album = store.album(albumId);
-          if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
-        },
-        // Opening added a history entry, so closing goes back over it.
-        onClose: () => history.back(),
-      }),
-    );
+    const canEdit = !store.persistent || store.album(albumId)?.role !== "Reader";
+    const viewer = createPhotoViewer({
+      photos,
+      photoId,
+      coverId: () => coverPhoto(store.album(albumId))?.id,
+      onSetCover: canEdit ? async (chosenId) => {
+        try {
+          await store.setCover(albumId, chosenId);
+        } catch (reason) {
+          if (active && !viewer.isConnected) {
+            announce(`The album cover was not changed. ${reason instanceof Error ? reason.message : "Please retry."}`, true);
+          }
+          throw reason;
+        }
+      } : undefined,
+      onShow: (shownId) => {
+        view = { name: "album", id: albumId, photoId: shownId };
+        history.replaceState(view, "");
+      },
+      onDelete: (photo, onDeleted) => {
+        const album = store.album(albumId);
+        if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
+      },
+      // Opening added a history entry, so closing goes back over it.
+      onClose: () => history.back(),
+    });
+    openDialog(viewer);
   }
 
   async function refreshUploads(id: string) {
