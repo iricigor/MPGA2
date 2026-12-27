@@ -95,9 +95,15 @@
     <string name="sign_in_failed_reason">Sign-in failed: %1$s. Please try again.</string>
 
     <!-- Every gallery page -->
-    <string name="gallery_name">Photo Gallery App</string>
+    <string name="gallery_name">Galleb</string>
+    <string name="menu">Menu</string>
+    <string name="menu_albums">All albums</string>
+    <string name="menu_your_albums">Your albums</string>
+    <string name="menu_filter">Filter albums</string>
+    <string name="menu_no_match">No match.</string>
+    <string name="menu_expanded">Months shown</string>
+    <string name="menu_collapsed">Months hidden</string>
     <string name="header_profile">%1$s · Profile</string>
-    <string name="header_album_role">%1$s · Album role: %2$s</string>
     <string name="open_profile">Open your profile</string>
     <string name="log_out">Log out</string>
     <string name="members_notice">Album members can see original photos and GPS details.</string>
@@ -121,7 +127,21 @@
 
     <!-- Albums -->
     <string name="albums_title">Albums</string>
-    <string name="albums_empty">No albums yet.</string>
+    <string name="albums_empty">No albums yet</string>
+    <string name="albums_empty_admin">An album holds the photos of one trip, event or person. You decide who sees each one.</string>
+    <string name="albums_empty_member">Albums appear here when an album Admin adds you.</string>
+    <string name="create_first_album">Create your first album</string>
+    <string name="search_albums">Search albums</string>
+    <string name="clear_search">Clear search</string>
+    <string name="nothing_matches">Nothing matches “%1$s”.</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name">Name, A to Z</string>
+    <string name="view_list">List</string>
+    <string name="view_grid">Grid</string>
+    <string name="timeline">Timeline</string>
+    <string name="albums_closed">Not shared with you</string>
+    <string name="jump_to_date">Jump to date</string>
     <string name="create_album">Create album</string>
     <string name="edit_album">Edit album</string>
     <string name="album_title">Title</string>
@@ -157,8 +177,6 @@
     <string name="upload_processing">Uploaded bytes; waiting for server processing…</string>
     <string name="upload_succeeded">Uploaded</string>
     <string name="album_not_member">Not a member · title only</string>
-    <string name="cover_private">Private photos</string>
-    <string name="cover_unavailable">Cover unavailable</string>
     <string name="cover_empty">No photos</string>
     <plurals name="photos">
         <item quantity="one">%1$d photo</item>
@@ -167,6 +185,19 @@
     <string name="role_admin">Admin</string>
     <string name="role_contributor">Contributor</string>
     <string name="role_reader">Reader</string>
+
+    <!-- Dates -->
+    <string name="date_none">No date yet</string>
+    <string name="date_no_month">Month not known</string>
+    <string name="date_added">Added %1$s</string>
+    <string name="date_assigned">Set by an album editor</string>
+    <string name="date_captured">Recorded by the camera</string>
+    <string name="date_album">From the album date</string>
+    <string name="date_file">From the file date</string>
+    <string name="date_uploaded">From the upload date</string>
+    <string name="date_created">From when the album was created</string>
+    <string name="dates_estimated">Estimated dates</string>
+    <string name="dates_partly_estimated">Some dates are estimates</string>
 
     <!-- Album -->
     <string name="all_albums">← All albums</string>

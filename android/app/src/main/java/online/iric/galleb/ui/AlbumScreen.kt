@@ -35,7 +35,7 @@ import online.iric.galleb.ui.theme.palette
 
 /** The photos of an album, or the photo that the user is looking at. */
 @Composable
-fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, onBack: () -> Unit) {
+fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, menu: MenuState, onBack: () -> Unit) {
     val load by album.page.state.collectAsStateWithLifecycle()
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
@@ -102,8 +102,9 @@ private fun PhotoGrid(
         columnGap = 12.dp,
         state = state,
         isLoaded = photos != null,
+        bar = { PageBar(header) },
         top = {
-            PageHeader(header, page?.album?.details?.role)
+            DemoNotice(header)
             LinkButton(stringResource(R.string.all_albums), onBack)
             if (page != null) Description(page)
             if (page != null) AlbumActions(album, gallery, page.album, onBack)
@@ -137,7 +138,7 @@ private fun Description(page: AlbumPage) {
     PageTitle(page.album.title)
     val details = page.album.details ?: return
     val facts = joinFacts(
-        details.date?.let { longDate(it) },
+        details.date?.toString(),
         details.location,
         photoCount(details.photoCount),
         details.role.label(),

@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -45,8 +46,9 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
     val account = header.account
     GalleryPage(
         onRefresh = gallery.albums::refresh,
+        bar = { PageBar(header) },
         top = {
-            PageHeader(header)
+            DemoNotice(header)
             LinkButton(stringResource(R.string.return_to_gallery), onBack)
             PageTitle(stringResource(R.string.profile_title))
             val shape = RoundedCornerShape(14.dp)
@@ -57,24 +59,25 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
                     .border(1.dp, palette.border, shape)
                     .padding(24.dp),
             ) {
-                Avatar(account, gallery.images)
+                Avatar(account, gallery.images, 80.dp)
                 Fact(stringResource(R.string.profile_name), account.displayName())
                 Fact(stringResource(R.string.profile_email), account.displayEmail())
                 Fact(stringResource(R.string.profile_provider), account.providerText(usedProvider))
                 AlbumRoles(gallery, header.onSignOut)
             }
+            ActionButton(stringResource(R.string.log_out), header.onSignOut, Modifier.padding(top = 20.dp))
             UpdateSection()
         },
     )
 }
 
 @Composable
-private fun Avatar(account: Account, images: ImageLoader) {
+fun Avatar(account: Account, images: ImageLoader, size: Dp, modifier: Modifier = Modifier) {
     val name = account.displayName()
     var hasFailed by remember(account.imageUrl) { mutableStateOf(false) }
-    Box(Modifier.size(80.dp).clip(CircleShape).background(palette.subtle), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).background(palette.subtle), contentAlignment = Alignment.Center) {
         if (account.imageUrl == null || hasFailed) {
-            Text(initials(name), fontSize = 28.8.sp, fontWeight = FontWeight.SemiBold)
+            Text(initials(name), fontSize = 28.8.sp * (size / 80.dp), fontWeight = FontWeight.SemiBold)
         } else {
             AsyncImage(
                 model = account.imageUrl,

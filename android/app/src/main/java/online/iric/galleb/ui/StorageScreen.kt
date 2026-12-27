@@ -52,8 +52,9 @@ fun StorageScreen(gallery: GalleryViewModel, header: Header, onBack: () -> Unit)
     }
     GalleryPage(
         onRefresh = { if (state.allowed) gallery.storage.refresh() else gallery.albums.refresh() },
+        bar = { PageBar(header) },
         top = {
-            PageHeader(header)
+            DemoNotice(header)
             LinkButton(stringResource(R.string.return_to_gallery), onBack)
             PageTitle(stringResource(R.string.storage_title))
             when {

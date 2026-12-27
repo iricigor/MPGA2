@@ -8,45 +8,57 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.toRoute
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import online.iric.galleb.R
-import online.iric.galleb.Services
 import online.iric.galleb.auth.Account
 import online.iric.galleb.auth.AuthStatus
+import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
-import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
-import online.iric.galleb.ui.theme.GallebTheme
+import online.iric.galleb.R
+import online.iric.galleb.Services
 import online.iric.galleb.ui.theme.AppearanceSettings
+import online.iric.galleb.ui.theme.GallebTheme
 import online.iric.galleb.ui.theme.LocalAppearance
 import online.iric.galleb.ui.theme.pageBackground
+import online.iric.galleb.ui.theme.palette
 
 @Serializable
 internal data object AlbumsRoute
@@ -136,39 +148,106 @@ private fun Gallery(
 @Composable
 private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provider?, onSignOut: () -> Unit) {
     val navigation = rememberNavController()
-    val storage by gallery.storage.state.collectAsStateWithLifecycle()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val menu = remember { MenuState() }
+    val scope = rememberCoroutineScope()
+    val openProfile = { navigation.navigate(ProfileRoute) { launchSingleTop = true } }
     val header = Header(
         account,
-        onProfile = { navigation.navigate(ProfileRoute) { launchSingleTop = true } },
+        gallery.images,
+        onMenu = { scope.launch { drawer.open() } },
+        onProfile = openProfile,
         onSignOut = onSignOut,
-        onStorage = if (storage.allowed) ({ navigation.navigate(StorageRoute) { launchSingleTop = true } }) else null,
     )
-    NavHost(
-        navigation,
-        startDestination = AlbumsRoute,
-        enterTransition = { fadeIn(tween(200)) },
-        exitTransition = { fadeOut(tween(200)) },
+    ModalNavigationDrawer(
+        drawerContent = {
+            ModalDrawerSheet(
+                drawer,
+                Modifier.width(300.dp),
+                drawerShape = RectangleShape,
+                drawerContainerColor = palette.surface,
+                drawerContentColor = palette.text,
+            ) {
+                // Screen readers would find the closed menu too.
+                if (drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open) {
+                    val storage by gallery.storage.state.collectAsStateWithLifecycle()
+                    val listing by gallery.listing.collectAsStateWithLifecycle()
+                    val entry by navigation.currentBackStackEntryAsState()
+                    fun closing(action: () -> Unit) = {
+                        scope.launch { drawer.close() }
+                        action()
+                    }
+                    val toAlbums: () -> Unit = { navigation.popBackStack(AlbumsRoute, inclusive = false) }
+                    GalleryMenu(
+                        listing.data.orEmpty(),
+                        entry?.destination?.place(),
+                        menu.album,
+                        gallery.images,
+                        MenuActions(
+                            onAlbums = closing(toAlbums),
+                            onAlbum = { album ->
+                                closing {
+                                    navigation.navigate(AlbumRoute(album.id)) {
+                                        popUpTo(AlbumsRoute)
+                                        launchSingleTop = true
+                                    }
+                                }()
+                            },
+                            onJump = { key ->
+                                closing {
+                                    if (menu.album == null) toAlbums()
+                                    menu.jump = Jump(key)
+                                }()
+                            },
+                            onStorage = closing { navigation.navigate(StorageRoute) { launchSingleTop = true } }
+                                .takeIf { storage.allowed },
+                            onProfile = closing(openProfile),
+                            onSignOut = onSignOut,
+                        ),
+                    )
+                }
+            }
+        },
+        drawerState = drawer,
+        // Swipes from the edge go back, or to the next photo.
+        gesturesEnabled = drawer.isOpen,
     ) {
-        composable<AlbumsRoute> { entry ->
-            AlbumsScreen(
-                gallery,
-                header,
-                onOpen = { album ->
-                    // Ignores a second tap while the album opens.
-                    if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) navigation.navigate(AlbumRoute(album.id))
-                },
-            )
-        }
-        composable<AlbumRoute> { entry ->
-            val id = entry.toRoute<AlbumRoute>().id
-            val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
-            AlbumScreen(album, gallery, header, onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) })
-        }
-        composable<ProfileRoute> {
-            ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
-        }
-        composable<StorageRoute> {
-            StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
+        NavHost(
+            navigation,
+            startDestination = AlbumsRoute,
+            enterTransition = { fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(200)) },
+        ) {
+            composable<AlbumsRoute> { entry ->
+                AlbumsScreen(
+                    gallery,
+                    header,
+                    menu,
+                    onOpen = { album ->
+                        // Ignores a second tap while the album opens.
+                        if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) navigation.navigate(AlbumRoute(album.id))
+                    },
+                )
+            }
+            composable<AlbumRoute> { entry ->
+                val id = entry.toRoute<AlbumRoute>().id
+                val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
+                AlbumScreen(album, gallery, header, menu, onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) })
+            }
+            composable<ProfileRoute> {
+                ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
+            }
+            composable<StorageRoute> {
+                StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
+            }
         }
     }
+}
+
+private fun NavDestination.place(): MenuPlace? = when {
+    hasRoute<AlbumsRoute>() -> MenuPlace.Albums
+    hasRoute<AlbumRoute>() -> MenuPlace.Album
+    hasRoute<StorageRoute>() -> MenuPlace.Storage
+    hasRoute<ProfileRoute>() -> MenuPlace.Profile
+    else -> null
 }

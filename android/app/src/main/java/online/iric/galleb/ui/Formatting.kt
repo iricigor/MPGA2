@@ -1,12 +1,8 @@
 package online.iric.galleb.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 import online.iric.galleb.R
@@ -44,11 +40,8 @@ fun signInProviders(linked: List<String>, used: Provider?): List<Provider> {
 }
 
 @Composable
-fun longDate(date: LocalDate): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(LocalConfiguration.current.locales[0]).format(date)
-
-@Composable
-fun photoCount(count: Int): String = pluralStringResource(R.plurals.photos, count, count)
+fun photoCount(count: Int): String =
+    if (count == 0) stringResource(R.string.cover_empty) else pluralStringResource(R.plurals.photos, count, count)
 
 @Composable
 fun Role.label(): String = stringResource(
