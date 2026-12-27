@@ -81,33 +81,49 @@ function Test-Allowed([string] $Scope, [string] $Role, [string] $Principal) {
 # Old two-role configuration.
 $group = New-Assignment $groupId $twoRoles
 Reset-Fixture @($group)
-Assert-Fails { Invoke-GalleryDelegation } 'cannot create 2 role assignment(s)'
+Assert-Fails { Invoke-GalleryDelegation } 'Missing exact account delegation for 5 role assignment(s)'
 Assert-Fails { Invoke-GalleryDelegation } "-Environment development -SubscriptionId $subscription -ResourceGroup 'gallery' -DeploymentPrincipalId $deployer -Apply"
 Invoke-GalleryDelegation -Apply -WhatIf 6>$null
 Assert-True ($script:writes.Count -eq 0) 'Checks and -WhatIf must not write'
 Invoke-GalleryDelegation -Apply 6>$null
-Assert-True ($script:writes.Count -eq 1 -and $script:assignments.Count -eq 2) 'Expected one new delegation'
+Assert-True ($script:writes.Count -eq 2 -and $script:assignments.Count -eq 3) 'Expected both account delegations'
 Assert-True ($script:assignments[0].id -eq $group.id -and $script:assignments[0].properties.condition -ceq $twoRoles) 'Group delegation changed'
 foreach ($role in $blobContributor, $blobDelegator) {
     Assert-True (Test-Allowed $dataId $role $runtime) 'Runtime Blob role missing'
     Assert-True (-not (Test-Allowed $dataId $role $deployer)) 'CI could grant itself photo access'
     Assert-True (-not (Test-Allowed $dataId $role $stranger)) 'Another environment identity is allowed'
 }
-Assert-True (-not (Test-Allowed $dataId $blobOwner $runtime)) 'Already delegated role was duplicated'
+foreach ($account in $dataId, $hostId) {
+    foreach ($role in $blobOwner, $blobContributor, $blobDelegator, $tableContributor) {
+        Assert-True (-not (Test-Allowed $account $role $stranger)) 'Unrelated principal allowed'
+        Assert-True ((Test-Allowed $account $role $deployer) -eq ($account -eq $dataId -and $role -eq $tableContributor)) 'Unexpected deployer permissions'
+        $expectedAccount = if ($role -eq $blobOwner) { $hostId } else { $dataId }
+        Assert-True ((Test-Allowed $account $role $runtime) -eq ($account -eq $expectedAccount)) 'Wrong runtime account'
+    }
+}
 Assert-True ($script:assignments[1].properties.condition.StartsWith("(!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) AND ")) 'Deletes must be denied'
 Invoke-GalleryDelegation -Apply 6>$null
 Invoke-GalleryDelegation 6>$null
-Assert-True ($script:writes.Count -eq 1) 'Second run must not write'
+Assert-True ($script:writes.Count -eq 2) 'Second run must not write'
 
-# Environment already corrected by an operator.
-Reset-Fixture @((New-Assignment $groupId $twoRoles), (New-Assignment $dataId (Get-BlobCondition $runtime)))
-Invoke-GalleryDelegation 6>$null
-Invoke-GalleryDelegation -Apply 6>$null
-Assert-True ($script:writes.Count -eq 0) 'Corrected environment must stay unchanged'
+# Migrate both operator and script variants, then simulate operator removal of the group grant.
+$blobOnly = Get-BlobCondition $runtime
+foreach ($old in $blobOnly, ($blobOnly.Replace(' OR (', ' OR ((') + ')')) {
+    $previous = New-Assignment $dataId $old
+    Reset-Fixture @($group, $previous)
+    Assert-Fails { Invoke-GalleryDelegation } 'Missing exact account delegation'
+    Invoke-GalleryDelegation -Apply 6>$null
+    Assert-True ($script:writes.Count -eq 2 -and $previous.id -in $script:writes) 'Expected in-place migration and host delegation'
+    Invoke-GalleryDelegation 6>$null
+    $script:assignments = @($script:assignments | Where-Object id -ne $group.id)
+    Invoke-GalleryDelegation 6>$null
+    Invoke-GalleryDelegation -Apply 6>$null
+    Assert-True ($script:writes.Count -eq 2) 'Migration must not depend on inherited grants'
+}
 
 # Fresh environment without resources or delegation.
 Reset-Fixture @() $false
-Assert-Fails { Invoke-GalleryDelegation } 'cannot create 5 role assignment(s)'
+Assert-Fails { Invoke-GalleryDelegation } 'Missing exact account delegation for 5 role assignment(s)'
 Invoke-GalleryDelegation -Apply -WhatIf 6>$null
 Assert-True ($script:writes.Count -eq 0) 'Fresh -WhatIf must not write'
 Invoke-GalleryDelegation -Apply 6>$null
@@ -117,13 +133,13 @@ Assert-True ((Test-Allowed $dataId $tableContributor $deployer) -and -not (Test-
 Invoke-GalleryDelegation -Apply 6>$null
 Assert-True ($script:writes.Count -eq 3) 'Second fresh run must not write'
 
-# A same-scope delegation for a recreated identity is extended, not duplicated or narrowed.
-$stale = New-Assignment $dataId (Get-BlobCondition $stranger)
-Reset-Fixture @((New-Assignment $groupId $twoRoles), $stale)
-Invoke-GalleryDelegation -Apply 6>$null
-Invoke-GalleryDelegation -Apply 6>$null
-Assert-True ($script:writes.Count -eq 1 -and $script:writes[0] -eq $stale.id) 'Expected one in-place extension'
-Assert-True ((Test-Allowed $dataId $blobDelegator $runtime) -and (Test-Allowed $dataId $blobDelegator $stranger)) 'Existing grant was lost'
+# Never carry stale or broader rights into an account policy.
+foreach ($unsafe in (Get-BlobCondition $stranger), '', $twoRoles, "($blobOnly) OR ($twoRoles)") {
+    Reset-Fixture @($group, (New-Assignment $dataId $unsafe))
+    Assert-Fails { Invoke-GalleryDelegation } 'Missing exact account delegation'
+    Assert-Fails { Invoke-GalleryDelegation -Apply } 'left unchanged'
+    Assert-True ($script:writes.Count -eq 0) 'Unsafe delegation rewritten'
+}
 
 # Unknown conditions never count as permission; unreadable ones are never rewritten.
 $request = '@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId]'
@@ -134,6 +150,19 @@ foreach ($condition in "$request ForAnyOfAllValues:GuidNotEquals {$blobOwner}", 
 Reset-Fixture @((New-Assignment $groupId $twoRoles), (New-Assignment $dataId 'not a condition'))
 Assert-Fails { Invoke-GalleryDelegation -Apply 3>$null } 'left unchanged'
 Assert-True ($script:writes.Count -eq 0) 'Unreadable delegation was modified'
+
+# The shared deployer must not mix the two runtime identities.
+& {
+    $Environment = 'production'
+    $identityId = $identityId.Replace('development', 'production')
+    $developmentRuntime = $runtime
+    $runtime = $stranger
+    Reset-Fixture @($group, (New-Assignment $dataId (Get-BlobCondition $runtime)))
+    Invoke-GalleryDelegation -Apply 6>$null
+    Invoke-GalleryDelegation 6>$null
+    Assert-True (-not (Test-Allowed $hostId $blobOwner $developmentRuntime)) 'Development runtime allowed on production host'
+    Assert-True (-not (Test-Allowed $dataId $tableContributor $developmentRuntime)) 'Development runtime allowed on production data'
+}
 
 # The prerequisites must match the template, and unreadable assignments must not be skipped.
 $bicep = (Get-Content -Raw "$PSScriptRoot/../infra/gallery.bicep").ReplaceLineEndings("`n")
