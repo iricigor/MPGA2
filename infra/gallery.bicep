@@ -7,6 +7,8 @@ param origins array
 param clerkIssuer string
 @secure()
 param clerkSecret string
+@secure()
+param clerkWebhookSigningSecret string = ''
 param policyApproved bool = false
 param allowNative bool = false
 @secure()
@@ -163,6 +165,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'GALLERY_STORAGE_ACCOUNT', value: dataAccount.name }
         { name: 'GALLERY_POLICY_APPROVED', value: policyApproved ? 'true' : 'false' }
         { name: 'CLERK_SECRET_KEY', value: clerkSecret }
+        { name: 'CLERK_WEBHOOK_SIGNING_SECRET', value: clerkWebhookSigningSecret }
         { name: 'CLERK_ISSUER', value: clerkIssuer }
         { name: 'CLERK_AUTHORIZED_PARTIES', value: join(origins, ',') }
         { name: 'CLERK_ALLOW_NATIVE', value: allowNative ? 'true' : 'false' }

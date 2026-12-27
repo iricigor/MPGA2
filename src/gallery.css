@@ -52,8 +52,49 @@ body.gallery-open {
   height: 32px;
 }
 
-.profile-link {
+.profile-link:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
+}
+
+.provider-badge {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.provider-google {
+  font-family: Arial, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 18px;
+  background: conic-gradient(#4285f4 0deg 110deg, #34a853 110deg 200deg, #fbbc05 200deg 250deg, #ea4335 250deg 310deg, #4285f4 310deg);
+  background-clip: text;
+  color: transparent;
+}
+
+.provider-microsoft {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+}
+
+.provider-microsoft span:nth-child(1) { background: #f25022; }
+.provider-microsoft span:nth-child(2) { background: #7fba00; }
+.provider-microsoft span:nth-child(3) { background: #00a4ef; }
+.provider-microsoft span:nth-child(4) { background: #ffb900; }
+
+@media (forced-colors: active) {
+  .provider-google {
+    background: none;
+    color: ButtonText;
+  }
+
+  .provider-microsoft span {
+    border: 1px solid ButtonText;
+  }
 }
 
 .profile-details {

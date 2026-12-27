@@ -87,6 +87,36 @@ gallery header in both the web and Android apps, beside the application name.
 Click the name in the gallery header (or activate it with Enter or Space) to open
 **Your profile**, showing your name, email, avatar or initials, sign-in provider
 and per-album memberships. Missing account information is labeled as unavailable.
+Accounts with matching names can show a compact colored **G** or
+**Microsoft four-square badge** beside the name without showing the email in the header.
+Badges are hidden unless Clerk public metadata has `providerBadgeNeeded: true`.
+The backend maintains this display-only flag for users with the same full name
+(ignoring case and extra spaces) and different Google/Microsoft provider sets.
+It updates all affected accounts and clears flags when a match disappears, without
+merging accounts, changing access, or replacing other metadata. Blank names and
+unknown providers do not qualify. Reload the app to pick up changed metadata.
+Hover over the badge for the provider name; screen readers announce it too.
+When the active provider is unknown and both accounts are linked, both badges appear.
+Demo and unavailable providers have no badge. Accounts using the same provider still
+need the profile email to distinguish them.
+
+To enable automatic maintenance, configure a separate Clerk **Webhooks** endpoint
+in each instance (Development and Production):
+
+1. Deploy the gallery API containing `POST /api/clerk/webhook`.
+2. In Clerk, point the endpoint at that environment's Function App HTTPS origin
+   plus `/api/clerk/webhook`, subscribing to `user.created`, `user.updated`, and
+   `user.deleted`.
+3. Set the endpoint's signing secret as `CLERK_WEBHOOK_SIGNING_SECRET` in that
+   Function App and in the corresponding protected GitHub environment secret.
+   Keep the Development and Production signing secrets separate.
+4. Use Clerk's delivery retry/replay controls after configuration or failures.
+
+The endpoint verifies Clerk signatures before reading or updating users, scans
+all user pages in its own instance, and only writes changed flags. Metadata update
+events therefore settle without an event loop. Failed reconciliation returns 500
+so Clerk can retry; missing configuration returns 503. The webhook must be configured
+in Clerk as well as deployed for new-user checks to run automatically.
 **Return to gallery** and the browser Back button retain the current gallery view,
 albums and photos without signing you out. This works in demo mode too; it does
 not edit your account or change any role.
