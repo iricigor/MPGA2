@@ -8,6 +8,7 @@ let origin: string;
 test.beforeAll(async () => {
   server = await createServer({
     configFile: false,
+    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""' },
     root: fileURLToPath(new URL("..", import.meta.url)),
     logLevel: "error",
     server: { host: "127.0.0.1", port: 0 },
@@ -34,6 +35,23 @@ async function startGallery(page: import("@playwright/test").Page) {
       createApiStore(user, async () => "token"), { onReady: record("ready"), onDemo: record("demo") });
   });
 }
+
+test("appearance remains available across demo navigation and logout", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
+  await page.goto(origin);
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  await appearance.selectOption("dark");
+  await page.locator("#demo-login").click();
+  await expect(page.locator(".gallery-header #appearance")).toHaveValue("dark");
+  await page.getByRole("button", { name: /Open your profile/ }).click();
+  const profile = page.locator(".profile-details");
+  await expect(profile).toHaveCSS("background-color", "rgb(30, 40, 51)");
+  await appearance.selectOption("light");
+  await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.locator(".policy-links #appearance")).toHaveValue("light");
+});
 
 test("the gallery closes when access is missing or lost, unlike an outage", async ({ page }) => {
   let status = 200;

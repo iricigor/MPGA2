@@ -10,6 +10,8 @@
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/favicon-128.png" type="image/png" sizes="128x128" />
     <link rel="icon" href="/favicon-256.png" type="image/png" sizes="256x256" />
+    <script src="/appearance.js"></script>
+    <link rel="stylesheet" href="/appearance.css" />
     <link rel="stylesheet" href="/legal.css" />
   </head>
   <body>
@@ -38,6 +40,7 @@
       <p>The demo uses a built-in fictional profile and does not require a Google, Microsoft or Clerk account.</p>
 
       <h2>Browser state and service providers</h2>
+      <p>Galleb saves your appearance choice in this browser's localStorage so it applies on future visits, even after logout. It is not tied to your account.</p>
       <p>The application stores the selected sign-in provider label in the tab's sessionStorage to display the provider after sign-in. Clerk also manages authentication-related browser state and session processing through its SDK.</p>
       <p>Azure Static Web Apps hosts the website. Loading the website makes requests to the hosting service; authentication and profile-image loading can also make requests to Clerk or the relevant service provider. The browser and those services exchange request information as part of serving the site and authentication.</p>
       <p>Clerk, Google and Microsoft process information under their applicable policies and account settings. For more information, see <a href="https://clerk.com/legal/privacy">Clerk's privacy policy</a>, <a href="https://policies.google.com/privacy">Google's privacy policy</a>, <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>, and <a href="https://azure.microsoft.com/explore/trusted-cloud/privacy">Microsoft Azure's privacy information</a>.</p>

@@ -4,15 +4,11 @@
   box-sizing: border-box;
 }
 
-html {
-  color-scheme: light;
-}
-
 body {
   margin: 0;
   padding: 24px;
-  color: #242424;
-  background: #f3f6fa;
+  color: var(--text);
+  background: var(--page);
   font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto,
     "Helvetica Neue", Arial, sans-serif;
   line-height: 1.65;
@@ -23,8 +19,8 @@ body {
   max-width: 760px;
   margin: 0 auto;
   padding: clamp(20px, 5vw, 48px);
-  background: #ffffff;
-  border: 1px solid #d1d1d1;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 16px;
 }
 
@@ -35,12 +31,12 @@ nav {
 }
 
 a {
-  color: #005a9e;
+  color: var(--accent);
   text-underline-offset: 3px;
 }
 
 a:focus-visible {
-  outline: 3px solid #005a9e;
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -60,13 +56,13 @@ h2 {
 }
 
 .review-date {
-  color: #525252;
+  color: var(--muted);
 }
 
 footer {
   margin-top: 32px;
   padding-top: 20px;
-  border-top: 1px solid #d1d1d1;
+  border-top: 1px solid var(--border);
 }
 
 @media (max-width: 420px) {

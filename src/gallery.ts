@@ -94,6 +94,8 @@ export function startGallery(
   },
 ): () => void {
   const healthPosition = document.getElementById("api-health-position");
+  const appearance = document.querySelector(".appearance");
+  const appearancePosition = appearance?.parentElement;
   const healthIndicator = document.getElementById("api-health");
   if (!healthPosition || !healthIndicator) {
     throw new Error("API health indicator is missing.");
@@ -979,6 +981,7 @@ export function startGallery(
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
     healthPosition.append(healthIndicator);
+    if (appearance) appearancePosition?.append(appearance);
     container.replaceChildren();
     next();
   };
@@ -989,6 +992,7 @@ export function startGallery(
       "header",
       { className: "gallery-header" },
       el("span", { className: "gallery-brand" }, "Photo Gallery App"),
+      ...(appearance ? [appearance] : []),
       profileButton,
       healthIndicator,
       el(
