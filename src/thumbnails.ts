@@ -1,5 +1,17 @@
-import { loadMedia } from "./media";
-import type { MediaLink } from "./store";
+import { el } from "./dom.ts";
+import { loadMedia } from "./media.ts";
+import type { MediaLink, Photo } from "./store.ts";
+
+type Load = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+
+/** A small picture in a list that names the photo itself. */
+export function listThumbnail(photo: Photo, load: Load): HTMLElement {
+  const image = el("img", { alt: "" });
+  const frame = el("span", { className: "list-thumbnail" }, image);
+  if (photo.media) load(image, photo.media, () => image.remove());
+  else image.src = photo.url;
+  return frame;
+}
 
 /** Loads images only as they come near the visible area. */
 export function createThumbnails() {

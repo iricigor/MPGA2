@@ -23,7 +23,25 @@ export interface Photo extends PhotoDates {
   /** As stored, before any rotation the file asks for. */
   readonly width?: number;
   readonly height?: number;
+  /** SHA-256 of the original file; empty for photos stored before it was recorded. */
+  readonly digest?: string;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
+}
+
+export interface BinnedPhoto extends Photo {
+  /** ISO timestamps. */
+  readonly deletedAt: string;
+  readonly expiresAt: string;
+  /** Name of the person, or empty when unknown. */
+  readonly deletedBy: string;
+}
+
+/** A photo with the same bytes as a file about to be added. */
+export interface KnownPhoto {
+  readonly digest: string;
+  readonly id: string;
+  readonly name: string;
+  readonly inBin: boolean;
 }
 
 export type MediaLink = (variant: "thumbnail" | "preview" | "original", refresh?: boolean) => Promise<string>;
@@ -49,6 +67,8 @@ export interface Album extends AlbumDetails {
   readonly createdAt?: string;
   /** Known once `loadCoverDates` has read the cover photo. */
   readonly coverDates?: PhotoDates;
+  /** How long deleted photos can be restored; absent when the service deletes them at once. */
+  readonly binDays?: number;
   readonly etag?: string;
 }
 
@@ -106,7 +126,17 @@ export interface GalleryStore {
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
+  /** Moves the photo to the recycle bin of its album. */
   deletePhoto(albumId: string, photoId: string): Deletion | Promise<Deletion>;
+  /** The deleted photos this person may restore, as last loaded, latest first. */
+  bin(albumId: string): readonly BinnedPhoto[];
+  loadBin?(albumId: string): Promise<void>;
+  restorePhoto(albumId: string, photoId: string): void | Promise<void>;
+  deletePermanently(albumId: string, photoId: string): Deletion | Promise<Deletion>;
+  /** Permanently deletes the photos that `bin` shows. */
+  emptyBin(albumId: string): Deletion | Promise<Deletion>;
+  /** Looks for these SHA-256 digests in this album and in the part of its bin this person sees. */
+  findPhotos(albumId: string, digests: readonly string[]): readonly KnownPhoto[] | Promise<readonly KnownPhoto[]>;
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
@@ -114,6 +144,8 @@ export interface GalleryStore {
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
   removeUser(albumId: string, userId: string): void | Promise<void>;
 }
+
+const binDays = 30;
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -141,6 +173,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
 
   const currentUser: User = { id: nextId(), ...signedInUser };
   let albums: Album[] = [];
+  let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
 
   function requireAlbum(id: string): Album {
     const album = albums.find((candidate) => candidate.id === id);
@@ -183,6 +216,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         photos: [],
         users: [currentUser],
         createdAt: new Date().toISOString(),
+        binDays,
       };
       albums = [...albums, album];
       return album;
@@ -200,15 +234,57 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deletePhoto(albumId: string, photoId: string): Deletion {
+      const { photos, coverPhotoId } = requireAlbum(albumId);
+      const photo = photos.find(({ id }) => id === photoId);
+      if (photo) {
+        const now = Date.now();
+        binned = [{
+          ...photo, albumId, deletedBy: currentUser.name, deletedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + binDays * 86_400_000).toISOString(),
+        }, ...binned];
+      }
       changeAlbum(albumId, {
-        photos: requireAlbum(albumId).photos.filter(({ id }) => id !== photoId),
+        photos: photos.filter(({ id }) => id !== photoId),
+        ...(coverPhotoId === photoId && { coverPhotoId: undefined }),
       });
       return { cleanupPending: false };
+    },
+
+    bin: (albumId: string): readonly BinnedPhoto[] => binned.filter((photo) => photo.albumId === albumId),
+
+    restorePhoto(albumId: string, photoId: string): void {
+      const found = binned.find((photo) => photo.albumId === albumId && photo.id === photoId);
+      if (!found) return;
+      const { albumId: _, deletedAt, deletedBy, expiresAt, ...photo } = found;
+      binned = binned.filter((item) => item !== found);
+      // Identifiers count up, so they also tell where the photo was.
+      changeAlbum(albumId, {
+        photos: [...requireAlbum(albumId).photos, photo].sort((a, b) => Number(a.id) - Number(b.id)),
+      });
+    },
+
+    deletePermanently(albumId: string, photoId: string): Deletion {
+      binned = binned.filter((photo) => photo.albumId !== albumId || photo.id !== photoId);
+      return { cleanupPending: false };
+    },
+
+    emptyBin(albumId: string): Deletion {
+      binned = binned.filter((photo) => photo.albumId !== albumId);
+      return { cleanupPending: false };
+    },
+
+    findPhotos(albumId: string, digests: readonly string[]): readonly KnownPhoto[] {
+      const known = (photo: Photo, inBin: boolean): KnownPhoto =>
+        ({ digest: photo.digest ?? "", id: photo.id, name: photo.name, inBin });
+      const candidates = [...requireAlbum(albumId).photos.map((photo) => known(photo, false)),
+        ...binned.filter((photo) => photo.albumId === albumId).map((photo) => known(photo, true))];
+      return digests.flatMap((digest) => candidates.find((photo) => digest && photo.digest === digest) ?? []);
     },
 
     deleteAlbum(albumId: string): Deletion {
       requireAlbum(albumId);
       albums = albums.filter(({ id }) => id !== albumId);
+      binned = binned.filter((photo) => photo.albumId !== albumId);
       return { cleanupPending: false };
     },
 

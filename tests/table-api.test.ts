@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { TableClient } = require("@azure/data-tables");
@@ -474,10 +474,16 @@ async function deletionGallery(t: TestContext) {
       method, params: { albumId, resource: recordId === undefined ? undefined : "photos", recordId: recordId || undefined },
       headers: new Headers(etag ? { "If-Match": etag } : {}), url: "http://localhost/api/albums",
     });
-  const upload = (identity: typeof ada, albumId: string, batch: string, index = 0, query = "") =>
+  const send = async (identity: typeof ada, method: string, albumId: string, resource: string,
+    { recordId, variant, query = "", body }: { recordId?: string; variant?: string; query?: string; body?: unknown } = {}) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method, params: { albumId, resource, recordId, variant }, headers: new Headers(),
+      url: `http://localhost/api/albums/${albumId}/${resource}${query}`, text: async () => JSON.stringify(body),
+    });
+  const upload = (identity: typeof ada, albumId: string, batch: string, index = 0, query = "", file = data) =>
     createGalleryApi({ table, media, authenticate: async () => identity })({
       method: "POST", params: { albumId, resource: "photos" }, headers: new Headers({ "X-Photo-Name": `${index}.jpg` }),
-      url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}${query}`, arrayBuffer: async () => data,
+      url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}${query}`, arrayBuffer: async () => file,
     });
   const choose = (identity: typeof ada, albumId: string, photoId: string) =>
     createGalleryApi({ table, media, authenticate: async () => identity })({
@@ -495,7 +501,7 @@ async function deletionGallery(t: TestContext) {
     for await (const _ of container.listBlobsFlat()) result++;
     return result;
   };
-  return { table, media, sweep, addAlbum, call, upload, choose, album, rows, blobCount };
+  return { table, media, sweep, addAlbum, call, send, upload, choose, album, rows, blobCount };
 }
 
 test("storage usage is measured per album for the global administrator only", { timeout: 60_000 }, async (t) => {
@@ -574,8 +580,8 @@ test("the Table estimate follows Azure's published record size formula", async (
   assert.deepEqual(result.unassigned, { original: 0, preview: 0, thumbnail: 0, total: 7 });
 });
 
-test("photo deletion checks ownership, keeps count and cover correct, and recovers from failed cleanup", { timeout: 60_000 }, async (t) => {
-  const { table, media, sweep, addAlbum, call, upload, album, blobCount } = await deletionGallery(t);
+test("photo deletion checks ownership, keeps count and cover correct, and leaves the files in the bin", { timeout: 60_000 }, async (t) => {
+  const { addAlbum, call, send, upload, album, blobCount } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
   await addAlbum("b", [[outsider, "Admin"]]);
   const batch = crypto.randomUUID();
@@ -593,7 +599,6 @@ test("photo deletion checks ownership, keeps count and cover correct, and recove
   assert.equal((await call(bob, "DELETE", "a", adas)).status, 403);
   assert.equal((await call(outsider, "DELETE", "b", ids[0])).status, 404, "an ID from another album is unknown");
   assert.equal((await album("a")).photoCount, 4);
-  assert.equal(await blobCount(), 12);
 
   const middle = await call(bob, "DELETE", "a", ids[1]);
   assert.equal(middle.status, 200, JSON.stringify(middle.jsonBody));
@@ -601,33 +606,172 @@ test("photo deletion checks ownership, keeps count and cover correct, and recove
   assert.equal(middle.jsonBody.album.photoCount, 3);
   assert.equal(middle.jsonBody.album.coverPhotoId, ids[0], "deleting another photo keeps the cover");
   assert.equal(middle.jsonBody.album.etag, (await album("a")).etag);
-  assert.equal(await blobCount(), 9);
   assert.equal((await call(bob, "GET", "a", ids[1])).status, 404);
+  assert.equal((await send(bob, "GET", "a", "photos", { recordId: ids[1], variant: "original" })).status, 404, "no new link opens it");
 
-  // The photo disappears at once even if its files cannot be removed yet.
-  const remove = media.remove;
-  media.remove = async () => { throw new Error("Storage offline"); };
-  const cover = await call(ada, "DELETE", "a", ids[0]);
-  assert.equal(cover.jsonBody.cleanupPending, true);
-  assert.equal(cover.jsonBody.album.coverPhotoId, ids[2]);
-  assert.equal((await call(ada, "GET", "a", ids[0])).status, 404);
-  assert.equal((await call(ada, "DELETE", "a", ids[0])).jsonBody.album.photoCount, 2, "a repeat must not count twice");
-  await assert.rejects(sweep(table, media, Date.now() + 7200_000), /offline/);
-  media.remove = remove;
-  assert.equal(await blobCount(), 9);
-  await sweep(table, media, Date.now() + 7200_000);
-  assert.equal(await blobCount(), 6);
-  assert.equal((await call(ada, "DELETE", "a", ids[0])).jsonBody.cleanupPending, false);
-
-  const replay = await upload(bob, "a", batch, 0);
-  assert.equal(replay.status, 410, "a late upload retry must not restore the photo");
+  assert.equal((await call(ada, "DELETE", "a", ids[0])).jsonBody.album.coverPhotoId, ids[2]);
+  const repeat = await call(ada, "DELETE", "a", ids[0]);
+  assert.deepEqual([repeat.status, repeat.jsonBody.cleanupPending, repeat.jsonBody.album.photoCount], [200, false, 2], "a repeat must not count twice");
+  assert.equal((await send(ada, "GET", "a", "bin")).jsonBody.items.length, 2, "a repeat must not delete the photo permanently");
+  assert.equal((await upload(bob, "a", batch, 0)).status, 410, "a late upload retry must not restore the photo");
   // Simultaneous deletions must count both and leave no dangling cover.
   const both = await Promise.all([call(ada, "DELETE", "a", ids[2]), call(ada, "DELETE", "a", adas)]);
   assert.deepEqual(both.map(({ status }) => status), [200, 200]);
   assert.deepEqual([(await album("a")).photoCount, (await album("a")).coverPhotoId], [0, ""]);
-  assert.equal(await blobCount(), 0);
+  assert.equal(await blobCount(), 12);
   const next = await upload(bob, "a", crypto.randomUUID());
   assert.equal((await album("a")).coverPhotoId, next.jsonBody.id);
+});
+
+test("binned photos are visible only to people who may restore them, and return with every detail", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, call, send, upload, choose, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[outsider, "Admin"]]);
+  const batch = crypto.randomUUID();
+  const [first, second] = [(await upload(bob, "a", batch, 0)).jsonBody.id, (await upload(bob, "a", batch, 1)).jsonBody.id];
+  const adas = (await upload(ada, "a", crypto.randomUUID())).jsonBody.id;
+  const list = async (identity: typeof ada) => (await call(identity, "GET", "a", "")).jsonBody.items;
+  const bin = async (identity: typeof ada) => (await send(identity, "GET", "a", "bin")).jsonBody.items.map(({ id }: { id: string }) => id);
+  const restore = (identity: typeof ada, recordId: string, albumId = "a") => send(identity, "POST", albumId, "bin", { recordId, variant: "restore" });
+  const thumbnail = async (identity: typeof ada, recordId: string) => (await send(identity, "GET", "a", "bin", { recordId, variant: "thumbnail" })).status;
+
+  // An older row without a recorded upload date, carrying a field this code does not know.
+  const rowKey = `${photoPrefix("a")}${first.slice(0, 21)}!${first}`;
+  const { uploadedAt: _, ...older } = await table.getEntity(partitionKey, rowKey);
+  await table.updateEntity({ ...older, date: "2001-07", addedLater: "kept" }, "Replace");
+  const before = await list(bob);
+  const row = await table.getEntity(partitionKey, rowKey);
+
+  await call(ada, "DELETE", "a", first);
+  await call(ada, "DELETE", "a", adas);
+  assert.deepEqual(await bin(ada), [first, adas]);
+  assert.deepEqual(await bin(bob), [first], "a Contributor sees only photos they uploaded");
+  for (const identity of [carol, outsider]) assert.equal((await send(identity, "GET", "a", "bin")).status, 403);
+  const [binned] = (await send(bob, "GET", "a", "bin")).jsonBody.items;
+  assert.equal(binned.deletedBy, "Ada");
+  assert.ok(Math.abs(Date.parse(binned.deletedAt) - Date.now()) < 60_000);
+  assert.equal(Date.parse(binned.expiresAt) - Date.parse(binned.deletedAt), 30 * 86_400_000);
+  assert.deepEqual([await thumbnail(ada, adas), await thumbnail(bob, first)], [200, 200]);
+  assert.deepEqual([await thumbnail(bob, adas), await thumbnail(carol, first), await thumbnail(ada, second)], [404, 403, 404]);
+  assert.equal((await choose(ada, "a", first)).status, 404);
+
+  assert.equal((await restore(carol, first)).status, 403);
+  assert.equal((await restore(bob, adas)).status, 403);
+  assert.equal((await restore(outsider, first, "b")).status, 404);
+  const restored = await restore(bob, first);
+  assert.equal(restored.status, 201, JSON.stringify(restored.jsonBody));
+  assert.deepEqual(restored.jsonBody.photo, before[0]);
+  assert.deepEqual([restored.jsonBody.album.photoCount, restored.jsonBody.album.coverPhotoId], [2, first], "the first photo is the automatic cover again");
+  assert.equal(restored.jsonBody.album.etag, (await album("a")).etag);
+  assert.equal((await restore(bob, first)).jsonBody.album.photoCount, 2, "a repeat must not count twice");
+  const { etag: _e, timestamp: rowTime, ...was } = row;
+  const { etag: _f, timestamp: _g, ...is } = await table.getEntity(partitionKey, rowKey);
+  assert.deepEqual(is, { ...was, uploadedAt: rowTime });
+  // A chosen cover stays when photos return, and restoring at the same time counts each photo once.
+  await choose(ada, "a", second);
+  await call(ada, "DELETE", "a", first);
+  await Promise.all([restore(ada, first), restore(ada, adas), restore(bob, first)]);
+  assert.deepEqual([(await album("a")).photoCount, (await album("a")).coverPhotoId], [3, second]);
+  assert.deepEqual(await list(bob), before);
+  assert.deepEqual(await bin(ada), []);
+});
+
+test("binned photos are deleted completely on request, when the bin is emptied and after 30 days", { timeout: 60_000 }, async (t) => {
+  const { table, media, sweep, addAlbum, call, send, upload, album, rows, blobCount } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"]]);
+  const batch = crypto.randomUUID();
+  const ids: string[] = [];
+  for (let index = 0; index < 6; index++) ids.push((await upload(index === 5 ? ada : bob, "a", index === 5 ? crypto.randomUUID() : batch, index)).jsonBody.id);
+  const elsewhere = (await upload(ada, "b", crypto.randomUUID())).jsonBody.id;
+  await call(ada, "DELETE", "b", elsewhere);
+  const erase = (identity: typeof ada, recordId: string) => send(identity, "DELETE", "a", "bin", { recordId });
+  const empty = (identity: typeof ada, until?: string) => send(identity, "DELETE", "a", "bin", { query: until ? `?until=${until}` : "" });
+  const bin = async () => (await send(ada, "GET", "a", "bin")).jsonBody.items;
+  const left = async (id: string) => (await rows()).find((row) => row.id === id);
+  const tombstone = async (id: string) => {
+    const { partitionKey: _, rowKey: __, etag: ___, timestamp: ____, ...rest } = await left(id);
+    assert.deepEqual(rest, { albumId: "a", id, kind: "photo", state: "deleted" }, "nothing about the photo is kept");
+  };
+  const day = 86_400_000;
+
+  assert.equal((await erase(ada, ids[0])).status, 404, "only a binned photo can be deleted permanently");
+  for (const id of ids) await call(ada, "DELETE", "a", id);
+  assert.equal((await erase(carol, ids[0])).status, 403);
+  assert.equal((await erase(bob, ids[5])).status, 403);
+  const own = await erase(bob, ids[0]);
+  assert.deepEqual([own.status, own.jsonBody.cleanupPending, own.jsonBody.album.photoCount], [200, false, 0]);
+  await tombstone(ids[0]);
+  assert.equal(await blobCount(), 18);
+  assert.equal((await erase(bob, ids[0])).jsonBody.cleanupPending, false, "a repeat is harmless");
+  assert.equal((await send(ada, "POST", "a", "bin", { recordId: ids[0], variant: "restore" })).status, 404);
+  assert.equal((await upload(bob, "a", batch, 0)).status, 410);
+
+  // Once deletion has started the photo cannot come back, even while its files cannot be removed.
+  const remove = media.remove;
+  media.remove = async () => { throw new Error("Storage offline"); };
+  assert.equal((await erase(ada, ids[1])).jsonBody.cleanupPending, true);
+  assert.equal((await send(ada, "POST", "a", "bin", { recordId: ids[1], variant: "restore" })).status, 404);
+  await assert.rejects(sweep(table, media, Date.now() + 2 * day), /offline/);
+  media.remove = remove;
+  await sweep(table, media, Date.now() + 29 * day);
+  await tombstone(ids[1]);
+  assert.deepEqual((await bin()).map(({ id }: { id: string }) => id), ids.slice(2), "photos stay for 30 days");
+
+  // Expiry can be interrupted and resumed as well, and leaves restored photos alone.
+  await send(ada, "POST", "a", "bin", { recordId: ids[2], variant: "restore" });
+  const expired = await left(ids[3]);
+  await table.updateEntity({ ...expired, deletedAt: new Date(Date.now() - 30 * day - 1000).toISOString() }, "Replace");
+  media.remove = async () => { throw new Error("Storage offline"); };
+  await assert.rejects(sweep(table, media), /offline/);
+  assert.equal((await left(ids[3])).state, "deleting");
+  media.remove = remove;
+  await sweep(table, media, Date.now() + 2 * day);
+  await tombstone(ids[3]);
+  assert.equal((await upload(bob, "a", batch, 3)).status, 410);
+  assert.equal(await blobCount(), 12);
+
+  // Emptying removes what the person saw, not a photo deleted by someone else since.
+  const until = (await bin()).map(({ deletedAt }: { deletedAt: string }) => deletedAt).sort().at(-1);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await call(bob, "DELETE", "a", ids[2]);
+  for (const identity of [bob, carol, outsider]) assert.equal((await empty(identity, until)).status, 403);
+  assert.equal((await empty(ada)).status, 400);
+  const emptied = await empty(ada, until);
+  assert.deepEqual([emptied.status, emptied.jsonBody.cleanupPending, emptied.jsonBody.remaining], [200, false, false]);
+  assert.equal(emptied.jsonBody.album.etag, (await album("a")).etag);
+  for (const id of ids.slice(4)) await tombstone(id);
+  assert.deepEqual((await bin()).map(({ id }: { id: string }) => id), [ids[2]]);
+  assert.equal(await blobCount(), 6, "another album's bin is untouched");
+});
+
+test("duplicates are found within one album, and in its bin only for people who may restore them", { timeout: 60_000 }, async (t) => {
+  const { addAlbum, call, send, upload } = await deletionGallery(t);
+  const picture = async (background: string) =>
+    await require("sharp")({ create: { width: 8, height: 8, channels: 3, background } }).jpeg().toBuffer();
+  const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  const [red, green, white] = [await picture("red"), await picture("green"), await picture("white")];
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"], [bob, "Contributor"]]);
+  const bobs = (await upload(bob, "a", crypto.randomUUID(), 0, "", red)).jsonBody.id;
+  const adas = (await upload(ada, "a", crypto.randomUUID(), 1, "", green)).jsonBody.id;
+  await upload(ada, "b", crypto.randomUUID(), 0, "", white);
+  assert.equal((await call(carol, "GET", "a", bobs)).jsonBody.digest, digest(red));
+
+  const digests = [red, green, white].map(digest);
+  const find = (identity: typeof ada, body: unknown = { digests }) => send(identity, "POST", "a", "duplicates", { body });
+  const found = async (identity: typeof ada) => (await find(identity)).jsonBody.items.map(({ id, inBin }: { id: string; inBin: boolean }) => [id, inBin]);
+  assert.deepEqual(await found(bob), [[bobs, false], [adas, false]], "another album's photo is never mentioned");
+  for (const identity of [carol, outsider]) assert.equal((await find(identity)).status, 403);
+  for (const body of [{}, { digests: [] }, { digests: ["x"] }, { digests, albumId: "b" }, { digests: Array(201).fill(digests[0]) }]) {
+    assert.equal((await find(ada, body)).status, 400);
+  }
+  await call(bob, "DELETE", "a", bobs);
+  await call(ada, "DELETE", "a", adas);
+  assert.deepEqual(await found(ada), [[bobs, true], [adas, true]]);
+  assert.deepEqual(await found(bob), [[bobs, true]]);
+  const again = (await upload(ada, "a", crypto.randomUUID(), 0, "", red)).jsonBody.id;
+  assert.deepEqual(await found(bob), [[again, false]], "a photo in the album is preferred over one in the bin");
 });
 
 test("photo dates are corrected together by editors without losing the upload date of older photos", { timeout: 60_000 }, async (t) => {
@@ -715,7 +859,8 @@ test("album deletion is Admin-only, removes only that album and resumes interrup
   const etag = (await album("a")).etag;
   for (const identity of [bob, carol, outsider]) assert.equal((await call(identity, "DELETE", "a", undefined, etag)).status, 403);
   assert.equal((await call(ada, "DELETE", "a")).status, 428);
-  assert.equal((await upload(bob, "a", crypto.randomUUID())).status, 201);
+  const binned = (await upload(bob, "a", crypto.randomUUID())).jsonBody.id;
+  assert.equal((await call(bob, "DELETE", "a", binned)).status, 200);
   assert.equal((await call(ada, "DELETE", "a", undefined, etag)).status, 412, "an upload since loading needs a new confirmation");
 
   // An upload that is still storing files when the album goes must not survive it.

@@ -1,5 +1,5 @@
 import { ValidationError, roles } from "./store.ts";
-import type { Album, Deletion, Field, GalleryStore, MediaLink, MediaUsage, Photo, Role, UploadProgress, User } from "./store.ts";
+import type { Album, BinnedPhoto, Deletion, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
@@ -59,6 +59,7 @@ export function createApiStore(
   const links = new Map<string, { url: string; expires: number }>();
   // An album load already in flight must not bring a deleted photo back.
   const deletedPhotos = new Set<string>();
+  const bins = new Map<string, readonly BinnedPhoto[]>();
   const coverDates = new Map<string, PhotoDates>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
@@ -113,9 +114,9 @@ export function createApiStore(
     return { items, canCreate: permission, canViewStorage: storage };
   }
 
-  function media(albumId: string, photoId: string): MediaLink {
+  function media(albumId: string, photoId: string, resource: "photos" | "bin" = "photos"): MediaLink {
     return async (variant, refresh) => {
-      const key = `${path(albumId)}/photos/${encodeURIComponent(photoId)}/${variant}`;
+      const key = `${path(albumId)}/${resource}/${encodeURIComponent(photoId)}/${variant}`;
       const cached = links.get(key);
       if (!refresh && cached && cached.expires > Date.now() + 30_000) return cached.url;
       links.delete(key);
@@ -185,9 +186,38 @@ export function createApiStore(
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
-      createdAt: optional(value.createdAt),
+      createdAt: optional(value.createdAt), binDays: pixels(value.binDays),
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
+  }
+
+  function photoFrom(albumId: string, value: unknown): Photo {
+    if (!object(value)) invalid();
+    const id = string(value.id);
+    return {
+      id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
+      contentType: typeof value.contentType === "string" ? value.contentType : undefined,
+      width: pixels(value.width), height: pixels(value.height), digest: optional(value.digest), ...datesFrom(value),
+      loadProperties: async () => propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(id)}`)),
+    };
+  }
+
+  function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
+    if (!object(value)) invalid();
+    const { loadProperties, ...photo } = photoFrom(albumId, value);
+    return {
+      ...photo, media: media(albumId, photo.id, "bin"),
+      deletedAt: string(value.deletedAt), deletedBy: string(value.deletedBy), expiresAt: string(value.expiresAt),
+    };
+  }
+
+  /** Takes over the album returned by a change of its recycle bin. */
+  function applyBin(id: string, value: unknown, binned: readonly BinnedPhoto[]): Deletion {
+    if (!object(value)) invalid();
+    const { photos, users } = requireAlbum(id);
+    replace({ ...albumFrom(value.album), photos, users });
+    bins.set(id, binned);
+    return { cleanupPending: value.cleanupPending === true };
   }
 
   function userFrom(value: unknown): User {
@@ -257,16 +287,7 @@ export function createApiStore(
       const album = albumFrom(await request(path(id)));
       if (!album.role) { replace(album); return; }
       const [photos, users] = await Promise.all([all(`${path(id)}/photos`), all(`${path(id)}/users`)]);
-      const loadedPhotos: Photo[] = photos.items.map((value) => {
-        if (!object(value)) invalid();
-        const photoId = string(value.id);
-        return {
-          id: photoId, name: string(value.name), url: "", media: media(id, photoId), canDelete: value.canDelete === true,
-          contentType: typeof value.contentType === "string" ? value.contentType : undefined,
-          width: pixels(value.width), height: pixels(value.height), ...datesFrom(value),
-          loadProperties: async () => propertyRows(await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`)),
-        };
-      });
+      const loadedPhotos = photos.items.map((value) => photoFrom(id, value));
       replace({ ...album, photos: loadedPhotos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`)), users: users.items.map(userFrom) });
     },
     async createAlbum(details) {
@@ -337,6 +358,45 @@ export function createApiStore(
       replace({ ...album, photos: previous.photos.filter((photo) => photo.id !== photoId), users: previous.users });
       return { cleanupPending: result.cleanupPending };
     },
+    bin: (id) => bins.get(id) ?? [],
+    async loadBin(id) {
+      const { items } = await all(`${path(id)}/bin`);
+      bins.set(id, items.map((item) => binnedFrom(id, item)).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)));
+    },
+    async restorePhoto(id, photoId) {
+      const result = await request(`${path(id)}/bin/${encodeURIComponent(photoId)}/restore`, "POST", {});
+      deletedPhotos.delete(`${id}/${photoId}`);
+      applyBin(id, result, (bins.get(id) ?? []).filter((photo) => photo.id !== photoId));
+    },
+    async deletePermanently(id, photoId) {
+      const photoPath = `${path(id)}/bin/${encodeURIComponent(photoId)}`;
+      const result = await request(photoPath, "DELETE");
+      forgetLinks(photoPath);
+      return applyBin(id, result, (bins.get(id) ?? []).filter((photo) => photo.id !== photoId));
+    },
+    async emptyBin(id) {
+      // Only what was shown is deleted, not what somebody else moved to the bin meanwhile.
+      const until = bins.get(id)?.[0]?.deletedAt;
+      if (!until) return { cleanupPending: false };
+      let result: unknown;
+      do result = await request(`${path(id)}/bin?until=${encodeURIComponent(until)}`, "DELETE");
+      while (object(result) && result.remaining === true);
+      forgetLinks(`${path(id)}/bin`);
+      return applyBin(id, result, []);
+    },
+    async findPhotos(id, digests) {
+      const wanted = [...new Set(digests)];
+      const found: KnownPhoto[] = [];
+      for (let start = 0; start < wanted.length; start += 200) {
+        const result = await request(`${path(id)}/duplicates`, "POST", { digests: wanted.slice(start, start + 200) });
+        if (!object(result) || !Array.isArray(result.items)) invalid();
+        found.push(...result.items.map((item: unknown) => {
+          if (!object(item)) invalid();
+          return { digest: string(item.digest), id: string(item.id), name: string(item.name), inBin: item.inBin === true };
+        }));
+      }
+      return found;
+    },
     async deleteAlbum(id): Promise<Deletion> {
       let result: unknown;
       try {
@@ -346,10 +406,11 @@ export function createApiStore(
         if (!(error instanceof GalleryApiError && error.status === 404)) throw error;
       }
       albums = albums.filter((album) => album.id !== id);
+      bins.delete(id);
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);

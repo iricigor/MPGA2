@@ -87,6 +87,38 @@ test("deletes one photo or one album without touching the others", () => {
   assert.equal(store.album(second.id)?.photos.length, 1);
 });
 
+test("deleted photos wait in their album's recycle bin and return to their place", () => {
+  const store = newStore();
+  const { id } = store.createAlbum(details("First"));
+  const other = store.createAlbum(details("Second")).id;
+  store.addPhotos(id, ["a.png", "b.png", "c.png"].map((name) => ({ ...photo(name), digest: name, date: "2001" })));
+  store.addPhotos(other, [photo("d.png")]);
+  const names = () => store.album(id)!.photos.map(({ name }) => name);
+  const [a, b] = store.album(id)!.photos;
+
+  store.setCover(id, b.id);
+  store.deletePhoto(id, a.id);
+  store.deletePhoto(id, b.id);
+  store.deletePhoto(other, store.album(other)!.photos[0].id);
+  assert.deepEqual(names(), ["c.png"]);
+  assert.equal(store.album(id)!.coverPhotoId, undefined);
+  assert.deepEqual(store.bin(id).map(({ name, deletedBy }) => [name, deletedBy]), [["b.png", "Ada"], ["a.png", "Ada"]]);
+  assert.equal(Date.parse(store.bin(id)[0].expiresAt) - Date.parse(store.bin(id)[0].deletedAt), 30 * 86_400_000);
+  assert.deepEqual(store.findPhotos(id, ["c.png", "a.png", "unknown", ""]).map(({ name, inBin }) => [name, inBin]),
+    [["c.png", false], ["a.png", true]]);
+
+  store.restorePhoto(id, a.id);
+  assert.deepEqual(names(), ["a.png", "c.png"]);
+  assert.deepEqual(store.album(id)!.photos[0], a);
+  store.deletePermanently(id, b.id);
+  store.restorePhoto(id, b.id);
+  assert.deepEqual([names(), store.bin(id)], [["a.png", "c.png"], []]);
+  store.deletePhoto(id, a.id);
+  store.emptyBin(id);
+  assert.deepEqual(store.bin(id), []);
+  assert.equal(store.bin(other).length, 1);
+});
+
 test("keeps users and roles separate for each album", () => {
   const store = newStore();
   const first = store.createAlbum(details("First"));

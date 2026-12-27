@@ -27,6 +27,10 @@ for (const [name, route, methods] of [
   ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET", "POST", "PATCH"]],
   ["media", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant}", ["GET"]],
   ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET", "DELETE"]],
+  ["bin", "albums/{albumId}/{resource:regex(^bin$)}", ["GET", "DELETE"]],
+  ["binnedPhoto", "albums/{albumId}/{resource:regex(^bin$)}/{recordId}", ["DELETE"]],
+  ["binnedPhotoAction", "albums/{albumId}/{resource:regex(^bin$)}/{recordId}/{variant}", ["GET", "POST"]],
+  ["duplicates", "albums/{albumId}/{resource:regex(^duplicates$)}", ["POST"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],
   ["membership", "albums/{albumId}/{resource:regex(^users$)}/{recordId}", ["PATCH", "DELETE"]],
 ]) {

@@ -162,9 +162,11 @@ export function storageView(
       ledger,
       empty,
       tableLine,
+      el("p", {}, "Album sizes include photos in their recycle bins."),
       el("div", { className: "storage-measured" }, measuredAt, refresh),
       el("details", { className: "storage-method muted" }, el("summary", {}, "How this is measured"), el("p", {},
         "Included: originals, previews, thumbnails and estimated gallery Table records. " +
+        "Photos in recycle bins count until they are removed for good. " +
         "Files outside current albums belong to deleted albums and are awaiting cleanup. " +
         "Excluded: storage service overhead and billing."),
       el("p", {},

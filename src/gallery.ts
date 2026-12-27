@@ -3,6 +3,7 @@ import { albumDateLabel, createAlbumsView } from "./albums-view";
 import { dateDialog } from "./date-dialog";
 import { el } from "./dom";
 import type { Child } from "./dom";
+import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
 import { field, submitForm } from "./forms";
 import { GalleryApiError } from "./gallery-api";
 import { icon } from "./icons";
@@ -11,6 +12,7 @@ import { createPhotoGrid } from "./photo-grid";
 import type { PhotoSelection } from "./photo-grid";
 import { readMetadata } from "./photo-properties";
 import { createPhotoViewer } from "./photo-viewer";
+import { binView } from "./recycle-bin";
 import { createShell } from "./shell";
 import { createStore, roles, ValidationError } from "./store";
 import type { Album, Deletion, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
@@ -24,14 +26,14 @@ type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
   | { name: "users"; albumId: string }
-  | { name: "details"; albumId: string }
+  | { name: "details" | "bin" | "duplicates"; albumId: string }
   | { name: "storage" };
 
 type View = GalleryView | { name: "profile"; returnTo: GalleryView };
 
 function albumIdOf(view: View): string {
   if (view.name === "album") return view.id;
-  return view.name === "users" || view.name === "details" ? view.albumId : "";
+  return "albumId" in view ? view.albumId : "";
 }
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -85,6 +87,8 @@ export function startGallery(
   let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
   const albumsState = { query: "" };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
+  /** Which copies to keep, as chosen on the duplicates page. */
+  const keptCopies = new Set<string>();
   /** A month chosen in the sidebar while another page was open. */
   let pendingPeriod: string | undefined;
 
@@ -174,7 +178,10 @@ export function startGallery(
         else if (next.name === "storage") {
           const measured = await store.storageUsage?.();
           if (current === navigation) usage = measured;
-        } else await store.loadAlbum?.(albumIdOf(next));
+        } else {
+          await store.loadAlbum?.(albumIdOf(next));
+          if (next.name === "bin" && mayEdit(store.album(next.albumId))) await store.loadBin?.(next.albumId);
+        }
       } catch (reason) {
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
@@ -196,7 +203,8 @@ export function startGallery(
     if (!active || current !== navigation) return;
     announce("");
     render();
-    if (sameAlbum) content.querySelector<HTMLElement>('.tabs [aria-current="page"]')?.focus();
+    const tab = sameAlbum && content.querySelector<HTMLElement>('.tabs [aria-current="page"]');
+    if (tab) tab.focus();
     else {
       window.scrollTo(0, 0);
       content.querySelector<HTMLElement>("h1")?.focus();
@@ -281,7 +289,11 @@ export function startGallery(
       );
     } else if (view.name === "users") {
       setContent(...albumHeader(album, "users"), ...usersView(album));
-    } else if (view.name === "details") {
+    } else if (view.name === "bin" && mayEdit(album)) {
+      setContent(...binPage(album));
+    } else if (view.name === "duplicates" && mayEdit(album)) {
+      setContent(...duplicatesPage(album));
+    } else if (view.name !== "album") {
       setContent(...albumHeader(album, "details"), ...detailsView(album));
     } else {
       showPhotos(album);
@@ -292,6 +304,7 @@ export function startGallery(
 
   const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
   const mayEdit = (album: Album | undefined) => !store.persistent || (album?.role !== "Reader" && album?.role !== null);
+  const isAdmin = (album: Album) => !store.persistent || album.role === "Admin";
 
   function updateShell(): void {
     const album = store.album(albumIdOf(view));
@@ -554,7 +567,7 @@ export function startGallery(
     return dialog;
   }
 
-  /** Asks before a permanent deletion; the action closes the dialog when it succeeds. */
+  /** Asks before a deletion; the action closes the dialog when it succeeds. */
   function deletionDialog(
     label: string,
     message: HTMLElement,
@@ -599,22 +612,109 @@ export function startGallery(
     return dialog;
   }
 
-  const deletedMessage = (name: string, { cleanupPending }: Deletion) =>
-    `"${name}" deleted.${cleanupPending ? " Some stored files could not be removed yet; cleanup will be retried automatically." : ""}`;
+  const deletedMessage = (what: string, { cleanupPending }: Deletion) =>
+    `${what} deleted.${cleanupPending ? " Some stored files could not be removed yet; cleanup will be retried automatically." : ""}`;
+
+  /** Says what deleting does; a service from before the recycle bin deletes at once. */
+  const deletionEffect = ({ title, binDays }: Album) => binDays
+    ? `will be moved to the recycle bin of "${title}" and can be restored for ${binDays} days.`
+    : `will be permanently deleted from "${title}" for all members. This cannot be undone.`;
 
   function photoDeletionDialog(album: Album, photo: Photo, onDeleted: () => void): HTMLDialogElement {
-    const message = el("p", {},
-      `"${photo.name}" will be permanently deleted from "${album.title}" for all members. This cannot be undone.`);
-    return deletionDialog("Delete photo", message, async (dialog) => {
+    return deletionDialog("Delete photo", el("p", {}, `"${photo.name}" ${deletionEffect(album)}`), async (dialog) => {
       const result = await store.deletePhoto(album.id, photo.id);
-      if (photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
       if (!active) return;
       // The dialog may already be closed, but the grid must still lose the photo.
       if (view.name === "album" && view.id === album.id) render();
-      announce(deletedMessage(photo.name, result));
+      announce(album.binDays ? `"${photo.name}" moved to the recycle bin.` : deletedMessage(`"${photo.name}"`, result));
       dialog.close();
       onDeleted();
     });
+  }
+
+  function revokeUrls(photos: readonly Photo[]): void {
+    for (const { url } of photos) if (photoUrls.delete(url)) URL.revokeObjectURL(url);
+  }
+
+  /** Shows a page of one album again after a change, unless the person has left it. */
+  function refreshPage(name: "bin" | "duplicates", albumId: string): void {
+    if (view.name !== name || view.albumId !== albumId) return;
+    render();
+    content.querySelector<HTMLElement>("h1")?.focus();
+  }
+
+  function binPage(album: Album): Node[] {
+    const photos = store.bin(album.id);
+    const permanently = (label: string, message: string, deleted: readonly Photo[], what: string, action: () => Deletion | Promise<Deletion>) =>
+      openDialog(deletionDialog(label, el("p", {}, message), async (dialog) => {
+        const result = await action();
+        revokeUrls(deleted);
+        if (!active) return;
+        dialog.close();
+        refreshPage("bin", album.id);
+        announce(deletedMessage(what, result));
+      }));
+    const empty = el("button", {
+      type: "button", className: "button danger",
+      onclick: () => permanently("Empty recycle bin",
+        `${photos.length === 1 ? "The photo" : `All ${photos.length} photos`} in the recycle bin of "${album.title}" will be permanently ` +
+        "deleted for all members. This cannot be undone.",
+        photos, count(photos.length, "photo"), () => store.emptyBin(album.id)),
+    }, "Empty recycle bin");
+    return [
+      backButton("Album details", { name: "details", albumId: album.id }),
+      pageHeader("Recycle bin", ...(isAdmin(album) && photos.length ? [empty] : [])),
+      el("p", { className: "muted album-facts" }, isAdmin(album) ? album.title : `${album.title} · Photos you added`),
+      ...binView({
+        photos, days: album.binDays ?? 30, load: thumbnails.add,
+        onRestore: async (photo) => {
+          try {
+            await store.restorePhoto(album.id, photo.id);
+          } catch (reason) {
+            if (active) announce(`"${photo.name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`, true);
+            return;
+          }
+          if (!active) return;
+          refreshPage("bin", album.id);
+          announce(`"${photo.name}" restored to "${album.title}".`);
+        },
+        onDelete: (photo) => permanently("Delete permanently",
+          `"${photo.name}" will be permanently deleted for all members. This cannot be undone.`,
+          [photo], `"${photo.name}"`, () => store.deletePermanently(album.id, photo.id)),
+      }),
+    ];
+  }
+
+  function duplicatesPage(album: Album): Node[] {
+    return [
+      backButton("Album details", { name: "details", albumId: album.id }),
+      pageHeader("Duplicates"),
+      el("p", { className: "muted album-facts" }, album.title),
+      ...duplicatesView({
+        album, coverId: coverPhoto(album)?.id, kept: keptCopies, load: thumbnails.add,
+        onDelete: (extras) => {
+          const copies = extras.length === 1 ? "1 extra copy" : `${extras.length} extra copies`;
+          openDialog(deletionDialog(extras.length === 1 ? "Delete extra copy" : "Delete extra copies", el("p", {},
+            `${copies} ${deletionEffect(album)} One copy of each photo stays in the album.`), async (dialog) => {
+            let done = 0;
+            let failure = "";
+            try {
+              for (const { id } of extras) {
+                await store.deletePhoto(album.id, id);
+                done++;
+              }
+            } catch (reason) {
+              failure = reason instanceof Error ? reason.message : "Please retry.";
+            }
+            if (!active) return;
+            dialog.close();
+            refreshPage("duplicates", album.id);
+            const moved = `${done === 1 ? "1 extra copy" : `${done} extra copies`} ${album.binDays ? "moved to the recycle bin" : "deleted"}.`;
+            announce(failure ? `${moved} ${extras.length - done} could not be deleted. ${failure}` : moved, Boolean(failure));
+          }));
+        },
+      }),
+    ];
   }
 
   let openingDeletion = false;
@@ -629,7 +729,8 @@ export function startGallery(
       const album = store.album(albumId);
       if (album) {
         message.textContent = `"${album.title}" and its ${count(album.photoCount ?? album.photos.length, "photo")} ` +
-          "will be permanently deleted for all members. This cannot be undone.";
+          `will be permanently deleted for all members${album.binDays ? ", including everything in its recycle bin" : ""}. ` +
+          "This cannot be undone.";
       }
       return album;
     }
@@ -637,6 +738,7 @@ export function startGallery(
       const album = await refresh();
       if (!active || navigation !== current || !album) return;
       openDialog(deletionDialog("Delete album", message, async () => {
+        const photos = [...album.photos, ...store.bin(albumId)];
         let result: Deletion;
         try {
           result = await store.deleteAlbum(albumId);
@@ -646,16 +748,14 @@ export function startGallery(
           throw new Error("This album changed. Check the photo count above before deleting it.");
         }
         uploads.removeAlbum(albumId);
-        for (const photo of album.photos) {
-          if (photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
-        }
+        revokeUrls(photos);
         if (!active || navigation !== current) return;
         // Replace the entry, so Back does not return to the deleted album.
         const next: View = { name: "albums" };
         history.replaceState(next, "");
         await show(next);
         if (active && view === next && !status.classList.contains("is-error")) {
-          announce(deletedMessage(album.title, result));
+          announce(deletedMessage(`"${album.title}"`, result));
         }
       }));
     } catch (reason) {
@@ -771,7 +871,10 @@ export function startGallery(
   }
 
   function detailsView(album: Album): Node[] {
-    const canDelete = !store.persistent || album.role === "Admin";
+    const link = (title: string, text: string, label: string, name: "bin" | "duplicates") => el("section", { className: "link-section" },
+      el("h2", {}, title),
+      el("p", { className: "muted" }, text),
+      el("button", { type: "button", className: "button", onclick: () => navigate({ name, albumId: album.id }) }, label));
     const estimate = albumDateLabel(album);
     const facts: [string, string][] = [
       ["Date", album.date || !estimate ? estimate || "Not set" : `${estimate}, estimated from its photos or files`],
@@ -788,9 +891,16 @@ export function startGallery(
           }, "Edit details")] : [])),
         el("dl", { className: "facts" },
           ...facts.flatMap(([term, value]) => [el("dt", {}, term), el("dd", {}, value)]))),
-      ...(canDelete ? [el("section", { className: "danger-section" },
+      ...(mayEdit(album) ? [
+        ...(album.binDays ? [link("Recycle bin", isAdmin(album)
+          ? `Deleted photos can be restored for ${album.binDays} days.`
+          : `Photos you added can be restored for ${album.binDays} days after they are deleted.`, "Open recycle bin", "bin")] : []),
+        link("Duplicates", "Find photos that were added more than once.", "Find duplicates", "duplicates"),
+      ] : []),
+      ...(isAdmin(album) ? [el("section", { className: "danger-section" },
         el("h2", {}, "Delete this album"),
-        el("p", { className: "muted" }, "Removes the album and all its photos for every member. This cannot be undone."),
+        el("p", { className: "muted" },
+          `Removes the album${album.binDays ? ", its recycle bin" : ""} and all its photos for every member. This cannot be undone.`),
         el("button", {
           type: "button", className: "button danger", onclick: () => void confirmAlbumDeletion(album.id),
         }, "Delete album"))] : []),
@@ -860,10 +970,52 @@ export function startGallery(
     }
   }
 
+  /** Checks the chosen files, and asks what to do about those the album already has. */
   async function addPhotos(albumId: string, files: File[]): Promise<void> {
-    if (files.length === 0) {
-      return;
-    }
+    const title = store.album(albumId)?.title;
+    if (!files.length || title === undefined) return;
+    announce("Checking for duplicates…");
+    const digests: string[] = [];
+    // One at a time, because each file is held in memory.
+    for (const file of files) digests.push(await fileDigest(file));
+    // Without an answer, files that were chosen twice are still pointed out.
+    const known = await Promise.resolve(store.findPhotos(albumId, digests.filter(Boolean))).catch(() => []);
+    if (!active) return;
+    announce("");
+    const matches = matchFiles(files.map(({ name }, index) => ({ name, digest: digests[index] })), known);
+    if (!matches.some(Boolean)) return uploadPhotos(albumId, files, digests);
+    openDialog(duplicateFilesDialog({
+      albumTitle: title, files, matches,
+      onChoice: async (choice) => {
+        if (choice === "upload") return uploadPhotos(albumId, files, digests);
+        const wanted = files.flatMap((file, index) => matches[index] ? [] : [{ file, digest: digests[index] }]);
+        const binned = choice === "restore"
+          ? new Map(matches.flatMap((match) => match && "photo" in match && match.photo.inBin ? [[match.photo.id, match.photo.name]] : []))
+          : new Map<string, string>();
+        const messages: string[] = [];
+        let failed = false;
+        for (const [id, name] of binned) {
+          try {
+            await store.restorePhoto(albumId, id);
+            messages.push(`"${name}" restored from the recycle bin.`);
+          } catch (reason) {
+            failed = true;
+            messages.push(`"${name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`);
+          }
+        }
+        const skipped = matches.filter((match) => match && !("photo" in match && binned.has(match.photo.id))).length;
+        if (skipped) messages.push(`${count(skipped, "duplicate")} skipped.`);
+        if (!active) return;
+        announce(messages.join(" "), failed);
+        if (wanted.length) await uploadPhotos(albumId, wanted.map(({ file }) => file), wanted.map(({ digest }) => digest), messages, failed);
+        else if (binned.size) await refreshUploads(albumId);
+      },
+    }));
+  }
+
+  async function uploadPhotos(
+    albumId: string, files: File[], digests: readonly string[], messages: string[] = [], failed = false,
+  ): Promise<void> {
     if (store.uploadPhotos) {
       const album = store.album(albumId);
       if (!album) return;
@@ -875,7 +1027,7 @@ export function startGallery(
     announce("Adding photos…");
     const accepted: Omit<Photo, "id">[] = [];
     const rejected: string[] = [];
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
       const url = URL.createObjectURL(file);
       photoUrls.add(url);
       const usable = file.type.startsWith("image/") && (await canDisplay(url));
@@ -886,7 +1038,7 @@ export function startGallery(
       if (usable) {
         const metadata = await readMetadata(file).catch(() => []);
         accepted.push({
-          name: file.name, url, file,
+          name: file.name, url, file, digest: digests[index],
           captured: metadata.find(([label]) => label === "Date taken")?.[1],
           fileDate: new Date(file.lastModified).toISOString(),
           uploadedAt: new Date().toISOString(),
@@ -910,7 +1062,6 @@ export function startGallery(
       }
     }
 
-    const messages: string[] = [];
     if (accepted.length > 0) {
       messages.push(`${count(accepted.length, "photo")} added.`);
     }
@@ -919,7 +1070,7 @@ export function startGallery(
         `Not added because this browser cannot show them as images: ${rejected.join(", ")}.`,
       );
     }
-    announce(messages.join(" "), rejected.length > 0);
+    announce(messages.join(" "), failed || rejected.length > 0);
   }
 
   function roleSelect(selected: Role): HTMLSelectElement {
@@ -1043,8 +1194,8 @@ export function startGallery(
         list,
         el("dl", { className: "facts role-help" },
           el("dt", {}, "Reader"), el("dd", {}, "Sees the photos, including originals and GPS details."),
-          el("dt", {}, "Contributor"), el("dd", {}, "Also adds photos, edits details and dates, and deletes their own uploads."),
-          el("dt", {}, "Admin"), el("dd", {}, "Also manages people, and deletes any photo or the album."))),
+          el("dt", {}, "Contributor"), el("dd", {}, "Also adds photos, edits details and dates, and deletes or restores photos they added."),
+          el("dt", {}, "Admin"), el("dd", {}, "Also manages people, deletes or restores any photo, and deletes the album."))),
     ];
   }
 

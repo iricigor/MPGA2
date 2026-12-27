@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
+const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
 
 const maxBytes = 25_000_000;
 const maxPixels = 50_000_000;
@@ -146,41 +146,19 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag
   }
 }
 
-async function deletePhoto(request, identity, { table, media, get, access, guard, findPhoto, deletionRule }) {
-  const { albumId, recordId } = request.params;
-  const row = await retryConflict(async () => {
-    const { album, member } = await access(albumId, identity, allowed);
-    const photo = await findPhoto(albumId, recordId);
-    if (!["ready", "deleting", "deleted"].includes(photo?.state)) throw new ApiError(404, "Photo not found.");
-    if (!await deletionRule(albumId, member, identity)(photo)) {
-      throw new ApiError(403, "Contributors can delete only photos they uploaded.");
-    }
-    if (photo.state !== "ready") return photo;
-    const changes = { photoCount: Math.max(0, album.photoCount - 1) };
-    if (album.coverPhotoId === photo.id) {
-      let cover = "";
-      for await (const candidate of listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`)) {
-        if (candidate.id === photo.id) continue;
-        cover = candidate.id;
-        break;
-      }
-      changes.coverPhotoId = cover;
-      changes.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
-    }
-    // The count changes only together with leaving "ready", so a retry cannot decrement twice.
-    await table.submitTransaction([guard({ ...album, ...changes }), ["update", {
-      partitionKey, rowKey: photo.rowKey, albumId, id: photo.id, kind: "photo", state: "deleting",
-      ...(photo.blobPrefix ? { blobPrefix: photo.blobPrefix } : {}),
-    }, "Replace", { etag: photo.etag }]]);
-    return get(photo.rowKey);
-  });
-  if (row?.state !== "deleting") return { cleanupPending: false };
-  try {
-    await finishPhoto(table, media, row);
-    return { cleanupPending: false };
-  } catch {
-    return { cleanupPending: true };
+/** Starts permanent deletion: from here on the photo cannot be restored and keeps no details. */
+const deletingRow = ({ rowKey, albumId, id, blobPrefix, etag }) => ["update", {
+  partitionKey, rowKey, albumId, id, kind: "photo", state: "deleting", ...(blobPrefix ? { blobPrefix } : {}),
+}, "Replace", { etag }];
+
+/** Counts a photo that becomes visible in the album, and lets the first photo be the automatic cover. */
+function addToAlbum(album, id) {
+  const position = orderedPhotoId.test(id) ? id.slice(0, 21) : "";
+  if (!album.coverPhotoId || (position && album.coverPosition && position < album.coverPosition)) {
+    album.coverPhotoId = id;
+    album.coverPosition = position;
   }
+  album.photoCount++;
 }
 
 /**
@@ -253,8 +231,17 @@ async function sweep(table, media, now = Date.now()) {
     catch (error) { if (!isStatus(error, 404, 412)) failure ??= error; }
   }
   const states = "(state eq 'pending' or state eq 'cleaning' or state eq 'deleting')";
-  for await (const row of listRows(table, `kind eq 'photo' and ${states} and Timestamp lt datetime'${cutoff}'`)) {
-    if (row.state === "deleting") await attempt(() => finishPhoto(table, media, row));
+  const expired = new Date(now - binDays * 86_400_000).toISOString();
+  for await (const row of listRows(table, `kind eq 'photo' and ((${states} and Timestamp lt datetime'${cutoff}')` +
+    ` or (state eq 'binned' and deletedAt lt '${expired}'))`)) {
+    if (row.state === "binned") {
+      await attempt(async () => {
+        // The ETag lets only one of a restore and this expiry succeed.
+        const [, deleting, mode, options] = deletingRow(row);
+        const { etag } = await table.updateEntity(deleting, mode, options);
+        await finishPhoto(table, media, { ...deleting, etag });
+      });
+    } else if (row.state === "deleting") await attempt(() => finishPhoto(table, media, row));
     else if (row.blobPrefix) await attempt(() => discard(table, media, row));
   }
   for await (const marker of listRows(table, `${withPrefix("a!")} and kind eq 'deleted-album'`)) {
@@ -317,6 +304,7 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   const rowKey = photoKey(albumId, id);
   const existing = await get(rowKey);
   if (existing) {
+    if (existing.state === "binned") throw new ApiError(410, "This photo is in the recycle bin. Restore it there, or add the file again.");
     if (["deleting", "deleted"].includes(existing.state)) throw new ApiError(410, "This photo was deleted. Add the file again to restore it.");
     if (existing.digest !== digest || existing.name !== filename) throw new ApiError(409, "File changed for this upload ID.");
     if (existing.state === "ready") return { id };
@@ -334,11 +322,7 @@ async function upload(request, identity, { table, media, get, access, guard }) {
     await media.write(blobPrefix, "thumbnail", thumbnail, "image/webp");
     await retryConflict(async () => {
       const { album } = await authorize();
-      if (!album.coverPhotoId || (album.coverPosition && position < album.coverPosition)) {
-        album.coverPhotoId = id;
-        album.coverPosition = position;
-      }
-      album.photoCount++;
+      addToAlbum(album, id);
       await table.submitTransaction([guard(album), ["update", { ...photo, state: "ready" }, "Replace", { etag }]]);
     });
     return { id };
@@ -379,4 +363,7 @@ async function setDate(albumId, photoIds, date, identity, { table, access, guard
   return { album, member, photos: photos.filter((photo) => photo?.state === "ready") };
 }
 
-module.exports = { processPhoto, upload, setCover, setDate, deletePhoto, deleteAlbum, sweep };
+module.exports = {
+  processPhoto, upload, setCover, setDate, deleteAlbum, sweep,
+  allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum,
+};

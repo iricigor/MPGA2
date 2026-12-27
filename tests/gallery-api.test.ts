@@ -226,6 +226,75 @@ test("deletions update the cached album, survive a racing load and treat a missi
   assert.ok(deletes[1].match);
 });
 
+test("the recycle bin lists the latest deletion first and keeps the album in step", async () => {
+  const binned = (id: string, deletedAt: string) =>
+    ({ id, name: `${id}.jpg`, canDelete: true, digest: id, deletedAt, deletedBy: "Ada", expiresAt: "2026-02-20T00:00:00.000Z" });
+  const [early, late, latest] = ["2026-01-01", "2026-01-02", "2026-01-03"].map((day) => `${day}T00:00:00.000Z`);
+  const calls: string[] = [];
+  let version = 1;
+  let empties = 0;
+  const store = createApiStore(currentUser, async () => "token", async (url, options) => {
+    const path = String(url).replace("/api/albums", "");
+    const method = options?.method ?? "GET";
+    if (path.endsWith("/thumbnail")) return Response.json({ url: `https://test.blob.core.windows.net/${path}`, expiresOn: new Date(Date.now() + 300_000) });
+    if (method === "GET" && path === "/one/bin") {
+      return Response.json({ items: [binned("a", early), binned("b", latest), binned("c", late)], cursor: null });
+    }
+    if (method === "GET") {
+      if (path === "") return Response.json({ items: [album], cursor: null, canCreate: true });
+      return Response.json(path === "/one" ? { ...album, binDays: 30 } : { items: [], cursor: null });
+    }
+    calls.push(`${method} ${path}`);
+    return Response.json({ cleanupPending: false, remaining: path.includes("until") && ++empties < 2, album: { ...album, photoCount: 1, etag: `v${++version}`, binDays: 30 } });
+  });
+  await store.load!();
+  assert.equal(store.album("one")!.binDays, undefined, "an older API deletes at once");
+  await store.loadAlbum!("one");
+  assert.equal(store.album("one")!.binDays, 30);
+  await store.loadBin!("one");
+  assert.deepEqual(store.bin("one").map(({ id }) => id), ["b", "c", "a"]);
+  assert.match(await store.bin("one")[0].media!("thumbnail"), /\/one\/bin\/b\/thumbnail$/, "a binned photo is not read as an album photo");
+
+  await store.restorePhoto("one", "c");
+  assert.deepEqual([store.album("one")!.etag, store.album("one")!.photoCount], ["v2", 1]);
+  await store.deletePermanently("one", "b");
+  assert.deepEqual(store.bin("one").map(({ id }) => id), ["a"]);
+  await store.loadBin!("one");
+  await store.emptyBin("one");
+  assert.deepEqual(store.bin("one"), []);
+  const until = `DELETE /one/bin?until=${encodeURIComponent(latest)}`;
+  assert.deepEqual(calls, ["POST /one/bin/c/restore", "DELETE /one/bin/b", until, until], "emptying repeats until nothing remains");
+});
+
+test("a restored photo is shown again by the next load, and digests are looked up in batches", async () => {
+  const batches: number[] = [];
+  const store = createApiStore(currentUser, async () => "token", async (url, options) => {
+    const path = String(url);
+    if (path.endsWith("/duplicates")) {
+      const { digests } = JSON.parse(String(options!.body)) as { digests: string[] };
+      batches.push(digests.length);
+      return Response.json({ items: [{ digest: digests[0], id: "first", name: "a.jpg", inBin: false }] });
+    }
+    if (options?.method && options.method !== "GET") return Response.json({ cleanupPending: false, album });
+    if (path.endsWith("/albums")) return Response.json({ items: [album], cursor: null, canCreate: true });
+    if (path.endsWith("/photos")) return Response.json({ items: [{ id: "first", name: "a.jpg", digest: "d" }], cursor: null });
+    return Response.json(path.endsWith("/users") ? { items: [], cursor: null } : album);
+  });
+  await store.load!();
+  await store.loadAlbum!("one");
+  assert.equal(store.album("one")!.photos[0].digest, "d");
+  await store.deletePhoto("one", "first");
+  await store.loadAlbum!("one");
+  assert.equal(store.album("one")!.photos.length, 0);
+  await store.restorePhoto("one", "first");
+  await store.loadAlbum!("one");
+  assert.equal(store.album("one")!.photos.length, 1);
+
+  const digests = Array.from({ length: 250 }, (_, index) => String(index));
+  const found = await store.findPhotos("one", [...digests, ...digests]);
+  assert.deepEqual([batches, found.map(({ digest }) => digest)], [[200, 50], ["0", "200"]]);
+});
+
 test("storage usage is offered only when the server says so, and malformed sizes are never shown as zero", async (t) => {
   const sizes = { original: 5, preview: 3, thumbnail: 1, total: 9 };
   const usage = { measuredAt: "2026-01-02T03:04:05.000Z", albums: [{ id: "one", title: "Album", ...sizes }],
