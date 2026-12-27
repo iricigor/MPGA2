@@ -1,0 +1,12 @@
+buildscript {
+    dependencies {
+        // The Android plugin brings its own, older Kotlin. Raise it to match the compiler plugins below.
+        classpath(libs.kotlin.gradle.plugin)
+    }
+}
+
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.compose.compiler) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+}
