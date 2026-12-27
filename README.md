@@ -109,6 +109,7 @@ unchanged in private Blob Storage. It applies EXIF orientation and strips
 metadata for WebP thumbnails (512 px, quality 80) and viewer previews (2048 px,
 quality 85), preserving aspect ratio without enlarging smaller photos.
 All album members can view original files and saved camera/GPS properties.
+A photo that decodes but has unreadable EXIF is accepted without those properties.
 Downloaded originals retain embedded metadata, including location.
 
 Upload results appear in a collapsed footer below the gallery, with live totals
