@@ -21,6 +21,27 @@ test.afterAll(() => server.close());
 const member = { items: [{ id: "one", title: "Secret album", role: null }], cursor: null, canCreate: false };
 const noMembership = { error: "Denied.", code: "no_membership" };
 
+for (const width of [360, 1280]) {
+  test(`application icon stays beside the gallery name at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    const brand = page.locator(".gallery-brand");
+    const icon = brand.locator("img");
+    await expect(icon).toBeVisible();
+    await expect(brand).toHaveText("Photo Gallery App");
+    expect(await icon.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    const brandBox = (await brand.boundingBox())!;
+    const iconBox = (await icon.boundingBox())!;
+    expect(iconBox.x).toBe(brandBox.x);
+    expect(iconBox.width).toBe(32);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: /Open your profile/ }).click();
+    await expect(icon).toBeVisible();
+  });
+}
+
 async function startGallery(page: import("@playwright/test").Page) {
   await page.goto(`${origin}privacy.html`);
   // Run the real gallery and API client without a live authentication service.

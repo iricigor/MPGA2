@@ -73,6 +73,8 @@ Smaller icons are resampled from the full-size artwork using premultiplied alpha
 so their antialiased edges do not carry a white background fringe.
 All PNG and ICO sizes have transparent backgrounds, preserving the aperture
 artwork and its internal white separators on light and dark browser tabs.
+The same application artwork appears at the top left of the sign-in card and
+gallery header in both the web and Android apps, beside the application name.
 
 ## Current state
 
