@@ -9,7 +9,8 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    # The offline Microsoft OAuth tests exercise Windows DPAPI export.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,7 +26,7 @@ jobs:
         run: |
           #Requires -Version 7.0
           $PSVersionTable.PSVersion
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
         id: chromium
       - run: npm test
       - run: npm run test:access
