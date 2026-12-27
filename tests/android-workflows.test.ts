@@ -5,9 +5,11 @@ import { test } from "node:test";
 
 const release = readFileSync(new URL("../.github/workflows/android-release.yml", import.meta.url), "utf8");
 const development = readFileSync(new URL("../.github/workflows/android-development.yml", import.meta.url), "utf8");
+const publication = readFileSync(new URL("../.github/workflows/android-publish.yml", import.meta.url), "utf8");
 
-function guard(workflow: string): string {
-  const script = workflow.match(/        run: \|\r?\n((?:          .*\r?\n)+)/)?.[1];
+function guard(workflow: string, step?: string): string {
+  const source = step ? workflow.slice(workflow.indexOf(`- name: ${step}`)) : workflow;
+  const script = source.match(/        run: \|\r?\n((?:          .*\r?\n)+)/)?.[1];
   assert.ok(script, "The workflow job must contain an explicit script.");
   return script.replace(/^          /gm, "");
 }
@@ -38,7 +40,12 @@ test("production APK automation accepts only main pushes and manual runs", () =>
 });
 
 test("production signing stays main-only and automatic for Android-related changes", () => {
-  assert.match(release, /on:\r?\n  push:\r?\n    branches: \[main\]\r?\n    paths:\r?\n      - android\/\*\*\r?\n      - \.github\/workflows\/android-release\.yml\r?\n      - tests\/android-workflows\.test\.ts\r?\n  workflow_dispatch:/);
+  assert.match(release, /on:\r?\n  push:\r?\n    branches: \[main\]\r?\n    paths:\r?\n      - android\/\*\*/);
+  for (const path of [".github/workflows/android-release.yml", ".github/workflows/android-publish.yml",
+    "tests/android-workflows.test.ts", "scripts/prepare-android-update.mjs", "tests/android-update.test.ts"]) {
+    assert.ok(release.includes(`      - ${path}\n`) || release.includes(`      - ${path}\r\n`));
+  }
+  assert.match(release, /  workflow_dispatch:/);
   assert.match(release, /concurrency:\r?\n  group: android-production-release\r?\n  cancel-in-progress: false/);
   assert.doesNotMatch(release, /pull_request:|pull_request_target:|workflow_run:|id-token:|inputs\./);
   assert.doesNotMatch(release.slice(0, release.indexOf("  publish-release:")), /contents: write|gh release/);
@@ -64,6 +71,9 @@ test("version allocation stays increasing and rejects retries, superseded runs a
     ["12", "0.1.0\n0.1.9", "0", "version_code=13\nversion_name=0.1.11"],
     ["2147483646", "0.1.0", "0", "version_code=2147483647\nversion_name=0.1.2147483645"],
     ["2", "0.1.1", "0", ""], ["2", "0.1.10", "0", ""], ["2", "0.2.0", "0", ""],
+    ["3", "0.1.0\n0.1.1 3", "0", "version_code=4\nversion_name=0.1.2"],
+    ["3", "0.1.0 9", "0", ""], ["3", "0.1.2 4", "0", ""],
+    ["3", "0.1.0 999999999999999999999", "0", ""],
     ["2", "0.1.0", "1", ""], ["0", "", "0", ""], ["2147483647", "", "0", ""],
     ["999999999999", "", "0", ""], ["2; echo unsafe", "", "0", ""], ["", "", "0", ""],
   ]) {
@@ -87,9 +97,12 @@ test("stable publication uses this run's signed APK and happens only after succe
   assert.match(job, /if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
   assert.match(job, /permissions:\r?\n      contents: write\r?\n      actions: read/);
   assert.match(job, /uses: actions\/download-artifact@v8\r?\n        with:\r?\n          name: galleb-signed-apk\r?\n          path: release/);
+  assert.match(job, /node scripts\/prepare-android-update\.mjs release\/galleb-release\.apk release\/badging\.txt release\/galleb-update\.json/);
+  assert.match(job, /apksigner" verify release\/galleb-release\.apk/);
+  assert.match(job, /test "\$\(jq -er '\.versionCode' release\/galleb-update\.json\)" == "\$VERSION_CODE"/);
   assert.doesNotMatch(job, /secrets\.|run-id:|repository:|--clobber/);
 
-  const script = guard(job);
+  const script = guard(job, "Publish GitHub Release with signed APK");
   const mock = `gh() {
     if [[ "$1" == "api" ]]; then
       printf '%s' "$EXISTING_REF"
@@ -102,7 +115,7 @@ test("stable publication uses this run's signed APK and happens only after succe
     return 0
   }\n`;
   for (const [existingRef, apiStatus, createStatus] of [
-    ["", "0", "0"], ["refs/tags/android-v0.1.0", "0", "0"], ["", "1", "0"], ["", "0", "1"],
+    ["", "0", "0"], ["refs/tags/android-v0.1.0-2", "0", "0"], ["", "1", "0"], ["", "0", "1"],
   ]) {
     const result = spawnSync("bash", ["-c", mock + script], {
       encoding: "utf8",
@@ -116,12 +129,12 @@ test("stable publication uses this run's signed APK and happens only after succe
     assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
     if (success) {
       const args = result.stdout.trim().split(/\r?\n/);
-      assert.deepEqual(args.slice(0, 4), ["release", "create", "android-v0.1.0", "release/galleb-release.apk"]);
+      assert.deepEqual(args.slice(0, 5), ["release", "create", "android-v0.1.0-2", "release/galleb-release.apk", "release/galleb-update.json"]);
       assert.equal(args[args.indexOf("--target") + 1], "a".repeat(40));
       assert.ok(args.includes("--draft"));
       assert.ok(args.includes("--latest=false"));
       assert.deepEqual(args.slice(args.indexOf("edit") - 1), [
-        "release", "edit", "android-v0.1.0", "--repo", "iricigor/MPGA2", "--draft=false", "--latest",
+        "release", "edit", "android-v0.1.0-2", "--repo", "iricigor/MPGA2", "--draft=false", "--latest",
       ]);
     } else {
       assert.doesNotMatch(result.stdout, /^edit$/m);
@@ -147,4 +160,41 @@ test("development artifact requires main without any production approval or sign
     assert.ifError(result.error);
     assert.equal(result.status, ref === "refs/heads/main" ? 0 : 1, result.stdout + result.stderr);
   }
+});
+
+test("publishing updates requires separate main-only approval and a numeric signed run ID", () => {
+  for (const [ref, approved, run] of [
+    ["refs/heads/main", "true", "1234"],
+    ["refs/heads/feature", "true", "1234"],
+    ["refs/tags/v1", "true", "1234"],
+    ["refs/heads/main", "false", "1234"],
+    ["refs/heads/main", "true", ""],
+    ["refs/heads/main", "true", "123; echo unsafe"],
+  ]) {
+    const result = spawnSync("bash", ["-c", guard(publication)], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_REF: ref, APPROVED: approved, RUN_ID: run },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, ref === "refs/heads/main" && approved === "true" && run === "1234" ? 0 : 1,
+      result.stdout + result.stderr);
+  }
+});
+
+test("publication uses a protected signed artifact and stages both assets before going live", () => {
+  assert.match(publication, /group: android-production-release/);
+  assert.match(publication, /\(\.event == "workflow_dispatch" or \.event == "push"\)/);
+  assert.match(publication, /publish:\r?\n    needs: validate-dispatch\r?\n    runs-on: ubuntu-latest\r?\n    environment: android-release/);
+  assert.match(publication, /\.path == "\.github\/workflows\/android-release\.yml"/);
+  assert.match(publication, /\.head_branch == "main"/);
+  assert.match(publication, /\.head_repository.full_name == \$repo/);
+  assert.match(publication, /\.conclusion == "success"/);
+  assert.match(publication, /--name galleb-signed-apk/);
+  assert.match(publication, /apksigner" verify/);
+  assert.match(publication, /code <= previous/);
+  assert.match(publication, /gh api --paginate --slurp .* \| jq 'add'/);
+  assert.doesNotMatch(publication, /--slurp.*--jq/);
+  assert.match(publication, /gh release create "\$tag" .*galleb-release\.apk" "\$metadata"/);
+  assert.ok(publication.indexOf("--draft --title") < publication.indexOf('gh release edit "$tag" --draft=false --latest'));
+  assert.doesNotMatch(publication, /secrets\.|pull_request:|push:|sign --ks/);
 });

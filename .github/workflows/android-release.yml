@@ -6,7 +6,10 @@ on:
     paths:
       - android/**
       - .github/workflows/android-release.yml
+      - .github/workflows/android-publish.yml
       - tests/android-workflows.test.ts
+      - scripts/prepare-android-update.mjs
+      - tests/android-update.test.ts
   workflow_dispatch:
 
 concurrency:
@@ -48,8 +51,23 @@ jobs:
           # Run 1 shipped 0.1.0/code 2. Retries keep their version; failed runs can leave gaps.
           version_code=$((run_number + 1))
           version_name="0.1.$((run_number - 1))"
-          existing_versions=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-            --jq '.[] | .tag_name | select(test("^android-v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("android-v")')
+          existing_releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | .tag_name | capture("^android-v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)(?:-(?<code>[0-9]+))?$")? | "\(.version) \(.code // "")"')
+          existing_versions=""
+          while read -r existing_version existing_code; do
+            [[ -n "$existing_version" ]] || continue
+            existing_versions+="$existing_version"$'\n'
+            if [[ -n "$existing_code" ]]; then
+              if [[ ! "$existing_code" =~ ^[0-9]{1,10}$ ]] || (( 10#$existing_code > 2147483647 )); then
+                echo "::error::An existing Android release has an invalid version code."
+                exit 1
+              fi
+              if (( version_code <= 10#$existing_code )); then
+                echo "::error::Version code $version_code is not newer than existing Android code $existing_code."
+                exit 1
+              fi
+            fi
+          done <<< "$existing_releases"
           latest_version=$(printf '%s\n' "$existing_versions" "$version_name" | sort -Vu | tail -n 1)
           if [[ "$latest_version" != "$version_name" ]] || grep -Fxq "$version_name" <<< "$existing_versions"; then
             echo "::error::Version $version_name is already released or superseded. Start a new workflow run; releases are never overwritten or downgraded."
@@ -130,10 +148,37 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: build-tools;36.0.0
       - uses: actions/download-artifact@v8
         with:
           name: galleb-signed-apk
           path: release
+      - name: Verify APK and generate update metadata
+        env:
+          VERSION_CODE: ${{ needs.prepare-release.outputs.version_code }}
+          VERSION_NAME: ${{ needs.prepare-release.outputs.version_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify release/galleb-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging release/galleb-release.apk > release/badging.txt
+          node scripts/prepare-android-update.mjs release/galleb-release.apk release/badging.txt release/galleb-update.json
+          test "$(jq -er '.versionCode' release/galleb-update.json)" == "$VERSION_CODE"
+          test "$(jq -er '.versionName' release/galleb-update.json)" == "$VERSION_NAME"
       - name: Publish GitHub Release with signed APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -143,14 +188,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="android-v$VERSION_NAME"
+          tag="android-v$VERSION_NAME-$VERSION_CODE"
           existing_ref=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
             --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")
           if [[ -n "$existing_ref" ]]; then
             echo "::error::Tag $tag already exists. Choose a new version; existing releases are never overwritten."
             exit 1
           fi
-          gh release create "$tag" release/galleb-release.apk \
+          gh release create "$tag" release/galleb-release.apk release/galleb-update.json \
             --repo "$GH_REPO" --target "$GITHUB_SHA" \
             --title "Galleb Android $VERSION_NAME" --draft --latest=false \
             --notes "Signed production Android APK. Version code: $VERSION_CODE. Built from $GITHUB_SHA."
