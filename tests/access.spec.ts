@@ -42,20 +42,69 @@ for (const width of [360, 1280]) {
   });
 }
 
-async function startGallery(page: import("@playwright/test").Page) {
+async function startGallery(page: import("@playwright/test").Page, provider?: string, providerBadgeNeeded = false) {
   await page.goto(`${origin}privacy.html`);
   // Run the real gallery and API client without a live authentication service.
-  await page.evaluate(async () => {
+  await page.evaluate(async ({ provider, providerBadgeNeeded }) => {
     document.body.innerHTML =
       '<div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div><p id="events"></p>';
     const load = (path: string) => import(path);
     const [{ startGallery }, { createApiStore }] = await Promise.all([load("/src/gallery.ts"), load("/src/gallery-api.ts")]);
-    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" };
+    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader", provider, providerBadgeNeeded };
     const record = (event: string) => () => { document.querySelector("#events")!.textContent += `${event};`; };
     startGallery(document.querySelector("#gallery"), user, record("logout"),
       createApiStore(user, async () => "token"), { onDemo: record("demo") });
-  });
+  }, { provider, providerBadgeNeeded });
 }
+
+for (const width of [360, 1280]) {
+  for (const provider of ["Google", "Microsoft"]) {
+    test(`${provider} provider badge distinguishes the header at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.route("**/api/albums", (route) => route.fulfill({ json: member }));
+      await startGallery(page, provider, true);
+      const profile = page.getByRole("button", { name: /Open your profile/ });
+      await expect(profile).toHaveAccessibleName(`Bob · Profile. ${provider}. Open your profile`);
+      await expect(profile).not.toContainText("bob@example.com");
+      const badge = profile.locator(`.provider-${provider.toLowerCase()}`);
+      await expect(badge).toBeVisible();
+      await expect(badge).toHaveAttribute("title", provider);
+      await expect(badge).toHaveAttribute("aria-hidden", "true");
+      if (provider === "Google") await expect(badge).toHaveText("G");
+      else await expect(badge.locator("span")).toHaveCount(4);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await profile.click();
+      await expect(page.getByRole("heading", { name: "Your profile" })).toBeVisible();
+      await expect(badge).toBeVisible();
+      await expect(page.locator(".profile-details")).toContainText(provider);
+    });
+  }
+}
+
+test("provider badges do not guess for linked, demo or missing providers", async ({ page }) => {
+  await page.route("**/api/albums", (route) => route.fulfill({ json: member }));
+  await startGallery(page, "Google / Microsoft (linked accounts)", true);
+  const profile = page.getByRole("button", { name: /Open your profile/ });
+  await expect(profile.locator(".provider-badge")).toHaveCount(2);
+  await expect(profile).toHaveAccessibleName(/Google \/ Microsoft \(linked accounts\)/);
+  for (const provider of [undefined, "Browser-local demo (no account)"]) {
+    await startGallery(page, provider, true);
+    await expect(profile).toBeVisible();
+    await expect(profile.locator(".provider-badge")).toHaveCount(0);
+  }
+});
+
+test("provider badges stay hidden unless the account opts in", async ({ page }) => {
+  await page.route("**/api/albums", (route) => route.fulfill({ json: member }));
+  for (const provider of ["Google", "Microsoft"]) {
+    await startGallery(page, provider);
+    const profile = page.getByRole("button", { name: /Open your profile/ });
+    await expect(profile).toHaveAccessibleName("Bob · Profile. Open your profile");
+    await expect(profile.locator(".provider-badge")).toHaveCount(0);
+    await profile.click();
+    await expect(page.locator(".profile-details")).toContainText(provider);
+  }
+});
 
 test("appearance remains available across demo navigation and logout", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });

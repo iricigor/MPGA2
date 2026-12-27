@@ -236,6 +236,7 @@ function openSignedInGallery(): () => void {
       role: "Reader",
       imageUrl: clerk.user!.imageUrl,
       provider: currentSignInProvider(),
+      providerBadgeNeeded: clerk.user!.publicMetadata.providerBadgeNeeded === true,
     },
     () => { if (!accountChanged) void signOut(); },
     createApiStore({

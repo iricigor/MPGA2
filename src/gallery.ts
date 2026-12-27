@@ -132,13 +132,26 @@ export function startGallery(
   status.setAttribute("role", "status");
   const content = el("main", { className: "gallery-content" });
   const profile = profileInformation(signedInUser);
+  const providerBadges = ["Google", "Microsoft"]
+    .filter((provider) => signedInUser.providerBadgeNeeded === true && profile.provider.split(" / ").some(
+      (label) => label === provider || label === `${provider} (linked accounts)`,
+    ))
+    .map((provider) => {
+      const badge = el("span", {
+        className: `provider-badge provider-${provider.toLowerCase()}`,
+        title: profile.provider,
+      }, ...(provider === "Google" ? ["G"] : Array.from({ length: 4 }, () => el("span"))));
+      badge.setAttribute("aria-hidden", "true");
+      return badge;
+    });
+  const profileLabel = el("span");
   const profileButton = el("button", {
     type: "button",
     className: "back-link profile-link",
     onclick: () => {
       if (view.name !== "profile") navigate({ name: "profile", returnTo: view });
     },
-  });
+  }, ...providerBadges, profileLabel);
 
   const storageButton = el("button", {
     type: "button",
@@ -233,11 +246,12 @@ export function startGallery(
     const usersAlbumId = view.name === "users" ? view.albumId : "";
     const album = store.album(albumId || usersAlbumId);
     const albumRole = album?.role ?? album?.users.find((user) => user.id === store.currentUser.id)?.role;
-    profileButton.textContent = joinDetails(
+    profileLabel.textContent = joinDetails(
       profile.name,
       albumRole ? `Album role: ${albumRole}` : "Profile",
     );
-    profileButton.setAttribute("aria-label", `${profileButton.textContent}. Open your profile`);
+    profileButton.setAttribute("aria-label",
+      `${profileLabel.textContent}.${providerBadges.length ? ` ${profile.provider}.` : ""} Open your profile`);
     profileButton.setAttribute("aria-current", view.name === "profile" ? "page" : "false");
     if (view.name === "profile") {
       content.replaceChildren(...profileView(view.returnTo));

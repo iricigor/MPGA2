@@ -3,6 +3,7 @@ export interface ProfileInformation {
   readonly email: string;
   readonly imageUrl?: string;
   readonly provider?: string;
+  readonly providerBadgeNeeded?: boolean;
 }
 
 export function profileInformation(user: ProfileInformation) {

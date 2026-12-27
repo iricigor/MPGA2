@@ -13,7 +13,8 @@ const source = stripTypeScriptTypes(
     .replaceAll("import.meta.env", "environment"),
 );
 
-async function signedInPage(path: string, provider = "google", returningUser = true, signOutFails = false) {
+async function signedInPage(path: string, provider = "google", returningUser = true, signOutFails = false,
+  publicMetadata: Record<string, unknown> = {}) {
   type PageNode = {
     hidden: boolean;
     textContent: string;
@@ -53,6 +54,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     primaryEmailAddress: { emailAddress: "alex@example.com" },
     externalAccounts: [{ verification: { strategy: `oauth_${provider}` } }],
     imageUrl: "",
+    publicMetadata,
   };
   type AccountListener = (resources: { user: { id: string } | null | undefined }) => void;
   const listeners = new Set<AccountListener>();
@@ -134,6 +136,7 @@ for (const provider of ["google", "microsoft"]) {
         role: "Reader",
         imageUrl: "",
         provider: provider === "google" ? "Google" : "Microsoft",
+        providerBadgeNeeded: false,
       });
       page.logout();
       await new Promise((resolve) => setImmediate(resolve));
@@ -142,6 +145,14 @@ for (const provider of ["google", "microsoft"]) {
     });
   }
 }
+
+test("the gallery shows provider badges only for a boolean true account flag", async () => {
+  for (const value of [true, false, "true", undefined]) {
+    const page = await signedInPage("/", "google", true, false, { providerBadgeNeeded: value });
+    assert.equal(page.galleryStarts(), 1);
+    assert.equal(page.galleryIdentity()?.providerBadgeNeeded, value === true);
+  }
+});
 
 test("the demo opens only after sign-out succeeds", async () => {
   for (const signOutFails of [false, true]) {

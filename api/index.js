@@ -1,6 +1,14 @@
 const { app } = require("@azure/functions");
 const { health } = require("./health");
 const { gallery, cleanupPhotos } = require("./gallery-runtime");
+const { providerBadgeWebhook } = require("./provider-badges");
+
+app.http("providerBadges", {
+  methods: ["POST"],
+  authLevel: "anonymous",
+  route: "clerk/webhook",
+  handler: providerBadgeWebhook,
+});
 
 app.timer("cleanupPhotos", { schedule: "0 0 * * * *", handler: cleanupPhotos });
 

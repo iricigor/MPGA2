@@ -15,6 +15,7 @@ function parameters(env) {
   const values = {
     mode, appName: env.APP_NAME, deploymentPrincipalId: env.PRINCIPAL, origins: parties,
     clerkIssuer: env.ISSUER, clerkSecret: env.CLERK_SECRET_KEY,
+    clerkWebhookSigningSecret: env.CLERK_WEBHOOK_SIGNING_SECRET ?? "",
     policyApproved: env.GALLERY_POLICY_APPROVED === "true",
     allowNative: env.CLERK_ALLOW_NATIVE === "true",
     globalAdminEmail: env.GALLERY_GLOBAL_ADMIN_EMAIL ?? "",
