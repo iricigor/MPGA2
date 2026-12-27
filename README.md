@@ -121,6 +121,7 @@ signing out, switching accounts or losing access clears them.
 The API issues read-only links for one blob at a time after checking membership.
 Links are bearer credentials: anyone holding one may use it for up to five
 minutes from issue, even after removal. Copies already saved cannot be revoked.
+Deleting a photo removes its files, so its links stop working once cleanup finishes.
 The browser reuses links in memory until 30 seconds before expiry, reauthorizes
 once on image failure, and displays failures rather than falling back to originals.
 
@@ -278,11 +279,11 @@ The standalone API exposes:
 | Route | Methods |
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
-| `/api/albums/{albumId}` | GET role-aware details; PATCH edit details |
+| `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
-| `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access |
+| `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE photo |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 
@@ -300,9 +301,9 @@ viewer. PUT accepts only a ready photo of that album (404 otherwise) and returns
 the updated album. It needs no `If-Match`: the server retries when uploads change
 the album concurrently, and the last choice wins. Repeating a choice writes nothing.
 An automatic cover stores its sort position in `coverPosition`; a chosen cover
-leaves it empty, so later or out-of-order uploads never replace it. Code that
-deletes a cover photo must, in the same guarded transaction, set `coverPhotoId`
-and `coverPosition` to the first remaining photo, or empty both.
+leaves it empty, so later or out-of-order uploads never replace it. Deleting the
+cover, chosen or not, returns the album to an automatic cover: the same guarded
+transaction sets both fields to the first remaining photo, or empties both.
 
 All three writes use a unique attempt prefix. Publication updates `photoCount`,
 `coverPhotoId` and the ready photo atomically under album and photo ETags.
@@ -315,9 +316,25 @@ is lexical. Records contain `kind=photo`, `albumId`, `id`, `name`, `contentType`
 `[label,value]` pairs for supported persisted EXIF/GPS details. Pending uploads
 are excluded from list/property endpoints. No seed photos are created.
 
+Deletion is permanent. Admins can delete any photo in their album; Contributors
+only photos whose batch they uploaded, reported as `canDelete` on each photo.
+Older photos without a batch are Admin-only. Deleting a photo returns
+`{cleanupPending,album}`. One transaction updates `photoCount`, falls back to the
+first remaining photo if the cover was deleted, and moves the row to
+`state=deleting`. The files are then removed and an ID-only `state=deleted` row
+remains, so a late upload retry gets 410 instead of restoring the photo.
+Repeating the DELETE retries cleanup without changing the count again.
+
+Only an Admin can delete an album, and never the last one in the gallery (409,
+`last_album`), because nobody could then enter or create another. The album row
+becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
+all members at once. Its photos, files, batches and memberships are removed next,
+then the marker. The response is 204, or 200 with `{"cleanupPending":true}` if
+files remain. The hourly timer finishes interrupted photo and album cleanup.
+
 Every album/membership mutation updates the album's revision using its current
 ETag in the same Table transaction. This guards authorization against concurrent
-demotion/removal. Album PATCH and membership PATCH/DELETE require the record's
+demotion/removal. Album PATCH/DELETE and membership PATCH/DELETE require the record's
 ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409.
 Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and

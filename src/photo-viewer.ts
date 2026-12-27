@@ -12,6 +12,8 @@ interface ViewerOptions {
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
   onShow: (photoId: string) => void;
+  /** Asks for confirmation and calls `onDeleted` once the photo has left `photos`. */
+  onDelete: (photo: Photo, onDeleted: () => void) => void;
   onClose: () => void;
 }
 
@@ -54,6 +56,33 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     "Properties",
   );
   propertiesButton.setAttribute("aria-expanded", "false");
+
+  const deleteButton = el("button", {
+    type: "button", className: "viewer-button", hidden: true,
+    onclick: () => {
+      const before = options.photos();
+      const index = before.findIndex((photo) => photo.id === photoId);
+      if (!before[index]) return;
+      options.onDelete(before[index], () => {
+        if (!dialog.open) return;
+        if (photoId !== before[index].id) {
+          show();
+          return;
+        }
+        const remaining = new Set(options.photos().map((photo) => photo.id));
+        const target = [...before.slice(index + 1), ...before.slice(0, index).reverse()]
+          .find((photo) => remaining.has(photo.id));
+        if (!target) {
+          dialog.close();
+          return;
+        }
+        photoId = target.id;
+        show();
+        options.onShow(photoId);
+        if (deleteButton.hidden) closeButton.focus();
+      });
+    },
+  }, "Delete photo");
 
   const closeButton = el(
     "button",
@@ -121,6 +150,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
     showingOriginal = fullSize;
     original.hidden = !photo.media;
+    deleteButton.hidden = !photo.canDelete;
     original.textContent = fullSize ? "View preview" : "View original";
     if (photo.media) {
       void loadMedia(image, photo.media, fullSize ? "original" : "preview", (message) => {
@@ -238,6 +268,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       coverButton,
       original,
       propertiesButton,
+      deleteButton,
       closeButton,
     ),
     el(

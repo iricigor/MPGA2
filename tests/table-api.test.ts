@@ -436,6 +436,195 @@ test("Blob uploads publish once in selection order and protect ready media durin
   assert.equal((await read(id, "preview")).status, 403);
 });
 
+async function deletionGallery(t: TestContext) {
+  const { BlobServiceClient } = require("@azure/storage-blob");
+  const { mediaStore } = require("./media");
+  const { sweep } = require("./photos");
+  const data = await require("sharp")({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).jpeg().toBuffer();
+  const [tables, blobs] = await Promise.all([azurite(t, "table"), azurite(t, "blob")]);
+  const table = TableClient.fromConnectionString(tables, "Gallery", { allowInsecureConnection: true });
+  await table.createTable();
+  const service = BlobServiceClient.fromConnectionString(blobs);
+  const container = service.getContainerClient("photos");
+  await container.create();
+  const media = mediaStore(service, true);
+  const addAlbum = async (id: string, members: [typeof ada, string][]) => {
+    await table.createEntity({ partitionKey, rowKey: albumKey(id), id, kind: "album", title: id, photoCount: 0, coverPhotoId: "", revision: 0 });
+    for (const [identity, role] of members) {
+      await table.createEntity({ partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership", id: `${id}-${role}`,
+        subject: identity.subject, email: identity.emails[0], albumId: id, role });
+    }
+  };
+  const call = (identity: typeof ada, method: string, albumId: string, recordId?: string, etag?: string) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method, params: { albumId, resource: recordId === undefined ? undefined : "photos", recordId: recordId || undefined },
+      headers: new Headers(etag ? { "If-Match": etag } : {}), url: "http://localhost/api/albums",
+    });
+  const upload = (identity: typeof ada, albumId: string, batch: string, index = 0) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method: "POST", params: { albumId, resource: "photos" }, headers: new Headers({ "X-Photo-Name": `${index}.jpg` }),
+      url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}`, arrayBuffer: async () => data,
+    });
+  const choose = (identity: typeof ada, albumId: string, photoId: string) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method: "PUT", params: { albumId, resource: "cover" }, headers: new Headers(),
+      url: `http://localhost/api/albums/${albumId}/cover`, text: async () => JSON.stringify({ photoId }),
+    });
+  const album = (id: string) => table.getEntity(partitionKey, albumKey(id));
+  const rows = async () => {
+    const result = [];
+    for await (const row of table.listEntities()) result.push(row);
+    return result;
+  };
+  const blobCount = async () => {
+    let result = 0;
+    for await (const _ of container.listBlobsFlat()) result++;
+    return result;
+  };
+  return { table, media, sweep, addAlbum, call, upload, choose, album, rows, blobCount };
+}
+
+test("photo deletion checks ownership, keeps count and cover correct, and recovers from failed cleanup", { timeout: 60_000 }, async (t) => {
+  const { table, media, sweep, addAlbum, call, upload, album, blobCount } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[outsider, "Admin"]]);
+  const batch = crypto.randomUUID();
+  const ids: string[] = [];
+  for (const index of [0, 1, 2]) ids.push((await upload(bob, "a", batch, index)).jsonBody.id);
+  const adas = (await upload(ada, "a", crypto.randomUUID())).jsonBody.id;
+  const canDelete = async (identity: typeof ada) =>
+    (await call(identity, "GET", "a", "")).jsonBody.items.map((photo: { canDelete: boolean }) => photo.canDelete);
+  assert.deepEqual(await canDelete(ada), [true, true, true, true]);
+  assert.deepEqual(await canDelete(bob), [true, true, true, false]);
+  assert.deepEqual(await canDelete(carol), [false, false, false, false]);
+
+  assert.equal((await call(carol, "DELETE", "a", ids[0])).status, 403);
+  assert.equal((await call(outsider, "DELETE", "a", ids[0])).status, 403);
+  assert.equal((await call(bob, "DELETE", "a", adas)).status, 403);
+  assert.equal((await call(outsider, "DELETE", "b", ids[0])).status, 404, "an ID from another album is unknown");
+  assert.equal((await album("a")).photoCount, 4);
+  assert.equal(await blobCount(), 12);
+
+  const middle = await call(bob, "DELETE", "a", ids[1]);
+  assert.equal(middle.status, 200, JSON.stringify(middle.jsonBody));
+  assert.equal(middle.jsonBody.cleanupPending, false);
+  assert.equal(middle.jsonBody.album.photoCount, 3);
+  assert.equal(middle.jsonBody.album.coverPhotoId, ids[0], "deleting another photo keeps the cover");
+  assert.equal(middle.jsonBody.album.etag, (await album("a")).etag);
+  assert.equal(await blobCount(), 9);
+  assert.equal((await call(bob, "GET", "a", ids[1])).status, 404);
+
+  // The photo disappears at once even if its files cannot be removed yet.
+  const remove = media.remove;
+  media.remove = async () => { throw new Error("Storage offline"); };
+  const cover = await call(ada, "DELETE", "a", ids[0]);
+  assert.equal(cover.jsonBody.cleanupPending, true);
+  assert.equal(cover.jsonBody.album.coverPhotoId, ids[2]);
+  assert.equal((await call(ada, "GET", "a", ids[0])).status, 404);
+  assert.equal((await call(ada, "DELETE", "a", ids[0])).jsonBody.album.photoCount, 2, "a repeat must not count twice");
+  await assert.rejects(sweep(table, media, Date.now() + 7200_000), /offline/);
+  media.remove = remove;
+  assert.equal(await blobCount(), 9);
+  await sweep(table, media, Date.now() + 7200_000);
+  assert.equal(await blobCount(), 6);
+  assert.equal((await call(ada, "DELETE", "a", ids[0])).jsonBody.cleanupPending, false);
+
+  const replay = await upload(bob, "a", batch, 0);
+  assert.equal(replay.status, 410, "a late upload retry must not restore the photo");
+  // Simultaneous deletions must count both and leave no dangling cover.
+  const both = await Promise.all([call(ada, "DELETE", "a", ids[2]), call(ada, "DELETE", "a", adas)]);
+  assert.deepEqual(both.map(({ status }) => status), [200, 200]);
+  assert.deepEqual([(await album("a")).photoCount, (await album("a")).coverPhotoId], [0, ""]);
+  assert.equal(await blobCount(), 0);
+  const next = await upload(bob, "a", crypto.randomUUID());
+  assert.equal((await album("a")).coverPhotoId, next.jsonBody.id);
+});
+
+test("deleting a chosen cover returns the album to an automatic cover", { timeout: 60_000 }, async (t) => {
+  const { addAlbum, call, upload, choose, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  const cover = async () => { const { coverPhotoId, coverPosition } = await album("a"); return [coverPhotoId, coverPosition]; };
+  const batch = crypto.randomUUID();
+  const [second, third, fourth] = [
+    (await upload(bob, "a", batch, 1)).jsonBody.id, (await upload(bob, "a", batch, 2)).jsonBody.id,
+    (await upload(bob, "a", batch, 3)).jsonBody.id];
+
+  assert.equal((await choose(ada, "a", third)).status, 200);
+  assert.equal((await call(bob, "DELETE", "a", fourth)).jsonBody.album.coverPhotoId, third);
+  assert.deepEqual(await cover(), [third, ""], "deleting another photo keeps the choice");
+  assert.equal((await call(bob, "DELETE", "a", third)).jsonBody.album.coverPhotoId, second);
+  assert.deepEqual(await cover(), [second, second.slice(0, 21)]);
+  assert.equal((await choose(ada, "a", third)).status, 404, "a deleted photo cannot be chosen");
+  const first = (await upload(bob, "a", batch, 0)).jsonBody.id;
+  assert.deepEqual(await cover(), [first, first.slice(0, 21)], "the cover is automatic again");
+
+  // Whichever request wins, a photo chosen while being deleted must not stay the cover.
+  const [chosen, deleted] = await Promise.all([choose(ada, "a", second), call(bob, "DELETE", "a", second)]);
+  assert.ok([200, 404].includes(chosen.status), JSON.stringify(chosen.jsonBody));
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await cover(), [first, first.slice(0, 21)]);
+
+  assert.equal((await choose(ada, "a", first)).status, 200);
+  assert.equal((await call(ada, "DELETE", "a", first)).jsonBody.album.coverPhotoId, null);
+  assert.deepEqual(await cover(), ["", ""], "no photos remain");
+  const next = (await upload(bob, "a", crypto.randomUUID())).jsonBody.id;
+  assert.deepEqual(await cover(), [next, next.slice(0, 21)]);
+});
+
+test("album deletion is Admin-only, removes only that album and resumes interrupted cleanup", { timeout: 60_000 }, async (t) => {
+  const { table, media, sweep, addAlbum, call, upload, album, rows, blobCount } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"], [outsider, "Admin"]]);
+  for (const index of [0, 1]) assert.equal((await upload(bob, "a", "11111111-1111-4111-8111-111111111111", index)).status, 201);
+  const kept = (await upload(ada, "b", crypto.randomUUID())).jsonBody.id;
+  const etag = (await album("a")).etag;
+  for (const identity of [bob, carol, outsider]) assert.equal((await call(identity, "DELETE", "a", undefined, etag)).status, 403);
+  assert.equal((await call(ada, "DELETE", "a")).status, 428);
+  assert.equal((await upload(bob, "a", crypto.randomUUID())).status, 201);
+  assert.equal((await call(ada, "DELETE", "a", undefined, etag)).status, 412, "an upload since loading needs a new confirmation");
+
+  // An upload that is still storing files when the album goes must not survive it.
+  const write = media.write;
+  let deleting: Promise<{ status: number; jsonBody: { cleanupPending: boolean } }> | undefined;
+  const remove = media.remove;
+  let failures = 0;
+  media.write = async (...args: unknown[]) => {
+    await write(...args);
+    if (deleting) return;
+    media.remove = async () => { failures++; throw new Error("Storage offline"); };
+    deleting = call(ada, "DELETE", "a", undefined, (await album("a")).etag);
+    await deleting;
+    media.remove = remove;
+  };
+  const late = await upload(bob, "a", crypto.randomUUID());
+  media.write = write;
+  // Bob's only album is gone, so either denial is correct; publishing is not.
+  assert.ok([403, 404].includes(late.status), JSON.stringify(late));
+  const result = await deleting!;
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.jsonBody, { cleanupPending: true });
+  assert.equal(failures, 3);
+  assert.equal((await call(ada, "GET", "a")).status, 404);
+  assert.equal((await call(ada, "PATCH", "a", undefined, "*")).status, 404);
+  const lost = await call(bob, "GET", "b");
+  assert.equal(lost.jsonBody.code, "no_membership");
+
+  await sweep(table, media);
+  const left = await rows();
+  assert.deepEqual(left.filter((row) => row.albumId === "a" || String(row.rowKey).includes("!a")), []);
+  assert.equal(await blobCount(), 3);
+  assert.equal((await call(ada, "GET", "b", kept)).status, 200);
+
+  const last = await call(ada, "DELETE", "b", undefined, (await album("b")).etag);
+  assert.equal(last.status, 409);
+  assert.equal(last.jsonBody.code, "last_album");
+  await addAlbum("c", [[ada, "Admin"]]);
+  const [b, c] = [(await album("b")).etag, (await album("c")).etag];
+  const race = await Promise.all([call(ada, "DELETE", "b", undefined, b), call(ada, "DELETE", "c", undefined, c)]);
+  assert.equal(race.filter(({ status }) => status === 204).length, 1, JSON.stringify(race));
+  assert.equal((await rows()).filter((row) => row.kind === "album").length, 1);
+});
+
 test("cloud links delegate HTTPS read access to one blob and renew the signing key before expiry", async (t) => {
   const { BlobServiceClient } = require("@azure/storage-blob");
   const service = new BlobServiceClient("https://example.blob.core.windows.net");

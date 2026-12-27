@@ -7,6 +7,8 @@ const emailKey = (email) => createHash("sha256").update(email.toLowerCase()).dig
 const memberKey = (albumId, email) => `m!${emailKey(email)}!${albumId}`;
 const photoPrefix = (albumId) => `p!${albumId}!`;
 const photoKey = (albumId, id) => `${photoPrefix(albumId)}${id.split("-", 1)[0]}!${id}`;
+const orderedPhotoId = /^\d{21}-[\da-f-]{36}$/;
+const batchKey = (albumId, batch) => `b!${albumId}!${batch}`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
@@ -73,10 +75,11 @@ function memberDto(member, identity) {
   };
 }
 
-function photoDto(photo) {
+function photoDto(photo, canDelete) {
   return {
     id: photo.id, name: photo.name, contentType: photo.contentType, size: photo.size,
     width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
+    canDelete,
   };
 }
 
@@ -126,8 +129,13 @@ function createGalleryApi({ table, authenticate, media }) {
     catch (error) { if (error.statusCode === 404) return undefined; throw error; }
   }
 
-  const transact = (operations) => table.submitTransaction(operations);
+  /** A deleted album leaves a cleanup marker under its key, which must never read as an album. */
+  async function liveAlbum(id) {
+    const album = await get(albumKey(id));
+    return album?.kind === "album" ? album : undefined;
+  }
 
+  const transact = (operations) => table.submitTransaction(operations);
 
   const guard = (album) => ["update", { ...album, revision: (album.revision || 0) + 1 }, "Replace", { etag: album.etag }];
 
@@ -143,7 +151,7 @@ function createGalleryApi({ table, authenticate, media }) {
     filters.push(`kind eq 'membership' and subject eq ${quote(identity.subject)}`);
     for (const filter of filters) {
       for await (const member of table.listEntities({ queryOptions: { filter: `${baseFilter} and ${filter}` } })) {
-        if (usable(member)) return;
+        if (usable(member) && await liveAlbum(member.albumId)) return;
       }
     }
     throw new ApiError(403, "You don't have access to this gallery. Ask an album Admin to add you.", undefined, "no_membership");
@@ -158,7 +166,9 @@ function createGalleryApi({ table, authenticate, media }) {
         await transact([guard(album), ["update", { ...member, subject: identity.subject }, "Replace", { etag: member.etag }]]);
         // Read the guard before the membership: a later demotion/removal must
         // invalidate the guard, not pair stale privileges with a newer ETag.
-        Object.assign(album, await get(album.rowKey));
+        const current = await liveAlbum(album.id);
+        if (!current) return undefined;
+        Object.assign(album, current);
         member = await get(member.rowKey);
       }
       return member;
@@ -172,7 +182,7 @@ function createGalleryApi({ table, authenticate, media }) {
   }
 
   async function access(albumId, identity, permitted = roles) {
-    const album = await get(albumKey(albumId));
+    const album = await liveAlbum(albumId);
     if (!album) throw new ApiError(404, "Album not found.");
     const member = await memberFor(album, identity);
     if (!member || !permitted.includes(member.role)) throw new ApiError(403, "Your album role does not permit this action.");
@@ -198,12 +208,33 @@ function createGalleryApi({ table, authenticate, media }) {
         [`subject eq ${quote(identity.subject)}`, ...identity.emails.map((email) => `email eq ${quote(email)}`)].join(" or ") + ")",
     } });
     for await (const candidate of candidates) {
-      const album = await get(albumKey(candidate.albumId));
+      const album = await liveAlbum(candidate.albumId);
       if (!album) continue;
       const member = await memberFor(album, identity);
       if (member && ["Admin", "Contributor"].includes(member.role)) return { album, member };
     }
     return undefined;
+  }
+
+  async function findPhoto(albumId, id) {
+    if (orderedPhotoId.test(id)) return get(photoKey(albumId, id));
+    const photos = table.listEntities({ queryOptions: {
+      filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(id)}`,
+    } });
+    for await (const photo of photos) return photo;
+    return undefined;
+  }
+
+  /** Admins may delete any photo; Contributors only photos from batches they uploaded. */
+  function deletionRule(albumId, member, identity) {
+    const batches = new Map();
+    return async ({ id }) => {
+      if (member.role === "Admin") return true;
+      if (member.role !== "Contributor" || !orderedPhotoId.test(id)) return false;
+      const key = batchKey(albumId, id.slice(22));
+      if (!batches.has(key)) batches.set(key, (await get(key))?.subject === identity.subject);
+      return batches.get(key);
+    };
   }
 
   async function page(request, scope, filter) {
@@ -243,7 +274,7 @@ function createGalleryApi({ table, authenticate, media }) {
       }
     } else if (!resource) {
       if (method === "GET") {
-        const album = await get(albumKey(albumId));
+        const album = await liveAlbum(albumId);
         if (!album) throw new ApiError(404, "Album not found.");
         return albumDto(album, await memberFor(album, identity));
       }
@@ -254,6 +285,15 @@ function createGalleryApi({ table, authenticate, media }) {
         await transact([["update", { ...album, ...changes, revision: album.revision + 1 }, "Replace", { etag: album.etag }]]);
         return albumDto(await get(album.rowKey), member);
       }
+      if (method === "DELETE") {
+        const { cleanupPending } = await require("./photos").deleteAlbum(request, identity, { table, media, access, guard, requireMatch });
+        return cleanupPending ? { cleanupPending } : null;
+      }
+    } else if (resource === "photos" && method === "DELETE" && recordId && !request.params.variant) {
+      const { cleanupPending } = await require("./photos").deletePhoto(request, identity,
+        { table, media, get, access, guard, findPhoto, deletionRule });
+      const { album, member } = await access(albumId, identity);
+      return { cleanupPending, album: albumDto(album, member) };
     } else if (resource === "cover" && method === "PUT" && !recordId) {
       await access(albumId, identity, ["Admin", "Contributor"]);
       const { photoId, ...rest } = await body(request);
@@ -265,18 +305,21 @@ function createGalleryApi({ table, authenticate, media }) {
     } else if (resource === "photos" && method === "POST" && !recordId) {
       return require("./photos").upload(request, identity, { table, media, get, access, guard });
     } else if (resource === "photos" && method === "GET") {
-      await access(albumId, identity);
+      const { member } = await access(albumId, identity);
+      const canDelete = deletionRule(albumId, member, identity);
       if (!recordId) {
         const prefix = photoPrefix(albumId);
         const result = await page(request, `photos:${albumId}`,
           `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)} and state eq 'ready'`);
-        return { items: result.items.map(photoDto), cursor: result.cursor };
+        const items = [];
+        for (const photo of result.items) items.push(photoDto(photo, await canDelete(photo)));
+        return { items, cursor: result.cursor };
       }
       const { variant } = request.params;
       if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
       const photo = await readyPhoto(albumId, recordId, Boolean(variant));
       if (!photo) throw new ApiError(404, "Photo not found.");
-      return variant ? media.link(photo.blobPrefix, variant) : photoDto(photo);
+      return variant ? media.link(photo.blobPrefix, variant) : photoDto(photo, await canDelete(photo));
     } else if (resource === "users") {
       const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
       if (method === "GET" && !recordId) {
@@ -337,4 +380,4 @@ function createGalleryApi({ table, authenticate, media }) {
   };
 }
 
-module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix, photoKey };
+module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, orderedPhotoId };

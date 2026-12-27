@@ -3,7 +3,7 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { createPhotoViewer } from "./photo-viewer";
 import { createStore, roles, ValidationError } from "./store";
-import type { Album, Field, GalleryStore, MediaLink, Photo, Role, User } from "./store";
+import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, User } from "./store";
 import { loadMedia } from "./media";
 import { createUploadHistory } from "./upload-history";
 import { GalleryApiError } from "./gallery-api";
@@ -477,6 +477,119 @@ export function startGallery(
     return dialog;
   }
 
+  /** Asks before a permanent deletion; the action closes the dialog when it succeeds. */
+  function deletionDialog(
+    label: string,
+    message: HTMLElement,
+    action: (dialog: HTMLDialogElement) => Promise<void>,
+  ): HTMLDialogElement {
+    const error = el("p", { className: "form-error" });
+    error.setAttribute("role", "alert");
+    const heading = el("h2", { id: "deletion-dialog-heading" }, `${label}?`);
+    message.id = "deletion-dialog-message";
+    const cancel = el("button", {
+      type: "button", className: "button", autofocus: true, onclick: () => dialog.close(),
+    }, "Cancel");
+    const confirm = el("button", { type: "submit", className: "button danger" }, label);
+    const dialog = el(
+      "dialog",
+      {
+        className: "dialog",
+        oncancel: (event) => { if (confirm.disabled) event.preventDefault(); },
+        onclose: () => dialog.remove(),
+      },
+      el(
+        "form",
+        {
+          onsubmit: async (event) => {
+            event.preventDefault();
+            if (confirm.disabled) return;
+            confirm.disabled = cancel.disabled = true;
+            confirm.textContent = "Deleting…";
+            await submitForm(error, {}, () => action(dialog));
+            confirm.disabled = cancel.disabled = false;
+            confirm.textContent = label;
+          },
+        },
+        heading,
+        message,
+        error,
+        el("div", { className: "form-actions" }, cancel, confirm),
+      ),
+    );
+    dialog.setAttribute("aria-labelledby", heading.id);
+    dialog.setAttribute("aria-describedby", message.id);
+    return dialog;
+  }
+
+  const deletedMessage = (name: string, { cleanupPending }: Deletion) =>
+    `"${name}" deleted.${cleanupPending ? " Some stored files could not be removed yet; cleanup will be retried automatically." : ""}`;
+
+  function photoDeletionDialog(album: Album, photo: Photo, onDeleted: () => void): HTMLDialogElement {
+    const message = el("p", {},
+      `"${photo.name}" will be permanently deleted from "${album.title}" for all members. This cannot be undone.`);
+    return deletionDialog("Delete photo", message, async (dialog) => {
+      const result = await store.deletePhoto(album.id, photo.id);
+      if (photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
+      if (!active) return;
+      // The dialog may already be closed, but the grid must still lose the photo.
+      if (view.name === "album" && view.id === album.id) render();
+      announce(deletedMessage(photo.name, result));
+      dialog.close();
+      onDeleted();
+    });
+  }
+
+  let openingDeletion = false;
+  async function confirmAlbumDeletion(albumId: string): Promise<void> {
+    if (openingDeletion) return;
+    openingDeletion = true;
+    const current = navigation;
+    const message = el("p");
+    // Confirm the current count and version, not those from when the page opened.
+    async function refresh(): Promise<Album | undefined> {
+      await store.loadAlbum?.(albumId);
+      const album = store.album(albumId);
+      if (album) {
+        message.textContent = `"${album.title}" and its ${count(album.photoCount ?? album.photos.length, "photo")} ` +
+          "will be permanently deleted for all members. This cannot be undone.";
+      }
+      return album;
+    }
+    try {
+      const album = await refresh();
+      if (!active || navigation !== current || !album) return;
+      openDialog(deletionDialog("Delete album", message, async () => {
+        let result: Deletion;
+        try {
+          result = await store.deleteAlbum(albumId);
+        } catch (reason) {
+          if (!(reason instanceof GalleryApiError) || reason.status !== 412) throw reason;
+          await refresh();
+          throw new Error("This album changed. Check the photo count above before deleting it.");
+        }
+        uploads.removeAlbum(albumId);
+        for (const photo of album.photos) {
+          if (photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
+        }
+        if (!active || navigation !== current) return;
+        // Replace the entry, so Back does not return to the deleted album.
+        const next: View = { name: "albums" };
+        history.replaceState(next, "");
+        await show(next);
+        if (active && view === next && !status.classList.contains("is-error")) {
+          announce(deletedMessage(album.title, result));
+        }
+      }));
+    } catch (reason) {
+      if (!active || navigation !== current) return;
+      if (reason instanceof GalleryApiError && reason.noAccess) showNoAccess();
+      else announce(reason instanceof Error ? reason.message : "The album could not be loaded.", true);
+    } finally {
+      openingDeletion = false;
+    }
+  }
+
   function albumView(album: Album): Node[] {
     if (album.role === null) {
       return [
@@ -530,6 +643,16 @@ export function startGallery(
             onclick: () => navigate({ name: "users", albumId: album.id }),
           },
           !store.persistent || album.role === "Admin" ? "Manage users" : "View users",
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button danger",
+            onclick: () => void confirmAlbumDeletion(album.id),
+            hidden: store.persistent && album.role !== "Admin",
+          },
+          "Delete album",
         ),
       ),
     );
@@ -611,6 +734,10 @@ export function startGallery(
       onShow: (shownId) => {
         view = { name: "album", id: albumId, photoId: shownId };
         history.replaceState(view, "");
+      },
+      onDelete: (photo, onDeleted) => {
+        const album = store.album(albumId);
+        if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
       },
       // Opening added a history entry, so closing goes back over it.
       onClose: () => history.back(),
@@ -830,9 +957,8 @@ export function startGallery(
     // Only the viewer closed: keep the album as it was, including scrolling.
     view = next;
     closeDialogs();
-    content
-      .querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`)
-      ?.focus();
+    (content.querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`) ??
+      content.querySelector<HTMLElement>("h1"))?.focus();
   }
 
   const notice = el(

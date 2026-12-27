@@ -181,3 +181,47 @@ test("missing sessions and denied access never become an empty successful galler
   assert.deepEqual(denied.albums(), []);
   assert.equal(denied.canCreateAlbum!(), false);
 });
+
+test("deletions update the cached album, survive a racing load and treat a missing album as deleted", async () => {
+  const photos = [{ id: "first", name: "a.jpg", canDelete: true }, { id: "second", name: "b.jpg" }];
+  let hold: Promise<void> | undefined;
+  let deletion = Response.json({ cleanupPending: true, album: { ...album, photoCount: 1, coverPhotoId: "second", etag: "v2" } });
+  const deletes: { path: string; match: string | null }[] = [];
+  const store = createApiStore(currentUser, async () => "token", async (url, options) => {
+    const path = String(url);
+    if (options?.method === "DELETE") {
+      deletes.push({ path, match: new Headers(options.headers).get("If-Match") });
+      return deletion;
+    }
+    if (path.endsWith("/albums")) return Response.json({ items: [album], cursor: null, canCreate: true });
+    if (path.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    if (path.endsWith("/photos")) {
+      await hold;
+      return Response.json({ items: photos, cursor: null });
+    }
+    return Response.json({ ...album, photoCount: 2, coverPhotoId: "first" });
+  });
+  await store.load!();
+  await store.loadAlbum!("one");
+  assert.deepEqual(store.album("one")!.photos.map(({ canDelete }) => canDelete), [true, false]);
+
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  const racing = store.loadAlbum!("one");
+  assert.deepEqual(await store.deletePhoto("one", "first"), { cleanupPending: true });
+  assert.deepEqual(store.album("one")!.photos.map(({ id }) => id), ["second"]);
+  assert.equal(store.album("one")!.photoCount, 1);
+  assert.equal(store.album("one")!.etag, "v2");
+  release();
+  await racing;
+  assert.deepEqual(store.album("one")!.photos.map(({ id }) => id), ["second"]);
+
+  deletion = Response.json({ error: "Changed" }, { status: 412 });
+  await assert.rejects(async () => store.deleteAlbum("one"), GalleryApiError);
+  assert.ok(store.album("one"));
+  deletion = Response.json({ error: "Album not found." }, { status: 404 });
+  assert.deepEqual(await store.deleteAlbum("one"), { cleanupPending: false });
+  assert.equal(store.album("one"), undefined);
+  assert.equal(deletes[0].path, "/api/albums/one/photos/first");
+  assert.ok(deletes[1].match);
+});

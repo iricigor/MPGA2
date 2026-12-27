@@ -16,6 +16,7 @@ export interface Photo {
   readonly url: string;
   readonly file?: File;
   readonly media?: MediaLink;
+  readonly canDelete?: boolean;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -53,6 +54,11 @@ export class ValidationError extends Error {
   }
 }
 
+export interface Deletion {
+  /** Stored files remain and are removed later; the item itself is already gone. */
+  readonly cleanupPending: boolean;
+}
+
 export type Store = ReturnType<typeof createStore>;
 
 export interface GalleryStore {
@@ -68,6 +74,9 @@ export interface GalleryStore {
   addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
   setCover(albumId: string, photoId: string): void | Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
+  deletePhoto(albumId: string, photoId: string): Deletion | Promise<Deletion>;
+  /** Deletes the album as last loaded, failing if it has changed since. */
+  deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
   addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
@@ -146,10 +155,23 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
-      const added = photos.map((photo) => ({ id: nextId(), ...photo }));
+      const added = photos.map((photo) => ({ id: nextId(), canDelete: true, ...photo }));
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
+    },
+
+    deletePhoto(albumId: string, photoId: string): Deletion {
+      changeAlbum(albumId, {
+        photos: requireAlbum(albumId).photos.filter(({ id }) => id !== photoId),
+      });
+      return { cleanupPending: false };
+    },
+
+    deleteAlbum(albumId: string): Deletion {
+      requireAlbum(albumId);
+      albums = albums.filter(({ id }) => id !== albumId);
+      return { cleanupPending: false };
     },
 
     setCover(albumId: string, photoId: string): void {

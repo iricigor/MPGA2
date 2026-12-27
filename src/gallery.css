@@ -179,6 +179,15 @@ body.gallery-open {
   background: #004578;
 }
 
+.button.danger {
+  color: #a4262c;
+  border-color: #a4262c;
+}
+
+.button.danger:hover {
+  background: #fdf0f0;
+}
+
 #gallery :is(button, input, select, textarea, summary):focus-visible {
   outline: 3px solid #005a9e;
   outline-offset: 2px;
@@ -360,6 +369,11 @@ body.gallery-open {
 .dialog form {
   display: grid;
   gap: 16px;
+}
+
+.dialog p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .dialog h2 {
