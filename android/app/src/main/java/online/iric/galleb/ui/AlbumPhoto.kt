@@ -1,0 +1,99 @@
+package online.iric.galleb.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import online.iric.galleb.R
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Photo
+import online.iric.galleb.gallery.canEdit
+import online.iric.galleb.ui.theme.DarkSurroundings
+import online.iric.galleb.ui.theme.palette
+
+/** One photo of an album, with what the user may change about it. */
+@Composable
+fun AlbumPhoto(
+    model: AlbumViewModel,
+    gallery: GalleryViewModel,
+    album: Album,
+    photos: List<Photo>,
+    index: Int,
+    onShow: (Photo) -> Unit,
+    onClose: () -> Unit,
+) {
+    val photo = photos[index]
+    val canEdit = album.details?.role?.canEdit == true
+    var isDating by rememberSaveable(photo.id) { mutableStateOf(false) }
+    var isDeleting by rememberSaveable(photo.id) { mutableStateOf(false) }
+    val mutations = model.mutations
+    val state by mutations.state.collectAsStateWithLifecycle()
+    LaunchedEffect(mutations) { mutations.clear() }
+
+    DarkSurroundings {
+        PhotoViewer(
+            album, photos, index,
+            images = gallery.images,
+            details = model::details,
+            onShow, onClose,
+            onEditDate = if (canEdit) ({ isDating = true }) else null,
+            privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
+            message = {
+                val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
+                val problem = state.problem
+                when {
+                    isDating || isDeleting -> Unit
+                    problem != null -> MessageBox(problem.text(), palette.error, margin)
+                    state.completed && state.cleanupPending -> MessageBox(stringResource(R.string.cleanup_pending), palette.warning, margin)
+                }
+            },
+        ) { close ->
+            if (canEdit && photo.id != album.details.coverPhotoId) {
+                MenuItem(stringResource(R.string.set_cover), enabled = !state.busy) {
+                    close()
+                    mutations.run(onSuccess = { gallery.albums.reload() }) {
+                        gallery.api.setCover(album.id, photo.id)
+                        false
+                    }
+                }
+            }
+            if (photo.canDelete) {
+                MenuItem(stringResource(R.string.delete_photo), enabled = !state.busy) {
+                    close()
+                    mutations.clear()
+                    isDeleting = true
+                }
+            }
+        }
+        if (isDating) {
+            DateDialog(
+                model, gallery, album, listOf(photo),
+                onClose = {
+                    isDating = false
+                    mutations.clear()
+                },
+            )
+        }
+        if (isDeleting) {
+            ConfirmDeletion(
+                stringResource(R.string.delete_photo_named, photo.name), mutations,
+                onClose = {
+                    isDeleting = false
+                    mutations.clear()
+                },
+                gallery.isDemo,
+            ) {
+                mutations.run(onSuccess = { onClose(); gallery.albums.reload() }) {
+                    gallery.api.deletePhoto(album.id, photo.id).cleanupPending
+                }
+            }
+        }
+    }
+}

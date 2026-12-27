@@ -12,9 +12,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -85,14 +85,34 @@ private val typography = Typography().run {
 @Composable
 fun GallebTheme(appearance: Appearance, content: @Composable () -> Unit) {
     val isDark = appearance == Appearance.Dark
-    val colors = if (isDark) dark else light
     val activity = LocalActivity.current as? ComponentActivity
-    SideEffect {
-        activity?.enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { isDark },
-            navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { isDark },
-        )
+    DisposableEffect(activity, isDark) {
+        activity?.styleSystemBars(isDark)
+        onDispose { }
     }
+    Colors(isDark, content)
+}
+
+/** Shows the [content] in the dark colors, whatever the rest of the app looks like. */
+@Composable
+fun DarkSurroundings(content: @Composable () -> Unit) {
+    val wasDark = LocalPalette.current === dark
+    val activity = LocalActivity.current as? ComponentActivity
+    DisposableEffect(activity, wasDark) {
+        activity?.styleSystemBars(isDark = true)
+        onDispose { activity?.styleSystemBars(wasDark) }
+    }
+    Colors(isDark = true, content)
+}
+
+private fun ComponentActivity.styleSystemBars(isDark: Boolean) = enableEdgeToEdge(
+    statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { isDark },
+    navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { isDark },
+)
+
+@Composable
+private fun Colors(isDark: Boolean, content: @Composable () -> Unit) {
+    val colors = if (isDark) dark else light
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     MaterialTheme(
         colorScheme = base.copy(

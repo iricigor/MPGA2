@@ -165,7 +165,7 @@
     <string name="delete">Delete</string>
     <string name="delete_warning">This cannot be undone. Copies already downloaded cannot be revoked.</string>
     <string name="cleanup_pending">Deleted from the gallery. Stored files are still awaiting cleanup.</string>
-    <string name="set_cover">Set as cover</string>
+    <string name="set_cover">Set as album cover</string>
     <string name="upload_photos">Upload photos</string>
     <string name="choose_photos">Choose photos</string>
     <string name="upload_notice">Upload original still JPEG, PNG, WebP or HEIC photos: at most 25 MB and 50,000,000 pixels each. No conversion. Album members can see all available embedded metadata, including GPS. The provider may remove location or transform files; GPS preservation depends on permission and provider support.</string>
@@ -253,7 +253,12 @@
 
     <!-- Photo viewer -->
     <string name="viewer">Photo viewer</string>
-    <string name="viewer_caption">%1$s (%2$d of %3$d)</string>
+    <string name="viewer_position">Photo %1$d of %2$d</string>
+    <string name="viewer_more">More</string>
+    <string name="full_screen">Full screen</string>
+    <string name="exit_full_screen">Exit full screen</string>
+    <string name="edit_date">Edit date</string>
+    <string name="photo_privacy">Album members can see the original and its GPS details.</string>
     <string name="photo_problem">%1$s · %2$s</string>
     <string name="album_cover">Album cover</string>
     <string name="view_original">View original</string>
@@ -261,8 +266,8 @@
     <string name="previous_photo">Previous photo</string>
     <string name="next_photo">Next photo</string>
     <string name="close">Close</string>
-    <string name="properties">Properties</string>
-    <string name="properties_loading">Reading properties…</string>
+    <string name="properties">Photo information</string>
+    <string name="properties_loading">Reading details…</string>
     <string name="property_name">File name</string>
     <string name="property_type">Type</string>
     <string name="property_size">Size</string>

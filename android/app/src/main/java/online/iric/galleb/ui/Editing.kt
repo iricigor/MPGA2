@@ -22,9 +22,7 @@ import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumInput
 import online.iric.galleb.gallery.MemberInput
-import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Role
-import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.ui.theme.palette
 
 @Composable
@@ -89,30 +87,6 @@ fun ConfirmDeletion(
         confirmButton = { Button(enabled = !state.busy, onClick = onDelete) { Text(stringResource(R.string.delete)) } },
         dismissButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-@Composable
-fun PhotoActions(model: AlbumViewModel, gallery: GalleryViewModel, album: Album, photo: Photo, onDeleted: () -> Unit) {
-    var deleting by rememberSaveable(photo.id) { mutableStateOf(false) }
-    val state by model.mutations.state.collectAsStateWithLifecycle()
-    if (album.details?.role?.canEdit == true && photo.id != album.details.coverPhotoId) {
-        TextButton(enabled = !state.busy, onClick = {
-            model.mutations.run(onSuccess = { gallery.albums.reload() }) {
-                gallery.api.setCover(album.id, photo.id)
-                false
-            }
-        }) { Text(stringResource(R.string.set_cover)) }
-    }
-    if (photo.canDelete) {
-        TextButton(enabled = !state.busy, onClick = { deleting = true }) { Text(stringResource(R.string.delete_photo)) }
-    }
-    state.problem?.let { Text(it.text(), color = palette.error.text, modifier = Modifier.announced()) }
-    if (state.completed && state.cleanupPending) Text(stringResource(R.string.cleanup_pending), Modifier.announced())
-    if (deleting) ConfirmDeletion(stringResource(R.string.delete_photo_named, photo.name), model.mutations, { deleting = false }, gallery.isDemo) {
-        model.mutations.run(onSuccess = { deleting = false; onDeleted(); gallery.albums.reload() }) {
-            gallery.api.deletePhoto(album.id, photo.id).cleanupPending
-        }
-    }
 }
 
 @Composable

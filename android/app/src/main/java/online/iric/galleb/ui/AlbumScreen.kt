@@ -84,20 +84,12 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
             onBack,
         )
     } else {
-        PhotoViewer(
-            album = page.album,
-            photos = photos,
-            index = index,
-            images = gallery.images,
-            details = album::details,
+        AlbumPhoto(
+            album, gallery, page.album, photos, index,
             onShow = { viewedId = it.id },
             onClose = {
                 place.showPhoto(photos[index].id)
                 viewedId = null
-            },
-            tools = {
-                val current = photos.find { it.id == viewedId }
-                if (current != null) PhotoActions(album, gallery, page.album, current, onDeleted = { viewedId = null })
             },
         )
     }
