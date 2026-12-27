@@ -2,7 +2,7 @@
 (() => {
   const key = "galleb.appearance";
   const root = document.documentElement;
-  let preference = "system";
+  let preference = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   try {
     const saved = localStorage.getItem(key);
     if (saved === "light" || saved === "dark") preference = saved;
@@ -10,18 +10,29 @@
     console.warn("Could not read appearance preference.", error);
   }
   root.dataset.appearance = preference;
+  const savePreference = () => {
+    try {
+      localStorage.setItem(key, preference);
+    } catch (error) {
+      console.warn("Appearance applies only to this page.", error);
+    }
+  };
+  savePreference();
 
   document.addEventListener("DOMContentLoaded", () => {
-    const select = document.querySelector("#appearance");
-    if (!select) return;
-    select.value = preference;
-    select.addEventListener("change", () => {
-      root.dataset.appearance = select.value;
-      try {
-        localStorage.setItem(key, select.value);
-      } catch (error) {
-        console.warn("Appearance applies only to this page.", error);
-      }
+    const button = document.querySelector("#appearance");
+    if (!button) return;
+    const updateButton = () => {
+      const label = preference === "dark" ? "Switch to light theme" : "Switch to dark theme";
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    };
+    updateButton();
+    button.addEventListener("click", () => {
+      preference = preference === "dark" ? "light" : "dark";
+      root.dataset.appearance = preference;
+      updateButton();
+      savePreference();
     });
   });
 })();

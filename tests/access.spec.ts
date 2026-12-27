@@ -40,17 +40,17 @@ test("appearance remains available across demo navigation and logout", async ({ 
   await page.emulateMedia({ colorScheme: "light" });
   await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
   await page.goto(origin);
-  const appearance = page.getByRole("combobox", { name: "Appearance" });
-  await appearance.selectOption("dark");
+  const appearance = page.locator("#appearance");
+  await appearance.click();
   await page.locator("#demo-login").click();
-  await expect(page.locator(".gallery-header #appearance")).toHaveValue("dark");
+  await expect(page.locator(".gallery-header #appearance")).toHaveAccessibleName("Switch to light theme");
   await page.getByRole("button", { name: /Open your profile/ }).click();
   const profile = page.locator(".profile-details");
   await expect(profile).toHaveCSS("background-color", "rgb(30, 40, 51)");
-  await appearance.selectOption("light");
+  await appearance.click();
   await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page.locator(".policy-links #appearance")).toHaveValue("light");
+  await expect(page.locator(".policy-links #appearance")).toHaveAccessibleName("Switch to dark theme");
 });
 
 test("the gallery closes when access is missing or lost, unlike an outage", async ({ page }) => {

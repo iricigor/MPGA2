@@ -337,6 +337,10 @@
           margin-top: 12px;
           gap: 8px;
         }
+
+        .policy-links {
+          margin-top: 12px;
+        }
       }
 
       @media (max-width: 759px) and (max-height: 700px) {
@@ -491,14 +495,15 @@
         <a href="/privacy">Privacy policy</a>
         <a href="/terms">Terms of service</a>
         <a href="https://groups.google.com/g/iric-apps-support">Support</a>
-        <label class="appearance">
-          Appearance
-          <select id="appearance">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
+        <button class="appearance" id="appearance" type="button" aria-label="Switch to dark theme">
+          <svg class="appearance-sun" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+          </svg>
+          <svg class="appearance-moon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />
+          </svg>
+        </button>
       </nav>
     </main>
     <div id="gallery" hidden></div>
