@@ -218,6 +218,7 @@ Set `AZURE_*` as repository variables and the other variables per environment:
 | `AZURE_RESOURCE_GROUP`, `GALLERY_FUNCTION_APP` | Existing resource group and globally unique Function App name |
 | `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
+| `CLERK_ALLOW_NATIVE` | `true` to accept sign-ins from the mobile app; off when unset or `false`. Development only until the owner approves production |
 | `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
 
 In Clerk Dashboard -> PhotoGalleryApp -> select the matching instance -> API
@@ -345,9 +346,11 @@ Clients must follow non-null cursors even when a page is empty. Pagination is
 not a snapshot across concurrent writes.
 
 The API verifies a Bearer session JWT's signature, expiry, issuer and authorized
-party, then retrieves the Clerk user to use only verified emails and reject
-banned/locked users. No browser-supplied identity/role, demo token or SWA identity
-header is trusted. Before any routing, every
+party (`azp`), then retrieves the Clerk user to use only verified emails and reject
+banned/locked users. Clerk omits `azp` for mobile apps because it comes from the
+browser's `Origin` header, so those tokens get 401 unless `CLERK_ALLOW_NATIVE` is
+`true`. A token with an unapproved `azp` is always rejected. No browser-supplied
+identity/role, demo token or SWA identity header is trusted. Before any routing, every
 gallery request requires a membership bound to the Clerk user, or an unassigned
 one matching a verified email; otherwise it returns 403 with
 `code: "no_membership"` and no album data. This adds one indexed query per verified

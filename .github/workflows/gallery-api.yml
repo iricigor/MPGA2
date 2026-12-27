@@ -68,6 +68,7 @@ jobs:
         env:
           PRINCIPAL: ${{ vars.AZURE_PRINCIPAL_ID }}
           ORIGINS: ${{ vars.CLERK_AUTHORIZED_PARTIES }}
+          CLERK_ALLOW_NATIVE: ${{ vars.CLERK_ALLOW_NATIVE }}
           ISSUER: ${{ vars.CLERK_ISSUER }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           GALLERY_POLICY_APPROVED: ${{ vars.GALLERY_POLICY_APPROVED }}

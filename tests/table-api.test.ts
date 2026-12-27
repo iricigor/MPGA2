@@ -728,8 +728,14 @@ test("verifies real signed JWTs, expected issuer/origin and verified Clerk ident
   for (const jwt of [undefined, "invalid", `${token()}bad`, token({ exp: 1 }), token({ iss: "https://other.example.com" }), token({ azp: "https://other.example.com" })]) {
     await assert.rejects(auth(request(jwt)), (error: { status?: number }) => error.status === 401);
   }
+  const native = createAuthentication({ ...env, CLERK_ALLOW_NATIVE: "true" }, ["http://localhost:3000"], { users: { getUser: async () => user } });
+  for (const jwt of [token(), token({ azp: undefined })]) assert.equal((await native(request(jwt))).subject, "user_ada");
+  await assert.rejects(auth(request(token({ azp: undefined }))), (error: { status?: number }) => error.status === 401);
+  for (const changes of [{ azp: "https://other.example.com" }, { azp: "" }, { azp: null }, { exp: 1 }, { iss: "https://other.example.com" }, { sid: undefined }]) {
+    await assert.rejects(native(request(token({ azp: undefined, ...changes }))), (error: { status?: number }) => error.status === 401, JSON.stringify(changes));
+  }
   user = { ...user, emailAddresses: [] };
-  await assert.rejects(auth(request(token())), (error: { status?: number }) => error.status === 403);
+  for (const verify of [auth, native]) await assert.rejects(verify(request(token())), (error: { status?: number }) => error.status === 403);
 });
 
 test("authentication outages and missing sessions fail explicitly without exposing secrets", async () => {
@@ -759,6 +765,7 @@ test("fails closed for wrong-environment storage and authentication configuratio
   assert.throws(() => configuration({ ...env, CLERK_AUTHORIZED_PARTIES: "*" }));
   assert.throws(() => configuration({ ...env, CLERK_AUTHORIZED_PARTIES: "https://*.example.com" }));
   assert.throws(() => configuration({ ...env, CLERK_SECRET_KEY: "sk_live_wrong" }));
+  assert.throws(() => configuration({ ...env, CLERK_ALLOW_NATIVE: "1" }), /CLERK_ALLOW_NATIVE/);
   const cloud = {
     ...env, GALLERY_ENVIRONMENT: "development", GALLERY_STORAGE_ACCOUNT: "testaccount",
     CLERK_AUTHORIZED_PARTIES: "https://preview.example.com",
@@ -774,5 +781,8 @@ test("fails closed for wrong-environment storage and authentication configuratio
   const input = { ...settings, GALLERY_POLICY_APPROVED: "true", GROUP: "dev", APP_NAME: "dev-api",
     PRINCIPAL: "principal", ISSUER: env.CLERK_ISSUER, ORIGINS: "https://preview.example.com" };
   assert.deepEqual(parameters(input).origins.value, [input.ORIGINS]);
+  for (const [value, allowed] of [[undefined, false], ["", false], ["false", false], ["true", true]]) {
+    assert.equal(parameters({ ...input, CLERK_ALLOW_NATIVE: value }).allowNative.value, allowed);
+  }
   assert.throws(() => parameters({ ...input, GALLERY_ENVIRONMENT: "production", RESET_CONFIRMATION: "RESET DEVELOPMENT" }), /confirmed/);
 });
