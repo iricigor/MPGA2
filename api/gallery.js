@@ -65,6 +65,7 @@ function albumDto(album, member) {
     id: album.id, title: album.title, description: album.description,
     location: album.location, date: album.date, photoCount: album.photoCount,
     coverPhotoId: album.coverPhotoId || null, role: member.role, etag: album.etag,
+    createdAt: album.createdAt,
   };
 }
 
@@ -79,8 +80,25 @@ function photoDto(photo, canDelete) {
   return {
     id: photo.id, name: photo.name, contentType: photo.contentType, size: photo.size,
     width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
-    canDelete,
+    canDelete, date: photo.date || "", fileDate: photo.fileDate || "",
+    // Older photos have no recorded upload date, but nothing rewrote their rows after publication.
+    uploadedAt: photo.uploadedAt || photo.timestamp || "",
   };
+}
+
+/** A day, month or year, as precise as the person knows it. An empty date clears the correction. */
+function photoDatesInput({ photoIds, date, ...rest }) {
+  if (Object.keys(rest).length || !Array.isArray(photoIds) || !photoIds.length || photoIds.length > 50 ||
+      new Set(photoIds).size !== photoIds.length ||
+      photoIds.some((id) => typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))) {
+    throw new ApiError(400, "Supply a date and between 1 and 50 different photoIds.");
+  }
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+  const valid = typeof date === "string" && (!date || (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) &&
+    date >= "1800" && date <= tomorrow.slice(0, date.length) && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().startsWith(date)));
+  if (!valid) throw new ApiError(400, "Enter a past year, month or day (yyyy, yyyy-mm or yyyy-mm-dd), or clear the date.", "date");
+  return { photoIds, date };
 }
 
 function requireMatch(request, entity) {
@@ -270,7 +288,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
         if (!eligible) throw new ApiError(403, "An existing Admin or Contributor album membership is required to create albums.");
         const input = details(await body(request));
         const id = randomUUID();
-        const album = { partitionKey, rowKey: albumKey(id), kind: "album", id, ...input, photoCount: 0, coverPhotoId: "", revision: 0 };
+        const album = { partitionKey, rowKey: albumKey(id), kind: "album", id, ...input, photoCount: 0, coverPhotoId: "", revision: 0, createdAt: new Date().toISOString() };
         const member = {
           partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership",
           albumId: id, id: randomUUID(), subject: identity.subject,
@@ -309,6 +327,15 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
       }
       const { album, member } = await require("./photos").setCover(albumId, photoId, identity, { table, access, readyPhoto, guard });
       return albumDto(album, member);
+    } else if (resource === "photos" && method === "PATCH" && !recordId) {
+      await access(albumId, identity, ["Admin", "Contributor"]);
+      const { photoIds, date } = photoDatesInput(await body(request));
+      const { album, member, photos } = await require("./photos").setDate(albumId, photoIds, date, identity,
+        { table, access, guard, findPhoto });
+      const canDelete = deletionRule(albumId, member, identity);
+      const items = [];
+      for (const photo of photos) items.push(photoDto(photo, await canDelete(photo)));
+      return { items, album: albumDto(album, member) };
     } else if (resource === "photos" && method === "POST" && !recordId) {
       return require("./photos").upload(request, identity, { table, media, get, access, guard });
     } else if (resource === "photos" && method === "GET") {

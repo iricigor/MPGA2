@@ -55,6 +55,40 @@ class GalleryApiTest {
     }
 
     @Test
+    fun `reads every date of a photo`() = runBlocking {
+        reply(
+            """{"items":[{"id":"p","name":"p.jpg","canDelete":true,"contentType":"image/jpeg","date":"1987-07",
+                "fileDate":"2025-02-03T00:00:00.000Z","uploadedAt":"2026-09-01T00:00:00.000Z","width":4032,"height":3024,
+                "properties":[["Camera","X"],["Date taken","2025-01-02 03:04"]]},{"id":"q","name":"q.jpg"}],"cursor":null}""",
+        )
+        val photo = Photo(
+            "p", "p.jpg", true, "image/jpeg", "1987-07", "2025-01-02 03:04", "2025-02-03T00:00:00.000Z",
+            "2026-09-01T00:00:00.000Z", 4032, 3024,
+        )
+        assertEquals(listOf(photo, Photo("q", "q.jpg")), api.photos("a"))
+    }
+
+    @Test
+    fun `saves photo dates in groups that the API accepts`() = runBlocking {
+        repeat(2) { reply("""{"items":[],"album":{"id":"a","title":"Alps","role":null}}""") }
+        api.setPhotoDate("a", List(51) { "p$it" }, "1987-07")
+        val requests = List(2) { server.takeRequest() }
+        assertEquals(listOf("PATCH /api/albums/a/photos"), requests.map { "${it.method} ${it.url.encodedPath}" }.distinct())
+        assertEquals("""{"photoIds":["p50"],"date":"1987-07"}""", requests[1].body!!.utf8())
+    }
+
+    @Test
+    fun `explains when the gallery service cannot save dates yet`() {
+        reply("", status = 404)
+        assertEquals(
+            Problem.Failed(404, "This gallery service cannot save photo dates yet. Nothing was changed."),
+            problem { api.setPhotoDate("a", listOf("p"), "1987") },
+        )
+        reply("""{"error":"Photo not found."}""", status = 404)
+        assertEquals(Problem.Failed(404, "Photo not found."), problem { api.setPhotoDate("a", listOf("p"), "1987") })
+    }
+
+    @Test
     fun `asks once for a fresh token when the API refuses the cached one`() = runBlocking {
         reply("""{"error":"Your session is invalid or expired. Sign in again."}""", status = 401)
         reply("""{"items":[],"cursor":null}""")

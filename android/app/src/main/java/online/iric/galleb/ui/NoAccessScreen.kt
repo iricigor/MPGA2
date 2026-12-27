@@ -16,8 +16,8 @@ import online.iric.galleb.auth.Account
 fun NoAccessScreen(gallery: GalleryViewModel, account: Account, onSignOut: () -> Unit, onDemo: () -> Unit) {
     GalleryPage(
         onRefresh = gallery.albums::refresh,
+        bar = { SignOutBar(onSignOut) },
         top = {
-            HeaderRow(onSignOut)
             PageTitle(stringResource(R.string.no_access_title))
             Text(stringResource(R.string.no_access_account, account.displayEmail()))
             Text(stringResource(R.string.no_access_advice), Modifier.padding(top = 16.dp))

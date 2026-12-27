@@ -3,6 +3,11 @@ package online.iric.galleb.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.GalleryException
@@ -27,6 +32,13 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
             throw e
         }
     }
+    private val covers = CoverDates(viewModelScope, api::photo)
+
+    /** The [albums] with the covers that tell their dates, as far as these are known. */
+    val listing: StateFlow<Load<List<Album>>> = combine(albums.state, covers.found) { load, found ->
+        load.copy(data = load.data?.map { it.withCover(found) })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, albums.state.value)
+    val views = ViewSettings(context)
     val mutations = Mutations(viewModelScope) { albums.reload().join() }
     private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
     val uploads = UploadQueue(
@@ -38,6 +50,16 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
         },
         lostAccess = { albums.reload() },
     )
+
+    init {
+        viewModelScope.launch { albums.state.collect { load -> load.data?.let(covers::find) } }
+    }
+
+    /** Dates the album again after the dates of its photos changed. */
+    fun onDatesChanged(albumId: String) {
+        covers.forget(albumId)
+        albums.state.value.data?.let(covers::find)
+    }
 
     fun observeAlbum(id: String, refresh: (suspend () -> Unit)?) {
         if (refresh == null) albumRefreshers.remove(id) else albumRefreshers[id] = refresh
@@ -70,6 +92,9 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         page.reload().join()
         if (members.state.value.data != null) members.reload().join()
     }
+
+    /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */
+    suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }

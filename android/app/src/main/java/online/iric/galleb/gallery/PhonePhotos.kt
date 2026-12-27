@@ -4,14 +4,35 @@ import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
+
+/** Where a provider may tell when a photo was taken or last changed, with the milliseconds in one unit of its answer. */
+private val DATE_COLUMNS = listOf(
+    MediaStore.MediaColumns.DATE_TAKEN to 1L,
+    DocumentsContract.Document.COLUMN_LAST_MODIFIED to 1L,
+    MediaStore.MediaColumns.DATE_MODIFIED to 1000L,
+)
+
+/** The date of the file as an ISO instant, or empty: many providers do not tell it, and some refuse to be asked. */
+private fun modified(resolver: ContentResolver, uri: Uri): String = DATE_COLUMNS.firstNotNullOfOrNull { (column, unit) ->
+    try {
+        resolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(column)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
+        }?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it * unit).toString() }
+    } catch (_: RuntimeException) {
+        null
+    }
+}.orEmpty()
 
 /** Never transcodes, persists a grant, or writes a copy to disk. Reads one bounded original at a time. */
 fun phonePhoto(resolver: ContentResolver, uri: Uri, originalLocation: Boolean): UploadSource =
@@ -47,7 +68,7 @@ fun phonePhoto(resolver: ContentResolver, uri: Uri, originalLocation: Boolean): 
                 if (options.outWidth.toLong() * options.outHeight > MAX_PHOTO_PIXELS) {
                     rejectUpload("Photos must be at most 50,000,000 pixels.")
                 }
-                UploadFile(name, bytes)
+                UploadFile(name, bytes, modified(resolver, uri))
             } catch (e: SecurityException) {
                 throw GalleryException(Problem.Failed(400, "Photo access or original GPS permission was denied. Select the photo again."), e)
             } catch (e: UnsupportedOperationException) {

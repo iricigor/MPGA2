@@ -1,62 +1,87 @@
 import { el } from "./dom";
+import { icon } from "./icons";
+import type { IconName } from "./icons";
 import { loadMedia } from "./media";
+import { dateSources, formatDate } from "./photo-dates";
+import type { BestDate } from "./photo-dates";
 import { formatBytes, readMetadata } from "./photo-properties";
 import type { Property } from "./photo-properties";
+import { preference } from "./preferences";
 import type { Photo } from "./store";
+import { createThumbnails } from "./thumbnails";
 
 interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
   photos: () => readonly Photo[];
   photoId: string;
+  albumTitle: () => string;
+  dateOf: (photo: Photo) => BestDate | undefined;
   coverId: () => string | undefined;
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
+  /** Asks for a date and calls `onSaved` once `photos` has it. Omitted when the user may not edit. */
+  onEditDate?: (photo: Photo, onSaved: () => void) => void;
   onShow: (photoId: string) => void;
   /** Asks for confirmation and calls `onDeleted` once the photo has left `photos`. */
   onDelete: (photo: Photo, onDeleted: () => void) => void;
   onClose: () => void;
+  /** Shown under the photo information. */
+  privacyNote?: string;
 }
+
+const idleDelay = 2500;
 
 /** Creates a dialog that fills the window with one photo at a time. */
 export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   let photoId = options.photoId;
   let latestRead = 0;
+  const information = preference("photo-information", ["automatic", "open", "closed"], "automatic");
+  const thumbnails = createThumbnails();
 
   const caption = el("p", { className: "viewer-caption" });
   caption.setAttribute("aria-live", "polite");
   let image = el("img", { className: "viewer-image" });
-  const original = el("button", {
-    type: "button", className: "viewer-button", hidden: true,
-  }, "View original");
+  // Full screen hides the caption, so problems are repeated on the stage there.
+  const stageMessage = el("p", { className: "viewer-message" });
+  stageMessage.setAttribute("aria-hidden", "true");
+
+  function tool(label: string, glyph: IconName, onclick: () => void) {
+    const text = el("span", {}, label);
+    return { button: el("button", { type: "button", className: "viewer-button", title: label, onclick }, icon(glyph), text), text };
+  }
+
+  const { button: original, text: originalText } = tool("View original", "original", () => {});
+  original.hidden = true;
+  const { button: informationButton } = tool("Info", "info", () => {
+    information.value = panel.hidden ? "open" : "closed";
+    showPanel(panel.hidden);
+  });
+  const { button: fullScreenButton } = tool("Full screen", "expand", () => void enterFullScreen());
+  const { button: closeButton } = tool("Close", "close", () => dialog.close());
+  closeButton.autofocus = true;
+
   let savingCover = false;
   const coverStatus = el("p", { className: "viewer-cover", role: "status" });
-  const coverButton = el("button", {
-    type: "button", className: "viewer-button",
-    onclick: () => void setCover(),
-  }, "Set as album cover");
-  const properties = el("aside", { className: "viewer-properties", hidden: true });
-  properties.setAttribute("aria-label", "Photo properties");
-
-  const propertiesButton = el(
-    "button",
-    {
-      type: "button",
-      className: "viewer-button",
-      onclick: () => {
-        properties.hidden = !properties.hidden;
-        propertiesButton.setAttribute(
-          "aria-expanded",
-          String(!properties.hidden),
-        );
-        void showProperties();
-      },
+  const coverButton = el("button", { type: "button", className: "button", onclick: () => void setCover() }, "Set as album cover");
+  const date = el("p", { className: "viewer-date" });
+  const dateSource = el("p", { className: "muted" });
+  const editDate = el("button", {
+    type: "button", className: "button", hidden: !options.onEditDate,
+    onclick: () => {
+      const photo = current();
+      if (photo) options.onEditDate?.(photo, () => {
+        // The photo may have moved to another place in the order.
+        if (!dialog.open) return;
+        describe();
+        showStrip();
+        editDate.focus();
+      });
     },
-    "Properties",
-  );
-  propertiesButton.setAttribute("aria-expanded", "false");
+  }, "Edit date");
+  const properties = el("div", { className: "viewer-properties" });
 
   const deleteButton = el("button", {
-    type: "button", className: "viewer-button", hidden: true,
+    type: "button", className: "button danger", hidden: true,
     onclick: () => {
       const before = options.photos();
       const index = before.findIndex((photo) => photo.id === photoId);
@@ -82,32 +107,70 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     },
   }, "Delete photo");
 
-  const closeButton = el(
-    "button",
-    {
-      type: "button",
-      className: "viewer-button",
-      autofocus: true,
-      onclick: () => dialog.close(),
-    },
-    "Close",
-  );
+  const panel = el("aside", { className: "viewer-panel" },
+    el("h2", {}, "Photo information"),
+    el("div", { className: "viewer-dates" }, date, dateSource, editDate),
+    properties,
+    el("div", { className: "viewer-actions" }, coverStatus, coverButton, deleteButton),
+    ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []));
+  panel.setAttribute("aria-label", "Photo information");
 
-  function stepButton(label: string, symbol: string, step: number) {
-    const button = el(
-      "button",
-      {
-        type: "button",
-        className: "viewer-button viewer-step",
-        onclick: () => move(step),
-      },
-      symbol,
-    );
+  function showPanel(open: boolean): void {
+    panel.hidden = !open;
+    informationButton.setAttribute("aria-expanded", String(open));
+    void showProperties();
+  }
+
+  function stepButton(label: string, glyph: IconName, step: number, className: string) {
+    const button = el("button", {
+      type: "button", className: `viewer-button viewer-step ${className}`, title: label, onclick: () => move(step),
+    }, icon(glyph));
     button.setAttribute("aria-label", label);
     return button;
   }
-  const previous = stepButton("Previous photo", "‹", -1);
-  const next = stepButton("Next photo", "›", 1);
+  const previous = stepButton("Previous photo", "previous", -1, "is-previous");
+  const next = stepButton("Next photo", "next", 1, "is-next");
+  const exitButton = el("button", {
+    type: "button", className: "viewer-button viewer-exit", onclick: () => leaveFullScreen(),
+  }, icon("shrink"), el("span", {}, "Exit full screen"));
+
+  const strip = el("ol", { className: "viewer-strip" });
+  strip.setAttribute("aria-label", "Photos in this album");
+  let stripIds = "";
+  const stripButtons = new Map<string, HTMLButtonElement>();
+
+  const current = () => options.photos().find(({ id }) => id === photoId);
+
+  function showStrip(): void {
+    const photos = options.photos();
+    const ids = photos.map(({ id }) => id).join();
+    const focused = strip.contains(document.activeElement);
+    strip.hidden = photos.length < 2;
+    if (ids !== stripIds) {
+      stripIds = ids;
+      thumbnails.clear();
+      stripButtons.clear();
+      strip.replaceChildren(...photos.map((photo, index) => {
+        const small = el("img", { alt: "" });
+        if (photo.media) thumbnails.add(small, photo.media, () => small.remove());
+        else small.src = photo.url;
+        const button = el("button", { type: "button", onclick: () => go(photo.id) }, small);
+        button.setAttribute("aria-label", `Photo ${index + 1} of ${photos.length}`);
+        stripButtons.set(photo.id, button);
+        return el("li", {}, button);
+      }));
+    }
+    for (const [id, button] of stripButtons) {
+      // One Tab stop; the arrow keys move between photos from anywhere in the viewer.
+      button.tabIndex = id === photoId ? 0 : -1;
+      if (id === photoId) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+    const active = stripButtons.get(photoId);
+    if (!active) return;
+    strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+    if (focused) active.focus({ preventScroll: true });
+  }
 
   function showCover(error = ""): void {
     const isCover = photoId === options.coverId();
@@ -115,12 +178,12 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     coverStatus.classList.toggle("is-error", Boolean(error));
     const hide = !options.onSetCover || isCover;
     // Hiding a focused button would drop focus and stop the arrow keys working.
-    if (hide && document.activeElement === coverButton) propertiesButton.focus();
+    if (hide && document.activeElement === coverButton) informationButton.focus();
     coverButton.hidden = hide;
   }
 
   async function setCover(): Promise<void> {
-    const photo = options.photos().find(({ id }) => id === photoId);
+    const photo = current();
     if (savingCover || !photo || !options.onSetCover) return;
     savingCover = true;
     coverButton.setAttribute("aria-disabled", "true");
@@ -135,76 +198,89 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     showCover(error);
   }
 
-  function show(fullSize = false): void {
+  /** Everything said about the photo, without loading the image again. */
+  function describe(problem = ""): void {
     const photos = options.photos();
-    const index = photos.findIndex((photo) => photo.id === photoId);
+    const index = photos.findIndex(({ id }) => id === photoId);
     const photo = photos[index];
-    if (!photo) {
-      return;
-    }
-    const nextImage = el("img", { className: "viewer-image", alt: photo.name });
+    if (!photo) return;
+    caption.replaceChildren(el("strong", {}, photo.name),
+      el("span", {}, problem || `Photo ${index + 1} of ${photos.length} · ${options.albumTitle()}`));
+    stageMessage.textContent = problem;
+    const best = options.dateOf(photo);
+    const time = best?.value.slice(11) ?? "";
+    date.textContent = best ? formatDate(best.value) + (time && `, ${time}`) : "No date yet";
+    dateSource.textContent = best ? dateSources[best.source] : "";
+  }
+
+  function show(fullSize = false): void {
+    const photo = current();
+    if (!photo) return;
+    const nextImage = el("img", { className: "viewer-image", alt: photo.name, draggable: false });
     image.replaceWith(nextImage);
     image = nextImage;
-    caption.textContent = `${photo.name} (${index + 1} of ${photos.length})`;
+    describe();
     original.hidden = !photo.media;
     deleteButton.hidden = !photo.canDelete;
     if (photo.contentType === "image/heic" && photo.media) {
       const link = photo.media;
-      original.textContent = "Download original";
+      setOriginal("Download original");
       original.onclick = async () => {
         try {
           const url = await link("original");
           if (image === nextImage && dialog.open) window.location.assign(url);
         } catch (error) {
-          if (image === nextImage) caption.textContent = error instanceof Error ? error.message : "Photo access failed.";
+          if (image === nextImage) describe(error instanceof Error ? error.message : "Photo access failed.");
         }
       };
     } else {
-      original.textContent = fullSize ? "View preview" : "View original";
+      setOriginal(fullSize ? "View preview" : "View original");
       original.onclick = () => show(!fullSize);
     }
-    if (photo.media) {
-      void loadMedia(image, photo.media, fullSize ? "original" : "preview", (message) => {
-        caption.textContent = `${photo.name} · ${message}`;
-      });
-    } else image.src = photo.url;
-    previous.hidden = next.hidden = photos.length < 2;
+    if (photo.media) void loadMedia(image, photo.media, fullSize ? "original" : "preview", describe);
+    else image.src = photo.url;
+    previous.hidden = next.hidden = options.photos().length < 2;
     showCover();
+    showStrip();
     void showProperties();
+  }
+
+  function setOriginal(label: string): void {
+    originalText.textContent = original.title = label;
+  }
+
+  function go(id: string): void {
+    if (id === photoId) return;
+    photoId = id;
+    show();
+    options.onShow(photoId);
   }
 
   function move(step: number): void {
     const photos = options.photos();
     const index = photos.findIndex((photo) => photo.id === photoId);
     const target = photos[(index + step + photos.length) % photos.length];
-    if (target && target.id !== photoId) {
-      photoId = target.id;
-      show();
-      options.onShow(photoId);
-    }
+    if (target) go(target.id);
   }
 
   async function showProperties(): Promise<void> {
-    const photo = options.photos().find(({ id }) => id === photoId);
-    if (properties.hidden || !photo) {
-      return;
-    }
+    const photo = current();
     const read = ++latestRead;
-    properties.replaceChildren(el("p", {}, "Reading properties…"));
+    if (panel.hidden || !photo) return;
+    const outdated = () => read !== latestRead || panel.hidden;
+    properties.replaceChildren(el("p", { className: "muted" }, "Reading details…"));
     if (photo.loadProperties) {
       try {
         const rows = await photo.loadProperties();
-        if (read !== latestRead || properties.hidden) return;
-        renderProperties(rows);
+        if (!outdated()) renderProperties(photo, rows);
       } catch (reason) {
-        if (read !== latestRead || properties.hidden) return;
-        properties.replaceChildren(el("p", { role: "alert" },
-          reason instanceof Error ? reason.message : "Photo properties could not be loaded."));
+        if (!outdated()) properties.replaceChildren(el("p", {},
+          reason instanceof Error ? reason.message : "Photo details could not be loaded."));
       }
       return;
     }
     if (!photo.file) {
-      properties.replaceChildren(el("p", { role: "alert" }, "Photo properties are unavailable."));
+      properties.replaceChildren(el("p", {}, "Photo details are unavailable."));
       return;
     }
     const [dimensions, metadata] = await Promise.all([
@@ -214,82 +290,117 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       ),
       readMetadata(photo.file).catch(() => undefined),
     ]);
-    if (read !== latestRead) {
-      return;
-    }
-
+    if (outdated()) return;
     const rows: Property[] = [
       ["File name", photo.name],
       ["Type", photo.file.type],
       ["Size", formatBytes(photo.file.size)],
     ];
-    if (dimensions) {
-      rows.push(["Dimensions", dimensions]);
-    }
-    rows.push(...(metadata ?? []));
-
-    renderProperties(rows);
-    if (!metadata) {
-      properties.append(
-        el("p", {}, "Camera and location details could not be read."),
-      );
-    } else if (metadata.length === 0) {
-      properties.append(
-        el("p", {}, "This file has no camera or location details."),
-      );
+    if (dimensions) rows.push(["Dimensions", dimensions]);
+    renderProperties(photo, [...rows, ...(metadata ?? [])]);
+    if (!metadata?.length) {
+      properties.append(el("p", { className: "muted" }, metadata
+        ? "This file has no camera or location details." : "Camera and location details could not be read."));
     }
   }
 
-  function renderProperties(rows: readonly Property[]): void {
-    properties.replaceChildren(
-      el("h2", {}, "Properties"),
-      el(
-        "dl",
-        {},
-        ...rows.flatMap(([label, value]) => [
-          el("dt", {}, label),
-          el("dd", {}, value),
-        ]),
-      ),
-    );
+  function renderProperties(photo: Photo, rows: readonly Property[]): void {
+    const captured = options.dateOf(photo)?.source === "captured";
+    properties.replaceChildren(el("dl", {}, ...rows
+      .filter(([label]) => !(captured && label === "Date taken"))
+      .flatMap(([label, value]) => [el("dt", {}, label), el("dd", {}, value)])));
   }
+
+  let immersive = false;
+  let idle = 0;
+  /** Shows the full-screen controls until nothing has happened for a while. */
+  function wake(): void {
+    window.clearTimeout(idle);
+    frame.classList.remove("is-idle");
+    if (immersive) idle = window.setTimeout(() => frame.classList.add("is-idle"), idleDelay);
+  }
+
+  async function enterFullScreen(): Promise<void> {
+    immersive = true;
+    frame.classList.add("is-immersive");
+    exitButton.focus();
+    wake();
+    try {
+      // The dialog itself cannot be made full screen, only what is inside it.
+      await frame.requestFullscreen();
+      if (!immersive || !dialog.open) await document.exitFullscreen();
+    } catch {
+      // Not every browser allows this. The photo then fills the window instead.
+    }
+  }
+
+  function leaveFullScreen(): void {
+    if (!immersive) return;
+    immersive = false;
+    frame.classList.remove("is-immersive");
+    wake();
+    if (document.fullscreenElement === frame) void document.exitFullscreen().catch(() => {});
+    fullScreenButton.focus();
+    showStrip();
+  }
+
+  const onFullScreenChange = () => { if (!document.fullscreenElement) leaveFullScreen(); };
+  document.addEventListener("fullscreenchange", onFullScreenChange);
+
+  let swipe: { x: number; y: number } | undefined;
+  const stage = el("div", {
+    className: "viewer-stage",
+    onpointerdown: (event) => {
+      const zoomed = (window.visualViewport?.scale ?? 1) > 1;
+      swipe = event.pointerType === "touch" && event.isPrimary && !zoomed ? { x: event.clientX, y: event.clientY } : undefined;
+    },
+    onpointercancel: () => { swipe = undefined; },
+    onpointerup: (event) => {
+      if (!swipe) return;
+      const across = event.clientX - swipe.x;
+      const down = event.clientY - swipe.y;
+      swipe = undefined;
+      if (Math.abs(across) > 50 && Math.abs(across) > 1.5 * Math.abs(down)) move(across < 0 ? 1 : -1);
+    },
+  }, image, stageMessage, previous, next, exitButton);
+
+  const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
+    el("div", { className: "viewer-bar" }, caption, original, informationButton, fullScreenButton, closeButton),
+    el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
+  frame.addEventListener("focusin", wake);
 
   const dialog = el(
     "dialog",
     {
       className: "viewer",
       onclose: options.onClose,
+      oncancel: (event) => {
+        if (!immersive) return;
+        event.preventDefault();
+        leaveFullScreen();
+      },
       onkeydown: (event) => {
+        wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-          return;
-        }
-        if (event.key === "ArrowLeft") {
-          move(-1);
-        } else if (event.key === "ArrowRight") {
-          move(1);
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === "ArrowLeft") move(-1);
+        else if (event.key === "ArrowRight") move(1);
+        else if (event.key === "Escape" && immersive) {
+          event.preventDefault();
+          leaveFullScreen();
         }
       },
     },
-    el(
-      "div",
-      { className: "viewer-bar" },
-      caption,
-      coverStatus,
-      coverButton,
-      original,
-      propertiesButton,
-      deleteButton,
-      closeButton,
-    ),
-    el(
-      "div",
-      { className: "viewer-body" },
-      el("div", { className: "viewer-stage" }, previous, image, next),
-      properties,
-    ),
+    frame,
   );
   dialog.setAttribute("aria-label", "Photo viewer");
+  dialog.addEventListener("close", () => {
+    document.removeEventListener("fullscreenchange", onFullScreenChange);
+    window.clearTimeout(idle);
+    immersive = false;
+    thumbnails.clear();
+  });
   show();
+  showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
   return dialog;
 }

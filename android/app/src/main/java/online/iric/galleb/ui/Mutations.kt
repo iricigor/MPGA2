@@ -16,6 +16,11 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
     private val _state = MutableStateFlow(MutationState())
     val state = _state.asStateFlow()
 
+    /** Forgets how the last change went, before another one. */
+    fun clear() {
+        if (!_state.value.busy) _state.value = MutationState()
+    }
+
     fun reportCleanup(pending: Boolean) {
         _state.value = MutationState(completed = true, cleanupPending = pending)
     }

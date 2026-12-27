@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { createServer, type ViteDevServer } from "vite";
+import { build, createServer, preview, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
 let origin: string;
@@ -20,6 +20,9 @@ test.afterAll(() => server.close());
 
 const member = { items: [{ id: "one", title: "Secret album", role: null }], cursor: null, canCreate: false };
 const noMembership = { error: "Denied.", code: "no_membership" };
+// The sidebar lists the same albums, so look in the page itself.
+const openAlbum = (page: import("@playwright/test").Page, title: string) =>
+  page.locator(".gallery-content").getByRole("button", { name: title });
 
 for (const width of [360, 1280]) {
   test(`application icon stays beside the gallery name at ${width}px`, async ({ page }) => {
@@ -30,7 +33,7 @@ for (const width of [360, 1280]) {
     const brand = page.locator(".gallery-brand");
     const icon = brand.locator("img");
     await expect(icon).toBeVisible();
-    await expect(brand).toHaveText("Photo Gallery App");
+    await expect(brand).toHaveText("Galleb");
     expect(await icon.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
     const brandBox = (await brand.boundingBox())!;
     const iconBox = (await icon.boundingBox())!;
@@ -113,14 +116,46 @@ test("appearance remains available across demo navigation and logout", async ({ 
   const appearance = page.locator("#appearance");
   await appearance.click();
   await page.locator("#demo-login").click();
-  await expect(page.locator(".gallery-header #appearance")).toHaveAccessibleName("Switch to light theme");
   await page.getByRole("button", { name: /Open your profile/ }).click();
+  await expect(page.locator(".gallery-content #appearance")).toHaveAccessibleName("Switch to light theme");
   const profile = page.locator(".profile-details");
-  await expect(profile).toHaveCSS("background-color", "rgb(30, 40, 51)");
+  await expect(profile).toHaveCSS("background-color", "rgb(31, 31, 31)");
   await appearance.click();
   await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.locator(".policy-links #appearance")).toHaveAccessibleName("Switch to dark theme");
+});
+
+test("the production build keeps the gallery colors in both themes", async ({ page }, testInfo) => {
+  // The build can rewrite colors that the development server passes through.
+  Object.assign(process.env, {
+    VITE_CLERK_ENVIRONMENT: "development",
+    VITE_CLERK_PUBLISHABLE_KEY: "pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk",
+    VITE_GALLERY_API_ORIGIN: "https://func-galleb-dev.azurewebsites.net",
+  });
+  const outDir = testInfo.outputPath("site");
+  await build({ logLevel: "error", build: { outDir, emptyOutDir: true } });
+  const site = await preview({ logLevel: "error", build: { outDir }, preview: { host: "127.0.0.1", port: 0, open: false } });
+  try {
+    const url = site.resolvedUrls!.local[0];
+    await page.route("**/*", (route) => route.request().url().startsWith(url) ? route.continue() : route.abort());
+    for (const [colorScheme, surface, accent, onAccent] of [
+      ["light", "rgb(255, 255, 255)", "rgb(11, 92, 173)", "rgb(255, 255, 255)"],
+      ["dark", "rgb(31, 31, 31)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
+    ] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(url);
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.locator("#demo-login").click();
+      await expect(page.locator(".gallery-sidebar")).toHaveCSS("background-color", surface);
+      const create = page.getByRole("button", { name: "Create album" });
+      await expect(create).toHaveCSS("background-color", accent);
+      await expect(create).toHaveCSS("color", onAccent);
+    }
+  } finally {
+    await site.close();
+  }
 });
 
 test("the gallery closes when access is missing or lost, unlike an outage", async ({ page }) => {
@@ -191,7 +226,7 @@ test("covers and grids use thumbnails; navigation uses previews and shows revoke
   }));
   await startGallery(page);
   await expect(page.locator(".album-cover")).toHaveAttribute("src", /first\/thumbnail$/);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await page.locator('input[type="file"]').setInputFiles({ name: "Hill.jpg", mimeType: "image/jpeg", buffer: Buffer.from("mock") });
   await expect(page.locator(".upload-history summary")).toHaveText("1 succeeded");
   await expect(page.getByAltText("Hill.jpg")).toHaveAttribute("src", /second\/thumbnail$/);
@@ -252,7 +287,7 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await page.route("https://test.blob.core.windows.net/**", (route) =>
     route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
   await startGallery(page);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
 
   const viewer = page.locator("dialog.viewer");
   const caption = page.locator(".viewer-caption");
@@ -286,7 +321,7 @@ test("photos and albums are deleted only after confirmation, and only where perm
   // Deleting the only photo leaves the viewer.
   photos = [{ ...photos[0], canDelete: true }];
   await page.getByRole("button", { name: "← All albums" }).click();
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await page.getByAltText("Hill.jpg").click();
   await deletePhoto.click();
   await confirmation.getByRole("button", { name: "Delete photo" }).click();
@@ -294,6 +329,7 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await expect(page.getByRole("heading", { name: "Trip" })).toBeFocused();
   await expect(page.locator("[data-photo-id]")).toHaveCount(0);
 
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   const deleteAlbum = page.getByRole("button", { name: "Delete album" });
   const albumConfirmation = page.getByRole("dialog", { name: "Delete album?" });
   await deleteAlbum.click();
@@ -306,14 +342,16 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await expect(albumConfirmation).toContainText("1 photo ");
   await albumConfirmation.getByRole("button", { name: "Delete album" }).click();
   await expect(page.getByText('"Trip" deleted.')).toBeVisible();
-  await expect(page.getByRole("button", { name: /Trip/ })).toHaveCount(0);
+  await expect(openAlbum(page, "Trip")).toHaveCount(0);
   await expect(page.getByText("Other")).toBeVisible();
 
   deleted = false;
   role = "Contributor";
   await startGallery(page);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await expect(page.getByAltText("New.jpg")).toBeVisible();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Edit details" })).toBeVisible();
   await expect(deleteAlbum).toBeHidden();
 });
 
@@ -349,7 +387,7 @@ test("the upload footer counts files once across retries, batches and navigation
     names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from("mock") })));
 
   await startGallery(page);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await expect(page.getByRole("heading", { name: "Trip" })).toBeFocused();
   await expect(footer).toBeHidden();
   await select("1.jpg", "2.jpg", bad, "4.jpg", "5.jpg");
@@ -377,7 +415,7 @@ test("the upload footer counts files once across retries, batches and navigation
 
   // Totals and the expanded choice survive navigation; reselecting a file counts again.
   await page.getByRole("button", { name: "All albums" }).click();
-  await page.getByRole("button", { name: /Party/ }).click();
+  await openAlbum(page, "Party").click();
   await expect(page.getByRole("heading", { name: "Party" })).toBeFocused();
   await select("1.jpg");
   await expect(summary).toHaveText("6 succeeded");
@@ -397,13 +435,14 @@ test("the upload footer counts files once across retries, batches and navigation
 
   denied = false;
   await startGallery(page);
-  await page.getByRole("button", { name: /Party/ }).click();
+  await openAlbum(page, "Party").click();
   await select("1.jpg");
   await expect(summary).toHaveText("1 succeeded");
+  await page.getByRole("button", { name: /Open your profile/ }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(footer).toHaveCount(0);
   await startGallery(page);
-  await expect(page.getByRole("button", { name: /Party/ })).toBeVisible();
+  await expect(openAlbum(page, "Party")).toBeVisible();
   await expect(footer).toBeHidden();
 });
 
@@ -434,7 +473,7 @@ test("editors choose the album cover in the photo viewer; readers only see it", 
   const card = page.locator(".album-cover");
 
   await startGallery(page);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await page.getByAltText("Lake.jpg").click();
   await expect(status).toHaveText("Album cover");
   await expect(button).toBeHidden();
@@ -461,7 +500,7 @@ test("editors choose the album cover in the photo viewer; readers only see it", 
   album.role = "Reader";
   await startGallery(page);
   await expect(card).toHaveAttribute("src", /second\/thumbnail$/);
-  await page.getByRole("button", { name: /Trip/ }).click();
+  await openAlbum(page, "Trip").click();
   await page.getByAltText("Lake.jpg").click();
   await expect(button).toBeHidden();
   await page.keyboard.press("ArrowRight");
@@ -533,4 +572,130 @@ test("the storage overview is for the global administrator and never replaces a 
   await page.getByRole("button", { name: "Refresh measurement" }).click();
   await expect(page.getByText("No photo files are stored.")).toBeVisible();
   await expect(table).toBeHidden();
+});
+
+async function mockLibrary(page: import("@playwright/test").Page, { role = "Contributor", date = "2024-07" } = {}) {
+  const albums = [
+    { id: "one", title: "Trip", description: "", location: "Italy", date, role, photoCount: 3, coverPhotoId: "a", etag: "v1" },
+    { id: "two", title: "Garden", description: "", location: "", date: "2021", role, photoCount: 0, coverPhotoId: null, etag: "v1" },
+  ];
+  const photos = [
+    { id: "a", name: "Lake.jpg", width: 400, height: 300, date: "", properties: [["Date taken", "2024-07-09 10:00"]] },
+    { id: "b", name: "Scan 1.jpg", width: 300, height: 400, date: "", uploadedAt: "2026-02-03T10:00:00.000Z" },
+    { id: "c", name: "Scan 2.jpg", width: 300, height: 400, date: "", uploadedAt: "2026-02-03T10:00:00.000Z" },
+  ];
+  const changes: unknown[] = [];
+  await page.route("**/api/albums**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const album = albums.find(({ id }) => path.includes(`/${id}`));
+    if (path.endsWith("/albums")) return route.fulfill({ json: { items: albums, cursor: null, canCreate: true } });
+    if (route.request().method() === "PATCH") {
+      const { photoIds, date } = route.request().postDataJSON();
+      changes.push({ photoIds, date });
+      const items = photos.filter(({ id }) => photoIds.includes(id));
+      for (const photo of items) photo.date = date;
+      return route.fulfill({ json: { items, album } });
+    }
+    if (path.endsWith("/users")) return route.fulfill({ json: { items: [], cursor: null } });
+    if (path.endsWith("/photos")) return route.fulfill({ json: { items: album?.id === "one" ? photos : [], cursor: null } });
+    if (album && path.endsWith(album.id)) return route.fulfill({ json: album });
+    return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await page.route("https://test.blob.core.windows.net/**", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  return changes;
+}
+
+test("the album view is remembered, and a search lasts through a visit to an album", async ({ page }) => {
+  await mockLibrary(page);
+  await startGallery(page);
+  const titles = page.locator(".gallery-content .album-title");
+  await expect(page.getByRole("radio", { name: "List" })).toBeChecked();
+  await expect(titles).toHaveText(["Trip", "Garden"]);
+  await page.getByRole("radio", { name: "Timeline" }).check({ force: true });
+  await expect(page.locator(".timeline-period h2")).toHaveText(["July 2024", "2021"]);
+  await page.getByLabel("Sort", { exact: true }).selectOption("oldest");
+  await expect(titles).toHaveText(["Garden", "Trip"]);
+
+  await startGallery(page);
+  await expect(page.getByRole("radio", { name: "Timeline" })).toBeChecked();
+  await expect(titles).toHaveText(["Garden", "Trip"]);
+  await page.getByLabel("Search albums").fill("ital");
+  await expect(titles).toHaveText(["Trip"]);
+  await openAlbum(page, "Trip").click();
+  await page.goBack();
+  await expect(page.getByLabel("Search albums")).toHaveValue("ital");
+  await expect(titles).toHaveText(["Trip"]);
+});
+
+test("editors date the photos without a camera date together; readers are not asked", async ({ page }) => {
+  const changes = await mockLibrary(page, { date: "" });
+  await startGallery(page);
+  await openAlbum(page, "Trip").click();
+  const periods = page.locator(".photo-period h2");
+  await expect(page.locator(".date-prompt")).toContainText("2 photos have no date from the camera");
+  await page.getByRole("button", { name: "Set a date" }).click();
+  await expect(page.locator(".selection-count")).toHaveText("2 selected");
+  await page.getByRole("button", { name: "Change date" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Year").fill("3024");
+  await dialog.getByRole("button", { name: "Save date" }).click();
+  await expect(dialog.getByRole("alert")).not.toBeEmpty();
+  expect(changes).toEqual([]);
+  await dialog.getByLabel("Year").fill("1998");
+  await dialog.getByLabel("Month").selectOption({ label: "August" });
+  await dialog.getByRole("button", { name: "Save date" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(changes).toEqual([{ photoIds: ["b", "c"], date: "1998-08" }]);
+  await expect(periods).toHaveText(["August 1998", "July 2024"]);
+  await expect(page.locator(".date-prompt")).toBeHidden();
+
+  await mockLibrary(page, { role: "Reader", date: "" });
+  await startGallery(page);
+  await openAlbum(page, "Trip").click();
+  await expect(page.getByAltText("Lake.jpg")).toBeVisible();
+  await expect(page.locator(".date-prompt")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveCount(0);
+});
+
+test("full screen leaves only the photo, and Escape steps back one level at a time", async ({ page }) => {
+  await mockLibrary(page);
+  await startGallery(page);
+  await openAlbum(page, "Trip").click();
+  await page.getByAltText("Lake.jpg").click();
+  const viewer = page.locator("dialog.viewer");
+  const fullScreen = viewer.getByRole("button", { name: "Full screen", exact: true });
+  await fullScreen.click();
+  await expect(viewer.getByRole("button", { name: "Exit full screen" })).toBeFocused();
+  for (const part of [".viewer-bar", ".viewer-strip", ".viewer-panel"]) await expect(viewer.locator(part)).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.locator(".viewer-image")).toHaveAttribute("alt", "Scan 1.jpg");
+  await page.keyboard.press("Escape");
+  await expect(viewer.locator(".viewer-caption")).toContainText("Scan 1.jpg");
+  await expect(viewer.locator(".viewer-panel")).toBeVisible();
+  await expect(fullScreen).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Scan 1.jpg" })).toBeFocused();
+});
+
+test("on a phone the menu is a drawer that keeps focus and opens albums", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await mockLibrary(page, { date: "" });
+  await startGallery(page);
+  const menu = page.getByRole("button", { name: "Menu" });
+  const nav = page.getByRole("navigation", { name: "Gallery" });
+  await expect(nav).toBeHidden();
+  await menu.click();
+  await expect(nav.getByRole("button", { name: /All albums/ })).toBeFocused();
+  await expect(page.locator(".gallery-main")).toHaveAttribute("inert");
+  await page.keyboard.press("Escape");
+  await expect(nav).toBeHidden();
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await nav.getByRole("button", { name: /Trip/ }).click();
+  await expect(nav).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Trip" })).toBeFocused();
+  await expect(page.getByLabel("Jump to date")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

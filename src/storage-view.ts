@@ -163,12 +163,12 @@ export function storageView(
       empty,
       tableLine,
       el("div", { className: "storage-measured" }, measuredAt, refresh),
-      el("p", { className: "muted" },
+      el("details", { className: "storage-method muted" }, el("summary", {}, "How this is measured"), el("p", {},
         "Included: originals, previews, thumbnails and estimated gallery Table records. " +
         "Files outside current albums belong to deleted albums and are awaiting cleanup. " +
         "Excluded: storage service overhead and billing."),
-      el("p", { className: "muted" },
+      el("p", {},
         "1 GiB = 1,073,741,824 bytes. The Table estimate is application data, not physical Azure allocation. " +
-        "Each measurement reads storage when requested; changes made while it runs may be missed.")),
+        "Each measurement reads storage when requested; changes made while it runs may be missed."))),
   ];
 }

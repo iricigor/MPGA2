@@ -13,7 +13,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
     if (!apiOrigin(env.VITE_GALLERY_API_ORIGIN)) {
       throw new Error('VITE_GALLERY_API_ORIGIN is required for builds.')
     }
-    return {}
+    // appearance.css needs light-dark() too, and rewriting it loses the theme's colors.
+    return { build: { cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'] } }
   }
   if (isPreview) return { preview: { port: 3000, open: true } }
 

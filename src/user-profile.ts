@@ -14,7 +14,6 @@ export function profileInformation(user: ProfileInformation) {
     email: email || "No email available",
     imageUrl: user.imageUrl || "",
     provider: user.provider?.trim() || "Sign-in provider unavailable",
-    initials: name.split(/\s+/).map((part) => part[0].toUpperCase()).join("").slice(0, 2),
   };
 }
 

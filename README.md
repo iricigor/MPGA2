@@ -11,9 +11,10 @@ My Photo Gallery App, attempt two
 
 The full product is described in the [product requirements](docs/PRD.md).
 
-Use the sun/moon button on the homepage or in the gallery header to switch
+Use the sun/moon button on the homepage or on the **Your profile** page to switch
 between **Light** and **Dark**. Your device's theme sets the initial choice only.
 The choice is saved in this browser and also applies to the policy pages.
+The photo viewer is always dark.
 
 ## Galleb public policies
 
@@ -80,15 +81,15 @@ gallery header in both the web and Android apps, beside the application name.
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery directly. Your name, avatar, email and sign-in provider are on the **Your profile** page. Log out is in the gallery header. Reloading the page keeps you logged in and reopens the gallery.
+**Log in with Microsoft** and **Log in with Google** open the gallery directly. Your name, avatar, email, sign-in provider and **Log out** are on the **Your profile** page. Reloading the page keeps you logged in and reopens the gallery.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
-Click the name in the gallery header (or activate it with Enter or Space) to open
+Click your name at the bottom of the sidebar, or in the top bar on narrow screens, to open
 **Your profile**, showing your name, email, avatar or initials, sign-in provider
 and per-album memberships. Missing account information is labeled as unavailable.
 Accounts with matching names can show a compact colored **G** or
-**Microsoft four-square badge** beside the name without showing the email in the header.
+**Microsoft four-square badge** beside the name without showing the email there.
 Badges are hidden unless Clerk public metadata has `providerBadgeNeeded: true`.
 The backend maintains this display-only flag for users with the same full name
 (ignoring case and extra spaces) and different Google/Microsoft provider sets.
@@ -121,9 +122,42 @@ in Clerk as well as deployed for new-user checks to run automatically.
 albums and photos without signing you out. This works in demo mode too; it does
 not edit your account or change any role.
 
+### Browsing albums and photos
+
+- **Sidebar:** all albums, a timeline of years and months, and your albums. It
+  collapses with the menu button. On narrow screens it is a menu that opens over
+  the page.
+- **Albums** has three views: **List**, **Grid** and **Timeline**, which groups albums
+  by month. Search and sorting apply to all of them. Albums that others have not
+  shared with you are listed below by title only.
+- **An album** has **Photos**, **People** and **Details**. Photos are grouped by month,
+  oldest first, in their own proportions or as squares, at the size you choose.
+  Inside an album the sidebar timeline shows the months of that album.
+- **The photo viewer** has a filmstrip and a photo information panel. **Full screen**
+  leaves only the photo; the buttons return when you move the mouse, touch or press
+  a key. Where a browser cannot fill the screen, the photo fills the window.
+
+This browser remembers the sidebar, view, sorting, thumbnail size and shape.
+
+Dates come from the best information available, in this order:
+
+1. The date set by an Admin or Contributor of the album.
+2. The date recorded by the camera.
+3. The album date.
+4. The date of the file on the device it was uploaded from.
+5. The upload date.
+6. The date the album was created.
+
+An album without a date uses the date of its cover photo. The photo information
+panel shows where a date came from, and months with estimated dates say so.
+Admins and Contributors can correct one photo with **Edit date**, or many with
+**Select** and **Change date**, giving a year, a month or a full day. Corrections
+never change the original files or the date the camera recorded, and **Use automatic
+date** removes them. Files uploaded before file dates were kept have none.
+
 ### Storage overview
 
-The global administrator sees **Storage overview** in the gallery header. It lists
+The global administrator sees **Storage overview** in the sidebar. It lists
 the originals, previews and thumbnails stored for each album, with search and
 sorting. Files left by deleted albums and awaiting cleanup are shown separately.
 
@@ -380,14 +414,15 @@ The standalone API exposes:
 | `/api/storage` | GET storage usage in bytes (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
-| `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
+| `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE photo |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 
 POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
-`?batch={uuid}&index={zero-based-index}`. The browser queues selections, with
+`?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
+own date as an ISO timestamp; an unusable or future one is ignored. The browser queues selections, with
 three files in flight and two automatic retries for transient failures. Manual
 retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
 its uploader and a server-assigned sequence. A ready replay checks filename
@@ -403,6 +438,14 @@ An automatic cover stores its sort position in `coverPosition`; a chosen cover
 leaves it empty, so later or out-of-order uploads never replace it. Deleting the
 cover, chosen or not, returns the album to an automatic cover: the same guarded
 transaction sets both fields to the first remaining photo, or empties both.
+
+Photos also return `date` (set by an editor), `fileDate` and `uploadedAt`, and albums
+`createdAt`; clients choose the best one. PATCH on the photos of an album takes 1 to 50
+different `photoIds` and a `date` of `yyyy`, `yyyy-mm`, `yyyy-mm-dd` or an empty string
+to remove the correction, and needs the Admin or Contributor role. It returns
+`{items,album}`. All photos change in one transaction: if any is missing, the
+response is 404 and nothing changes. Photos uploaded before `uploadedAt` was stored
+report the timestamp of their Table record instead.
 
 All three writes use a unique attempt prefix. Publication updates `photoCount`,
 `coverPhotoId` and the ready photo atomically under album and photo ETags.
@@ -572,7 +615,13 @@ pending file cleanup separately from removal from the gallery.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.
-Global administrators can open Storage from the page header,
+The menu button opens the same albums and timeline as the website's sidebar, with
+**Your profile** and **Log out** below. Albums have the same three views, albums show
+photos by month with the same dates and corrections, and the dark photo viewer has
+a filmstrip and a full screen that also hides the system bars. Touching the screen
+brings the buttons back; Back leaves full screen first. Unlike the website, the
+menu always opens over the page, also on tablets.
+Global administrators can open Storage from the menu,
 with measured file totals, per-album and unassigned usage, and a separate
 application-wide Table estimate. Albums can be searched by title and sorted as on
 the website, without affecting totals or unassigned files.
@@ -636,7 +685,7 @@ Uninstall a previous installation before installing a different run's APK:
 debug certificates differ, and uninstalling clears the local session.
 This is a sideloaded testing artifact, not a production release or publication.
 
-**Phone uploads:** choose **Upload photos**, review the metadata notice, then
+**Phone uploads:** choose **Add photos**, review the metadata notice, then
 select still JPEG, PNG, WebP or HEIC images with the Android photo picker (the
 system document-picker fallback is used on older phones). The app reads each
 selection without transcoding or writing a local copy, at most 25,000,000 bytes

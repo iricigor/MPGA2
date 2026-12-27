@@ -1,41 +1,44 @@
 package online.iric.galleb.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.ImageLoader
 import online.iric.galleb.R
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
-import online.iric.galleb.gallery.PhotoImage
-import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.albumDate
+import online.iric.galleb.gallery.byPeriod
+import online.iric.galleb.gallery.canEdit
+import online.iric.galleb.gallery.isUncertain
+import online.iric.galleb.gallery.photoDate
 import online.iric.galleb.ui.theme.palette
 
 /** The photos of an album, or the photo that the user is looking at. */
 @Composable
-fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, onBack: () -> Unit) {
+fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header, menu: MenuState, onBack: () -> Unit) {
     val load by album.page.state.collectAsStateWithLifecycle()
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
@@ -51,97 +54,200 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
     val hasNoAccess = load.problem == Problem.NoAccess
     LaunchedEffect(hasNoAccess) { if (hasNoAccess) gallery.albums.refresh() }
 
-    val grid = rememberLazyGridState()
-    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     val page = load.data
-    val photos = page?.photos.orEmpty()
+    val periods = remember(page) { page.periods() }
+    val photos = remember(periods) { periods.flatMap { it.items } }
+    val isLoaded = page?.photos != null
+    DisposableEffect(menu, albumId, periods, isLoaded) {
+        if (albumId != null && isLoaded) menu.album = OpenAlbum(albumId, periods.counts())
+        onDispose {
+            // Another album may have opened before this one was gone.
+            if (menu.album?.id == albumId) menu.album = null
+        }
+    }
+
+    val place = rememberPhotoPlace()
+    var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
+    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(menu.jump) {
+        val jump = menu.jump ?: return@LaunchedEffect
+        menu.jump = null
+        tab = AlbumTab.Photos
+        place.showMonth(jump.key)
+    }
     val index = photos.indexOfFirst { it.id == viewedId }
     if (page == null || index < 0) {
-        PhotoGrid(album, gallery, load, grid, gallery.images, header, onOpen = { viewedId = it.id }, onBack)
+        AlbumPage(
+            album, gallery, load, periods, place, header, tab,
+            onTab = { tab = it },
+            onOpen = { viewedId = it.id },
+            onBack,
+        )
     } else {
-        PhotoViewer(
-            album = page.album,
-            photos = photos,
-            index = index,
-            images = gallery.images,
-            details = album::details,
+        AlbumPhoto(
+            album, gallery, page.album, photos, index,
             onShow = { viewedId = it.id },
             onClose = {
-                grid.show(item = index + 1)
+                place.showPhoto(photos[index].id)
                 viewedId = null
-            },
-            tools = {
-                val current = photos.find { it.id == viewedId }
-                if (current != null) PhotoActions(album, gallery, page.album, current, onDeleted = { viewedId = null })
             },
         )
     }
 }
 
-/** Scrolls to an item, unless it was on the screen when the grid was last shown. */
-private fun LazyGridState.show(item: Int) {
-    if (layoutInfo.visibleItemsInfo.none { it.index == item }) requestScrollToItem(item)
+enum class AlbumTab(@StringRes val label: Int) {
+    Photos(R.string.tab_photos),
+    People(R.string.tab_people),
+    Details(R.string.tab_details),
+}
+
+/** The photos by month, the oldest first. */
+private fun AlbumPage?.periods(): List<Period<Photo>> {
+    val details = this?.album?.details ?: return emptyList()
+    return byPeriod(photos.orEmpty()) { photoDate(it, details)?.value }
 }
 
 @Composable
-private fun PhotoGrid(
-    album: AlbumViewModel,
+private fun AlbumPage(
+    model: AlbumViewModel,
     gallery: GalleryViewModel,
     load: Load<AlbumPage>,
-    state: LazyGridState,
-    images: ImageLoader,
+    periods: List<Period<Photo>>,
+    place: PhotoPlace,
     header: Header,
+    tab: AlbumTab,
+    onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
     onBack: () -> Unit,
 ) {
     val page = load.data
-    val photos = page?.photos
+    val album = page?.album
+    val details = album?.details
+    val photos = remember(periods) { periods.flatMap { it.items } }
+    val views = gallery.views
+    val canEdit = details?.role?.canEdit == true
+    var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
+    var isDating by rememberSaveable { mutableStateOf(false) }
+    val selection = remember(chosen, photos, canEdit) {
+        val known = photos.map { it.id }.toSet()
+        Selection(chosen?.intersect(known), onChange = if (canEdit) ({ chosen = it }) else null)
+    }
+    BackHandler(enabled = selection.ids != null) { chosen = null }
+
     GalleryPage(
-        onRefresh = album.page::refresh,
-        columns = GridCells.Adaptive(100.dp),
-        columnGap = 12.dp,
-        state = state,
-        isLoaded = photos != null,
+        onRefresh = { model.page.refresh() },
+        state = place.grid,
+        isLoaded = page?.photos != null,
+        bar = {
+            val ids = selection.ids
+            if (ids == null) PageBar(header) else SelectionBar(ids.size, { isDating = true }, onDone = { chosen = null })
+        },
         top = {
-            PageHeader(header, page?.album?.details?.role)
+            DemoNotice(header)
             LinkButton(stringResource(R.string.all_albums), onBack)
-            if (page != null) Description(page)
-            if (page != null) AlbumActions(album, gallery, page.album, onBack)
-            UploadHistory(gallery)
-            load.problem?.let { ProblemMessage(it, onRetry = { album.page.refresh() }, header.onSignOut) }
+            if (page != null) Introduction(page)
+            if (album != null && canEdit) {
+                PhoneUploadButton(album, gallery)
+                UploadHistory(gallery)
+            }
+            MutationMessage(model.mutations)
+            load.problem?.let { ProblemMessage(it, onRetry = { model.page.refresh() }, header.onSignOut) }
             when {
-                page != null && page.album.details == null -> EmptyBox(stringResource(R.string.album_private))
-                photos == null -> if (load.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
-                photos.isEmpty() -> EmptyBox(stringResource(R.string.album_empty))
+                page != null && details == null -> EmptyBox(stringResource(R.string.album_private))
+                album == null || page.photos == null -> if (load.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
+                else -> {
+                    Tabs(tab) {
+                        chosen = null
+                        onTab(it)
+                    }
+                    when (tab) {
+                        AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place)
+                        AlbumTab.People -> AlbumPeople(model, gallery, album)
+                        AlbumTab.Details -> AlbumFacts(model, gallery, page, onBack)
+                    }
+                }
             }
         },
-    ) {
-        if (page == null) return@GalleryPage
-        items(photos.orEmpty(), key = { it.id }) { photo ->
-            Box(
-                Modifier
-                    .padding(bottom = 12.dp)
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.subtle)
-                    .clickable(role = Role.Button) { onOpen(photo) },
-            ) {
-                CroppedPhoto(PhotoImage(page.album.id, photo.id, PhotoVariant.Thumbnail), photo.name, images, load.attempt)
-            }
+    ) { width ->
+        val size = views.photoSize * if (width < 600.dp) 0.6f else 1f
+        val lines = remember(periods, width, size, views.squarePhotos) {
+            photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
+        if (tab == AlbumTab.Photos) place.Follow(lines)
+        val content: LazyGridScope.() -> Unit = {
+            if (album != null && tab == AlbumTab.Photos) photos(lines, album, gallery.images, load.attempt, selection, onOpen)
+        }
+        content
+    }
+    if (isDating && album != null) {
+        DateDialog(
+            model, gallery, album,
+            photos.filter { it.id in selection.ids.orEmpty() },
+            onClose = { isDating = false },
+            onSaved = { chosen = null },
+        )
     }
 }
 
 @Composable
-private fun Description(page: AlbumPage) {
-    PageTitle(page.album.title)
+private fun Introduction(page: AlbumPage) {
+    PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
-        details.date?.let { longDate(it) },
+        page.dateLabel(),
         details.location,
         photoCount(details.photoCount),
         details.role.label(),
     )
     MutedText(facts, Modifier.padding(bottom = 16.dp))
-    if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 20.dp))
+    if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 16.dp))
+}
+
+/** The date of the album, or the best guess from its cover and files. Empty when there is nothing to guess from. */
+@Composable
+fun AlbumPage.dateLabel(): String {
+    val details = album.details ?: return ""
+    val cover = photos?.find { it.id == details.coverPhotoId } ?: details.cover
+    return LocalResources.current.albumDateLabel(albumDate(details.copy(cover = cover)))
+}
+
+@Composable
+private fun Tabs(tab: AlbumTab, onTab: (AlbumTab) -> Unit) {
+    SecondaryTabRow(
+        tab.ordinal,
+        Modifier.padding(top = 12.dp),
+        containerColor = Color.Transparent,
+        contentColor = palette.text,
+        divider = { HorizontalDivider(color = palette.border) },
+    ) {
+        AlbumTab.entries.forEach {
+            Tab(it == tab, { onTab(it) }, text = { Text(stringResource(it.label)) }, unselectedContentColor = palette.muted)
+        }
+    }
+}
+
+/** What stands above the photos. */
+@Composable
+private fun PhotosTop(
+    album: Album,
+    periods: List<Period<Photo>>,
+    views: ViewSettings,
+    selection: Selection,
+    place: PhotoPlace,
+) {
+    var isPromptClosed by rememberSaveable { mutableStateOf(false) }
+    if (periods.isEmpty()) {
+        if (selection.onChange == null) EmptyBox(stringResource(R.string.album_empty))
+        else EmptyState(stringResource(R.string.album_empty_advice), stringResource(R.string.album_empty))
+        return
+    }
+    PhotoToolbar(periods, views, selection, onJump = place::showMonth)
+    if (selection.onChange == null || selection.ids != null || isPromptClosed) return
+    val uncertain = remember(album, periods) {
+        val details = album.details
+        periods.flatMap { it.items }.filter { details != null && photoDate(it, details).isUncertain }.map { it.id }.toSet()
+    }
+    if (uncertain.isNotEmpty()) {
+        DatePrompt(uncertain.size, onSetDate = { selection.onChange(uncertain) }, onDismiss = { isPromptClosed = true })
+    }
 }

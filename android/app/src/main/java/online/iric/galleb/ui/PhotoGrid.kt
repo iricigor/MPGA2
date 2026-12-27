@@ -1,0 +1,263 @@
+package online.iric.galleb.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.ImageLoader
+import kotlin.math.roundToInt
+import online.iric.galleb.R
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Period
+import online.iric.galleb.gallery.Photo
+import online.iric.galleb.gallery.PhotoImage
+import online.iric.galleb.gallery.PhotoVariant
+import online.iric.galleb.gallery.photoDate
+import online.iric.galleb.ui.theme.palette
+
+/** The space between photos. */
+val PHOTO_GAP = 6.dp
+
+/**
+ * The photos that an editor chose, to change them together.
+ *
+ * @property ids null while photos open when they are tapped.
+ * @property onChange null for users who cannot change photos.
+ */
+class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) {
+    fun toggle(photo: Photo) {
+        val chosen = ids.orEmpty()
+        onChange?.invoke(if (photo.id in chosen) chosen - photo.id else chosen + photo.id)
+    }
+
+    /** Adds all [photos], or removes them when they are chosen already. */
+    fun toggle(photos: List<Photo>) {
+        val chosen = ids.orEmpty()
+        val all = photos.map { it.id }.toSet()
+        onChange?.invoke(if (chosen.containsAll(all)) chosen - all else chosen + all)
+    }
+}
+
+fun LazyGridScope.photos(
+    lines: List<PhotoLine>,
+    album: Album,
+    images: ImageLoader,
+    attempt: Int,
+    selection: Selection,
+    onOpen: (Photo) -> Unit,
+) {
+    items(
+        lines,
+        key = { line ->
+            when (line) {
+                is PhotoLine.Month -> "month:${line.period.key}"
+                is PhotoLine.Row -> line.photos.first().id
+            }
+        },
+        contentType = { it::class },
+    ) { line ->
+        when (line) {
+            is PhotoLine.Month -> MonthHeading(line.period, album, selection)
+            is PhotoLine.Row -> Row(
+                Modifier.fillMaxWidth().padding(bottom = PHOTO_GAP).height(line.height.dp),
+                Arrangement.spacedBy(PHOTO_GAP),
+            ) {
+                line.photos.forEach { photo ->
+                    PhotoCell(photo, album.id, images, attempt, selection, onOpen, Modifier.width(line.width(photo).dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthHeading(period: Period<Photo>, album: Album, selection: Selection) {
+    val resources = LocalResources.current
+    val label = resources.periodLabel(period.key)
+    val hint = remember(period, album, resources) {
+        val details = album.details
+        if (period.key == null || details == null) "" else resources.estimateHint(period.items.map { photoDate(it, details) })
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Heading(label, 17.sp)
+            MutedText(joinFacts(photoCount(period.items.size), hint))
+        }
+        if (selection.ids != null) {
+            val description = stringResource(R.string.select_month_named, label)
+            QuietButton(
+                stringResource(R.string.select_month),
+                onClick = { selection.toggle(period.items) },
+                Modifier.semantics { contentDescription = description },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhotoCell(
+    photo: Photo,
+    albumId: String,
+    images: ImageLoader,
+    attempt: Int,
+    selection: Selection,
+    onOpen: (Photo) -> Unit,
+    modifier: Modifier,
+) {
+    val isSelecting = selection.ids != null
+    val isSelected = selection.ids?.contains(photo.id) == true
+    Box(
+        modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.subtle)
+            .combinedClickable(
+                role = if (isSelecting) Role.Checkbox else Role.Button,
+                onLongClickLabel = stringResource(R.string.select).takeIf { selection.onChange != null && !isSelecting },
+                onLongClick = { selection.toggle(photo) }.takeIf { selection.onChange != null },
+                onClick = { if (isSelecting) selection.toggle(photo) else onOpen(photo) },
+            )
+            .semantics { if (isSelecting) selected = isSelected },
+    ) {
+        CroppedPhoto(PhotoImage(albumId, photo.id, PhotoVariant.Thumbnail), photo.name, images, attempt)
+        if (isSelecting) {
+            if (isSelected) Box(Modifier.matchParentSize().background(palette.accent.copy(alpha = 0.3f)))
+            Box(
+                Modifier
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) palette.accent else Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalContentColor provides if (isSelected) palette.onAccent else Color.White) {
+                    if (isSelected) AppSymbol(R.drawable.check, size = 18.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoToolbar(periods: List<Period<Photo>>, views: ViewSettings, selection: Selection, onJump: (String?) -> Unit) {
+    val resources = LocalResources.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (periods.size > 1) {
+            Dropdown(
+                stringResource(R.string.jump_to_date),
+                periods.map { Option(it.key, resources.periodLabel(it.key)) },
+                onJump,
+            )
+        }
+        MenuButton(stringResource(R.string.view)) { ViewOptions(views) }
+        Spacer(Modifier.weight(1f))
+        if (selection.onChange != null) {
+            if (selection.ids == null) {
+                QuietButton(stringResource(R.string.select), onClick = { selection.onChange(emptySet()) })
+            } else {
+                val all = periods.flatMap { it.items }.map { it.id }.toSet()
+                QuietButton(stringResource(R.string.select_all), onClick = { selection.onChange(all) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewOptions(views: ViewSettings) {
+    val sizes = ViewSettings.PHOTO_SIZES
+    val label = stringResource(R.string.thumbnail_size)
+    val size = "${sizes.indexOf(views.photoSize) + 1}/${sizes.size}"
+    Column(Modifier.width(260.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(label)
+        Slider(
+            value = sizes.indexOf(views.photoSize).toFloat(),
+            onValueChange = { value ->
+                val chosen = sizes[value.roundToInt()]
+                if (chosen != views.photoSize) views.photoSize = chosen
+            },
+            modifier = Modifier.semantics {
+                contentDescription = label
+                stateDescription = size
+            },
+            valueRange = 0f..sizes.lastIndex.toFloat(),
+            steps = sizes.size - 2,
+        )
+        Segments(
+            listOf(
+                Option(false, stringResource(R.string.whole_photo)),
+                Option(true, stringResource(R.string.square_photo)),
+            ),
+            views.squarePhotos,
+            onSelect = { views.squarePhotos = it },
+            Modifier.padding(top = 4.dp, bottom = 8.dp),
+        )
+    }
+}
+
+/** Takes the place of the usual bar while an editor chooses photos. */
+@Composable
+fun SelectionBar(count: Int, onChangeDate: () -> Unit, onDone: () -> Unit) {
+    BarRow {
+        IconAction(R.drawable.close, stringResource(R.string.done), onDone)
+        Text(
+            if (count == 0) stringResource(R.string.choose_photos) else stringResource(R.string.selected_photos, count),
+            Modifier.weight(1f).padding(horizontal = 4.dp).announced(),
+            fontWeight = FontWeight.SemiBold,
+        )
+        QuietButton(stringResource(R.string.change_date), onChangeDate, enabled = count > 0)
+    }
+}
+
+/** Asks an editor for the dates that nobody recorded. */
+@Composable
+fun DatePrompt(count: Int, onSetDate: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .background(palette.surface, RoundedCornerShape(8.dp))
+            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
+    ) {
+        Text(stringResource(R.string.date_prompt), fontWeight = FontWeight.SemiBold)
+        MutedText(pluralStringResource(R.plurals.date_prompt_reason, count, count), Modifier.padding(top = 4.dp, bottom = 8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton(stringResource(R.string.set_date), onSetDate)
+            QuietButton(stringResource(R.string.not_now), onDismiss)
+        }
+    }
+}

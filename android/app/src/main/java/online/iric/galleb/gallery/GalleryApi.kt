@@ -98,15 +98,20 @@ class GalleryApi(
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
-    ): Photo = upload(albumId, batch, index, file.name, file.body(progress))
+    ): Photo = upload(albumId, batch, index, file.name, file.body(progress), file.modified)
 
     override fun photoReader(): PhotoReader = PhotoDownloads(PhotoLinks(::photoLink), photoHttp)
 
-    suspend fun upload(albumId: String, batch: String, index: Int, name: String, body: RequestBody): Photo {
+    suspend fun upload(
+        albumId: String, batch: String, index: Int, name: String, body: RequestBody, modified: String = "",
+    ): Photo {
         val target = url("albums", albumId, "photos").newBuilder()
-            .addQueryParameter("batch", batch).addQueryParameter("index", index.toString()).build()
+            .addQueryParameter("batch", batch).addQueryParameter("index", index.toString())
+        if (modified.isNotEmpty()) target.addQueryParameter("modified", modified)
         val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        return change(target, "POST", body, photoName = encodedName, upload = true) { json.decodeFromString<Photo>(it) }
+        return change(target.build(), "POST", body, photoName = encodedName, upload = true) {
+            json.decodeFromString<PhotoJson>(it).toPhoto()
+        }
     }
 
     private inline fun <reified T> jsonBody(value: T): RequestBody =
@@ -116,8 +121,22 @@ class GalleryApi(
         get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
 
     override suspend fun photos(albumId: String): List<Photo> =
-        list(url("albums", albumId, "photos")) { json.decodeFromString<Page<Photo>>(it) }
+        list(url("albums", albumId, "photos")) { json.decodeFromString<Page<PhotoJson>>(it).map(PhotoJson::toPhoto) }
             .distinctBy(Photo::id)
+
+    override suspend fun photo(albumId: String, photoId: String): Photo =
+        get(url("albums", albumId, "photos", photoId)) { json.decodeFromString<PhotoJson>(it).toPhoto() }
+
+    override suspend fun setPhotoDate(albumId: String, photoIds: List<String>, date: String) = try {
+        photoIds.chunked(MAX_DATED_PHOTOS).forEach { ids ->
+            change(url("albums", albumId, "photos"), "PATCH", jsonBody(DateInput(ids, date))) { }
+        }
+    } catch (e: GalleryException) {
+        val problem = e.problem as? Problem.Failed
+        // A gallery service from before photo dates does not know this address, and answers without a reason.
+        if (problem?.status !in listOf(404, 405) || problem?.message != null) throw e
+        throw GalleryException(Problem.Failed(problem!!.status, DATES_NOT_SUPPORTED), e)
+    }
 
     override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
         get(url("albums", albumId, "photos", photoId)) {
@@ -220,6 +239,7 @@ private class AlbumJson(
     val photoCount: Int? = null,
     val coverPhotoId: String? = null,
     val etag: String = "",
+    val createdAt: String? = null,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -231,6 +251,27 @@ private class AlbumJson(
         photoCount = requireNotNull(photoCount),
         coverPhotoId = coverPhotoId,
         etag = etag,
+        createdAt = createdAt,
+    )
+}
+
+@Serializable
+private class PhotoJson(
+    val id: String,
+    val name: String,
+    val canDelete: Boolean = false,
+    val contentType: String? = null,
+    val date: String = "",
+    val fileDate: String = "",
+    val uploadedAt: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val properties: List<List<String>> = emptyList(),
+) {
+    fun toPhoto() = Photo(
+        id, name, canDelete, contentType, date,
+        captured = properties.find { it.firstOrNull() == DATE_TAKEN }?.getOrNull(1).orEmpty().asCaptured(),
+        fileDate, uploadedAt, width, height,
     )
 }
 
@@ -269,3 +310,11 @@ private class CoverInput(val photoId: String)
 
 @Serializable
 private class RoleInput(val role: Role)
+
+@Serializable
+private class DateInput(val photoIds: List<String>, val date: String)
+
+/** The gallery service changes at most this many photos at once. */
+private const val MAX_DATED_PHOTOS = 50
+
+private const val DATES_NOT_SUPPORTED = "This gallery service cannot save photo dates yet. Nothing was changed."

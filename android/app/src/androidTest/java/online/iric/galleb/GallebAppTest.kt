@@ -5,21 +5,25 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -45,9 +49,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
-import online.iric.galleb.auth.AuthStatus
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okio.Buffer
 import online.iric.galleb.auth.Account
+import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.gallery.UploadFile
+import online.iric.galleb.ui.ViewSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -64,6 +74,7 @@ class GallebAppTest {
     private val authentication = FakeSignIn()
 
     init {
+        app.getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit()
         // The rule opens the app before the test begins.
         app.connect(authentication, gallery)
     }
@@ -74,11 +85,11 @@ class GallebAppTest {
     @Test
     fun signsInAndOut() {
         waitFor("Albums")
-        compose.onNodeWithText("Log out").performClick()
+        chooseInMenu("Log out")
         waitFor("Log in with Google")
         compose.onNodeWithText("Log in with Microsoft").performClick()
         waitFor("Albums")
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        compose.onNodeWithContentDescription(PROFILE).performClick()
         waitFor("Your profile")
         compose.onNodeWithText("ada@example.com").assertIsDisplayed()
         compose.onNodeWithText("Microsoft").assertIsDisplayed()
@@ -89,7 +100,7 @@ class GallebAppTest {
     fun togglesAppearanceFromSignInAndGallery() {
         saveAppearance("Light")
         waitFor("Albums")
-        compose.onNodeWithText("Log out").performClick()
+        chooseInMenu("Log out")
         waitFor("Log in with Google")
         compose.onNodeWithContentDescription("Switch to dark theme").performScrollTo().assertIsDisplayed().performClick()
         assertAppearance(dark = true)
@@ -103,7 +114,7 @@ class GallebAppTest {
         compose.activityRule.scenario.recreate()
         waitFor("Albums")
         assertAppearance(dark = false)
-        compose.onNodeWithText("Log out").performClick()
+        chooseInMenu("Log out")
         waitFor("Log in with Google")
         assertAppearance(dark = false)
     }
@@ -163,11 +174,13 @@ class GallebAppTest {
     @Test
     fun storageRequiresCapabilityAndClearsOnDenialAndSignOut() {
         waitFor("Albums")
+        openMenu()
         compose.onNodeWithText("Storage").assertDoesNotExist()
+        goBack()
+        compose.waitUntilDoesNotExist(hasText("Your profile"), TIMEOUT)
         gallery.canViewStorage = true
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
-        waitFor("Storage")
-        compose.onNodeWithText("Storage").performClick()
+        compose.onNodeWithContentDescription(PROFILE).performClick()
+        chooseInMenu("Storage")
         waitFor("No photo files are stored.")
         compose.onAllNodesWithText("Total: 0 B")[0].assertIsDisplayed()
         gallery.storageAnswer = FakeGallery.Answer(503, """{"error":"Measurement failed."}""")
@@ -187,10 +200,11 @@ class GallebAppTest {
         waitFor("Storage denied.")
         compose.onNodeWithText("Total: 0 B").assertDoesNotExist()
         gallery.canViewStorage = false
-        compose.onNodeWithText("Log out").performClick()
+        chooseInMenu("Log out")
         waitFor("Log in with Google")
         compose.onNodeWithText("Log in with Google").performClick()
         waitFor("Albums")
+        openMenu()
         compose.onNodeWithText("Storage").assertDoesNotExist()
     }
 
@@ -203,9 +217,8 @@ class GallebAppTest {
             {"id":"b","title":"Beach storage","original":0,"preview":2048,"thumbnail":0,"total":2048}],
             "blobs":{"original":1024,"preview":2048,"thumbnail":4096,"total":7168},
             "unassigned":{"original":0,"preview":0,"thumbnail":4096,"total":4096},"tableEstimate":1024}""")
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
-        waitFor("Storage")
-        compose.onNodeWithText("Storage").performClick()
+        compose.onNodeWithContentDescription(PROFILE).performClick()
+        chooseInMenu("Storage")
         waitFor("Total: 7 KiB")
         val list = compose.onNode(hasScrollToNodeAction())
         fun top(text: String): Float {
@@ -241,13 +254,13 @@ class GallebAppTest {
     fun storageDoesNotSurviveAnAccountChange() {
         waitFor("Albums")
         gallery.canViewStorage = true
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
-        waitFor("Storage")
-        compose.onNodeWithText("Storage").performClick()
+        compose.onNodeWithContentDescription(PROFILE).performClick()
+        chooseInMenu("Storage")
         waitFor("No photo files are stored.")
         gallery.canViewStorage = false
         authentication.status.value = AuthStatus.SignedIn(Account("different", "Other account", "", null, emptyList()))
         waitFor("Albums")
+        openMenu()
         compose.onNodeWithText("Storage").assertDoesNotExist()
         compose.onNodeWithText("No photo files are stored.").assertDoesNotExist()
     }
@@ -255,18 +268,18 @@ class GallebAppTest {
     @Test
     fun showsAnAlbumAndItsPhotos() {
         openPhoto()
-        compose.onNodeWithText("Album cover").assertIsDisplayed()
-        compose.onNodeWithText("Properties").performClick()
+        compose.onNodeWithText("Album cover", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Photo information").performClick()
         waitFor("43.508133, 16.440193")
         compose.onNodeWithText("2.4 MB").assertIsDisplayed()
 
         // The first photo is followed by the last one when going backwards.
         compose.onNodeWithContentDescription("Previous photo").performClick()
-        waitFor("IMG_40.jpg (40 of 40)")
+        waitForPhoto(40)
         compose.activityRule.scenario.recreate()
-        waitFor("IMG_40.jpg (40 of 40)")
+        waitForPhoto(40)
 
-        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithContentDescription("Close").performClick()
         compose.waitUntilExactlyOneExists(hasContentDescription("IMG_40.jpg"))
         compose.onNodeWithContentDescription("IMG_40.jpg").assertIsDisplayed()
     }
@@ -282,12 +295,12 @@ class GallebAppTest {
         assertTrue("$enlarged", enlarged < (-100).dp)
         photo.performTouchInput { swipeLeft() }
         assertTrue("${photo.leftEdge()}", photo.leftEdge() < enlarged)
-        compose.onNodeWithText("IMG_1.jpg (1 of 40)").assertIsDisplayed()
+        compose.onNodeWithText("Photo 1 of 40", substring = true).assertIsDisplayed()
 
         photo.performTouchInput { doubleClick() }
         assertEquals(0.dp, photo.leftEdge())
         photo.performTouchInput { swipeLeft() }
-        waitFor("IMG_2.jpg (2 of 40)")
+        waitForPhoto(2)
     }
 
     @Test
@@ -299,6 +312,7 @@ class GallebAppTest {
             repeat(10) { moveBy(0, Offset(-width * 0.03f, 0f)) }
         }
         assertTrue("${photo.leftEdge()}", photo.leftEdge() < (-50).dp)
+        // Next to the photo, but still on the area that is swiped.
         compose.onNode(isRoot()).performTouchInput { down(1, center + Offset(0f, 200f)) }
         assertEquals(0.dp, photo.leftEdge())
     }
@@ -306,8 +320,10 @@ class GallebAppTest {
     @Test
     fun returnsToTheSamePlaceAfterAndroidClosedTheApp() {
         openAlbum()
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
-        compose.onNode(isRoot()).performTouchInput { swipeUp(durationMillis = 1000) }
+        compose.onNode(hasScrollToIndexAction()).apply {
+            performScrollToNode(hasContentDescription("IMG_35.jpg"))
+            performTouchInput { swipeUp(startY = centerY, endY = centerY - height / 8f, durationMillis = 1000) }
+        }
         val photo = compose.onNodeWithContentDescription("IMG_35.jpg")
         val position = photo.assertIsDisplayed().placeInWindow()
 
@@ -344,7 +360,7 @@ class GallebAppTest {
     fun keepsTheAlbumsWhileOffline() {
         waitFor("Summer in Split")
         gallery.isOffline = true
-        compose.onNode(isRoot()).performTouchInput { swipeDown() }
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
         waitFor("You appear to be offline. Check your connection and try again.")
         compose.onNodeWithText("Summer in Split").assertExists()
 
@@ -358,7 +374,7 @@ class GallebAppTest {
     fun hidesTheAlbumsFromAnExpiredSession() {
         waitFor("Summer in Split")
         gallery.onlyAnswer = FakeGallery.Answer(401, """{"error":"Your session is invalid or expired. Sign in again."}""")
-        compose.onNode(isRoot()).performTouchInput { swipeDown() }
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
         waitFor("Your session is invalid or expired. Sign in again.")
         compose.onNodeWithText("Summer in Split").assertDoesNotExist()
         compose.onNodeWithText("Sign in again").performClick()
@@ -369,7 +385,7 @@ class GallebAppTest {
     fun tellsAUserWithoutAlbumsHowToGetAccess() {
         waitFor("Summer in Split")
         gallery.onlyAnswer = FakeGallery.Answer(403, """{"error":"Join an album.","code":"no_membership"}""")
-        compose.onNode(isRoot()).performTouchInput { swipeDown() }
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
         waitFor("You're signed in as ada@example.com, but you aren't a member of any album.")
 
         gallery.onlyAnswer = null
@@ -386,14 +402,14 @@ class GallebAppTest {
         gallery.requests.clear()
         gallery.downloads.clear()
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
-        waitFor("No albums yet.")
+        waitFor("No albums yet")
         compose.onNodeWithText("Demo session", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Create album").performClick()
+        compose.onNodeWithText("Create your first album").performClick()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Demo album")
         compose.onNodeWithText("Save").performClick()
         waitFor("This album is empty.")
         compose.onNodeWithText("All albums", substring = true).performClick()
-        waitFor("0 photos")
+        waitFor("No photos", substring = true)
 
         // The system's photo picker is not part of the app, so this adds the photo behind it.
         val demo = checkNotNull(app.services.signIn.state.value.demo)
@@ -409,19 +425,19 @@ class GallebAppTest {
         compose.activityRule.scenario.recreate()
         compose.waitUntilExactlyOneExists(hasContentDescription("demo.png"), TIMEOUT)
         compose.onNodeWithContentDescription("demo.png").performClick()
-        waitFor("demo.png (1 of 1)")
-        compose.onNodeWithText("Delete photo").performClick()
+        waitFor("Photo 1 of 1", substring = true)
+        chooseForPhoto("Delete photo")
         waitFor("This cannot be undone.")
         compose.onNodeWithText("Delete", substring = false).performClick()
         waitFor("This album is empty.")
-        compose.onNodeWithText("Demo Admin · Album role: Admin").performClick()
+        compose.onNodeWithContentDescription("Demo Admin · Profile. Open your profile").performClick()
         waitFor("demo.admin@example.com")
         compose.onNodeWithText("Local demo (no account)").assertExists()
 
         compose.onNodeWithText("Log out").performClick()
         waitFor("Continue as demo admin")
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
-        waitFor("No albums yet.")
+        waitFor("No albums yet")
         assertEquals(emptyList<Any>(), gallery.requests + gallery.downloads)
     }
 
@@ -431,27 +447,28 @@ class GallebAppTest {
         authentication.status.value = AuthStatus.Loading
         waitFor("Continue as demo admin")
         compose.onNodeWithText("Continue as demo admin").performClick()
-        waitFor("No albums yet.")
+        waitFor("No albums yet")
         authentication.status.value = AuthStatus.SignedOut
         compose.waitForIdle()
-        compose.onNodeWithText("No albums yet.").assertIsDisplayed()
+        compose.onNodeWithText("No albums yet").assertIsDisplayed()
     }
 
     @Test
     fun opensTheDemoInsteadOfAnAccountWithoutAccess() {
         waitFor("Summer in Split")
         gallery.onlyAnswer = FakeGallery.Answer(403, """{"error":"Join an album.","code":"no_membership"}""")
-        compose.onNode(isRoot()).performTouchInput { swipeDown() }
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
         waitFor("Sign out and try the demo")
         compose.onNodeWithText("Sign out and try the demo").performClick()
-        waitFor("No albums yet.")
+        waitFor("No albums yet")
         assertEquals(AuthStatus.SignedOut, authentication.status.value)
     }
 
     @Test
     fun editsAlbumAndUsesTheRecordEtag() {
         openAlbum()
-        compose.onNodeWithText("Edit album").performClick()
+        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithText("Edit details").performClick()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Updated album")
         compose.onNodeWithText("Save").performClick()
         waitFor("Updated album")
@@ -462,11 +479,11 @@ class GallebAppTest {
     fun selectsCoverAndDeletesPhotoAfterConfirmation() {
         openPhoto()
         compose.onNodeWithContentDescription("Next photo").performClick()
-        waitFor("IMG_2.jpg (2 of 40)")
-        compose.onNodeWithText("Set as cover").performClick()
+        waitForPhoto(2)
+        chooseForPhoto("Set as album cover")
         compose.waitUntil(TIMEOUT) { gallery.requests.any { it.method == "PUT" } }
-        waitFor("Album cover")
-        compose.onNodeWithText("Delete photo").performClick()
+        waitFor("Album cover", substring = true)
+        chooseForPhoto("Delete photo")
         waitFor("Delete photo IMG_2.jpg?")
         assertTrue(gallery.requests.none { it.method == "DELETE" })
         compose.onNodeWithText("Delete", substring = false).performClick()
@@ -478,9 +495,11 @@ class GallebAppTest {
     @Test
     fun membersCanBeReadButSelfRoleCannotBeChanged() {
         openAlbum()
-        compose.onNodeWithText("Members").performClick()
+        compose.onNodeWithText("People").performClick()
         waitFor("other@example.com")
-        compose.onNodeWithText("Contributor", substring = false).performClick()
+        compose.onNodeWithContentDescription("Role for Ada: Admin").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Role for Other: Reader").performClick()
+        compose.onNode(hasText("Contributor") and hasAnyAncestor(isPopup())).performClick()
         compose.waitUntil(TIMEOUT) { gallery.requests.any { it.method == "PATCH" } }
         val request = gallery.requests.first { it.method == "PATCH" }
         assertEquals("/api/albums/split/users/other", request.url.encodedPath)
@@ -492,11 +511,95 @@ class GallebAppTest {
         waitFor("Family weekend")
         compose.onNodeWithText("Family weekend").performClick()
         waitFor("This album is empty.")
-        compose.onNodeWithText("Edit album").assertDoesNotExist()
-        compose.onNodeWithText("Upload photos").assertDoesNotExist()
+        compose.onNodeWithText("Add photos").assertDoesNotExist()
+        compose.onNodeWithText("People").assertExists()
+        compose.onNodeWithText("Details").performClick()
+        waitFor("Not set")
+        compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithText("Delete album").assertDoesNotExist()
-        compose.onNodeWithText("Members").assertExists()
     }
+
+    @Test
+    fun remembersTheChosenViewAndOpensAlbumsFromTheMenu() {
+        waitFor("Summer in Split")
+        compose.onNodeWithText("Not a member", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Timeline").performClick()
+        waitFor("June 2026")
+        compose.activityRule.scenario.recreate()
+        waitFor("June 2026")
+        chooseInMenu("Summer in Split")
+        compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
+        goBack()
+        waitFor("June 2026")
+    }
+
+    @Test
+    fun showsAPhotoInFullScreen() {
+        openPhoto()
+        compose.onNodeWithContentDescription("Full screen").performClick()
+        compose.waitUntilDoesNotExist(hasText("Photo 1 of 40", substring = true), TIMEOUT)
+        waitFor("Exit full screen")
+        // The buttons leave the photo alone after a while, and return with a touch.
+        compose.waitUntilDoesNotExist(hasText("Exit full screen"), TIMEOUT)
+        val photo = compose.onNodeWithContentDescription("IMG_1.jpg")
+        photo.performTouchInput { click() }
+        compose.waitUntilExactlyOneExists(hasText("Exit full screen"), TIMEOUT)
+        goBack()
+        waitForPhoto(1)
+        goBack()
+        compose.waitUntilExactlyOneExists(hasText("People"), TIMEOUT)
+    }
+
+    @Test
+    fun correctsTheDateOfPhotos() {
+        openPhoto()
+        compose.onNodeWithContentDescription("Photo information").performClick()
+        waitFor("From the album date")
+        // The month and the day are known from the album already.
+        compose.onNodeWithText("Edit date").performScrollTo().performClick()
+        saveYear("1987")
+        waitFor("Set by an album editor")
+        compose.onNodeWithContentDescription("Close").performClick()
+
+        compose.waitUntilExactlyOneExists(hasText("Select"), TIMEOUT)
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Select all").performClick()
+        waitFor("40 selected")
+        compose.onNodeWithText("Change date").performClick()
+        saveYear("1994")
+        waitFor("1994")
+        val dates = gallery.requests.filter { it.method == "PATCH" }.map { request ->
+            Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        }
+        assertEquals(listOf("1987-06-14", "1994"), dates.map { it.getValue("date").jsonPrimitive.content })
+        assertEquals(listOf(1, 40), dates.map { it.getValue("photoIds").jsonArray.size })
+    }
+
+    private fun saveYear(year: String) {
+        waitFor("Save date")
+        compose.onNodeWithText("Year").performTextReplacement(year)
+        compose.onNodeWithText("Save date").performClick()
+        compose.waitUntilDoesNotExist(hasText("Save date"), TIMEOUT)
+    }
+
+    private fun openMenu() {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        waitFor("Your profile")
+    }
+
+    private fun chooseInMenu(text: String) {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        val item = hasText(text) and hasAnyAncestor(hasScrollToIndexAction() and hasAnyDescendant(hasText("All albums")))
+        compose.waitUntilExactlyOneExists(item, TIMEOUT)
+        compose.onNode(item).performClick()
+    }
+
+    private fun chooseForPhoto(text: String) {
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText(text).performClick()
+    }
+
+    private fun goBack() = compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
     private fun openAlbum() {
         waitFor("Summer in Split")
@@ -507,7 +610,7 @@ class GallebAppTest {
     private fun openPhoto() {
         openAlbum()
         compose.onNodeWithContentDescription("IMG_1.jpg").performClick()
-        waitFor("IMG_1.jpg (1 of 40)")
+        waitForPhoto(1)
     }
 
     /** Where the photo begins, which is outside of the screen while it is enlarged. */
@@ -520,9 +623,13 @@ class GallebAppTest {
     private fun SemanticsNodeInteraction.placeInWindow() =
         fetchSemanticsNode().let { Rect(it.positionInWindow, it.size.toSize()) }
 
-    private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), TIMEOUT)
+    private fun waitFor(text: String, substring: Boolean = false) =
+        compose.waitUntilAtLeastOneExists(hasText(text, substring), TIMEOUT)
+
+    private fun waitForPhoto(number: Int) = waitFor("Photo $number of 40", substring = true)
 
     private companion object {
+        const val PROFILE = "Ada Lovelace · Profile. Open your profile"
         const val TIMEOUT = 10_000L
     }
 }

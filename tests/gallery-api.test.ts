@@ -246,3 +246,39 @@ test("storage usage is offered only when the server says so, and malformed sizes
     await assert.rejects(store.storageUsage!(), /invalid response/, JSON.stringify(change));
   }
 });
+
+test("photo dates are saved in groups of 50, and an older service explains why it cannot save them", async (t) => {
+  const items = Array.from({ length: 51 }, (_, index) => ({ id: `p${index}`, name: `${index}.jpg`, properties: [["Date taken", "2020-01-02 03:04"]] }));
+  const sizes: number[] = [];
+  let supported = true;
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const url = String(path);
+    if (options?.method === "PATCH") {
+      if (!supported) return new Response("", { status: 404 });
+      const { photoIds, date } = JSON.parse(String(options.body)) as { photoIds: string[]; date: string };
+      sizes.push(photoIds.length);
+      return Response.json({
+        items: items.filter(({ id }) => photoIds.includes(id)).map((item) => ({ ...item, date })),
+        album: { ...album, photoCount: 51, coverPhotoId: "p0", etag: `v${sizes.length + 1}` },
+      });
+    }
+    if (url.endsWith("/photos/p0")) return Response.json(items[0]);
+    if (url.endsWith("/photos")) return Response.json({ items, cursor: null });
+    if (url.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    const current = { ...album, photoCount: 51, coverPhotoId: "p0" };
+    return Response.json(url.endsWith("/one") ? current : { items: [current], cursor: null, canCreate: true });
+  });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadCoverDates!(["one"]);
+  assert.equal(store.album("one")?.coverDates?.captured, "2020-01-02 03:04");
+  await store.loadAlbum!("one");
+  await store.setPhotoDate("one", items.map(({ id }) => id), "1999-07");
+  assert.deepEqual(sizes, [50, 1]);
+  assert.ok(store.album("one")!.photos.every(({ date, captured }) => date === "1999-07" && captured === "2020-01-02 03:04"));
+  assert.equal(store.album("one")?.etag, "v3");
+  assert.equal(store.album("one")?.coverDates?.date, "1999-07");
+  supported = false;
+  await assert.rejects(async () => store.setPhotoDate("one", ["p0"], ""), /cannot save photo dates yet/);
+  assert.equal(store.album("one")?.photos[0].date, "1999-07");
+});

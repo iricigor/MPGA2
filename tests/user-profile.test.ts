@@ -8,14 +8,13 @@ test("profile uses current identity and supplies missing-value fallbacks", () =>
     imageUrl: "https://example.com/avatar.png", provider: "Google",
   }), {
     name: "Ada Lovelace", email: "ada@example.com",
-    imageUrl: "https://example.com/avatar.png", provider: "Google", initials: "AL",
+    imageUrl: "https://example.com/avatar.png", provider: "Google",
   });
   assert.equal(profileInformation({ name: "", email: "ada@example.com" }).name, "ada@example.com");
   const missing = profileInformation({ name: " ", email: "" });
   assert.equal(missing.name, "Current user");
   assert.equal(missing.email, "No email available");
   assert.equal(missing.provider, "Sign-in provider unavailable");
-  assert.equal(missing.initials, "CU");
 });
 
 test("provider detection supports both providers and distinguishes linked accounts", () => {
@@ -35,6 +34,5 @@ test("demo profile needs no authenticated account", () => {
     name: "Demo Admin", email: "demo.admin@example.com", provider: "Browser-local demo (no account)",
   });
   assert.equal(demo.provider, "Browser-local demo (no account)");
-  assert.equal(demo.initials, "DA");
   assert.equal(demo.imageUrl, "");
 });

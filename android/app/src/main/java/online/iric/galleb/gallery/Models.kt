@@ -18,10 +18,30 @@ data class AlbumDetails(
     val photoCount: Int,
     val coverPhotoId: String?,
     val etag: String = "",
+    /** When the album was made, as an ISO instant. Older albums have none. */
+    val createdAt: String? = null,
+    /** The cover photo, once it is known. It dates an album that has no date of its own. */
+    val cover: Photo? = null,
 )
 
-@Serializable
-data class Photo(val id: String, val name: String, val canDelete: Boolean = false, val contentType: String? = null)
+/** The dates are empty when there are none. See [photoDate] for the one to show. */
+data class Photo(
+    val id: String,
+    val name: String,
+    val canDelete: Boolean = false,
+    val contentType: String? = null,
+    /** Set by an album editor, as yyyy, yyyy-mm or yyyy-mm-dd. */
+    val date: String = "",
+    /** Recorded by the camera, starting with yyyy-mm-dd. */
+    val captured: String = "",
+    /** When the file was last changed, as an ISO instant. */
+    val fileDate: String = "",
+    /** As an ISO instant. */
+    val uploadedAt: String = "",
+    /** Zero when the size is not known. */
+    val width: Int = 0,
+    val height: Int = 0,
+)
 
 @Serializable
 data class AlbumInput(val title: String, val description: String, val location: String, val date: String)

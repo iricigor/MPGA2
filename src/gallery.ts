@@ -1,13 +1,22 @@
 import "./gallery.css";
+import { albumDateLabel, createAlbumsView } from "./albums-view";
+import { dateDialog } from "./date-dialog";
 import { el } from "./dom";
 import type { Child } from "./dom";
-import { createPhotoViewer } from "./photo-viewer";
-import { createStore, roles, ValidationError } from "./store";
-import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, StorageUsage, User } from "./store";
-import { loadMedia } from "./media";
-import { storageView } from "./storage-view";
-import { createUploadHistory } from "./upload-history";
+import { field, submitForm } from "./forms";
 import { GalleryApiError } from "./gallery-api";
+import { icon } from "./icons";
+import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
+import { createPhotoGrid } from "./photo-grid";
+import type { PhotoSelection } from "./photo-grid";
+import { readMetadata } from "./photo-properties";
+import { createPhotoViewer } from "./photo-viewer";
+import { createShell } from "./shell";
+import { createStore, roles, ValidationError } from "./store";
+import type { Album, Deletion, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
+import { storageView } from "./storage-view";
+import { createThumbnails } from "./thumbnails";
+import { createUploadHistory } from "./upload-history";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 
@@ -15,18 +24,17 @@ type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
   | { name: "users"; albumId: string }
+  | { name: "details"; albumId: string }
   | { name: "storage" };
 
 type View = GalleryView | { name: "profile"; returnTo: GalleryView };
 
+function albumIdOf(view: View): string {
+  if (view.name === "album") return view.id;
+  return view.name === "users" || view.name === "details" ? view.albumId : "";
+}
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
-
-const formatDate = (isoDate: string) =>
-  new Intl.DateTimeFormat(undefined, {
-    dateStyle: "long",
-    timeZone: "UTC",
-  }).format(new Date(isoDate));
 
 const joinDetails = (...details: string[]) =>
   details.filter(Boolean).join(" · ");
@@ -38,44 +46,6 @@ function canDisplay(url: string): Promise<boolean> {
     image.onerror = () => resolve(false);
     image.src = url;
   });
-}
-
-let fieldCount = 0;
-
-function field(
-  label: string,
-  control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
-) {
-  control.id = `field-${++fieldCount}`;
-  return el(
-    "div",
-    { className: "field" },
-    el("label", { htmlFor: control.id }, label),
-    control,
-  );
-}
-
-/** Runs a form action, showing any validation error next to the form fields. */
-async function submitForm(
-  error: HTMLElement,
-  inputs: Partial<Record<Field, HTMLElement>>,
-  action: () => void | Promise<void>,
-): Promise<void> {
-  error.textContent = "";
-  for (const input of Object.values(inputs)) {
-    input.removeAttribute("aria-invalid");
-  }
-  try {
-    await action();
-  } catch (reason) {
-    if (!(reason instanceof ValidationError)) {
-      error.textContent = reason instanceof Error ? reason.message : "The gallery action failed. Please retry.";
-      return;
-    }
-    error.textContent = reason.message;
-    inputs[reason.field]?.setAttribute("aria-invalid", "true");
-    inputs[reason.field]?.focus();
-  }
 }
 
 /**
@@ -103,30 +73,20 @@ export function startGallery(
   const store: GalleryStore = galleryStore ?? createStore(signedInUser);
   const photoUrls = new Set<string>();
   const uploads = createUploadHistory();
-  const thumbnails = new Map<HTMLImageElement, MediaLink>();
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting || !(entry.target instanceof HTMLImageElement)) continue;
-      const image = entry.target;
-      const link = thumbnails.get(image);
-      observer.unobserve(image);
-      thumbnails.delete(image);
-      if (link) void loadMedia(image, link, "thumbnail", (message) => {
-        image.replaceWith(el("span", { role: "alert" }, joinDetails(image.alt, message)));
-      });
-    }
-  }, { rootMargin: "300px" });
-
-  function thumbnail(link: MediaLink, alt: string, className = "") {
-    const image = el("img", { alt, className });
-    thumbnails.set(image, link);
-    observer.observe(image);
-    return image;
-  }
+  const thumbnails = createThumbnails();
+  // The sidebar outlives each page, and so do its small covers.
+  const sidebarThumbnails = createThumbnails();
+  const sidebarCovers = new Map<string, { source: string; element: HTMLElement }>();
   let view: View = { name: "albums" };
   let active = true;
   let navigation = 0;
   let usage: StorageUsage | undefined;
+  let albumsPage: ReturnType<typeof createAlbumsView> | undefined;
+  let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
+  const albumsState = { query: "" };
+  let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
+  /** A month chosen in the sidebar while another page was open. */
+  let pendingPeriod: string | undefined;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -144,58 +104,91 @@ export function startGallery(
       badge.setAttribute("aria-hidden", "true");
       return badge;
     });
-  const profileLabel = el("span");
+  const profileRole = el("span", { className: "profile-role" });
   const profileButton = el("button", {
     type: "button",
-    className: "back-link profile-link",
+    className: "profile-link",
     onclick: () => {
       if (view.name !== "profile") navigate({ name: "profile", returnTo: view });
     },
-  }, ...providerBadges, profileLabel);
+  }, el("span", { className: "profile-avatar" }, icon("person")), ...providerBadges,
+  el("span", { className: "profile-text" }, el("span", { className: "profile-name" }, profile.name), profileRole));
+  profileButton.querySelector(".profile-avatar")!.setAttribute("aria-hidden", "true");
+
+  function labelProfile(role?: Role): void {
+    profileRole.textContent = role ? `Album role: ${role}` : "Profile";
+    profileButton.setAttribute("aria-label", `${joinDetails(profile.name, profileRole.textContent)}.` +
+      `${providerBadges.length ? ` ${profile.provider}.` : ""} Open your profile`);
+  }
+  labelProfile();
 
   const storageButton = el("button", {
     type: "button",
-    className: "back-link",
+    className: "nav-item",
     hidden: true,
     onclick: () => { if (view.name !== "storage") navigate({ name: "storage" }); },
   }, "Storage overview");
 
-  function announce(message: string, isError = false): void {
+
+  let clearStatus = 0;
+  /** Problems stay until something else happens; confirmations make way for the photos again. */
+  function announce(message: string, isError = false, quiet = false): void {
+    window.clearTimeout(clearStatus);
     status.textContent = message;
     status.classList.toggle("is-error", isError);
+    status.classList.toggle("visually-hidden", quiet);
+    if (message && !isError && !quiet) clearStatus = window.setTimeout(() => announce(""), 8000);
   }
 
-  function navigate(next: View): void {
+  function navigate(next: View, period?: string): void {
+    pendingPeriod = period;
     history.pushState(next, "");
     void show(next);
   }
 
+  /** Replaces the page and ends whatever belonged to the previous one. */
+  function setContent(...nodes: Child[]): void {
+    photoGrid?.dispose();
+    photoGrid = undefined;
+    albumsPage = undefined;
+    // The account page borrows the appearance button; it must survive the page.
+    if (appearance && content.contains(appearance)) appearancePosition?.append(appearance);
+    content.removeAttribute("aria-busy");
+    content.replaceChildren(...nodes);
+    thumbnails.prune();
+  }
+
   async function show(next: View): Promise<void> {
     const current = ++navigation;
+    const sameAlbum = albumIdOf(next) !== "" && albumIdOf(next) === albumIdOf(view) && content.querySelector("h1") !== null;
     view = next;
     closeDialogs();
     if (store.persistent) {
-      content.replaceChildren(el("p", { className: "empty-state" },
-        next.name === "storage" ? "Measuring storage…" : "Loading gallery…"));
-      announce(next.name === "storage" ? "Measuring storage…" : "Loading…");
+      const measuring = next.name === "storage";
+      // Moving between the pages of one album keeps the current one until the next is ready.
+      if (sameAlbum) content.setAttribute("aria-busy", "true");
+      else setContent(el("p", { className: "loading" }, measuring ? "Measuring storage…" : "Loading gallery…"));
+      announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
         if (next.name === "albums" || next.name === "profile") await store.load?.();
         else if (next.name === "storage") {
           const measured = await store.storageUsage?.();
           if (current === navigation) usage = measured;
-        } else await store.loadAlbum?.(next.name === "album" ? next.id : next.albumId);
+        } else await store.loadAlbum?.(albumIdOf(next));
       } catch (reason) {
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
           showNoAccess();
           return;
         }
-        if (next.name === "album") forgetInaccessible(next.id, reason);
-        if (next.name === "users") forgetInaccessible(next.albumId, reason);
+        if (albumIdOf(next)) forgetInaccessible(albumIdOf(next), reason);
         announce(reason instanceof Error ? reason.message : "The gallery could not be loaded.", true);
-        content.replaceChildren(
+        setContent(
           backButton("All albums", { name: "albums" }),
-          el("button", { type: "button", className: "button", onclick: () => void show(next) }, "Retry"),
+          el("p", {}, "This page could not be loaded. Nothing was changed."),
+          el("div", { className: "access-actions" },
+            el("button", { type: "button", className: "button primary", onclick: () => void show(next) }, "Retry"),
+            el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
         );
         return;
       }
@@ -203,12 +196,33 @@ export function startGallery(
     if (!active || current !== navigation) return;
     announce("");
     render();
-    window.scrollTo(0, 0);
-    content.querySelector<HTMLElement>("h1")?.focus();
+    if (sameAlbum) content.querySelector<HTMLElement>('.tabs [aria-current="page"]')?.focus();
+    else {
+      window.scrollTo(0, 0);
+      content.querySelector<HTMLElement>("h1")?.focus();
+    }
+    if (pendingPeriod !== undefined) {
+      const period = pendingPeriod;
+      pendingPeriod = undefined;
+      (photoGrid ?? albumsPage)?.jump(period);
+    }
     if (next.name === "album" && next.photoId) {
       openViewer(next.id, next.photoId);
     }
+    if (next.name === "albums" || next.name === "profile") void loadCoverDates();
   }
+
+  /** Undated albums take their place in time once the dates of their covers are known. */
+  async function loadCoverDates(): Promise<void> {
+    const undated = memberAlbums().filter(({ date, coverPhotoId, coverDates }) => !date && coverPhotoId && !coverDates);
+    if (!store.loadCoverDates || !undated.length) return;
+    await store.loadCoverDates(undated.map(({ id }) => id));
+    if (!active) return;
+    albumsPage?.refresh();
+    if (!albumIdOf(view) && !profileButton.hidden) updateShell();
+  }
+
+  const memberAlbums = () => store.albums().filter(({ role }) => role !== null);
 
   /** The server answers an album load with 403 or 404 once the album is closed to this user. */
   function forgetInaccessible(albumId: string, reason: unknown): void {
@@ -219,9 +233,9 @@ export function startGallery(
     uploads.clear();
     announce("");
     profileButton.hidden = true;
-    storageButton.hidden = true;
     notice.hidden = true;
-    content.replaceChildren(
+    shell.lock();
+    setContent(
       pageHeader("You don't have access"),
       el("p", {}, `You're signed in as ${profile.email}, but you aren't a member of any album.`),
       el("p", {}, "Ask an album Admin to add this email address, then reload this page."),
@@ -236,27 +250,19 @@ export function startGallery(
 
   function render(): void {
     uploads.sync(store.albums());
-    observer.disconnect();
-    thumbnails.clear();
     profileButton.hidden = false;
     storageButton.hidden = !store.canViewStorage?.();
-    storageButton.setAttribute("aria-current", view.name === "storage" ? "page" : "false");
-    notice.hidden = false;
-    const albumId = view.name === "album" ? view.id : "";
-    const usersAlbumId = view.name === "users" ? view.albumId : "";
-    const album = store.album(albumId || usersAlbumId);
-    const albumRole = album?.role ?? album?.users.find((user) => user.id === store.currentUser.id)?.role;
-    profileLabel.textContent = joinDetails(
-      profile.name,
-      albumRole ? `Album role: ${albumRole}` : "Profile",
-    );
-    profileButton.setAttribute("aria-label",
-      `${profileLabel.textContent}.${providerBadges.length ? ` ${profile.provider}.` : ""} Open your profile`);
-    profileButton.setAttribute("aria-current", view.name === "profile" ? "page" : "false");
+    if (view.name === "storage") storageButton.setAttribute("aria-current", "page");
+    else storageButton.removeAttribute("aria-current");
+    notice.hidden = store.persistent === true;
+    const album = store.album(albumIdOf(view));
+    labelProfile(album && roleIn(album));
+    if (view.name === "profile") profileButton.setAttribute("aria-current", "page");
+    else profileButton.removeAttribute("aria-current");
     if (view.name === "profile") {
-      content.replaceChildren(...profileView(view.returnTo));
+      setContent(...profileView(view.returnTo));
     } else if (view.name === "storage" && usage) {
-      content.replaceChildren(
+      setContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Storage by album"),
         ...storageView(usage, {
@@ -266,12 +272,48 @@ export function startGallery(
         }),
       );
     } else if (!album) {
-      content.replaceChildren(...albumsView());
-    } else if (usersAlbumId) {
-      content.replaceChildren(...usersView(album));
+      showAlbums();
+    } else if (album.role === null) {
+      setContent(
+        backButton("All albums", { name: "albums" }),
+        pageHeader(album.title),
+        el("p", { className: "empty-state" }, "You are not a member of this album. Only its title is visible; photos, details and people are private."),
+      );
+    } else if (view.name === "users") {
+      setContent(...albumHeader(album, "users"), ...usersView(album));
+    } else if (view.name === "details") {
+      setContent(...albumHeader(album, "details"), ...detailsView(album));
     } else {
-      content.replaceChildren(...albumView(album));
+      showPhotos(album);
     }
+    updateShell();
+    photoGrid?.reportPeriod();
+  }
+
+  const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
+  const mayEdit = (album: Album | undefined) => !store.persistent || (album?.role !== "Reader" && album?.role !== null);
+
+  function updateShell(): void {
+    const album = store.album(albumIdOf(view));
+    const member = album && album.role !== null ? album : undefined;
+    const albums = memberAlbums();
+    const periods = member ? byPeriod(member.photos, (photo) => photoDate(photo, member))
+      : album ? [] : byPeriod(albums, albumDate, true);
+    shell.update({
+      albums,
+      onAlbumsPage: view.name === "albums",
+      albumId: member?.id ?? "",
+      timeline: periods.map(({ key, items }) => ({ key, total: items.length })),
+    });
+  }
+
+  function openPeriod(key: string): void {
+    const id = albumIdOf(view);
+    if (id ? view.name === "album" : view.name === "albums") {
+      (photoGrid ?? albumsPage)?.jump(key);
+      return;
+    }
+    navigate(id ? { name: "album", id } : { name: "albums" }, key);
   }
 
   /** Dialogs live outside the content, so re-rendering never discards them. */
@@ -310,8 +352,8 @@ export function startGallery(
   }
 
   function profileView(returnTo: GalleryView): Node[] {
-    const initials = el("span", { className: "profile-initials" }, profile.initials);
-    const avatar = el("div", { className: "profile-picture" }, initials);
+    const placeholder = el("span", { className: "profile-placeholder" }, icon("person"));
+    const avatar = el("div", { className: "profile-picture" }, placeholder);
     if (profile.imageUrl) {
       const image = el("img", {
         src: profile.imageUrl,
@@ -319,15 +361,17 @@ export function startGallery(
         referrerPolicy: "no-referrer",
         onerror: () => {
           image.remove();
-          initials.hidden = false;
+          placeholder.hidden = false;
         },
       });
-      initials.hidden = true;
+      placeholder.hidden = true;
       avatar.append(image);
     }
     const memberships = store.albums().flatMap((album) => {
-      const role = album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
-      return role ? [el("li", {}, `${album.title}: ${role}`)] : [];
+      const role = roleIn(album);
+      return role ? [el("li", {}, el("button", {
+        type: "button", className: "back-link", onclick: () => navigate({ name: "album", id: album.id }),
+      }, album.title), el("span", { className: "muted" }, role))] : [];
     });
     return [
       backButton("Return to gallery", returnTo),
@@ -339,50 +383,40 @@ export function startGallery(
           el("dt", {}, "Email"), el("dd", {}, profile.email),
           el("dt", {}, "Sign-in provider"), el("dd", {}, profile.provider),
         ),
+      ),
+      el("section", { className: "account-section" },
         el("h2", {}, "Album roles"),
-        el("p", { className: "muted" },
-          "Roles apply to individual albums, not to the application as a whole.",
-        ),
         memberships.length
           ? el("ul", { className: "profile-memberships" }, ...memberships)
           : el("p", {}, "You do not belong to any albums yet."),
+        el("p", { className: "muted" }, "Roles apply to individual albums, not to the application as a whole."),
       ),
+      ...(appearance ? [el("section", { className: "account-section account-appearance" },
+        el("div", {}, el("h2", {}, "Appearance"), el("p", { className: "muted" }, "Saved in this browser only.")),
+        appearance)] : []),
+      el("section", { className: "account-section" },
+        el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
     ];
   }
 
-  function albumsView(): Node[] {
-    const header = pageHeader(
-      "Albums",
-      el(
-        "button",
-        {
-          type: "button",
-          className: "button primary",
-          onclick: () => openDialog(albumDialog()),
-          disabled: store.persistent && !store.canCreateAlbum?.(),
-        },
-        "Create album",
-      ),
+  function showAlbums(): void {
+    const canCreate = !store.persistent || store.canCreateAlbum?.() === true;
+    const create = () => openDialog(albumDialog());
+    const page = createAlbumsView({
+      albums: () => store.albums(),
+      state: albumsState,
+      canCreate,
+      cover: albumCover,
+      onOpen: (id) => navigate({ name: "album", id }),
+      onCreate: create,
+    });
+    setContent(
+      pageHeader("Albums", el("button", {
+        type: "button", className: "button primary", onclick: create, disabled: !canCreate,
+      }, "Create album")),
+      ...page.nodes,
     );
-    const albums = store.albums();
-    if (albums.length === 0) {
-      return [
-        header,
-        el(
-          "p",
-          { className: "empty-state" },
-          "No albums yet. Create your first album to start adding photos.",
-        ),
-      ];
-    }
-    return [
-      header,
-      el(
-        "ul",
-        { className: "album-grid" },
-        ...albums.map((album) => el("li", {}, albumCard(album))),
-      ),
-    ];
+    albumsPage = page;
   }
 
   /** The server resolves its own default cover; the demo falls back to the first photo. */
@@ -391,32 +425,34 @@ export function startGallery(
       (store.persistent ? undefined : album?.photos[0]);
   }
 
-  function albumCard(album: Album): HTMLElement {
-    const cover = coverPhoto(album);
-    return el(
-      "button",
-      {
-        type: "button",
-        className: "album-card",
-        onclick: () => navigate({ name: "album", id: album.id }),
-      },
-      album.cover ? thumbnail(album.cover, "", "album-cover") : cover?.url
-        ? el("img", { className: "album-cover", src: cover.url, alt: "" })
-        : el("span", { className: "album-cover" },
-            album.role === null ? "Private photos" :
-              (album.photoCount ?? album.photos.length) > 0 ? "Cover unavailable" : "No photos"),
-      el("span", { className: "album-title" }, album.title),
-      el(
-        "span",
-        { className: "album-meta" },
-        joinDetails(album.date && formatDate(album.date), album.location),
-      ),
-      el(
-        "span",
-        { className: "album-meta" },
-        album.role === null ? "Not a member · title only" : count(album.photoCount ?? album.photos.length, "photo"),
-      ),
-    );
+  function albumCover(album: Album): HTMLElement {
+    const missing = (text: string) => el("span", { className: "album-cover" }, text);
+    if (album.cover) {
+      const image = el("img", { className: "album-cover", alt: "" });
+      thumbnails.add(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
+      return image;
+    }
+    const url = coverPhoto(album)?.url;
+    if (url) return el("img", { className: "album-cover", src: url, alt: "" });
+    return missing((album.photoCount ?? album.photos.length) > 0 ? "Cover unavailable" : "No photos");
+  }
+
+  function sidebarCover(album: Album): HTMLElement {
+    const photo = coverPhoto(album);
+    const source = album.coverPhotoId ?? photo?.id ?? "";
+    const known = sidebarCovers.get(album.id);
+    if (known?.source === source) return known.element;
+    const image = el("img", { alt: "" });
+    const element = el("span", { className: "nav-cover" });
+    if (album.cover) {
+      element.append(image);
+      sidebarThumbnails.add(image, album.cover, () => image.remove());
+    } else if (photo?.url) {
+      image.src = photo.url;
+      element.append(image);
+    }
+    sidebarCovers.set(album.id, { source, element });
+    return element;
   }
 
   /** Edits the given album, or creates a new one when there is none. */
@@ -445,8 +481,14 @@ export function startGallery(
       album ? "Edit album" : "Create album",
     );
 
+    const optional = [field("Description (optional)", description), field("Location (optional)", location),
+      field("Date (optional)", date, el("p", { className: "muted" },
+        "Without one, the album is placed by its cover photo."))];
+    const more = el("details", { className: "more-fields" }, el("summary", {}, "Add a description, location or date"), ...optional);
+
     async function save(): Promise<void> {
       if (date.validity.badInput) {
+        more.open = true;
         throw new ValidationError("date", "Enter a complete date or clear it.");
       }
       const details = {
@@ -485,9 +527,8 @@ export function startGallery(
       },
       heading,
       field("Title", title),
-      field("Description (optional)", description),
-      field("Location (optional)", location),
-      field("Date (optional)", date),
+      // A new album needs only a name; the rest can wait.
+      ...(album ? optional : [more]),
       error,
       el(
         "div",
@@ -626,14 +667,38 @@ export function startGallery(
     }
   }
 
-  function albumView(album: Album): Node[] {
-    if (album.role === null) {
-      return [
-        backButton("All albums", { name: "albums" }),
-        pageHeader(album.title),
-        el("p", { className: "empty-state" }, "You are not a member of this album. Only its title is visible; photos, details and users are private."),
-      ];
-    }
+  /** The title, facts and tabs shared by the pages of one album. */
+  function albumHeader(album: Album, page: "album" | "users" | "details", ...actions: Child[]): Node[] {
+    const tab = (label: string, name: typeof page) => {
+      const button = el("button", {
+        type: "button",
+        onclick: () => {
+          if (page !== name) navigate(name === "album" ? { name, id: album.id } : { name, albumId: album.id });
+        },
+      }, label);
+      if (page === name) button.setAttribute("aria-current", "page");
+      return button;
+    };
+    const tabs = el("nav", { className: "tabs" },
+      tab("Photos", "album"), tab("People", "users"), tab("Details", "details"));
+    tabs.setAttribute("aria-label", "Album pages");
+    return [
+      backButton("All albums", { name: "albums" }),
+      pageHeader(album.title, ...actions),
+      el("p", { className: "muted album-facts" }, joinDetails(
+        albumDateLabel(album),
+        album.location,
+        count(album.photoCount ?? album.photos.length, "photo"),
+        album.users.length === 1 ? "1 person" : `${album.users.length} people`,
+        roleIn(album) ?? "",
+      )),
+      el("p", { className: "album-description", hidden: !album.description }, album.description),
+      tabs,
+    ];
+  }
+
+  function showPhotos(album: Album): void {
+    const canEdit = mayEdit(album);
     const picker = el("input", {
       type: "file",
       accept: store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*",
@@ -645,116 +710,112 @@ export function startGallery(
         void addPhotos(album.id, files);
       },
     });
-    const header = pageHeader(
-      album.title,
-      el(
-        "div",
-        { className: "page-actions" },
-        picker,
-        el(
-          "button",
-          {
-            type: "button",
-            className: "button primary",
-            onclick: () => picker.click(),
-            hidden: store.persistent && album.role === "Reader",
-          },
-          "Add photos",
-        ),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "button",
-            onclick: () => openDialog(albumDialog(store.album(album.id))),
-            hidden: store.persistent && album.role === "Reader",
-          },
-          "Edit details",
-        ),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "button",
-            onclick: () => navigate({ name: "users", albumId: album.id }),
-          },
-          !store.persistent || album.role === "Admin" ? "Manage users" : "View users",
-        ),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "button danger",
-            onclick: () => void confirmAlbumDeletion(album.id),
-            hidden: store.persistent && album.role !== "Admin",
-          },
-          "Delete album",
-        ),
-      ),
-    );
-    const meta = el(
-      "p",
-      { className: "muted" },
-      joinDetails(
-        album.date && formatDate(album.date),
-        album.location,
-        count(album.photoCount ?? album.photos.length, "photo"),
-        count(album.users.length, "user"),
-        album.role ?? "",
-      ),
-    );
-    const description = el(
-      "p",
-      { className: "album-description", hidden: !album.description },
-      album.description,
-    );
+    const header = albumHeader(album, "album", ...(canEdit ? [
+      picker, el("button", { type: "button", className: "button primary", onclick: () => picker.click() }, "Add photos"),
+    ] : []));
+    const uploadNote = canEdit && store.persistent ? [el("p", { className: "muted upload-note" },
+      "Add JPEG, PNG, WebP or HEIC photos up to 25 MB and 50 megapixels. Members can see the originals, including GPS details.")] : [];
+    if (album.photos.length === 0) {
+      setContent(...header, el("div", { className: "empty-state" },
+        el("p", {}, canEdit ? "This album is empty. Add photos from your device." : "This album is empty."), ...uploadNote));
+      return;
+    }
+    if (selection.albumId !== album.id) {
+      selection = { albumId: album.id, active: false, ids: new Set(), promptDismissed: false };
+    }
+    const grid = createPhotoGrid({
+      album,
+      canEdit,
+      selection,
+      load: thumbnails.add,
+      onOpen: (photoId) => {
+        view = { name: "album", id: album.id, photoId };
+        history.pushState(view, "");
+        openViewer(album.id, photoId);
+      },
+      onChangeDate: (photoIds) => changeDates(album.id, photoIds),
+      onPeriod: (key) => shell.setPeriod(key),
+    });
+    setContent(...header, grid.element, ...uploadNote);
+    photoGrid = grid;
+  }
+
+  /** Asks for one date for all given photos. */
+  function changeDates(albumId: string, photoIds: readonly string[], onSaved?: () => void): void {
+    const album = store.album(albumId);
+    const photos = album?.photos.filter(({ id }) => photoIds.includes(id)) ?? [];
+    if (!album || !photos.length) return;
+    const known = new Set(photos.map((photo) => {
+      const best = photoDate(photo, album);
+      return best && ["assigned", "captured", "album"].includes(best.source) ? best.value.slice(0, 10) : "";
+    }));
+    const dialog = dateDialog({
+      title: photos.length === 1 ? "When was this taken?" : `When were these ${photos.length} photos taken?`,
+      initial: known.size === 1 ? [...known][0] : "",
+      clearable: photos.some(({ date }) => date),
+      save: async (date) => {
+        await store.setPhotoDate(albumId, photos.map(({ id }) => id), date);
+        if (!active) return;
+        if (!onSaved) {
+          selection.active = false;
+          selection.ids.clear();
+        }
+        if (view.name === "album" && view.id === albumId) render();
+        dialog.close();
+        announce(`${date ? "Date saved" : "Automatic date restored"} for ${count(photos.length, "photo")}.`);
+        if (onSaved) onSaved();
+        else photoGrid?.focusStart();
+      },
+    });
+    openDialog(dialog);
+  }
+
+  function detailsView(album: Album): Node[] {
+    const canDelete = !store.persistent || album.role === "Admin";
+    const estimate = albumDateLabel(album);
+    const facts: [string, string][] = [
+      ["Date", album.date || !estimate ? estimate || "Not set" : `${estimate}, estimated from its photos or files`],
+      ["Location", album.location || "Not set"],
+      ["Description", album.description || "Not set"],
+      ...(album.createdAt ? [["Created", formatDate(localDay(album.createdAt))] as [string, string]] : []),
+    ];
     return [
-      backButton("All albums", { name: "albums" }),
-      header,
-      meta,
-      description,
-      album.photos.length === 0
-        ? el(
-            "p",
-            { className: "empty-state" },
-            album.role === "Reader" ? "This album is empty." : "This album is empty. Add photos from your device.",
-          )
-        : el(
-            "ul",
-            { className: "photo-grid" },
-            ...album.photos.map((photo) =>
-              el("li", {}, photoButton(album.id, photo)),
-            ),
-          ),
+      el("section", {},
+        el("div", { className: "section-header" },
+          el("h2", {}, "Details"),
+          ...(mayEdit(album) ? [el("button", {
+            type: "button", className: "button", onclick: () => openDialog(albumDialog(store.album(album.id))),
+          }, "Edit details")] : [])),
+        el("dl", { className: "facts" },
+          ...facts.flatMap(([term, value]) => [el("dt", {}, term), el("dd", {}, value)]))),
+      ...(canDelete ? [el("section", { className: "danger-section" },
+        el("h2", {}, "Delete this album"),
+        el("p", { className: "muted" }, "Removes the album and all its photos for every member. This cannot be undone."),
+        el("button", {
+          type: "button", className: "button danger", onclick: () => void confirmAlbumDeletion(album.id),
+        }, "Delete album"))] : []),
     ];
   }
 
-  function photoButton(albumId: string, photo: Photo): HTMLElement {
-    const button = el(
-      "button",
-      {
-        type: "button",
-        className: "photo-button",
-        onclick: () => {
-          view = { name: "album", id: albumId, photoId: photo.id };
-          history.pushState(view, "");
-          openViewer(albumId, photo.id);
-        },
-      },
-      photo.media ? thumbnail(photo.media, photo.name) : el("img", { src: photo.url, alt: photo.name }),
-    );
-    button.dataset.photoId = photo.id;
-    return button;
-  }
-
   function openViewer(albumId: string, photoId: string): void {
-    const photos = () => store.album(albumId)?.photos ?? [];
+    // The same order as the page behind it.
+    const photos = () => {
+      const album = store.album(albumId);
+      return album ? byPeriod(album.photos, (photo) => photoDate(photo, album)).flatMap(({ items }) => items) : [];
+    };
     if (!photos().some((photo) => photo.id === photoId)) {
       return;
     }
-    const canEdit = !store.persistent || store.album(albumId)?.role !== "Reader";
+    const canEdit = mayEdit(store.album(albumId));
     const viewer = createPhotoViewer({
       photos,
+      albumTitle: () => store.album(albumId)?.title ?? "",
+      dateOf: (photo) => {
+        const album = store.album(albumId);
+        return album && photoDate(photo, album);
+      },
+      onEditDate: canEdit ? (photo, onSaved) => changeDates(albumId, [photo.id], onSaved) : undefined,
+      privacyNote: store.persistent ? "Album members can see the original and its GPS details." : undefined,
       photoId,
       coverId: () => coverPhoto(store.album(albumId))?.id,
       onSetCover: canEdit ? async (chosenId) => {
@@ -823,7 +884,13 @@ export function startGallery(
         return;
       }
       if (usable) {
-        accepted.push({ name: file.name, url, file });
+        const metadata = await readMetadata(file).catch(() => []);
+        accepted.push({
+          name: file.name, url, file,
+          captured: metadata.find(([label]) => label === "Date taken")?.[1],
+          fileDate: new Date(file.lastModified).toISOString(),
+          uploadedAt: new Date().toISOString(),
+        });
       } else {
         URL.revokeObjectURL(url);
         photoUrls.delete(url);
@@ -833,7 +900,8 @@ export function startGallery(
 
     if (!store.addPhotos) throw new Error("Missing demo photo store.");
     store.addPhotos(albumId, accepted);
-    // Leave the users page alone: re-rendering would discard a half-filled form.
+    if (!active) return;
+    // Leave the people page alone: re-rendering would discard a half-filled form.
     if (view.name !== "users") {
       const focusedAction = content.contains(document.activeElement);
       render();
@@ -866,7 +934,6 @@ export function startGallery(
 
   function usersView(album: Album): Node[] {
     const canManage = !store.persistent || album.role === "Admin";
-    if (album.role === null) return albumView(album);
     const name = el("input", { type: "text", autocomplete: "off" });
     const email = el("input", { type: "email", autocomplete: "off" });
     const role = roleSelect("Reader");
@@ -959,21 +1026,25 @@ export function startGallery(
       field("Name", name),
       field("Email", email),
       field("Role", role),
-      el("button", { type: "submit", className: "button primary" }, "Add user"),
+      el("button", { type: "submit", className: "button primary" }, "Give access"),
       error,
     );
 
     renderList();
     return [
-      backButton(album.title, { name: "album", id: album.id }),
-      pageHeader("Album users"),
-      el(
-        "p",
-        { className: "muted" },
-        "These users and roles apply to this album only. Adding a user does not send an invitation or create an account.",
-      ),
-      ...(canManage ? [form] : []),
-      list,
+      ...(canManage ? [el("section", {},
+        el("h2", {}, "Add a person"),
+        el("p", { className: "muted" },
+          "They get access to this album only, after signing in with this email address. " +
+          "Adding someone does not send an invitation or create an account, so let them know yourself."),
+        form)] : []),
+      el("section", {},
+        el("h2", {}, "People with access"),
+        list,
+        el("dl", { className: "facts role-help" },
+          el("dt", {}, "Reader"), el("dd", {}, "Sees the photos, including originals and GPS details."),
+          el("dt", {}, "Contributor"), el("dd", {}, "Also adds photos, edits details and dates, and deletes their own uploads."),
+          el("dt", {}, "Admin"), el("dd", {}, "Also manages people, and deletes any photo or the album."))),
     ];
   }
 
@@ -997,53 +1068,39 @@ export function startGallery(
       content.querySelector<HTMLElement>("h1"))?.focus();
   }
 
-  const notice = el(
-    "p",
-    { className: "session-notice" },
-    store.persistent
-      ? "Album members can see original photos and GPS details. Upload still JPEG, PNG, WebP or HEIC photos up to 25 MB and 50 megapixels."
-      : "Demo session: everything you add stays in this browser tab and is lost when you refresh or log out.",
-  );
+  const notice = el("p", { className: "session-notice", hidden: true },
+    "Demo: everything you add stays in this browser tab and is lost when you refresh or log out.");
 
   const leave = (next: () => void): void => {
     active = false;
     store.dispose?.();
-    observer.disconnect();
+    window.clearTimeout(clearStatus);
+    closeDialogs();
+    setContent();
     thumbnails.clear();
+    sidebarThumbnails.clear();
+    shell.dispose();
     uploads.clear();
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
     healthPosition.append(healthIndicator);
-    if (appearance) appearancePosition?.append(appearance);
     container.replaceChildren();
     next();
   };
   const logOut = (): void => leave(onLogout);
 
-  container.replaceChildren(
-    el(
-      "header",
-      { className: "gallery-header" },
-      el("span", { className: "gallery-brand" },
-        el("img", { className: "app-icon", src: "/favicon-128.png", width: 32, height: 32, alt: "" }),
-        "Photo Gallery App",
-      ),
-      ...(appearance ? [appearance] : []),
-      storageButton,
-      profileButton,
-      healthIndicator,
-      el(
-        "button",
-        { type: "button", className: "button", onclick: logOut },
-        "Log out",
-      ),
-    ),
-    notice,
-    status,
-    content,
-    ...uploads.elements,
-  );
+  const main = el("div", { className: "gallery-main" }, notice, status, content, ...uploads.elements);
+  const shell = createShell(container, {
+    main,
+    foot: [profileButton, healthIndicator],
+    storageButton,
+    cover: sidebarCover,
+    onAlbums: () => navigate({ name: "albums" }),
+    onAlbum: (id) => navigate({ name: "album", id }),
+    onPeriod: openPeriod,
+  });
+  container.replaceChildren(...shell.elements, main);
 
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.

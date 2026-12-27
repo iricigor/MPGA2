@@ -474,10 +474,10 @@ async function deletionGallery(t: TestContext) {
       method, params: { albumId, resource: recordId === undefined ? undefined : "photos", recordId: recordId || undefined },
       headers: new Headers(etag ? { "If-Match": etag } : {}), url: "http://localhost/api/albums",
     });
-  const upload = (identity: typeof ada, albumId: string, batch: string, index = 0) =>
+  const upload = (identity: typeof ada, albumId: string, batch: string, index = 0, query = "") =>
     createGalleryApi({ table, media, authenticate: async () => identity })({
       method: "POST", params: { albumId, resource: "photos" }, headers: new Headers({ "X-Photo-Name": `${index}.jpg` }),
-      url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}`, arrayBuffer: async () => data,
+      url: `http://localhost/api/albums/${albumId}/photos?batch=${batch}&index=${index}${query}`, arrayBuffer: async () => data,
     });
   const choose = (identity: typeof ada, albumId: string, photoId: string) =>
     createGalleryApi({ table, media, authenticate: async () => identity })({
@@ -628,6 +628,51 @@ test("photo deletion checks ownership, keeps count and cover correct, and recove
   assert.equal(await blobCount(), 0);
   const next = await upload(bob, "a", crypto.randomUUID());
   assert.equal((await album("a")).coverPhotoId, next.jsonBody.id);
+});
+
+test("photo dates are corrected together by editors without losing the upload date of older photos", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, call, upload, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[outsider, "Admin"]]);
+  const batch = crypto.randomUUID();
+  const dated = (await upload(bob, "a", batch, 0, "&modified=2019-05-06T07:08:09.000Z")).jsonBody.id;
+  const unusable = (await upload(bob, "a", batch, 1, "&modified=2999-01-01T00:00:00.000Z")).jsonBody.id;
+  const setDate = (identity: typeof ada, photoIds: unknown, date: unknown, albumId = "a") =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method: "PATCH", params: { albumId, resource: "photos" }, headers: new Headers(),
+      url: `http://localhost/api/albums/${albumId}/photos`, text: async () => JSON.stringify({ photoIds, date }),
+    });
+  const photo = async (id: string) => (await call(carol, "GET", "a", id)).jsonBody;
+  assert.equal((await photo(dated)).fileDate, "2019-05-06T07:08:09.000Z");
+  assert.equal((await photo(unusable)).fileDate, "", "a file date in the future is ignored");
+  assert.ok(Math.abs(Date.parse((await photo(dated)).uploadedAt) - Date.now()) < 60_000);
+
+  // Rows written before upload dates were recorded have only the Table timestamp.
+  const { uploadedAt: _, fileDate: __, ...older } = await table.getEntity(partitionKey, `${photoPrefix("a")}${dated.slice(0, 21)}!${dated}`);
+  await table.updateEntity(older, "Replace");
+  const { uploadedAt } = await photo(dated);
+  assert.ok(uploadedAt, "the row timestamp stands for the upload date");
+
+  assert.equal((await setDate(carol, [dated], "2001")).status, 403);
+  assert.equal((await setDate(outsider, [dated], "2001", "b")).status, 404, "an ID from another album is unknown");
+  for (const date of ["2001-13", "2001-02-30", "01.02.2001", "2999", "0001", 2001, undefined]) {
+    assert.equal((await setDate(bob, [dated], date)).status, 400, String(date));
+  }
+  for (const ids of [[], [dated, dated], ["bad id"], "x", Array.from({ length: 51 }, (_, i) => `p${i}`)]) {
+    assert.equal((await setDate(bob, ids, "2001")).status, 400);
+  }
+  const missing = `${"0".repeat(21)}-${batch}`;
+  assert.equal((await setDate(bob, [dated, missing], "2001")).status, 404);
+  assert.equal((await photo(dated)).date, "", "one unknown photo leaves the others unchanged");
+
+  const changed = await setDate(bob, [dated, unusable], "2001-07");
+  assert.equal(changed.status, 200, JSON.stringify(changed.jsonBody));
+  assert.deepEqual(changed.jsonBody.items.map((item: { id: string; date: string }) => [item.id, item.date]),
+    [[dated, "2001-07"], [unusable, "2001-07"]]);
+  assert.equal(changed.jsonBody.album.etag, (await album("a")).etag, "the client can keep editing the album");
+  assert.equal((await photo(dated)).uploadedAt, uploadedAt);
+  assert.equal((await setDate(ada, [dated], "")).jsonBody.items[0].date, "");
+  assert.equal((await photo(dated)).uploadedAt, uploadedAt);
 });
 
 test("deleting a chosen cover returns the album to an automatic cover", { timeout: 60_000 }, async (t) => {
