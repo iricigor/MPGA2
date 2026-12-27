@@ -119,3 +119,17 @@ test("does not let the signed-in user be removed or demoted", () => {
   assert.throws(() => store.removeUser(album.id, id), ValidationError);
   assert.deepEqual(store.album(album.id)?.users, [store.currentUser]);
 });
+
+test("a chosen cover must belong to the album and survives later uploads", () => {
+  const store = newStore();
+  const first = store.createAlbum(details("First"));
+  const second = store.createAlbum(details("Second"));
+  store.addPhotos(first.id, [photo("a.png"), photo("b.png")]);
+  store.addPhotos(second.id, [photo("c.png")]);
+  const chosen = store.album(first.id)!.photos[1].id;
+  store.setCover(first.id, chosen);
+  assert.throws(() => store.setCover(first.id, store.album(second.id)!.photos[0].id), /not found/);
+  store.addPhotos(first.id, [photo("d.png")]);
+  assert.equal(store.album(first.id)?.coverPhotoId, chosen);
+  assert.deepEqual(store.album(first.id)?.photos.map(({ name }) => name), ["a.png", "b.png", "d.png"]);
+});

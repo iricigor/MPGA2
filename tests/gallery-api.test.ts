@@ -54,6 +54,34 @@ test("mutation errors preserve cache, and album writes send ETags", async (t) =>
   assert.equal(store.albums().length, 1);
 });
 
+test("choosing a cover updates the album but keeps its photos, and a failure keeps the previous cover", async (t) => {
+  const covered = { ...album, photoCount: 2, coverPhotoId: "first" };
+  let status = 503;
+  const puts: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = String(url);
+    if (options?.method === "PUT") {
+      puts.push([path, JSON.parse(String(options.body))]);
+      return status === 200 ? Response.json({ ...covered, coverPhotoId: "second", etag: "v2" })
+        : Response.json({ error: "Please retry." }, { status });
+    }
+    if (path.endsWith("/albums")) return Response.json({ items: [covered], cursor: null, canCreate: true });
+    if (path.endsWith("/photos")) return Response.json({ items: [{ id: "first", name: "a.jpg" }, { id: "second", name: "b.jpg" }], cursor: null });
+    if (path.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    return Response.json(covered);
+  });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  await assert.rejects(async () => store.setCover("one", "second"), /Please retry/);
+  assert.equal(store.album("one")?.coverPhotoId, "first");
+  status = 200;
+  await store.setCover("one", "second");
+  assert.equal(store.album("one")?.coverPhotoId, "second");
+  assert.deepEqual(store.album("one")?.photos.map(({ id }) => id), ["first", "second"]);
+  assert.deepEqual(puts[1], ["/api/albums/one/cover", { photoId: "second" }]);
+});
+
 test("loads only Table metadata and membership properties, never fake Files or Blob reads", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (url) => {

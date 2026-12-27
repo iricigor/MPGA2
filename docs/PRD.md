@@ -41,6 +41,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Welcome message after sign-in:** a successful sign-in by an album member opens the album list with a welcome greeting, picture, name, email, sign-in provider and a short gallery-oriented message. The **Go to gallery** button, clicking the message or its backdrop, and Escape dismiss it without logging out or changing gallery state. Initial focus stays on the greeting. No login or logout action appears in the message; logout remains in the gallery header. Reloading the page while signed in opens the album list without the welcome message.
 - **Gallery-centric UI:** centers around an album list view with a prominent primary action to create a new album.
 - **Album management:** albums can be renamed and have a description, location and date.
+- **Album cover:** the album card shows the first photo until an Admin or Contributor chooses another one in the photo viewer.
 - **Large photo view:** a photo can be opened full size or full screen, with arrows for the next and previous photo.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 

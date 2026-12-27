@@ -133,7 +133,7 @@ The approved #29 policy is:
 - A signed-in user may enter the gallery only with a membership in at least one
   album (#32). Members of any album may see the **IDs and titles** of all albums,
   including those they do not belong to. Descriptions, dates, locations, counts, cover IDs, photos and users
-  require membership. Admins and Contributors may edit details; only Admins may
+  require membership. Admins and Contributors may edit details and choose the cover; only Admins may
   add users, change another member's role or remove another member.
 - Adding a user sends no invitation and creates no Clerk account. The server
   binds an unassigned membership once to a matching **verified** Clerk email.
@@ -256,6 +256,7 @@ The standalone API exposes:
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details |
+| `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access |
@@ -268,7 +269,17 @@ three files in flight and two automatic retries for transient failures. Manual
 retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
 its uploader and a server-assigned sequence. A ready replay checks filename
 and content digest and returns the existing `{id}`. Positions sort by batch
-then selection index, so the earliest successful photo becomes the cover.
+then selection index, so the earliest successful photo becomes the cover
+until someone chooses one.
+
+Admins and Contributors choose a cover with **Set as album cover** in the photo
+viewer. PUT accepts only a ready photo of that album (404 otherwise) and returns
+the updated album. It needs no `If-Match`: the server retries when uploads change
+the album concurrently, and the last choice wins. Repeating a choice writes nothing.
+An automatic cover stores its sort position in `coverPosition`; a chosen cover
+leaves it empty, so later or out-of-order uploads never replace it. Code that
+deletes a cover photo must, in the same guarded transaction, set `coverPhotoId`
+and `coverPosition` to the first remaining photo, or empty both.
 
 All three writes use a unique attempt prefix. Publication updates `photoCount`,
 `coverPhotoId` and the ready photo atomically under album and photo ETags.
