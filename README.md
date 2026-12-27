@@ -424,8 +424,14 @@ npm ci          # install dependencies
 npm run dev     # start Vite dev server at http://localhost:3000 (opens browser automatically)
 npm run build   # type-check and bundle into dist/; defaults to development auth
 npm run preview # preview the production build locally
-npm test        # run the unit tests (needs a Node.js version that runs TypeScript directly, such as 24)
+npm ci --prefix api  # install API dependencies, including Azurite
+npm test        # run unit, storage and offline PowerShell checks with Node.js 24 and PowerShell 7
 ```
+
+The **Pull request tests** workflow runs `npm test`, `npm run test:access` and
+`npm run test:welcome` on every pull request targeting `main`, regardless of
+which files changed. It uses Chromium for the browser suites and needs no
+Azure sign-in or deployment secrets.
 
 `npm run dev` needs a valid `.env.local` file (see the user-setup section
 below) for Microsoft and Google login. Without one, the dev server displays a
