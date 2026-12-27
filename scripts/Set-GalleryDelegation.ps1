@@ -5,7 +5,7 @@ Checks, and with -Apply repairs, the RBAC delegation that lets the deployment id
 assignments declared in infra/gallery.bicep.
 .DESCRIPTION
 Without -Apply this is read-only and fails if anything is missing; the Gallery API workflow runs it this way.
--Apply is for a privileged operator. It creates missing prerequisites and adds only missing delegations,
+-Apply is for a privileged operator. It creates missing prerequisites and upgrades known delegations,
 limited to this environment's storage accounts and exact role/principal pairs. It never deletes assignments.
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -166,20 +166,6 @@ function Test-DelegationCondition {
     return $result
 }
 
-function Test-Delegated {
-    param([object[]] $Delegations, [object] $Requirement)
-    foreach ($delegation in $Delegations) {
-        $scope = $delegation.properties.scope.TrimEnd('/')
-        if ($Requirement.Scope -ne $scope -and -not $Requirement.Scope.StartsWith("$scope/", 'OrdinalIgnoreCase')) { continue }
-        if (-not $delegation.properties.condition) { return $true }
-        try {
-            if (Test-DelegationCondition $delegation.properties.condition $Requirement.RoleId $Requirement.PrincipalId) { return $true }
-        }
-        catch { Write-Warning "Cannot evaluate the condition of $($delegation.id); it is not counted as permission." }
-    }
-    return $false
-}
-
 # Includes inherited, child-scope and group-based assignments.
 function Get-Delegation {
     param([string] $Scope)
@@ -195,13 +181,14 @@ function Get-Delegation {
 
 # Each principal has its own clause, so the deployer can never be given a runtime identity's Blob role.
 function New-DelegationCondition {
-    param([object[]] $Requirements)
+    param([object[]] $Requirements, [switch] $SingleClause)
     $attribute = '@Request[Microsoft.Authorization/roleAssignments'
     $clauses = $Requirements | Group-Object PrincipalId | ForEach-Object {
         $roles = ($_.Group.RoleId | Sort-Object -Unique) -join ', '
         "($attribute`:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$roles} AND $attribute`:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'} AND $attribute`:PrincipalId] ForAnyOfAnyValues:GuidEquals {$($_.Name)})"
     }
-    return "(!(ActionMatches{'$deleteAction'})) AND (!(ActionMatches{'$writeAction'}) OR ($($clauses -join ' OR ')))"
+    $predicate = if ($SingleClause) { $clauses } else { "($($clauses -join ' OR '))" }
+    return "(!(ActionMatches{'$deleteAction'})) AND (!(ActionMatches{'$writeAction'}) OR $predicate)"
 }
 
 # What-if resolves the template's generated names and existence without changing anything.
@@ -238,6 +225,7 @@ function Invoke-GalleryDelegation {
 
     $identity = $foundation | Where-Object Name -eq "gallery-$Environment"
     $runtimeId = if ($identity.Exists) { (Invoke-AzureResourceManager GET "$($identity.Id)?api-version=2023-01-31").properties.principalId }
+    if (($Apply -or $identity.Exists) -and -not $runtimeId) { throw 'The gallery identity has no principal ID.' }
     if ($runtimeId -eq "$DeploymentPrincipalId") { throw 'The deployment and runtime identities must differ.' }
 
     $missing = @()
@@ -245,27 +233,34 @@ function Invoke-GalleryDelegation {
         $account = @($foundation | Where-Object { $_.Name.StartsWith($group.Name) })
         if ($account.Count -ne 1) { throw "infra/gallery-foundation.json does not define $($group.Name)." }
         $accountId = $account[0].Id
-        # Before the account exists, only assignments on the resource group or above can apply.
-        $delegations = @(Get-Delegation $(if ($account[0].Exists) { $accountId } else { $accountId -replace '/providers/.*$' }))
+        $existing = $null
+        if ($account[0].Exists) {
+            foreach ($grant in Get-Delegation $accountId) {
+                if ($grant.properties.scope.TrimEnd('/') -eq $accountId -and
+                    $grant.properties.principalId -eq "$DeploymentPrincipalId" -and
+                    $grant.properties.roleDefinitionId.Split('/')[-1] -eq $rbacAdministrator) {
+                    $existing = $grant
+                } else {
+                    Write-Warning "Additional delegation $($grant.id) is not counted. Review it separately before completing migration."
+                }
+            }
+        }
         $requirements = foreach ($item in $group.Group) {
             [pscustomobject]@{
                 Role = $item.Role; RoleId = $item.RoleId; Principal = $item.Principal; Scope = "$accountId$($item.Path)"
                 PrincipalId = if ($item.Principal -eq 'deployer') { "$DeploymentPrincipalId" } else { $runtimeId }
             }
         }
-        $uncovered = @($requirements | Where-Object { -not (Test-Delegated $delegations $_) })
+        # A positive permission test alone cannot rule out extra recipients, roles or deletes.
+        $condition = if ($runtimeId) { New-DelegationCondition $requirements }
+        $current = $existing.properties.condition -replace '\s', ''
+        $covered = $existing -and $condition -and $current -eq ($condition -replace '\s', '')
         foreach ($item in $requirements) {
-            Write-Host "$(if ($item -in $uncovered) { 'MISSING' } else { 'OK     ' }) $($item.Role) ($($item.RoleId)) for $($item.Principal) $($item.PrincipalId) on $($item.Scope)"
+            Write-Host "$(if ($covered) { 'OK     ' } else { 'MISSING' }) $($item.Role) ($($item.RoleId)) for $($item.Principal) $($item.PrincipalId) on $($item.Scope)"
         }
-        if (-not $uncovered) { continue }
-        if (-not $Apply) { $missing += $uncovered; continue }
+        if ($covered) { continue }
+        if (-not $Apply) { $missing += $requirements; continue }
 
-        # Azure allows one assignment per role, principal and scope, so extend an existing one without narrowing it.
-        $existing = $delegations | Where-Object {
-            $_.properties.scope -eq $accountId -and $_.properties.principalId -eq "$DeploymentPrincipalId" -and
-            $_.properties.roleDefinitionId.Split('/')[-1] -eq $rbacAdministrator
-        } | Select-Object -First 1
-        $condition = New-DelegationCondition $uncovered
         $properties = @{
             roleDefinitionId = "/subscriptions/$SubscriptionId/providers/Microsoft.Authorization/roleDefinitions/$rbacAdministrator"
             principalId = "$DeploymentPrincipalId"
@@ -276,13 +271,16 @@ function Invoke-GalleryDelegation {
         $id = "$accountId/providers/Microsoft.Authorization/roleAssignments/$(New-Guid)"
         if ($existing) {
             $id = $existing.id
-            try { Test-DelegationCondition $existing.properties.condition $uncovered[0].RoleId $uncovered[0].PrincipalId | Out-Null }
-            catch { throw "Review $id manually: its condition is not supported, so it was left unchanged." }
-            $condition = "($($existing.properties.condition)) OR ($condition)"
+            # Only upgrade the known Blob-only grant, never OR arbitrary existing rights into the new policy.
+            $legacy = @($requirements | Where-Object Role -in 'blobContributor', 'blobDelegator')
+            if (-not $legacy -or ($current -ne ((New-DelegationCondition $legacy) -replace '\s', '') -and
+                $current -ne ((New-DelegationCondition $legacy -SingleClause) -replace '\s', ''))) {
+                throw "Review $id manually: its condition differs from the expected gallery policy and was left unchanged. Expected: $condition"
+            }
             if ($existing.properties['description']) { $properties.description = $existing.properties.description }
         }
         $properties.condition = $condition
-        if (@($uncovered | Where-Object { -not (Test-DelegationCondition $condition $_.RoleId $_.PrincipalId) })) {
+        if (@($requirements | Where-Object { -not (Test-DelegationCondition $condition $_.RoleId $_.PrincipalId) })) {
             throw 'The planned delegation does not cover the template.'
         }
         Write-Host "Condition: $condition"
@@ -295,7 +293,7 @@ function Invoke-GalleryDelegation {
     if ($absent) { Write-Host "Not created yet: $($absent.Name -join ', ')" }
 
     if ($missing) {
-        throw "The deployment identity cannot create $($missing.Count) role assignment(s) declared in infra/gallery.bicep. An operator allowed to manage role assignments must run: pwsh scripts/Set-GalleryDelegation.ps1 -Environment $Environment -SubscriptionId $SubscriptionId -ResourceGroup '$ResourceGroup' -DeploymentPrincipalId $DeploymentPrincipalId -Apply"
+        throw "Missing exact account delegation for $($missing.Count) role assignment(s) declared in infra/gallery.bicep. An operator allowed to manage role assignments must run: pwsh scripts/Set-GalleryDelegation.ps1 -Environment $Environment -SubscriptionId $SubscriptionId -ResourceGroup '$ResourceGroup' -DeploymentPrincipalId $DeploymentPrincipalId -Apply"
     }
 }
 
