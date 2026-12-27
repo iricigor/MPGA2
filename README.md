@@ -107,14 +107,24 @@ Google/Microsoft sign-in now loads the server-backed gallery. Albums, membership
 and photo metadata are stored in Azure Table Storage and survive reload
 and logout. Missing server configuration or denied access is shown as an error,
 never silently replaced by demo data. Admins and Contributors can upload still
-JPEG, PNG and WebP files (25,000,000 bytes and 50,000,000 pixels maximum per file;
-HEIC is not supported). The server decodes the image and stores the original
+JPEG, PNG, WebP and HEIC files (25,000,000 bytes and 50,000,000 pixels maximum per file).
+Only single HEVC stills are supported for HEIC, not sequences, video or other HEIF codecs.
+The server decodes the image and stores the original
 unchanged in private Blob Storage. It applies EXIF orientation and strips
 metadata for WebP thumbnails (512 px, quality 80) and viewer previews (2048 px,
 quality 85), preserving aspect ratio without enlarging smaller photos.
 All album members can view original files and saved camera/GPS properties.
 A photo that decodes but has unreadable EXIF is accepted without those properties.
 Downloaded originals retain embedded metadata, including location.
+
+For HEIC the viewer shows the WebP preview and offers **Download original**,
+so the browser needs no HEIC codec. The API checks dimensions with sharp before
+decoding pixels in a disposable `libheif-js` WebAssembly worker. It processes
+one HEIC at a time per Node process to bound memory use (one 50 MP RGBA buffer
+alone takes about 191 MiB). This adds about 9 MB unpacked and trades some speed
+for avoiding custom native libvips builds on Linux and Windows. Review bundled
+LGPL notices when updating or distributing the decoder; open-source licensing
+does not establish HEVC patent clearance.
 
 Upload results appear in a collapsed footer below the gallery, with live totals
 such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
