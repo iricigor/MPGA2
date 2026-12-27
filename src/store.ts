@@ -66,6 +66,7 @@ export interface GalleryStore {
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
   updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
   addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
+  setCover(albumId: string, photoId: string): void | Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
   dispose?(): void;
   addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
@@ -149,6 +150,13 @@ export function createStore(signedInUser: Omit<User, "id">) {
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
+    },
+
+    setCover(albumId: string, photoId: string): void {
+      if (!requireAlbum(albumId).photos.some(({ id }) => id === photoId)) {
+        throw new Error("Photo not found in this album.");
+      }
+      changeAlbum(albumId, { coverPhotoId: photoId });
     },
 
     addUser(albumId: string, input: Omit<User, "id">): User {

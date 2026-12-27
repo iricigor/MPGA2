@@ -224,6 +224,11 @@ export function createApiStore(
       const album = albumFrom(await request(path(id), "PATCH", details, previous.etag));
       replace({ ...album, photos: previous.photos, users: previous.users });
     },
+    async setCover(id, photoId) {
+      const album = albumFrom(await request(`${path(id)}/cover`, "PUT", { photoId }));
+      const { photos, users } = requireAlbum(id);
+      replace({ ...album, photos, users });
+    },
     uploadPhotos,
     dispose() { session.abort(); links.clear(); },
     async addUser(id, input) {

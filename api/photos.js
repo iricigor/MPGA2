@@ -70,7 +70,7 @@ async function retryConflict(action) {
     try { return await action(); }
     catch (error) {
       if (![409, 412].includes(error.statusCode)) throw error;
-      if (attempt === 5) throw new ApiError(503, "Concurrent upload. Please retry.");
+      if (attempt === 5) throw new ApiError(503, "The album is being changed by someone else. Please retry.");
     }
   }
 }
@@ -145,4 +145,16 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   }
 }
 
-module.exports = { processPhoto, upload, sweep };
+async function setCover(albumId, photoId, identity, { table, access, readyPhoto, guard }) {
+  return retryConflict(async () => {
+    const { album, member } = await access(albumId, identity, allowed);
+    // Read after the album: its guard then rejects a photo removed in the meantime.
+    if (!await readyPhoto(albumId, photoId, true)) throw new ApiError(404, "Photo not found in this album, or its upload is incomplete.");
+    if (album.coverPhotoId === photoId && !album.coverPosition) return { album, member };
+    // Only automatic covers have a position, so uploads never replace a chosen one.
+    await table.submitTransaction([guard({ ...album, coverPhotoId: photoId, coverPosition: "" })]);
+    return access(albumId, identity);
+  });
+}
+
+module.exports = { processPhoto, upload, setCover, sweep };

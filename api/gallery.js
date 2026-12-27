@@ -179,6 +179,19 @@ function createGalleryApi({ table, authenticate, media }) {
     return { album, member };
   }
 
+  async function readyPhoto(albumId, photoId, needsMedia) {
+    const usable = (photo) => photo?.state === "ready" && (!needsMedia || photo.blobPrefix);
+    if (/^\d{21}-[\da-f-]{36}$/.test(photoId)) {
+      const photo = await get(photoKey(albumId, photoId));
+      return usable(photo) ? photo : undefined;
+    }
+    const photos = table.listEntities({ queryOptions: {
+      filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(photoId)} and state eq 'ready'`,
+    } });
+    for await (const photo of photos) if (usable(photo)) return photo;
+    return undefined;
+  }
+
   async function canCreate(identity) {
     const candidates = table.listEntities({ queryOptions: {
       filter: `${baseFilter} and kind eq 'membership' and (role eq 'Admin' or role eq 'Contributor') and (` +
@@ -241,6 +254,14 @@ function createGalleryApi({ table, authenticate, media }) {
         await transact([["update", { ...album, ...changes, revision: album.revision + 1 }, "Replace", { etag: album.etag }]]);
         return albumDto(await get(album.rowKey), member);
       }
+    } else if (resource === "cover" && method === "PUT" && !recordId) {
+      await access(albumId, identity, ["Admin", "Contributor"]);
+      const { photoId, ...rest } = await body(request);
+      if (typeof photoId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(photoId) || Object.keys(rest).length) {
+        throw new ApiError(400, "Supply only a valid photoId.");
+      }
+      const { album, member } = await require("./photos").setCover(albumId, photoId, identity, { table, access, readyPhoto, guard });
+      return albumDto(album, member);
     } else if (resource === "photos" && method === "POST" && !recordId) {
       return require("./photos").upload(request, identity, { table, media, get, access, guard });
     } else if (resource === "photos" && method === "GET") {
@@ -253,19 +274,9 @@ function createGalleryApi({ table, authenticate, media }) {
       }
       const { variant } = request.params;
       if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
-      const result = (photo) => variant ? media.link(photo.blobPrefix, variant) : photoDto(photo);
-      if (/^\d{21}-[\da-f-]{36}$/.test(recordId)) {
-        const photo = await get(photoKey(albumId, recordId));
-        if (photo?.state === "ready" && (!variant || photo.blobPrefix)) return result(photo);
-        throw new ApiError(404, "Photo not found.");
-      }
-      const photos = table.listEntities({ queryOptions: {
-        filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(recordId)} and state eq 'ready'`,
-      } });
-      for await (const photo of photos) {
-        if (!variant || photo.blobPrefix) return result(photo);
-      }
-      throw new ApiError(404, "Photo not found.");
+      const photo = await readyPhoto(albumId, recordId, Boolean(variant));
+      if (!photo) throw new ApiError(404, "Photo not found.");
+      return variant ? media.link(photo.blobPrefix, variant) : photoDto(photo);
     } else if (resource === "users") {
       const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
       if (method === "GET" && !recordId) {
