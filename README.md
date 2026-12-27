@@ -636,7 +636,7 @@ thumbnail/preview orientation and color, capture date, camera and permitted GPS,
 and compare the downloaded original bytes with the selected source. Emulator
 and unit tests do not establish these real-phone/provider checks.
 
-#### Preparing a signed release (not publishing one)
+#### Automatic signed Android releases
 
 Production release variants are disabled unless Gradle receives
 `-PenableProductionRelease=true`. Even with that flag, the build requires all
@@ -655,47 +655,52 @@ not an approved production release. Debug builds still reject production keys
 and retain their development settings even when release preparation is enabled.
 The permanent package remains `online.iric.galleb`.
 
-The **Android signed APK** Actions workflow is manual, accepts only `main`, has
-no pull-request trigger, and fails dispatch validation unless `production_approved`
-confirms the maintainer's **explicit live production Native API approval in #61**.
-That approval concerns Clerk's CAPTCHA-bypassing native sign-up route; it does not
-claim that production phone tests have passed. Build the signed **test APK first**,
-then use it for those tests. Production phone sign-in and signed-update verification
-remain prerequisites for a later release, not for creating the APK they require.
+The **Android signed APK** Actions workflow automatically builds, tests, signs
+and publishes a stable GitHub Release when changes to `android/`, its own workflow
+or `tests/android-workflows.test.ts` reach `main`. Web-only and documentation-only
+changes do not trigger it. A manual run on `main` is also available for recovery.
+There are no version inputs, per-run approval inputs or pull-request triggers.
 
-The `android-release` GitHub environment is configured with required reviewer
-`iricigor`, no administrator bypass, and a custom main-only branch policy.
-Keep these protections: naming an environment alone does **not** configure them.
+The maintainer approved unattended production signing and release publication
+after installing the first production APK. The `android-release` GitHub environment
+has no required reviewers, no administrator bypass, and a custom main-only branch
+policy. Retain the main-only restriction: naming an environment alone does **not**
+configure it. Do not enable signing from PRs, feature branches or tags.
 Its public `GALLEB_RELEASE_API_ORIGIN` is
 `https://func-galleb-prod.azurewebsites.net` (health checked during setup);
 the production publishable key comes from the repository's existing
 `CLERK_PRODUCTION_PUBLISHABLE_KEY` variable. The signing key and four signing
-secrets are configured. These facts establish build preparation, not working
-native production authentication.
+secrets are configured. Production Clerk registration, Native API enablement and
+backend native authentication remain operator responsibilities; the workflow
+never changes live Clerk/Azure settings.
 
-Once the maintainer explicitly approves live Native API enablement, manually
-dispatch on `main` with that approval input, a new version code and version name,
-then approve the protected environment job. Download `galleb-signed-apk` from
-the run's **Artifacts** and extract `galleb-release.apk`. Production Android
-registration and backend native enablement must be completed by the operator
-after development verification and before testing production sign-in.
-The workflow itself never changes live Clerk/Azure settings.
+Versions come from this workflow's monotonically increasing GitHub run number:
+`versionCode = run_number + 1`, `versionName = 0.1.(run_number - 1)`. Run 1 shipped
+`0.1.0` with code 2; run 2 ships `0.1.1` with code 3. Retries reuse their version,
+and failed or skipped runs can leave gaps. Preserve this workflow's identity and
+counter; changing the `0.1` release series or resetting the counter requires
+updating the allocation rule to keep codes above every installed release.
 
-After signing and artifact upload succeed, a separate job creates a **draft**
-GitHub Release named `Galleb Android x.y.z`, tagged `android-vx.y.z` at the exact
-built commit, and attaches `galleb-release.apk` as a release asset. The existing
-14-day Actions artifact remains available too. Only this final job has
-repository-content write permission; it has no signing credentials. Dispatch
-validation rejects malformed versions before signing, and release creation fails
-on an existing tag or release instead of overwriting it. Choose a new version
-for another build. Release creation is serialized per version.
+The entire workflow is serialized without cancelling an active release. GitHub
+can replace older pending runs with a newer pending push. Before signing, the
+workflow rejects an existing or newer Android release, including a draft; an
+out-of-order run cannot publish a downgrade. API failures stop the build instead
+of falling back to an assumed version.
 
-The draft is visible to repository collaborators under **Releases**. Keep it
-unpublished until real-phone production sign-in and signed-update checks pass;
-publication is a separate manual maintainer action. Failed signing or artifact
-upload never creates a release.
+After unit tests, lint, signing and artifact upload succeed, a separate job
+creates `Galleb Android x.y.z`, tagged `android-vx.y.z` at the exact built commit,
+and attaches `galleb-release.apk`. It stages the release as a draft while uploading,
+then publishes it as the latest stable release only after upload succeeds.
+Download the APK from **Releases**; `galleb-signed-apk` also remains in the run's
+**Artifacts** for 14 days. Only the final job has repository-content write
+permission, and it has no signing credentials.
 
-Signing occurs only in a trusted, approved workflow step using the existing
+Existing tags, releases and assets are never overwritten. If a failed publication
+leaves a draft, inspect it and start a new manual workflow run for a new version;
+do not rerun an already published version. Failed build, tests or signing never
+publishes a release, and a failed release upload cannot publish an empty release.
+
+Signing occurs only in the trusted main-only workflow step using the existing
 `ANDROID_RELEASE_KEYSTORE_BASE` (base64 keystore), `ANDROID_RELEASE_STORE_PASSWORD`,
 `ANDROID_RELEASE_KEY_ALIAS` and `ANDROID_RELEASE_KEY_PASSWORD` Actions secrets.
 Unsigned build steps and PR jobs receive none of them. The workflow decodes the
@@ -707,10 +712,9 @@ keystore, passwords or signing backup in Git, logs, or artifacts.
 Install the approved signed APK with `adb install -r <signed-apk-path>` or open
 it on the phone. A debug-signed installation must first be uninstalled because
 its certificate differs. Future signed updates require the same permanent key
-and a greater version code. The maintainer must confirm production provider
-sign-in and an actual signed update on a real phone before release. Production
-Native API enablement, production registration, backend enablement and phone
-verification require live evidence; preparing the workflow does not complete them.
+and a greater version code, so release updates can be installed without
+uninstalling or clearing the session. Automated builds do not replace device
+checks of provider sign-in, session restoration, signed updates or media uploads.
 
 #### Checking for and publishing Android updates
 
