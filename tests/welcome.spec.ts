@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 const homepage = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -13,6 +14,7 @@ const controls = [
   '.policy-links a[href="/privacy"]',
   '.policy-links a[href="/terms"]',
   '.policy-links a[href="https://groups.google.com/g/iric-apps-support"]',
+  "#appearance",
 ];
 
 async function openWelcome(page: Page) {
@@ -23,6 +25,8 @@ async function openWelcome(page: Page) {
       await route.fulfill({ contentType: "text/html", body: homepage });
     } else if (path === "/assets/gallery-window.svg") {
       await route.fulfill({ contentType: "image/svg+xml", body: illustration });
+    } else if (["/appearance.js", "/appearance.css", "/legal.css", "/privacy.html", "/terms.html"].includes(path)) {
+      await route.fulfill({ path: fileURLToPath(new URL(`../public${path}`, import.meta.url)) });
     } else {
       await route.abort();
     }
@@ -32,6 +36,36 @@ async function openWelcome(page: Page) {
     element.hidden = false;
   });
 }
+
+test("appearance follows the system unless overridden and applies before app startup", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openWelcome(page);
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  const body = page.locator("body");
+  const dark = "rgb(243, 246, 250)";
+  const light = "rgb(36, 36, 36)";
+  await expect(appearance).toHaveValue("system");
+  await expect(body).toHaveCSS("color", dark);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(body).toHaveCSS("color", light);
+  await appearance.selectOption("dark");
+  await expect(body).toHaveCSS("color", dark);
+  await page.reload();
+  await expect(appearance).toHaveValue("dark");
+  await expect(body).toHaveCSS("color", dark);
+  for (const path of ["privacy", "terms"]) {
+    await page.goto(`http://welcome.test/${path}.html`);
+    await expect(body).toHaveCSS("color", dark);
+  }
+  await page.goto("http://welcome.test/");
+  await appearance.selectOption("light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(body).toHaveCSS("color", light);
+  await appearance.selectOption("system");
+  await expect(body).toHaveCSS("color", dark);
+  await page.reload();
+  await expect(appearance).toHaveValue("system");
+});
 
 for (const [width, height] of [
   [360, 640],
@@ -57,7 +91,8 @@ for (const [width, height] of [
       const control = page.locator(selector);
       await expect(control).toBeInViewport({ ratio: 1 });
       const box = await control.boundingBox();
-      expect(box!.height).toBeGreaterThanOrEqual(selector.includes("policy-links") ? 44 : 48);
+      const isButton = await control.evaluate((element) => element.tagName === "BUTTON");
+      expect(box!.height).toBeGreaterThanOrEqual(isButton ? 48 : 44);
       await page.keyboard.press("Tab");
       await expect(control).toBeFocused();
     }

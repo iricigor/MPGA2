@@ -113,7 +113,7 @@ test("public policy routes serve standalone documents without authentication", (
     assert.match(page, /demo/);
     assert.match(page, /href="\/legal\.css"/);
     assert.match(page, /href="\/"/);
-    assert.doesNotMatch(page, /<script\b|<[^>]+\bhidden\b|data-login-provider/i);
+    assert.doesNotMatch(page.replace('<script src="/appearance.js"></script>', ""), /<script\b|<[^>]+\bhidden\b|data-login-provider/i);
   }
   assert.equal(
     config.routes.find((route: { route: string }) => route.route === "/sso-callback").rewrite,
