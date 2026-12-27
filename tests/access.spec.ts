@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { createServer, type ViteDevServer } from "vite";
+import { build, createServer, preview, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
 let origin: string;
@@ -124,6 +124,38 @@ test("appearance remains available across demo navigation and logout", async ({ 
   await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.locator(".policy-links #appearance")).toHaveAccessibleName("Switch to dark theme");
+});
+
+test("the production build keeps the gallery colors in both themes", async ({ page }, testInfo) => {
+  // The build can rewrite colors that the development server passes through.
+  Object.assign(process.env, {
+    VITE_CLERK_ENVIRONMENT: "development",
+    VITE_CLERK_PUBLISHABLE_KEY: "pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk",
+    VITE_GALLERY_API_ORIGIN: "https://func-galleb-dev.azurewebsites.net",
+  });
+  const outDir = testInfo.outputPath("site");
+  await build({ logLevel: "error", build: { outDir, emptyOutDir: true } });
+  const site = await preview({ logLevel: "error", build: { outDir }, preview: { host: "127.0.0.1", port: 0, open: false } });
+  try {
+    const url = site.resolvedUrls!.local[0];
+    await page.route("**/*", (route) => route.request().url().startsWith(url) ? route.continue() : route.abort());
+    for (const [colorScheme, surface, accent, onAccent] of [
+      ["light", "rgb(255, 255, 255)", "rgb(11, 92, 173)", "rgb(255, 255, 255)"],
+      ["dark", "rgb(31, 31, 31)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
+    ] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(url);
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.locator("#demo-login").click();
+      await expect(page.locator(".gallery-sidebar")).toHaveCSS("background-color", surface);
+      const create = page.getByRole("button", { name: "Create album" });
+      await expect(create).toHaveCSS("background-color", accent);
+      await expect(create).toHaveCSS("color", onAccent);
+    }
+  } finally {
+    await site.close();
+  }
 });
 
 test("the gallery closes when access is missing or lost, unlike an outage", async ({ page }) => {
