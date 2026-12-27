@@ -1,0 +1,265 @@
+import { el } from "./dom";
+import { field, segmented } from "./forms";
+import { icon } from "./icons";
+import { loadMedia } from "./media";
+import { periodJump, showPeriod } from "./period-jump";
+import { byPeriod, dateSources, photoDate } from "./photo-dates";
+import type { DateSource } from "./photo-dates";
+import { photoRows } from "./photo-rows";
+import { preference } from "./preferences";
+import type { Album, MediaLink, Photo } from "./store";
+
+const sizes = ["120", "160", "200", "240", "280", "320"] as const;
+const estimates: readonly (DateSource | undefined)[] = [undefined, "file", "uploaded", "created"];
+
+/** Kept by the caller, so a refresh after an upload does not lose the choice. */
+export interface PhotoSelection {
+  active: boolean;
+  readonly ids: Set<string>;
+  promptDismissed: boolean;
+}
+
+/** The photos of one album by month, with display options and date correction. */
+export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onChangeDate, onPeriod }: {
+  album: Album;
+  canEdit: boolean;
+  selection: PhotoSelection;
+  /** Loads a thumbnail once it comes near the visible area. */
+  load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  onOpen: (photoId: string) => void;
+  onChangeDate: (photoIds: readonly string[]) => void;
+  /** Reports the month being looked at. */
+  onPeriod: (key: string) => void;
+}) {
+  const size = preference("photo-size", sizes, "200");
+  const shape = preference("photo-shape", ["fit", "fill"], "fit");
+  const periods = byPeriod(album.photos, (photo) => photoDate(photo, album));
+  const buttons = new Map<string, HTMLButtonElement>();
+  const known = new Set(album.photos.map(({ id }) => id));
+  for (const id of selection.ids) if (!known.has(id)) selection.ids.delete(id);
+  if (!canEdit) selection.active = false;
+
+  const groups = el("div", { className: "photo-groups" });
+  const ratios = new Map<string, number>();
+  let layoutFrame = 0;
+
+  function layOut(): void {
+    layoutFrame = 0;
+    const width = groups.clientWidth;
+    if (!width || shape.value === "fill") return;
+    const wanted = Number(size.value) * (Number(getComputedStyle(groups).getPropertyValue("--scale")) || 1);
+    for (const { items } of periods) {
+      const shapes = items.map(({ id }) => ratios.get(id) ?? 4 / 3);
+      // One pixel less, so that rounding cannot push the last photo of a row to the next one.
+      photoRows(shapes, width - 1, wanted, 6).forEach((height, index) => {
+        const item = buttons.get(items[index].id)!.parentElement!;
+        item.style.width = `${height * shapes[index]}px`;
+        item.style.height = `${height}px`;
+      });
+    }
+  }
+  const layOutSoon = () => { layoutFrame ||= requestAnimationFrame(layOut); };
+  const resized = new ResizeObserver(layOut);
+  resized.observe(groups);
+
+  const display = () => {
+    groups.style.setProperty("--size", `${size.value}px`);
+    groups.classList.toggle("is-fill", shape.value === "fill");
+    layOutSoon();
+  };
+
+  function photoItem(photo: Photo): HTMLElement {
+    const mark = el("span", { className: "photo-check" }, icon("check"));
+    const button = el("button", {
+      type: "button", className: "photo-button",
+      onclick: () => {
+        if (!selection.active) return onOpen(photo.id);
+        if (!selection.ids.delete(photo.id)) selection.ids.add(photo.id);
+        showSelection();
+      },
+    }, mark);
+    button.dataset.photoId = photo.id;
+    buttons.set(photo.id, button);
+    const item = el("li", {}, button);
+    const setRatio = (width: number, height: number) => {
+      // Very long panoramas and scrolls would leave no usable thumbnail.
+      const ratio = Math.min(3, Math.max(0.5, width / height));
+      if (!ratio || Math.abs(ratio - (ratios.get(photo.id) ?? 0)) < 0.01) return;
+      ratios.set(photo.id, ratio);
+      layOutSoon();
+    };
+    if (photo.width && photo.height) setRatio(photo.width, photo.height);
+
+    function place(link: MediaLink | undefined, retry: boolean): void {
+      const image = el("img", { alt: photo.name });
+      image.onload = () => setRatio(image.naturalWidth, image.naturalHeight);
+      button.querySelector(".photo-missing")?.remove();
+      button.prepend(image);
+      if (!link) {
+        image.src = photo.url;
+        return;
+      }
+      const failed = (message: string) => {
+        image.replaceWith(el("span", { className: "photo-missing" }, photo.name, el("span", {}, message)));
+        const again = el("button", {
+          type: "button", className: "button photo-retry",
+          onclick: () => {
+            button.focus();
+            again.remove();
+            place(link, true);
+          },
+        }, "Retry");
+        again.setAttribute("aria-label", `Retry ${photo.name}`);
+        item.append(again);
+      };
+      if (retry) void loadMedia(image, link, "thumbnail", failed, true);
+      else load(image, link, failed);
+    }
+    place(photo.media, false);
+    return item;
+  }
+
+  function dateHint(photos: readonly Photo[]): string {
+    const sources = photos.map((photo) => photoDate(photo, album)?.source);
+    const uncertain = sources.filter((source) => estimates.includes(source));
+    const [first] = uncertain;
+    if (!uncertain.length) return "";
+    if (uncertain.length < photos.length) return "Some dates are estimates";
+    return first && uncertain.every((source) => source === first) ? dateSources[first] : "Estimated dates";
+  }
+
+  const sections = periods.map(({ key, label, items }) => {
+    const all = el("button", {
+      type: "button", className: "button quiet period-select",
+      onclick: () => {
+        const complete = items.every(({ id }) => selection.ids.has(id));
+        for (const { id } of items) {
+          if (complete) selection.ids.delete(id);
+          else selection.ids.add(id);
+        }
+        showSelection();
+      },
+    }, "Select month");
+    all.setAttribute("aria-label", `Select month: ${label}`);
+    const hint = key ? dateHint(items) : "";
+    const section = el("section", { className: "photo-period" },
+      el("div", { className: "period-header" },
+        el("h2", { tabIndex: -1 }, label),
+        el("span", { className: "muted" }, String(items.length), ...(hint ? [` · ${hint}`] : [])),
+        ...(canEdit ? [all] : [])),
+      el("ul", { className: "photo-grid" }, ...items.map(photoItem)));
+    section.dataset.period = key;
+    return section;
+  });
+  groups.append(...sections);
+  display();
+
+  const total = el("p", { className: "selection-count" });
+  total.setAttribute("aria-live", "polite");
+  const change = el("button", {
+    type: "button", className: "button primary", onclick: () => onChangeDate([...selection.ids]),
+  }, "Change date");
+  const bar = el("div", { className: "selection-bar" },
+    total,
+    change,
+    el("button", {
+      type: "button", className: "button", onclick: () => { for (const id of known) selection.ids.add(id); showSelection(); },
+    }, "Select all"),
+    el("button", { type: "button", className: "button", onclick: () => select(false) }, "Done"));
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Selected photos");
+
+  const start = el("button", {
+    type: "button", className: "button select-photos", onclick: () => select(!selection.active),
+  }, "Select");
+
+  const uncertain = album.photos.filter((photo) => estimates.includes(photoDate(photo, album)?.source));
+  const prompt = el("div", { className: "date-prompt" },
+    el("p", {}, el("strong", {}, "When were these taken?"),
+      ` ${uncertain.length === 1 ? "1 photo has" : `${uncertain.length} photos have`} no date from the camera, so the order is a best guess.`),
+    el("button", {
+      type: "button", className: "button",
+      onclick: () => {
+        for (const { id } of uncertain) selection.ids.add(id);
+        select(true);
+        change.focus();
+      },
+    }, "Set a date"),
+    el("button", {
+      type: "button", className: "button quiet",
+      onclick: () => {
+        selection.promptDismissed = true;
+        showSelection();
+        start.focus();
+      },
+    }, "Not now"));
+
+  function select(active: boolean): void {
+    selection.active = active;
+    if (!active) selection.ids.clear();
+    showSelection();
+    if (!active) start.focus({ preventScroll: true });
+  }
+
+  function showSelection(): void {
+    groups.classList.toggle("is-selecting", selection.active);
+    start.setAttribute("aria-pressed", String(selection.active));
+    for (const [id, button] of buttons) {
+      if (selection.active) button.setAttribute("aria-pressed", String(selection.ids.has(id)));
+      else button.removeAttribute("aria-pressed");
+    }
+    bar.hidden = !selection.active;
+    total.textContent = selection.ids.size ? `${selection.ids.size} selected` : "Choose photos";
+    change.disabled = selection.ids.size === 0;
+    prompt.hidden = !canEdit || selection.active || selection.promptDismissed || uncertain.length === 0;
+  }
+  showSelection();
+
+  const range = el("input", {
+    type: "range", min: sizes[0], max: sizes[sizes.length - 1], step: "40", value: size.value,
+    oninput: () => { size.value = range.value as typeof size.value; display(); },
+  });
+  const toolbar = el("div", { className: "toolbar" },
+    field("Thumbnail size", range),
+    ...periodJump(groups, periods),
+    segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
+      (next) => { shape.value = next; display(); }),
+    ...(canEdit ? [start] : []));
+
+  let frame = 0;
+  let jumping = 0;
+  function reportPeriod(): void {
+    frame = 0;
+    if (performance.now() < jumping) return;
+    const passed = sections.filter((section) => section.getBoundingClientRect().top <= 160);
+    onPeriod((passed[passed.length - 1] ?? sections[0])?.dataset.period ?? "");
+  }
+  const onScroll = () => { frame ||= requestAnimationFrame(reportPeriod); };
+  window.addEventListener("scroll", onScroll, { passive: true });
+
+  return {
+    element: el("div", {
+      className: "photos-view",
+      onkeydown: (event) => {
+        if (event.key !== "Escape" || !selection.active) return;
+        event.preventDefault();
+        select(false);
+      },
+    }, prompt, toolbar, groups, bar),
+    reportPeriod,
+    jump(key: string): void {
+      // The last months may be too short to reach the top, so say which one was chosen.
+      jumping = performance.now() + 1000;
+      showPeriod(groups, key);
+      onPeriod(key);
+    },
+    /** Ends selection after its date was saved; the grid is new by then. */
+    focusStart: () => start.focus({ preventScroll: true }),
+    dispose(): void {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(layoutFrame);
+      resized.disconnect();
+      window.removeEventListener("scroll", onScroll);
+    },
+  };
+}

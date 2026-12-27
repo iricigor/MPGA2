@@ -66,6 +66,11 @@ export function formatDate(value: string): string {
   });
 }
 
+/** The month name of a yyyy-mm key, or the year when that is all there is. */
+export function formatMonth(key: string): string {
+  return key.length < 7 ? key : new Date(`${key}-01T12:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC", month: "long" });
+}
+
 export interface Period<T> {
   /** yyyy-mm, yyyy when only the year is known, or empty when nothing is. */
   readonly key: string;
