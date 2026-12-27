@@ -80,6 +80,23 @@ class DemoGalleryTest {
     }
 
     @Test
+    fun `corrects the dates of several photos, or of none when one is unknown`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val first = add(album, "first.jpg")
+        val second = add(album, "second.jpg")
+        demo.setPhotoDate(album, listOf(first.id, second.id), "1987-07")
+        assertEquals(listOf("1987-07", "1987-07"), demo.photos(album).map { it.date })
+
+        assertEquals(404, failure { demo.setPhotoDate(album, listOf(first.id, "gone"), "1988") }.status)
+        for (invalid in listOf("9999", "1987-13", "1987-02-30", "July 1987")) {
+            assertEquals(400, failure { demo.setPhotoDate(album, listOf(first.id), invalid) }.status)
+        }
+        assertEquals("1987-07", demo.photo(album, first.id).date)
+        demo.setPhotoDate(album, listOf(first.id), "")
+        assertEquals("", demo.photo(album, first.id).date)
+    }
+
+    @Test
     fun `gives back exactly the bytes that were added`() = runBlocking {
         val album = demo.createAlbum(input()).id
         val bytes = byteArrayOf(1, 2, 3)

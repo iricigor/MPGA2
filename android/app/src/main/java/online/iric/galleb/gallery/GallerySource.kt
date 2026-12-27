@@ -31,7 +31,12 @@ interface GallerySource {
 
     suspend fun photos(albumId: String): List<Photo>
 
+    suspend fun photo(albumId: String, photoId: String): Photo
+
     suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails
+
+    /** @param date as yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the automatic date. */
+    suspend fun setPhotoDate(albumId: String, photoIds: List<String>, date: String)
 
     /**
      * Adds a photo.

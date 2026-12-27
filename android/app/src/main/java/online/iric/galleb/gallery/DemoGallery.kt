@@ -1,5 +1,6 @@
 package online.iric.galleb.gallery
 
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.UUID
@@ -7,6 +8,7 @@ import okio.buffer
 import okio.source
 
 private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
+private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
 
 /**
  * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
@@ -23,7 +25,9 @@ class DemoGallery(
     private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
     private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
 ) : GallerySource {
-    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray)
+    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray) {
+        fun dated(date: String) = StoredPhoto(photo.copy(date = date), details, bytes)
+    }
 
     private data class StoredAlbum(
         val id: String,
@@ -31,6 +35,7 @@ class DemoGallery(
         val members: List<Member>,
         val photos: List<StoredPhoto> = emptyList(),
         val coverPhotoId: String? = null,
+        val createdAt: String = Instant.now().toString(),
     )
 
     @Volatile
@@ -55,7 +60,7 @@ class DemoGallery(
     }
 
     override suspend fun setCover(albumId: String, photoId: String): Album {
-        photo(albumId, photoId)
+        stored(albumId, photoId)
         return change(albumId) { it.copy(coverPhotoId = photoId) }.toAlbum()
     }
 
@@ -97,7 +102,20 @@ class DemoGallery(
 
     override suspend fun photos(albumId: String): List<Photo> = find(albumId).photos.map { it.photo }
 
-    override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails = photo(albumId, photoId).details
+    override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails = stored(albumId, photoId).details
+
+    override suspend fun photo(albumId: String, photoId: String): Photo = stored(albumId, photoId).photo
+
+    override suspend fun setPhotoDate(albumId: String, photoIds: List<String>, date: String) {
+        val parts = date.split("-")
+        val isValid = date.isEmpty() || DATE.matches(date) &&
+            partialDate(parts[0], parts.getOrNull(1)?.toInt(), parts.getOrNull(2)?.toInt()) != null
+        if (!isValid) reject("Enter a past year, month or day (yyyy, yyyy-mm or yyyy-mm-dd), or clear the date.")
+        photoIds.forEach { stored(albumId, it) }
+        change(albumId) { album ->
+            album.copy(photos = album.photos.map { if (it.photo.id in photoIds) it.dated(date) else it })
+        }
+    }
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
@@ -108,7 +126,14 @@ class DemoGallery(
             reject("The demo has no memory left for this photo. Delete other photos first.")
         }
         val details = inspect(file)
-        val photo = Photo(newId(), file.name, canDelete = true, details.contentType)
+        val photo = Photo(
+            newId(), file.name, canDelete = true, details.contentType,
+            captured = details.properties.find { it.first == DATE_TAKEN }?.second.orEmpty().asCaptured(),
+            fileDate = file.modified,
+            uploadedAt = Instant.now().toString(),
+            width = details.width,
+            height = details.height,
+        )
         change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes)) }
         progress(100)
         return photo
@@ -121,13 +146,13 @@ class DemoGallery(
 
     /** Every variant is the original, which the app scales down while it decodes it. */
     override fun photoReader() = PhotoReader { image ->
-        photo(image.albumId, image.photoId).bytes.inputStream().source().buffer()
+        stored(image.albumId, image.photoId).bytes.inputStream().source().buffer()
     }
 
     private fun find(albumId: String): StoredAlbum =
         albums.find { it.id == albumId } ?: throw GalleryException(Problem.Failed(404, "This album no longer exists."))
 
-    private fun photo(albumId: String, photoId: String): StoredPhoto =
+    private fun stored(albumId: String, photoId: String): StoredPhoto =
         find(albumId).photos.find { it.photo.id == photoId }
             ?: throw GalleryException(Problem.Failed(404, "This photo no longer exists."))
 
@@ -153,6 +178,7 @@ class DemoGallery(
                 date = input.date.takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
                 photoCount = photos.size,
                 coverPhotoId = cover?.photo?.id,
+                createdAt = createdAt,
             ),
         )
     }

@@ -16,7 +16,8 @@ import okio.BufferedSink
 const val MAX_PHOTO_BYTES = 25_000_000
 const val MAX_PHOTO_PIXELS = 50_000_000L
 
-data class UploadFile(val name: String, val bytes: ByteArray) {
+/** @property modified when the file was last changed, as an ISO instant, or empty when that is not known. */
+data class UploadFile(val name: String, val bytes: ByteArray, val modified: String = "") {
     fun validate() {
         if (bytes.isEmpty()) rejectUpload("The photo is empty or corrupt.")
         if (bytes.size > MAX_PHOTO_BYTES) rejectUpload("Photos must be at most 25 MB.")
