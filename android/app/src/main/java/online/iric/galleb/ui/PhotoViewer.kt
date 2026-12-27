@@ -199,7 +199,7 @@ fun PhotoViewer(
             }
         }
         val panel = @Composable { modifier: Modifier ->
-            InformationPanel(photo, album, details(photo.id), onEditDate, privacy, modifier)
+            InformationPanel(photo, album, details(photo.id), images, onEditDate, privacy, modifier)
         }
         Column(Modifier.fillMaxSize()) {
             if (!isFullScreen) {
@@ -400,6 +400,7 @@ private fun InformationPanel(
     photo: Photo,
     album: Album,
     loader: Loader<PhotoDetails>,
+    images: ImageLoader,
     onEditDate: (() -> Unit)?,
     privacy: String?,
     modifier: Modifier,
@@ -422,6 +423,7 @@ private fun InformationPanel(
                 if (date != null) MutedText(resources.sourceLabel(date.source))
             }
             if (onEditDate != null) ActionButton(stringResource(R.string.edit_date), onEditDate)
+            UploadFacts(photo, images)
             val facts = load.data
             val problem = load.problem
             if (facts != null) {
@@ -445,9 +447,12 @@ private fun InformationPanel(
 }
 
 @Composable
-private fun Property(label: String, value: String) {
+fun Property(label: String, value: String) = Property(label) { Text(value) }
+
+@Composable
+fun Property(label: String, value: @Composable () -> Unit) {
     Column {
         Text(label, color = palette.muted, fontSize = 13.6.sp)
-        Text(value)
+        value()
     }
 }

@@ -3,6 +3,7 @@ const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
 const { ApiError, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
+const { uploaderFields } = require("./uploaders");
 
 const maxBytes = 25_000_000;
 const maxPixels = 50_000_000;
@@ -282,7 +283,7 @@ function fileDate(value) {
 async function upload(request, identity, { table, media, get, access, guard }) {
   const { albumId } = request.params;
   const authorize = () => access(albumId, identity, allowed);
-  await authorize();
+  const { member } = await authorize();
   const query = new URL(request.url).searchParams;
   const batch = query.get("batch");
   const index = query.get("index");
@@ -326,7 +327,8 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   const { metadata, preview, thumbnail } = await processPhoto(data);
   const blobPrefix = `${albumId}/${id}/${randomUUID()}`;
   const photo = { partitionKey, rowKey, albumId, id, kind: "photo", name: filename, digest, blobPrefix,
-    uploadedAt: new Date().toISOString(), fileDate: fileDate(query.get("modified")), ...metadata };
+    uploadedAt: new Date().toISOString(), fileDate: fileDate(query.get("modified")),
+    ...uploaderFields(member, identity), ...metadata };
   try {
     const { etag } = await table.createEntity({ ...photo, state: "pending" });
     await media.write(blobPrefix, "original", data, metadata.contentType);

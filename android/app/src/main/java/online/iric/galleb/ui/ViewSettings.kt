@@ -10,6 +10,9 @@ enum class AlbumsView { List, Grid, Timeline }
 
 enum class AlbumSort { Newest, Oldest, Name }
 
+/** When a photo in an album shows who uploaded it. */
+enum class UploaderView { Hover, Always, Never }
+
 /** How this phone shows albums and photos. */
 class ViewSettings(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -22,6 +25,11 @@ class ViewSettings(context: Context) {
 
     /** Whether photos are cropped to squares, rather than shown as a whole. */
     var squarePhotos by Choice(preferences, "square", listOf(false, true), false)
+
+    var uploaderView by Choice(preferences, "uploader", UploaderView.entries, UploaderView.Hover)
+
+    /** Whether the user's own photos stay without an uploader. */
+    var uploaderOthersOnly by Choice(preferences, "uploader-others-only", listOf(false, true), true)
 
     companion object {
         const val PREFERENCES = "views"

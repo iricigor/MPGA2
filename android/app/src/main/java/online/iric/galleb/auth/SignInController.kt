@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import online.iric.galleb.gallery.DemoGallery
+import online.iric.galleb.gallery.sampleGallery
 
 /** The fictional user of the demo. No sign-in service knows this account. */
 val demoAccount = Account("demo", "Demo Admin", "demo.admin@example.com", imageUrl = null, linkedProviders = emptyList())
@@ -79,7 +80,7 @@ class SignInController(private val authentication: Authentication, private val s
         }
     }
 
-    /** Opens a new, empty demo. Needs no sign-in service. */
+    /** Opens a new demo, without changes from earlier ones. Needs no sign-in service. */
     fun openDemo() = _state.update { if (it.progress == null) it.copy(notice = null, demo = newDemo()) else it }
 
     fun closeDemo() = _state.update { it.copy(demo = null) }
@@ -95,7 +96,7 @@ class SignInController(private val authentication: Authentication, private val s
         return awaitStatus { it !is AuthStatus.SignedIn }
     }
 
-    private fun newDemo() = DemoGallery(demoAccount.name, demoAccount.email)
+    private fun newDemo() = sampleGallery(demoAccount.name, demoAccount.email)
 
     fun retry() = authentication.retry()
 

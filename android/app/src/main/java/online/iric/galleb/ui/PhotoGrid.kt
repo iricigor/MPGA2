@@ -1,7 +1,9 @@
 package online.iric.galleb.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +80,7 @@ fun LazyGridScope.photos(
     album: Album,
     images: ImageLoader,
     attempt: Int,
+    views: ViewSettings,
     selection: Selection,
     onOpen: (Photo) -> Unit,
 ) {
@@ -98,7 +101,7 @@ fun LazyGridScope.photos(
                 Arrangement.spacedBy(PHOTO_GAP),
             ) {
                 line.photos.forEach { photo ->
-                    PhotoCell(photo, album.id, images, attempt, selection, onOpen, Modifier.width(line.width(photo).dp))
+                    PhotoCell(photo, album.id, images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp))
                 }
             }
         }
@@ -135,18 +138,22 @@ private fun PhotoCell(
     albumId: String,
     images: ImageLoader,
     attempt: Int,
+    views: ViewSettings,
     selection: Selection,
     onOpen: (Photo) -> Unit,
     modifier: Modifier,
 ) {
     val isSelecting = selection.ids != null
     val isSelected = selection.ids?.contains(photo.id) == true
+    val interactions = remember { MutableInteractionSource() }
     Box(
         modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(4.dp))
             .background(palette.subtle)
             .combinedClickable(
+                interactions,
+                LocalIndication.current,
                 role = if (isSelecting) Role.Checkbox else Role.Button,
                 onLongClickLabel = stringResource(R.string.select).takeIf { selection.onChange != null && !isSelecting },
                 onLongClick = { selection.toggle(photo) }.takeIf { selection.onChange != null },
@@ -170,6 +177,7 @@ private fun PhotoCell(
                 }
             }
         }
+        UploaderBadge(photo, views, images, interactions, Modifier.align(Alignment.BottomStart))
     }
 }
 

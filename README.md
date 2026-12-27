@@ -138,8 +138,16 @@ not edit your account or change any role.
 - **The photo viewer** has a filmstrip and a photo information panel. **Full screen**
   leaves only the photo; the buttons return when you move the mouse, touch or press
   a key. Where a browser cannot fill the screen, the photo fills the window.
+- **Who uploaded a photo** is shown on the photo in an album, as a small picture or
+  initials with the name, and always in the photo information panel together with the
+  upload time. **Show who uploaded a photo** on **Your profile** offers **On hover or
+  focus** (the default), **Always** and **Never**. **Only for other people's photos** is
+  on by default. Touch screens have no hover, so there only **Always** shows uploaders
+  in the album. Photos without a known uploader show nothing in the album, and
+  "Unknown" in the panel.
 
-This browser remembers the sidebar, view, sorting, thumbnail size and shape.
+This browser remembers the sidebar, view, sorting, thumbnail size and shape, and
+when to show uploaders.
 
 Dates come from the best information available, in this order:
 
@@ -210,6 +218,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
+- It opens with one album of drawn pictures, uploaded by several fictional people.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -472,6 +481,18 @@ to remove the correction, and needs the Admin or Contributor role. It returns
 response is 404 and nothing changes. Photos uploaded before `uploadedAt` was stored
 report the timestamp of their Table record instead.
 
+Photos also return `uploader`: `{id,name,imageUrl,isSelf}`, or `null` when nobody is
+known. `id` is a hash of the account ID, the same in all albums; the email address is
+not returned. New photo rows store `uploadedBy` (the Clerk account ID) and
+`uploaderName`. Older photos use the account of their upload batch, and photos without
+a batch have no uploader. The name comes from the membership, then from the photo, so
+people who left the album are still named, then from the Clerk account. A name that is
+an email address is used only while that person is a member, because members see each
+other's addresses anyway. `imageUrl` is the Clerk profile picture of current members,
+or empty. The API reads names and pictures from Clerk once per page of photos and
+remembers them for five minutes. If that lookup fails, photos still arrive, with the
+names stored in the gallery and no pictures.
+
 All three writes use a unique attempt prefix. Publication updates `photoCount`,
 `coverPhotoId` and the ready photo atomically under album and photo ETags.
 Failed attempts claim cleanup conditionally; a lost commit response cannot
@@ -642,10 +663,11 @@ header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.
 The menu button opens the same albums and timeline as the website's sidebar, with
 **Your profile** and **Log out** below. Albums have the same three views, albums show
-photos by month with the same dates and corrections, and the dark photo viewer has
-a filmstrip and a full screen that also hides the system bars. Touching the screen
-brings the buttons back; Back leaves full screen first. Unlike the website, the
-menu always opens over the page, also on tablets.
+photos by month with the same dates, corrections and uploader settings, and the dark
+photo viewer has a filmstrip and a full screen that also hides the system bars.
+Touching the screen brings the buttons back; Back leaves full screen first. Unlike the
+website, the menu always opens over the page, also on tablets. **On hover or focus**
+works with a mouse, stylus or keyboard.
 [Links to albums and photos](#links-to-albums-and-photos) on `galleb.iric.online` open
 in the app when it is installed, also after signing in. Albums and photos have **Copy
 link** and **Share link**, which opens the phone's share sheet. Android checks

@@ -154,7 +154,7 @@ class LinksTest {
         open(GalleryLink("demo-1"))
         waitFor(DEMO, substring = true)
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
-        waitFor("No albums yet")
+        waitFor("Sample weekend")
         assertNull(app.services.link.value)
         val demo = checkNotNull(app.services.signIn.state.value.demo)
         val album = runBlocking { demo.createAlbum(AlbumInput("Demo trip", "", "", "")) }

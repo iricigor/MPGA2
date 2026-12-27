@@ -198,7 +198,7 @@ private fun AlbumPage(
         }
         if (tab == AlbumTab.Photos) place.Follow(lines)
         val content: LazyGridScope.() -> Unit = {
-            if (album != null && tab == AlbumTab.Photos) photos(lines, album, gallery.images, load.attempt, selection, onOpen)
+            if (album != null && tab == AlbumTab.Photos) photos(lines, album, gallery.images, load.attempt, views, selection, onOpen)
         }
         content
     }
