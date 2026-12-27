@@ -184,6 +184,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
   const currentUser: User = { id: createDemoId(), ...signedInUser };
   let albums: Album[] = [];
   let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
+  /** The order in which photos were added, so that a restored one returns to its place. */
+  const positions = new Map<string, number>();
 
   function requireAlbum(id: string): Album {
     const album = albums.find((candidate) => candidate.id === id);
@@ -239,6 +241,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
       const uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
       const added = photos.map((photo) => ({ id: createDemoId(), canDelete: true, uploader, ...photo }));
+      for (const { id } of added) positions.set(id, positions.size);
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
@@ -268,9 +271,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
       if (!found) return;
       const { albumId: _, deletedAt, deletedBy, expiresAt, ...photo } = found;
       binned = binned.filter((item) => item !== found);
-      // Identifiers count up, so they also tell where the photo was.
       changeAlbum(albumId, {
-        photos: [...requireAlbum(albumId).photos, photo].sort((a, b) => Number(a.id) - Number(b.id)),
+        photos: [...requireAlbum(albumId).photos, photo].sort((a, b) => positions.get(a.id)! - positions.get(b.id)!),
       });
     },
 

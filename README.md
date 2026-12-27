@@ -193,7 +193,7 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
   after sign-in, also after going through Google or Microsoft. Only album and photo
   addresses of this site are remembered.
 - **Deleted or missing:** a message says so, with a way back to the album or the albums.
-  A photo in the [recycle bin](#recycle-bin) counts as deleted for everyone.
+  A photo in the [recycle bin](#browsing-albums-and-photos) counts as deleted for everyone.
 - **Demo:** albums and photos have addresses while the demo is open. They are never used
   again, so opening one later explains that demo content is temporary.
 
