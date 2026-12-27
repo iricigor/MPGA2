@@ -1,6 +1,7 @@
 package online.iric.galleb
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
@@ -36,8 +37,11 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.runBlocking
 import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Account
+import online.iric.galleb.gallery.UploadFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
@@ -340,6 +344,77 @@ class GallebAppTest {
         gallery.onlyAnswer = null
         compose.onNodeWithText("Try again").performClick()
         waitFor("Summer in Split")
+    }
+
+    @Test
+    fun usesTheDemoWithoutClerkOrTheApi() {
+        waitFor("Summer in Split")
+        authentication.status.value = AuthStatus.Unavailable
+        waitFor("Continue as demo admin")
+        gallery.isOffline = true
+        gallery.requests.clear()
+        gallery.downloads.clear()
+        compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
+        waitFor("No albums yet.")
+        compose.onNodeWithText("Demo session", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Create album").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Demo album")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("This album is empty.")
+        compose.onNodeWithText("All albums", substring = true).performClick()
+        waitFor("0 photos")
+
+        // The system's photo picker is not part of the app, so this adds the photo behind it.
+        val demo = checkNotNull(app.services.signIn.state.value.demo)
+        val bitmap = Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888)
+        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        runBlocking {
+            val album = demo.albumListing().items.single().id
+            demo.addPhoto(album, "batch", 0, UploadFile("demo.png", bytes)) {}
+        }
+        compose.onNodeWithText("Demo album").performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription("demo.png"), TIMEOUT)
+        compose.onNodeWithText("Add photos").assertExists()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntilExactlyOneExists(hasContentDescription("demo.png"), TIMEOUT)
+        compose.onNodeWithContentDescription("demo.png").performClick()
+        waitFor("demo.png (1 of 1)")
+        compose.onNodeWithText("Delete photo").performClick()
+        waitFor("This cannot be undone.")
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("This album is empty.")
+        compose.onNodeWithText("Demo Admin · Profile").performClick()
+        waitFor("demo.admin@example.com")
+        compose.onNodeWithText("Browser-local demo (no account)").assertExists()
+
+        compose.onNodeWithText("Log out").performClick()
+        waitFor("Continue as demo admin")
+        compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
+        waitFor("No albums yet.")
+        assertEquals(emptyList<Any>(), gallery.requests + gallery.downloads)
+    }
+
+    @Test
+    fun offersTheDemoWhileClerkKeepsLoading() {
+        waitFor("Summer in Split")
+        authentication.status.value = AuthStatus.Loading
+        waitFor("Continue as demo admin")
+        compose.onNodeWithText("Continue as demo admin").performClick()
+        waitFor("No albums yet.")
+        authentication.status.value = AuthStatus.SignedOut
+        compose.waitForIdle()
+        compose.onNodeWithText("No albums yet.").assertIsDisplayed()
+    }
+
+    @Test
+    fun opensTheDemoInsteadOfAnAccountWithoutAccess() {
+        waitFor("Summer in Split")
+        gallery.onlyAnswer = FakeGallery.Answer(403, """{"error":"Join an album.","code":"no_membership"}""")
+        compose.onNode(isRoot()).performTouchInput { swipeDown() }
+        waitFor("Sign out and try the demo")
+        compose.onNodeWithText("Sign out and try the demo").performClick()
+        waitFor("No albums yet.")
+        assertEquals(AuthStatus.SignedOut, authentication.status.value)
     }
 
     @Test

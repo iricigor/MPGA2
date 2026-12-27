@@ -13,6 +13,7 @@ import online.iric.galleb.R
 import online.iric.galleb.auth.Account
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
+import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role
@@ -66,6 +67,7 @@ fun Account.displayEmail(): String = email.ifEmpty { stringResource(R.string.no_
 
 @Composable
 fun Account.providerText(used: Provider?): String {
+    if (this == demoAccount) return stringResource(R.string.demo_provider)
     val names = signInProviders(linkedProviders, used).map {
         stringResource(
             when (it) {

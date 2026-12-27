@@ -14,7 +14,7 @@ import online.iric.galleb.ui.theme.AppearanceSelector
 
 /** Tells a user who is not a member of any album how to get access. */
 @Composable
-fun NoAccessScreen(gallery: GalleryViewModel, account: Account, onSignOut: () -> Unit) {
+fun NoAccessScreen(gallery: GalleryViewModel, account: Account, onSignOut: () -> Unit, onDemo: () -> Unit) {
     GalleryPage(
         onRefresh = gallery.albums::refresh,
         top = {
@@ -26,6 +26,7 @@ fun NoAccessScreen(gallery: GalleryViewModel, account: Account, onSignOut: () ->
             FlowRow(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(stringResource(R.string.try_again), onClick = { gallery.albums.refresh() }, isPrimary = true)
                 ActionButton(stringResource(R.string.sign_out), onSignOut)
+                ActionButton(stringResource(R.string.demo_instead), onDemo)
             }
         },
     )

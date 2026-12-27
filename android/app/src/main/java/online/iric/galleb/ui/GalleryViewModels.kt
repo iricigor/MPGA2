@@ -3,20 +3,19 @@ package online.iric.galleb.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import online.iric.galleb.Services
 import online.iric.galleb.gallery.Album
-import online.iric.galleb.gallery.GalleryApi
+import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
-import online.iric.galleb.gallery.PhotoLinks
 import online.iric.galleb.gallery.photoImageLoader
 import online.iric.galleb.gallery.UploadQueue
 
 /** Keeps the albums and images of one user, until that user signs out. */
-class GalleryViewModel(services: Services, context: Context) : ViewModel() {
-    val api = services.api
-    val images = photoImageLoader(context, PhotoLinks(api::photoLink), services.http)
+class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
+    val isDemo = api is DemoGallery
+    val images = photoImageLoader(context, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val albums = Loader(viewModelScope) {
         try {
@@ -32,7 +31,7 @@ class GalleryViewModel(services: Services, context: Context) : ViewModel() {
     private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
     val uploads = UploadQueue(
         viewModelScope,
-        send = { item, file, progress -> api.upload(item.albumId, item.batch, item.index, file.name, file.body(progress)) },
+        send = { item, file, progress -> api.addPhoto(item.albumId, item.batch, item.index, file, progress) },
         changed = { id ->
             albumRefreshers[id]?.invoke()
             albums.reload().join()
@@ -54,7 +53,7 @@ class GalleryViewModel(services: Services, context: Context) : ViewModel() {
 data class AlbumPage(val album: Album, val photos: List<Photo>?)
 
 /** @param known what the list of albums already told about this album. */
-class AlbumViewModel(private val api: GalleryApi, private val albumId: String, known: Album?) : ViewModel() {
+class AlbumViewModel(private val api: GallerySource, private val albumId: String, known: Album?) : ViewModel() {
     val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
         val album = api.album(albumId)
         if (album.details == null) {

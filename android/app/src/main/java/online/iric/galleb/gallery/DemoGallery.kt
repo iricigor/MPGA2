@@ -1,0 +1,174 @@
+package online.iric.galleb.gallery
+
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
+import java.util.UUID
+import okio.buffer
+import okio.source
+
+private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
+
+/**
+ * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
+ * no access to the network or to a session, so it can never upload anything or use the gallery API.
+ *
+ * Changes come from the main thread, while images are read from any thread.
+ *
+ * @param capacity how many bytes of photos fit.
+ * @param inspect rejects a file that cannot be shown.
+ */
+class DemoGallery(
+    private val name: String,
+    private val email: String,
+    private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
+    private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
+) : GallerySource {
+    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray)
+
+    private data class StoredAlbum(
+        val id: String,
+        val input: AlbumInput,
+        val members: List<Member>,
+        val photos: List<StoredPhoto> = emptyList(),
+        val coverPhotoId: String? = null,
+    )
+
+    @Volatile
+    private var albums = emptyList<StoredAlbum>()
+
+    override val canCreateAlbums = true
+
+    override suspend fun albumListing() = AlbumListing(albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false)
+
+    override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
+
+    override suspend fun createAlbum(input: AlbumInput): Album {
+        val self = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
+        val album = StoredAlbum(newId(), input.checked(), listOf(self))
+        albums += album
+        return album.toAlbum()
+    }
+
+    override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
+        val checked = input.checked()
+        return change(album.id) { it.copy(input = checked) }.toAlbum()
+    }
+
+    override suspend fun setCover(albumId: String, photoId: String): Album {
+        photo(albumId, photoId)
+        return change(albumId) { it.copy(coverPhotoId = photoId) }.toAlbum()
+    }
+
+    override suspend fun deleteAlbum(album: Album): Deletion {
+        albums = albums.filter { it.id != album.id }
+        return Deletion()
+    }
+
+    override suspend fun album(id: String): Album = find(id).toAlbum()
+
+    override suspend fun members(albumId: String): List<Member> = find(albumId).members
+
+    override suspend fun addMember(albumId: String, input: MemberInput): Member {
+        val name = input.name.trim()
+        val email = input.email.trim()
+        if (name.isEmpty()) reject("Enter a name.")
+        if (email.isEmpty()) reject("Enter an email address.")
+        if (!EMAIL.matches(email)) reject("Enter a valid email address, such as name@example.com.")
+        if (find(albumId).members.any { it.email.equals(email, ignoreCase = true) }) {
+            reject("This album already has a user with this email address.")
+        }
+        val member = Member(newId(), name, email, input.role, isSelf = false, etag = "")
+        change(albumId) { it.copy(members = it.members + member) }
+        return member
+    }
+
+    override suspend fun setRole(albumId: String, member: Member, role: Role): Member {
+        if (member(albumId, member.id).isSelf) reject("You cannot change your own role.")
+        val changed = change(albumId) { album ->
+            album.copy(members = album.members.map { if (it.id == member.id) it.copy(role = role) else it })
+        }
+        return changed.members.first { it.id == member.id }
+    }
+
+    override suspend fun removeMember(albumId: String, member: Member) {
+        if (member(albumId, member.id).isSelf) reject("You cannot remove yourself.")
+        change(albumId) { album -> album.copy(members = album.members.filter { it.id != member.id }) }
+    }
+
+    override suspend fun photos(albumId: String): List<Photo> = find(albumId).photos.map { it.photo }
+
+    override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails = photo(albumId, photoId).details
+
+    override suspend fun addPhoto(
+        albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
+    ): Photo {
+        find(albumId)
+        val used = albums.sumOf { album -> album.photos.sumOf { it.bytes.size.toLong() } }
+        if (used + file.bytes.size > capacity) {
+            reject("The demo has no memory left for this photo. Delete other photos first.")
+        }
+        val details = inspect(file)
+        val photo = Photo(newId(), file.name, canDelete = true, details.contentType)
+        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes)) }
+        progress(100)
+        return photo
+    }
+
+    override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {
+        change(albumId) { album -> album.copy(photos = album.photos.filter { it.photo.id != photoId }) }
+        return Deletion()
+    }
+
+    /** Every variant is the original, which the app scales down while it decodes it. */
+    override fun photoReader() = PhotoReader { image ->
+        photo(image.albumId, image.photoId).bytes.inputStream().source().buffer()
+    }
+
+    private fun find(albumId: String): StoredAlbum =
+        albums.find { it.id == albumId } ?: throw GalleryException(Problem.Failed(404, "This album no longer exists."))
+
+    private fun photo(albumId: String, photoId: String): StoredPhoto =
+        find(albumId).photos.find { it.photo.id == photoId }
+            ?: throw GalleryException(Problem.Failed(404, "This photo no longer exists."))
+
+    private fun member(albumId: String, memberId: String): Member =
+        find(albumId).members.find { it.id == memberId }
+            ?: throw GalleryException(Problem.Failed(404, "This user is no longer in the album."))
+
+    private fun change(albumId: String, change: (StoredAlbum) -> StoredAlbum): StoredAlbum {
+        val changed = change(find(albumId))
+        albums = albums.map { if (it.id == albumId) changed else it }
+        return changed
+    }
+
+    private fun StoredAlbum.toAlbum(): Album {
+        val cover = photos.find { it.photo.id == coverPhotoId } ?: photos.firstOrNull()
+        return Album(
+            id,
+            input.title,
+            AlbumDetails(
+                role = Role.Admin,
+                description = input.description,
+                location = input.location,
+                date = input.date.takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
+                photoCount = photos.size,
+                coverPhotoId = cover?.photo?.id,
+            ),
+        )
+    }
+
+    private fun AlbumInput.checked(): AlbumInput {
+        val checked = AlbumInput(title.trim(), description.trim(), location.trim(), date.trim())
+        if (checked.title.isEmpty()) reject("Enter an album title.")
+        try {
+            if (checked.date.isNotEmpty()) LocalDate.parse(checked.date)
+        } catch (_: DateTimeParseException) {
+            reject("Enter a valid ISO date (yyyy-mm-dd) or clear it.")
+        }
+        return checked
+    }
+
+    private fun newId() = UUID.randomUUID().toString()
+
+    private fun reject(message: String): Nothing = throw GalleryException(Problem.Failed(400, message))
+}

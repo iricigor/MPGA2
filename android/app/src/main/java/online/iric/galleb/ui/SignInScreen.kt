@@ -68,9 +68,9 @@ import online.iric.galleb.ui.theme.AppearanceToggle
 private const val WEBSITE = "https://galleb.iric.online"
 private const val SUPPORT = "https://groups.google.com/g/iric-apps-support"
 
-/** The start page of the website, without its demo. */
+/** The start page of the website. */
 @Composable
-fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: () -> Unit) {
+fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: () -> Unit, onDemo: () -> Unit) {
     val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(sides)) {
@@ -106,7 +106,7 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
                     Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
                 }
                 Introduction(isShort)
-                SignInSection(session, onSignIn, onRetry, Modifier.padding(top = margin))
+                SignInSection(session, onSignIn, onRetry, onDemo, Modifier.padding(top = margin))
                 WebLinks(Modifier.padding(top = margin))
                 AppearanceSelector()
             }
@@ -116,16 +116,8 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
 
 @Composable
 private fun Introduction(isShort: Boolean) {
-    val label = stringResource(R.string.start_signed_in_label)
-    val text = stringResource(R.string.start_signed_in)
-    IntroductionText(
-        buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(label) }
-            append(" $text")
-        },
-        size = if (isShort) 14.sp else 15.sp,
-        width = 292.dp,
-    )
+    LabelledIntroduction(stringResource(R.string.start_demo_label), stringResource(R.string.start_demo), isShort)
+    LabelledIntroduction(stringResource(R.string.start_signed_in_label), stringResource(R.string.start_signed_in), isShort)
     IntroductionText(AnnotatedString(stringResource(R.string.start_members_only)), size = 14.sp, width = 274.dp)
     if (!isShort) {
         Image(
@@ -134,6 +126,18 @@ private fun Introduction(isShort: Boolean) {
             modifier = Modifier.padding(top = 12.dp).width(144.dp),
         )
     }
+}
+
+@Composable
+private fun LabelledIntroduction(label: String, text: String, isShort: Boolean) {
+    IntroductionText(
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(label) }
+            append(" $text")
+        },
+        size = if (isShort) 14.sp else 15.sp,
+        width = 292.dp,
+    )
 }
 
 @Composable
@@ -153,6 +157,7 @@ private fun SignInSection(
     session: SessionState,
     onSignIn: (Provider) -> Unit,
     onRetry: () -> Unit,
+    onDemo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isUnavailable = session.status == AuthStatus.Unavailable
@@ -166,6 +171,7 @@ private fun SignInSection(
             Text(stringResource(text), Modifier.padding(bottom = 12.dp).announced(), color = palette.muted)
         }
         Heading(stringResource(R.string.start_heading), 20.sp)
+        DemoEntry(isEnabled = session.progress == null, onDemo, Modifier.padding(top = 12.dp))
         ProviderButton(
             R.drawable.logo_microsoft,
             stringResource(R.string.sign_in_microsoft),

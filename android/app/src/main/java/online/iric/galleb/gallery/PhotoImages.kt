@@ -17,11 +17,11 @@ import okhttp3.Request
 import okio.Buffer
 
 /** Shows each [PhotoImage]. The photos are private, so they are kept in memory and never on the disk. */
-fun photoImageLoader(context: Context, links: PhotoLinks, http: OkHttpClient): ImageLoader =
+fun photoImageLoader(context: Context, photos: PhotoReader): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(Keyer<PhotoImage> { image, _ -> image.cacheKey })
-            add(Fetcher.Factory<PhotoImage> { image, options, _ -> PhotoFetcher(image, options, links, http) })
+            add(Fetcher.Factory<PhotoImage> { image, options, _ -> PhotoFetcher(image, options, photos) })
         }
         .diskCache(null)
         .crossfade(true)
@@ -30,15 +30,18 @@ fun photoImageLoader(context: Context, links: PhotoLinks, http: OkHttpClient): I
 private class PhotoFetcher(
     private val image: PhotoImage,
     private val options: Options,
-    private val links: PhotoLinks,
-    private val http: OkHttpClient,
+    private val photos: PhotoReader,
 ) : Fetcher {
-    override suspend fun fetch(): FetchResult {
-        val photo = download(links.url(image))
+    override suspend fun fetch(): FetchResult =
+        SourceFetchResult(ImageSource(photos.read(image), options.fileSystem), mimeType = null, DataSource.NETWORK)
+}
+
+/** Downloads photos from the photo storage. */
+class PhotoDownloads(private val links: PhotoLinks, private val http: OkHttpClient) : PhotoReader {
+    override suspend fun read(image: PhotoImage): Buffer =
+        download(links.url(image))
             ?: download(links.url(image, fresh = true))
             ?: throw IOException("The photo storage refused a new link.")
-        return SourceFetchResult(ImageSource(photo, options.fileSystem), mimeType = null, DataSource.NETWORK)
-    }
 
     /** Returns null when the photo storage refuses the link, for example because it has expired. */
     private suspend fun download(url: HttpUrl): Buffer? =
