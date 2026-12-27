@@ -282,8 +282,10 @@ function showGallery(open: boolean): void {
  * once the server confirms that this user may open the gallery.
  */
 function openSignedInGallery(onReady?: () => void): () => void {
+  const userId = clerk.user!.id;
+  let accountChanged = false;
   showGallery(true);
-  return startGallery(
+  const close = startGallery(
     getElement<HTMLElement>("#gallery"),
     {
       name: displayName(),
@@ -292,7 +294,7 @@ function openSignedInGallery(onReady?: () => void): () => void {
       imageUrl: clerk.user!.imageUrl,
       provider: currentSignInProvider(),
     },
-    () => void signOut(),
+    () => { if (!accountChanged) void signOut(); },
     createApiStore({
       id: clerk.user!.id,
       name: displayName(),
@@ -306,10 +308,30 @@ function openSignedInGallery(onReady?: () => void): () => void {
       },
     },
   );
+  // Another tab can end the session or switch accounts. Never leave this user's
+  // gallery open for the next one. The user is undefined while Clerk is switching.
+  stopWatchingAccount = clerk.addListener(({ user }) => {
+    if (user === undefined || user?.id === userId) return;
+    accountChanged = true;
+    stopWatchingAccount();
+    close();
+    getElement<HTMLDialogElement>("#welcome-popup").close();
+    if (user) {
+      openSignedInGallery();
+      return;
+    }
+    showGallery(false);
+    showLoginSection();
+    setStatusMessage("#login-error", "Your session ended. Please sign in again.", true);
+  }, { skipInitialEmit: true });
+  return close;
 }
+
+let stopWatchingAccount = (): void => {};
 
 /** Returns whether the session ended. */
 async function signOut(): Promise<boolean> {
+  stopWatchingAccount();
   showGallery(false);
   setVisible("#login-section", false);
   setVisible("#logout-loading", true);

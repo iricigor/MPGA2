@@ -112,6 +112,12 @@ All album members can view original files and saved camera/GPS properties.
 A photo that decodes but has unreadable EXIF is accepted without those properties.
 Downloaded originals retain embedded metadata, including location.
 
+Upload results appear in a collapsed footer below the gallery, with live totals
+such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
+and Retry button. Each selected file counts once, however often it is retried.
+Totals cover all albums in the current tab and are never saved: reloading,
+signing out, switching accounts or losing access clears them.
+
 The API issues read-only links for one blob at a time after checking membership.
 Links are bearer credentials: anyone holding one may use it for up to five
 minutes from issue, even after removal. Copies already saved cannot be revoked.
