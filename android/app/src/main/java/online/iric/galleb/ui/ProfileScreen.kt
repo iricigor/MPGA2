@@ -65,6 +65,7 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
                 Fact(stringResource(R.string.profile_provider), account.providerText(usedProvider))
                 AlbumRoles(gallery, header.onSignOut)
             }
+            UploaderSettings(gallery.views)
             ActionButton(stringResource(R.string.log_out), header.onSignOut, Modifier.padding(top = 20.dp))
             UpdateSection()
         },
@@ -72,15 +73,19 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
 }
 
 @Composable
-fun Avatar(account: Account, images: ImageLoader, size: Dp, modifier: Modifier = Modifier) {
-    val name = account.displayName()
-    var hasFailed by remember(account.imageUrl) { mutableStateOf(false) }
+fun Avatar(account: Account, images: ImageLoader, size: Dp, modifier: Modifier = Modifier) =
+    Avatar(account.displayName(), account.imageUrl, images, size, modifier)
+
+/** The picture at [imageUrl], or initials without one. */
+@Composable
+fun Avatar(name: String, imageUrl: String?, images: ImageLoader, size: Dp, modifier: Modifier = Modifier) {
+    var hasFailed by remember(imageUrl) { mutableStateOf(false) }
     Box(modifier.size(size).clip(CircleShape).background(palette.subtle), contentAlignment = Alignment.Center) {
-        if (account.imageUrl == null || hasFailed) {
+        if (imageUrl == null || hasFailed) {
             Text(initials(name), fontSize = 28.8.sp * (size / 80.dp), fontWeight = FontWeight.SemiBold)
         } else {
             AsyncImage(
-                model = account.imageUrl,
+                model = imageUrl,
                 contentDescription = stringResource(R.string.profile_avatar, name),
                 imageLoader = images,
                 modifier = Modifier.fillMaxSize(),

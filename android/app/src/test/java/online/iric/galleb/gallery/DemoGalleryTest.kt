@@ -102,6 +102,7 @@ class DemoGalleryTest {
         val bytes = byteArrayOf(1, 2, 3)
         val photo = add(album, "photo.jpg", bytes)
         assertEquals("photo.jpg", demo.photoDetails(album, photo.id).name)
+        assertEquals("Demo Admin", photo.uploader?.name)
         val reader = demo.photoReader()
         for (variant in PhotoVariant.entries) {
             reader.read(PhotoImage(album, photo.id, variant)).use { assertArrayEquals(bytes, it.readByteArray()) }
@@ -119,6 +120,16 @@ class DemoGalleryTest {
         add(other, "second.jpg", ByteArray(10))
         assertTrue(demo.photos(album).isEmpty())
         assertEquals(listOf("second.jpg"), demo.photos(other).map { it.name })
+    }
+
+    @Test
+    fun `opens with photos from several people`() = runBlocking {
+        val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
+        val album = samples.albumListing().items.single().id
+        val uploaders = samples.photos(album).map { it.uploader?.name }
+        assertEquals(setOf("Nora Sample", "Luka Sample", "Demo Admin", null), uploaders.toSet())
+        assertEquals(samples.members(album).map { it.name }.toSet(), uploaders.filterNotNull().toSet())
+        assertEquals(listOf(samples.self), samples.photos(album).mapNotNull { it.uploader }.filter { it.isSelf })
     }
 
     @Test

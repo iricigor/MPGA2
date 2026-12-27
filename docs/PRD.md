@@ -53,6 +53,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Album cover:** the album card shows the first photo until an Admin or Contributor chooses another one in the photo viewer.
 - **Large photo view:** a photo opens in a dark viewer with a filmstrip, photo information, and arrows for the next and previous photo. It can be opened full size, or full screen with nothing but the photo.
 - **Web and Android:** both offer the same views, dates and permissions, adapted to each platform.
+- **Who uploaded a photo:** members see the name and picture of the person who uploaded a photo, on the photo and in its information, where the upload time is shown too. Each person chooses per device whether the photo shows it on hover or focus, always or never, and whether their own photos show it. People who left the album are still named, without their email address. When nobody was recorded, the information says "Unknown".
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 
 ## Planned for a future version (v2+)

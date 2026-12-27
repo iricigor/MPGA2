@@ -10,6 +10,11 @@ import okio.source
 private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
 private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
 
+class StoredFile(val details: PhotoDetails, val bytes: ByteArray)
+
+/** @property draw makes the file when somebody first looks at the photo. */
+class SamplePhoto(val photo: Photo, val draw: () -> StoredFile)
+
 /**
  * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
  * no access to the network or to a session, so it can never upload anything or use the gallery API.
@@ -25,8 +30,17 @@ class DemoGallery(
     private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
     private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
 ) : GallerySource {
-    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray) {
-        fun dated(date: String) = StoredPhoto(photo.copy(date = date), details, bytes)
+    /** The user of the demo, as the one who added a photo. */
+    val self = Uploader(newId(), name, isSelf = true)
+
+    private class StoredPhoto(val photo: Photo, private val file: Lazy<StoredFile>) {
+        val details get() = file.value.details
+        val bytes get() = file.value.bytes
+
+        /** Leaves out a sample that nobody has looked at yet, which is not drawn just to measure it. */
+        val usedBytes get() = if (file.isInitialized()) bytes.size.toLong() else 0
+
+        fun dated(date: String) = StoredPhoto(photo.copy(date = date), file)
     }
 
     private data class StoredAlbum(
@@ -48,10 +62,14 @@ class DemoGallery(
     override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
 
     override suspend fun createAlbum(input: AlbumInput): Album {
-        val self = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
-        val album = StoredAlbum(newId(), input.checked(), listOf(self))
+        val album = StoredAlbum(newId(), input.checked(), listOf(admin()))
         albums += album
         return album.toAlbum()
+    }
+
+    /** Adds an album that the demo opens with, shared by fictional [others]. */
+    fun addSample(input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>) {
+        albums += StoredAlbum(newId(), input, listOf(admin()) + others, photos.map { StoredPhoto(it.photo, lazy(it.draw)) })
     }
 
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
@@ -121,7 +139,7 @@ class DemoGallery(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo {
         find(albumId)
-        val used = albums.sumOf { album -> album.photos.sumOf { it.bytes.size.toLong() } }
+        val used = albums.sumOf { album -> album.photos.sumOf { it.usedBytes } }
         if (used + file.bytes.size > capacity) {
             reject("The demo has no memory left for this photo. Delete other photos first.")
         }
@@ -133,8 +151,9 @@ class DemoGallery(
             uploadedAt = Instant.now().toString(),
             width = details.width,
             height = details.height,
+            uploader = self,
         )
-        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes)) }
+        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, lazyOf(StoredFile(details, file.bytes)))) }
         progress(100)
         return photo
     }
@@ -193,6 +212,8 @@ class DemoGallery(
         }
         return checked
     }
+
+    private fun admin() = Member(newId(), name, email, Role.Admin, isSelf = true, etag = "")
 
     private fun newId() = UUID.randomUUID().toString()
 

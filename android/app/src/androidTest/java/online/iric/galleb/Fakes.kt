@@ -85,6 +85,12 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
 
     val requests = CopyOnWriteArrayList<okhttp3.Request>()
     private val removedPhotos = ConcurrentHashMap.newKeySet<String>()
+
+    /** Nobody was recorded for the other photos. */
+    private val uploaders = mapOf(
+        1 to """{"id":"u2","name":"Ana Kova","imageUrl":"","isSelf":false}""",
+        2 to """{"id":"u1","name":"Ada","imageUrl":"","isSelf":true}""",
+    )
     private val photoDates = ConcurrentHashMap<String, String>()
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
@@ -127,7 +133,8 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
                 } else {
                     val photos = if (album == "split") (1..photoCount).filter { it.toString() !in removedPhotos }.map {
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},
-                            "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}"}"""
+                            "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}",
+                            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[it]}}"""
                     } else emptyList()
                     """{"items":[${photos.joinToString()}],"cursor":null}"""
                 }

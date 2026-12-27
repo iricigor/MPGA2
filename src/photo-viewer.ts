@@ -9,6 +9,7 @@ import type { Property } from "./photo-properties";
 import { preference } from "./preferences";
 import type { Photo } from "./store";
 import { createThumbnails } from "./thumbnails";
+import { uploadDetails } from "./uploader";
 
 interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
@@ -78,6 +79,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       });
     },
   }, "Edit date");
+  const upload = el("dl", { className: "viewer-upload" });
   const properties = el("div", { className: "viewer-properties" });
 
   const deleteButton = el("button", {
@@ -110,6 +112,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   const panel = el("aside", { className: "viewer-panel" },
     el("h2", {}, "Photo information"),
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
+    upload,
     properties,
     el("div", { className: "viewer-actions" }, coverStatus, coverButton, deleteButton),
     ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []));
@@ -211,6 +214,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     const time = best?.value.slice(11) ?? "";
     date.textContent = best ? formatDate(best.value) + (time && `, ${time}`) : "No date yet";
     dateSource.textContent = best ? dateSources[best.source] : "";
+    upload.replaceChildren(...uploadDetails(photo));
   }
 
   function show(fullSize = false): void {

@@ -267,11 +267,12 @@ private class PhotoJson(
     val width: Int = 0,
     val height: Int = 0,
     val properties: List<List<String>> = emptyList(),
+    val uploader: Uploader? = null,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
         captured = properties.find { it.firstOrNull() == DATE_TAKEN }?.getOrNull(1).orEmpty().asCaptured(),
-        fileDate, uploadedAt, width, height,
+        fileDate, uploadedAt, width, height, uploader,
     )
 }
 

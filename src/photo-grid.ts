@@ -8,6 +8,7 @@ import type { DateSource } from "./photo-dates";
 import { photoRows } from "./photo-rows";
 import { preference } from "./preferences";
 import type { Album, MediaLink, Photo } from "./store";
+import { uploaderBadge } from "./uploader";
 
 const sizes = ["120", "160", "200", "240", "280", "320"] as const;
 const estimates: readonly (DateSource | undefined)[] = [undefined, "file", "uploaded", "created"];
@@ -77,7 +78,7 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
         if (!selection.ids.delete(photo.id)) selection.ids.add(photo.id);
         showSelection();
       },
-    }, mark);
+    }, mark, ...uploaderBadge(photo));
     button.dataset.photoId = photo.id;
     buttons.set(photo.id, button);
     const item = el("li", {}, button);

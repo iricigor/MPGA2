@@ -1,6 +1,7 @@
 import "./gallery.css";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
 import { dateDialog } from "./date-dialog";
+import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, submitForm } from "./forms";
@@ -12,11 +13,12 @@ import type { PhotoSelection } from "./photo-grid";
 import { readMetadata } from "./photo-properties";
 import { createPhotoViewer } from "./photo-viewer";
 import { createShell } from "./shell";
-import { createStore, roles, ValidationError } from "./store";
+import { roles, ValidationError } from "./store";
 import type { Album, Deletion, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
 import { storageView } from "./storage-view";
 import { createThumbnails } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
+import { uploaderSettings } from "./uploader";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 
@@ -70,7 +72,7 @@ export function startGallery(
   if (!healthPosition || !healthIndicator) {
     throw new Error("API health indicator is missing.");
   }
-  const store: GalleryStore = galleryStore ?? createStore(signedInUser);
+  const store: GalleryStore = galleryStore ?? createDemoStore(signedInUser);
   const photoUrls = new Set<string>();
   const uploads = createUploadHistory();
   const thumbnails = createThumbnails();
@@ -394,6 +396,7 @@ export function startGallery(
       ...(appearance ? [el("section", { className: "account-section account-appearance" },
         el("div", {}, el("h2", {}, "Appearance"), el("p", { className: "muted" }, "Saved in this browser only.")),
         appearance)] : []),
+      uploaderSettings(),
       el("section", { className: "account-section" },
         el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
     ];
