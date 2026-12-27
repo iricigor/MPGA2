@@ -65,6 +65,7 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
                 Fact(stringResource(R.string.profile_provider), account.providerText(usedProvider))
                 AlbumRoles(gallery, header.onSignOut)
             }
+            UpdateSection()
         },
     )
 }
