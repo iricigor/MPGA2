@@ -60,6 +60,8 @@ test("rejects missing keys and malformed encoded hostnames without echoing keys"
 
 test("Vite rejects invalid deployment configuration before emitting a bundle", () => {
   for (const [environment, key, expected] of [
+    ["development", testKey, "VITE_GALLERY_API_ORIGIN"],
+    ["production", liveKey, "VITE_GALLERY_API_ORIGIN"],
     ["production", "", "is missing"],
     ["development", "", "is missing"],
     ["production", testKey, "pk_live_"],
@@ -77,6 +79,7 @@ test("Vite rejects invalid deployment configuration before emitting a bundle", (
           ...process.env,
           VITE_CLERK_ENVIRONMENT: environment,
           VITE_CLERK_PUBLISHABLE_KEY: key,
+          VITE_GALLERY_API_ORIGIN: "",
         },
       },
     );
