@@ -1,4 +1,5 @@
 const { randomUUID, createHash } = require("node:crypto");
+const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
 const { ApiError, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
@@ -15,35 +16,104 @@ function readExif(exif) {
   try {
     return ExifReader.load(prefixed ? exif.subarray(exifPrefix.length) : exif, { expanded: true });
   } catch (error) {
-    // The pixels already decoded, so unreadable metadata must not reject the photo.
+    // Unreadable metadata must not reject a decodable photo.
     console.warn("Photo metadata could not be read:", error.message);
     return {};
   }
+}
+
+function validateHeic(data) {
+  const unsupported = "Choose a single HEVC still photo, not a sequence, video or other HEIF variant.";
+  const end = data.readUInt32BE();
+  if (end < 16 || end > data.length || end % 4) {
+    throw new ApiError(400, "Invalid HEIC file header.");
+  }
+  let still = false;
+  for (let offset = 8; offset < end; offset += 4) {
+    if (offset === 12) continue; // Minor version, not a brand.
+    const brand = data.toString("latin1", offset, offset + 4);
+    if (["heic", "heix"].includes(brand)) still = true;
+    if (["msf1", "hevc", "hevx", "hevm", "hevs", "avis"].includes(brand)) throw new ApiError(415, unsupported);
+  }
+  if (!still) throw new ApiError(415, unsupported);
+  for (let offset = end; offset < data.length;) {
+    if (data.length - offset < 8) throw new ApiError(400, "Incomplete HEIC box.");
+    let size = data.readUInt32BE(offset);
+    if (data.toString("latin1", offset + 4, offset + 8) === "moov") throw new ApiError(415, unsupported);
+    if (size === 0) break;
+    const header = size === 1 ? 16 : 8;
+    if (size === 1) size = Number(data.readBigUInt64BE(offset + 8));
+    if (size < header || size > data.length - offset) throw new ApiError(400, "Invalid or incomplete HEIC photo.");
+    offset += size;
+  }
+}
+
+let heicQueue = Promise.resolve();
+
+async function processHeic(data, width, height, orientation) {
+  const worker = new Worker(require.resolve("./heic-worker"), { workerData: { data, width, height, maxPixels } });
+  let timeout;
+  const result = await new Promise((resolve, reject) => {
+    timeout = setTimeout(() => reject(new ApiError(503, "HEIC decoding timed out. Please retry.")), 60_000);
+    worker.once("message", resolve);
+    worker.once("error", (error) => {
+      console.warn("HEIC decoder failed:", error.message);
+      reject(error);
+    });
+    worker.once("exit", () => reject(new Error("HEIC decoder exited without a result")));
+  }).finally(() => {
+    clearTimeout(timeout);
+    return worker.terminate();
+  });
+  if (result.overLimit) throw new ApiError(413, "Photos must be at most 50 megapixels.");
+  const image = sharp(result.pixels, { raw: { width, height, channels: 4 } });
+  // libheif applies container transforms. Use EXIF only when these are absent.
+  if (!result.transformed) {
+    if ([2, 5, 7].includes(orientation)) image.flop();
+    if (orientation === 4) image.flip();
+    if (orientation === 3) image.rotate(180);
+    if ([6, 7].includes(orientation)) image.rotate(90);
+    if ([5, 8].includes(orientation)) image.rotate(270);
+  }
+  return derivatives(image);
+}
+
+async function derivatives(image) {
+  const resize = (size, quality) => image.clone()
+    .resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality }).toBuffer();
+  return { preview: await resize(2048, 85), thumbnail: await resize(512, 80) };
 }
 
 async function processPhoto(data) {
   if (data.length > maxBytes) throw new ApiError(413, "Photos must be at most 25 MB.");
   const { describeMetadata } = await import("./metadata.mjs");
   try {
+    const container = data.toString("latin1", 4, 8) === "ftyp";
+    if (container) validateHeic(data);
     const image = sharp(data, { limitInputPixels: maxPixels, failOn: "warning" });
-    const { format, width, height, pages, exif } = await image.metadata();
-    if (!["jpeg", "png", "webp"].includes(format) || pages > 1) {
-      throw new ApiError(415, "Choose a still JPEG, PNG or WebP photo.");
+    const { format, compression, width, height, pages, exif } = await image.metadata();
+    const heic = container && format === "heif" && compression === "hevc";
+    if ((!heic && !["jpeg", "png", "webp"].includes(format)) || pages > 1) {
+      throw new ApiError(415, "Choose a single still JPEG, PNG, WebP or HEIC photo.");
     }
-    const resize = (size, quality) => image.clone().autoOrient()
-      .resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality }).toBuffer();
-    const preview = await resize(2048, 85);
-    const thumbnail = await resize(512, 80);
-    const properties = exif ? describeMetadata(readExif(exif)) : [];
+    const tags = exif ? readExif(exif) : {};
+    const properties = describeMetadata(tags);
     if (properties.some(([, value]) => value.length > 1024)) throw new ApiError(400, "Photo metadata is too long.");
+    let variants;
+    if (heic) {
+      const job = heicQueue.then(() => processHeic(data, width, height, tags.exif?.Orientation?.value));
+      // A rejected upload must not prevent the next one from starting.
+      heicQueue = job.then(() => undefined, () => undefined);
+      variants = await job;
+    } else variants = await derivatives(image.autoOrient());
     return {
-      metadata: { width, height, contentType: `image/${format}`, size: data.length, properties: JSON.stringify(properties) },
-      preview, thumbnail,
+      metadata: { width, height, contentType: heic ? "image/heic" : `image/${format}`, size: data.length, properties: JSON.stringify(properties) },
+      ...variants,
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error.message.includes("pixel limit")) throw new ApiError(413, "Photos must be at most 50 megapixels.");
-    throw new ApiError(400, "Cannot decode this photo. Choose a valid JPEG, PNG or WebP image.");
+    throw new ApiError(400, "Cannot decode this photo. Choose a valid still JPEG, PNG, WebP or HEIC image.");
   }
 }
 
