@@ -80,7 +80,7 @@ gallery header in both the web and Android apps, beside the application name.
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery with a welcome message on top, showing your name, avatar, email and sign-in provider. Choose **Go to gallery**, click the message or its backdrop, or press Escape to dismiss it without changing your session or gallery. Log out remains in the gallery header, not in the welcome message. Reloading the page keeps you logged in and opens the gallery without the welcome message.
+**Log in with Microsoft** and **Log in with Google** open the gallery directly. Your name, avatar, email and sign-in provider are on the **Your profile** page. Log out is in the gallery header. Reloading the page keeps you logged in and reopens the gallery.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
@@ -539,13 +539,14 @@ delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery.
-Appearance can be System (the default), Light or Dark, selected before sign-in
-or in Profile and restored before the first screen. System follows live phone
-theme changes. The sun/moon button on the sign-in page and gallery header
-switches directly between Light and Dark and saves that choice on the phone.
+As on the website, the sun/moon button on the sign-in page and in the gallery
+header switches between Light and Dark. The phone's theme sets the initial
+choice only, also for installations that used the former System option.
 Global administrators can open Storage from the page header,
 with measured file totals, per-album and unassigned usage, and a separate
-application-wide Table estimate. Storage permission comes only from
+application-wide Table estimate. Albums can be searched by title and sorted as on
+the website, without affecting totals or unassigned files.
+Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
 **Continue as demo admin** opens the account-free demo on the start page, on the
 loading page when Clerk keeps it waiting, and on the page for accounts without
@@ -939,8 +940,8 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, close the welcome message, then
-  reload to verify session restoration, then log out.
+- [ ] Google sign-in on localhost: first sign-up, check that the gallery opens
+  directly, reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry
   option.

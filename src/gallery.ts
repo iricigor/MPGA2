@@ -89,8 +89,6 @@ export function startGallery(
   onLogout: () => void,
   galleryStore?: GalleryStore,
   session?: {
-    /** Called once, after the server first confirms access to the gallery. */
-    onReady?: () => void;
     /** Leaves the signed-in gallery and opens the demo. */
     onDemo: () => void;
   },
@@ -128,7 +126,6 @@ export function startGallery(
   let view: View = { name: "albums" };
   let active = true;
   let navigation = 0;
-  let ready = false;
   let usage: StorageUsage | undefined;
 
   const status = el("p", { className: "gallery-status" });
@@ -197,10 +194,6 @@ export function startGallery(
     content.querySelector<HTMLElement>("h1")?.focus();
     if (next.name === "album" && next.photoId) {
       openViewer(next.id, next.photoId);
-    }
-    if (!ready) {
-      ready = true;
-      session?.onReady?.();
     }
   }
 

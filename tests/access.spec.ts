@@ -53,7 +53,7 @@ async function startGallery(page: import("@playwright/test").Page) {
     const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" };
     const record = (event: string) => () => { document.querySelector("#events")!.textContent += `${event};`; };
     startGallery(document.querySelector("#gallery"), user, record("logout"),
-      createApiStore(user, async () => "token"), { onReady: record("ready"), onDemo: record("demo") });
+      createApiStore(user, async () => "token"), { onDemo: record("demo") });
   });
 }
 
@@ -84,7 +84,7 @@ test("the gallery closes when access is missing or lost, unlike an outage", asyn
 
   await start();
   await expect(page.getByText("Secret album")).toBeVisible();
-  await expect(events).toHaveText("ready;");
+  await expect(page.getByRole("heading", { name: "Albums", exact: true })).toBeFocused();
 
   // Losing the last membership removes what was on screen at the next load.
   status = 403;
@@ -95,7 +95,7 @@ test("the gallery closes when access is missing or lost, unlike an outage", asyn
   await expect(page.getByText("Secret album")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Open your profile|Retry/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(events).toHaveText("ready;logout;");
+  await expect(events).toHaveText("logout;");
 
   await start();
   await expect(denied).toBeVisible();

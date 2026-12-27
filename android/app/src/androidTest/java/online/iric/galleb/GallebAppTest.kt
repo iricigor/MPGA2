@@ -1,6 +1,8 @@
 package online.iric.galleb
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.luminance
@@ -9,24 +11,26 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -44,7 +48,7 @@ import online.iric.galleb.auth.Account
 import online.iric.galleb.gallery.UploadFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,95 +85,77 @@ class GallebAppTest {
 
     @Test
     fun togglesAppearanceFromSignInAndGallery() {
+        saveAppearance("Light")
         waitFor("Albums")
         compose.onNodeWithText("Log out").performClick()
-        waitFor("Appearance")
-        compose.onNodeWithText("Light").performClick()
-        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Dark").assertIsSelected()
-        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() < 0.1f)
-        compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed()
+        waitFor("Log in with Google")
+        compose.onNodeWithContentDescription("Switch to dark theme").performScrollTo().assertIsDisplayed().performClick()
+        assertAppearance(dark = true)
         compose.activityRule.scenario.recreate()
-        waitFor("Appearance")
-        compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed()
+        waitFor("Log in with Google")
+        assertAppearance(dark = true)
         compose.onNodeWithText("Log in with Google").performClick()
         waitFor("Albums")
         compose.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
-        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() > 0.8f)
+        assertAppearance(dark = false)
         compose.activityRule.scenario.recreate()
         waitFor("Albums")
-        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
-        waitFor("Your profile")
-        compose.onNodeWithText("Light").assertIsSelected()
+        assertAppearance(dark = false)
         compose.onNodeWithText("Log out").performClick()
-        waitFor("Appearance")
-        compose.onNodeWithContentDescription("Switch to dark theme").assertIsDisplayed()
-        compose.onNodeWithText("Light").assertIsSelected()
-        compose.onNodeWithText("System").performClick()
+        waitFor("Log in with Google")
+        assertAppearance(dark = false)
     }
 
     @Test
-    fun restoresAppearanceBeforeAndAfterSignIn() {
-        waitFor("Albums")
-        compose.onNodeWithText("Log out").performClick()
-        waitFor("Appearance")
-        compose.onNodeWithText("Dark").performClick()
-        compose.activityRule.scenario.recreate()
-        waitFor("Appearance")
-        compose.onNodeWithText("Dark").assertIsSelected()
-        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() < 0.1f)
-        compose.onNodeWithText("Log in with Google").performClick()
-        waitFor("Albums")
-        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
-        waitFor("Your profile")
-        compose.onNodeWithText("Dark").assertIsSelected()
-        compose.onNodeWithText("Light").performClick()
-        compose.activityRule.scenario.recreate()
-        waitFor("Your profile")
-        compose.onNodeWithText("Light").assertIsSelected()
-        assertTrue(compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance() > 0.8f)
-        compose.onNodeWithText("System").performClick()
-    }
-
-    @Test
-    fun onlySystemAppearanceFollowsLiveDeviceChanges() {
+    fun deviceThemeSetsTheInitialAppearanceOnly() {
         fun shell(command: String): String =
             instrumentation.uiAutomation.executeShellCommand(command).use {
                 ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString()
             }
-        assumeFalse("This system image locks night mode.", shell("dumpsys uimode").contains("mNightModeLocked=true"))
-        waitFor("Albums")
-        compose.onNodeWithText("Log out").performClick()
-        waitFor("Appearance")
-        compose.onNodeWithText("System").performClick()
-        fun night(value: String) {
-            shell("cmd uimode night $value")
-        }
-        fun waitForBrightness(dark: Boolean) {
+        assumeTrue("This system image locks night mode.", shell("cmd uimode night yes").contains("Night mode: yes"))
+        fun night(isOn: Boolean) {
+            shell("cmd uimode night ${if (isOn) "yes" else "no"}")
+            val expected = if (isOn) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
             compose.waitUntil(TIMEOUT) {
-                val brightness = compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance()
-                if (dark) brightness < 0.1f else brightness > 0.8f
+                compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == expected
             }
+            waitFor("Albums")
         }
+        waitFor("Albums")
         try {
-            night("yes")
-            waitForBrightness(dark = true)
-            night("no")
-            waitForBrightness(dark = false)
-            compose.onNodeWithText("Light").performClick()
-            night("yes")
-            waitFor("Appearance")
-            waitForBrightness(dark = false)
-            compose.onNodeWithText("Dark").performClick()
-            night("no")
-            waitFor("Appearance")
-            waitForBrightness(dark = true)
+            // Earlier versions of the app saved "System".
+            listOf(null, "System").forEach { saved ->
+                listOf(true, false).forEach { dark ->
+                    night(dark)
+                    saveAppearance(saved)
+                    assertAppearance(dark)
+                    night(!dark)
+                    assertAppearance(dark)
+                }
+            }
+            night(true)
+            saveAppearance("Light")
+            assertAppearance(dark = false)
+            night(false)
+            saveAppearance("Dark")
+            assertAppearance(dark = true)
         } finally {
-            night("no")
-            compose.onNodeWithText("System").performClick()
+            night(false)
         }
+    }
+
+    /** Restarts the activity with what an earlier start of the app has saved. */
+    private fun saveAppearance(value: String?) {
+        app.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().putString("mode", value).commit()
+        compose.activityRule.scenario.recreate()
+        waitFor("Albums")
+    }
+
+    private fun assertAppearance(dark: Boolean) {
+        val label = if (dark) "Switch to light theme" else "Switch to dark theme"
+        compose.onNodeWithContentDescription(label).assertExists()
+        val brightness = compose.onRoot().captureToImage().toPixelMap()[0, 0].luminance()
+        assertTrue("$brightness", if (dark) brightness < 0.1f else brightness > 0.8f)
     }
 
     @Test
@@ -204,6 +190,49 @@ class GallebAppTest {
         compose.onNodeWithText("Log in with Google").performClick()
         waitFor("Albums")
         compose.onNodeWithText("Storage").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchesAndSortsStorageAlbums() {
+        waitFor("Albums")
+        gallery.canViewStorage = true
+        gallery.storageAnswer = FakeGallery.Answer(200, """{"measuredAt":"2026-12-27T12:00:00Z","albums":[
+            {"id":"a","title":"Alps storage","original":1024,"preview":0,"thumbnail":0,"total":1024},
+            {"id":"b","title":"Beach storage","original":0,"preview":2048,"thumbnail":0,"total":2048}],
+            "blobs":{"original":1024,"preview":2048,"thumbnail":4096,"total":7168},
+            "unassigned":{"original":0,"preview":0,"thumbnail":4096,"total":4096},"tableEstimate":1024}""")
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Storage")
+        compose.onNodeWithText("Storage").performClick()
+        waitFor("Total: 7 KiB")
+        val list = compose.onNode(hasScrollToNodeAction())
+        fun top(text: String): Float {
+            list.performScrollToNode(hasText("Files outside current albums"))
+            return compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        }
+        assertTrue(top("Beach storage") < top("Alps storage"))
+
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Sort by").performScrollTo().performClick()
+        waitFor("Largest originals")
+        compose.onNodeWithText("Largest originals").performClick()
+        compose.waitUntilDoesNotExist(hasText("Smallest first"))
+        assertTrue(top("Alps storage") < top("Beach storage"))
+
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Find an album").performScrollTo().performTextInput(" BEACH ")
+        list.performScrollToNode(hasText("Files outside current albums"))
+        compose.onNodeWithText("Alps storage").assertDoesNotExist()
+        compose.onNodeWithText("Beach storage").assertExists()
+        compose.activityRule.scenario.recreate()
+        waitFor("Total: 7 KiB")
+        compose.onNodeWithText("Largest originals").assertExists()
+        compose.onNodeWithText("Alps storage").assertDoesNotExist()
+
+        compose.onNodeWithText("Find an album").performScrollTo().performTextReplacement("city")
+        waitFor("No albums match your search.")
+        compose.onNodeWithText("Total: 7 KiB").assertExists()
+        list.performScrollToNode(hasText("Files outside current albums"))
     }
 
     @Test

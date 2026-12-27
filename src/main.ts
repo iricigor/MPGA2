@@ -16,13 +16,6 @@ const PROVIDER_SESSION_KEY = "clerk_selected_provider";
 /** Must match the route in public/staticwebapp.config.json. */
 const OAUTH_CALLBACK_PATH = "/sso-callback";
 
-/** Replace unsafe characters so the value is safe to inject into text nodes. */
-function escapeText(value: string): string {
-  const div = document.createElement("div");
-  div.appendChild(document.createTextNode(value));
-  return div.innerHTML;
-}
-
 function getElement<T extends Element>(selector: string): T {
   const el = document.querySelector<T>(selector);
   if (!el) throw new Error(`Element not found: ${selector}`);
@@ -120,7 +113,7 @@ async function completeOAuth(): Promise<void> {
   window.history.replaceState(null, "", "/");
 
   if (clerk.user) {
-    openSignedInGallery(showWelcomePopup);
+    openSignedInGallery();
     return;
   }
   showLoginSection();
@@ -172,7 +165,7 @@ async function startOAuth(provider: Provider): Promise<void> {
     provider === "google" ? "oauth_google" : "oauth_microsoft";
 
   // Derive the same-origin URL at runtime. First-time and returning users both
-  // come back to it, which tells a completed login apart from a page reload.
+  // come back to it, so completeOAuth() can finish either flow.
   const callbackUrl = `${window.location.origin}${OAUTH_CALLBACK_PATH}`;
 
   try {
@@ -196,7 +189,7 @@ async function startOAuth(provider: Provider): Promise<void> {
   }
 }
 
-// ── Welcome popup ─────────────────────────────────────────────────────────────
+// ── Signed-in user ────────────────────────────────────────────────────────────
 
 /** Full name, or primary email when the provider shares no name. */
 function displayName(): string {
@@ -218,55 +211,6 @@ function currentSignInProvider(): string {
   return signInProvider(clerk.user!.externalAccounts ?? [], selectedProvider);
 }
 
-function showWelcomePopup(): void {
-  const user = clerk.user!;
-  const greeting = displayName();
-
-  const greetingEl = document.querySelector("#welcome-greeting");
-  if (greetingEl) greetingEl.textContent = `Welcome, ${greeting}!`;
-
-  // Primary email
-  const emailEl = document.querySelector("#profile-email");
-  if (emailEl)
-    emailEl.textContent =
-      user.primaryEmailAddress?.emailAddress ?? "(no email)";
-
-  const providerLabelEl = document.querySelector("#profile-provider");
-  if (providerLabelEl) providerLabelEl.textContent = currentSignInProvider();
-
-  // Avatar: provider image or generated initials
-  const avatarImg = document.querySelector<HTMLImageElement>("#profile-avatar");
-  const avatarInitials = document.querySelector<HTMLElement>(
-    "#profile-avatar-initials"
-  );
-
-  const imageUrl = user.imageUrl;
-  if (avatarImg) {
-    if (imageUrl) {
-      avatarImg.src = imageUrl;
-      avatarImg.alt = escapeText(greeting);
-      avatarImg.hidden = false;
-      if (avatarInitials) avatarInitials.hidden = true;
-    } else {
-      avatarImg.hidden = true;
-      if (avatarInitials) {
-        const initials = [user.firstName, user.lastName]
-          .filter(Boolean)
-          .map((n) => n![0].toUpperCase())
-          .join("")
-          .slice(0, 2);
-        avatarInitials.textContent = initials || "?";
-        avatarInitials.hidden = false;
-      }
-    }
-  }
-
-  // Clicks inside the popup and on its backdrop both reach the dialog.
-  const popup = getElement<HTMLDialogElement>("#welcome-popup");
-  popup.onclick = () => popup.close();
-  popup.showModal();
-}
-
 // ── Gallery ───────────────────────────────────────────────────────────────────
 
 function showGallery(open: boolean): void {
@@ -278,10 +222,9 @@ function showGallery(open: boolean): void {
 
 /**
  * Opens the gallery for the Clerk user and returns its logout function.
- * Album roles and all access decisions are loaded from the server; onReady runs
- * once the server confirms that this user may open the gallery.
+ * Album roles and all access decisions are loaded from the server.
  */
-function openSignedInGallery(onReady?: () => void): () => void {
+function openSignedInGallery(): () => void {
   const userId = clerk.user!.id;
   let accountChanged = false;
   showGallery(true);
@@ -302,7 +245,6 @@ function openSignedInGallery(onReady?: () => void): () => void {
       role: "Reader",
     }, () => clerk.session?.getToken() ?? Promise.resolve(null)),
     {
-      onReady,
       onDemo: async () => {
         if (await signOut()) demoLogin.click();
       },
@@ -315,7 +257,6 @@ function openSignedInGallery(onReady?: () => void): () => void {
     accountChanged = true;
     stopWatchingAccount();
     close();
-    getElement<HTMLDialogElement>("#welcome-popup").close();
     if (user) {
       openSignedInGallery();
       return;
