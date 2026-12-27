@@ -1,14 +1,16 @@
 # Google and Microsoft OAuth maintenance
 
 Use this runbook to maintain Galleb's operator-owned social connections in
-**PhotoGalleryApp -> Production**. It is not a record that every acceptance
+**PhotoGalleryApp -> Production**. For the optional Development connection,
+use only [Development Microsoft consent](#development-microsoft-consent).
+This runbook is not a record that every acceptance
 check has passed. Provider configuration, website deployment and interactive
 sign-in are separate checks.
 
 Last reviewed: **26 December 2026**. Recheck provider instructions and pricing
 before changing settings; console labels and free-plan limits can change.
 
-## Configuration inventory
+## Production configuration inventory
 
 | Item | Production value or location |
 |---|---|
@@ -124,7 +126,7 @@ Monitor Google's inactive-client notices: current documentation says clients
 unused for six months can be deleted, with advance notification. Keep contacts
 current and verify continued use of clients the application still needs.
 
-## Microsoft expiry and rotation
+## Production Microsoft expiry and rotation
 
 The current `Clerk Login` secret expires **24 December 2028 at 16:02:44 UTC**.
 Create renewal reminders for **24 November 2028** and **17 December 2028**
@@ -202,6 +204,75 @@ Limits and pricing can change. Confirm the actual account/plan dashboards and
 obtain explicit approval before enabling billable services or purchasing a plan.
 Google brand verification and Microsoft social sign-in are not invitations to
 enable unrelated enterprise SSO or data APIs.
+
+## Development Microsoft consent
+
+Clerk's shared development app is a possible cause of repeated permission
+requests, not a confirmed diagnosis. A dedicated client is optional and needs
+live verification. Microsoft account selection is not permission consent;
+changing the account selector does not resolve repeated consent.
+
+### Manual setup
+
+1. In [Clerk Dashboard](https://dashboard.clerk.com), open **PhotoGalleryApp ->
+   Development -> SSO connections -> Microsoft**. Keep sign-up and sign-in
+   enabled. Select **Use custom credentials** and copy the exact **Redirect URI**
+   shown there. Leave the working connection unchanged until ready to save.
+2. In [Microsoft Entra ID](https://entra.microsoft.com) -> **App registrations ->
+   New registration**, create `PhotoGalleryApp Clerk development` for **Accounts
+   in any organizational directory and personal Microsoft accounts**. Select
+   **Web** and paste that URI exactly. Microsoft returns to Clerk first, not to
+   localhost, a PR preview or the gallery's `/sso-callback`. Never reuse the
+   production registration or script: its callback and ownership marker are
+   fixed to Production even with a different display name.
+3. Follow [Clerk's Microsoft guide](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/microsoft)
+   for custom credentials, staying in Development. Set the front-channel logout
+   URL to the same URI, enable access and ID token issuance as directed, and
+   verify `email` and `xms_edov` on both token types. Keep account linking
+   restricted to verified matching addresses. Use only sign-in permissions;
+   do not add mail, files, directory access or broad admin consent.
+4. Under **Certificates & secrets**, create a client secret with an explicit
+   expiry. Enter the **Application (client) ID** and secret **Value** (not
+   Secret ID) directly in the Development Microsoft connection and save.
+   Keep recovery copies only in approved secure storage, never in chat, issues,
+   source, frontend settings or CI logs.
+
+Reuse the existing Development instance, publishable key and matching backend
+configuration to preserve user and membership bindings. Leave Production and
+Google unchanged. A provider-only change normally needs no redeployment.
+
+### Verification and troubleshooting
+
+Test first through **Development -> Account Portal -> Sign in**, then on
+localhost and an active PR preview. Use an existing personal Microsoft account
+and a work/school account where policy permits. Record any tenant restriction.
+
+1. Confirm the dedicated app appears when first granting consent. Sign out and
+   sign back in twice with the same account and unchanged scopes. Expect no
+   repeated approval under normal policy. A new client, added permissions,
+   revoked grant or [tenant policy](https://learn.microsoft.com/en-us/entra/identity-platform/consent-types-developer)
+   can legitimately require consent.
+2. On both gallery sites, confirm the same Development user retains the expected
+   gallery membership and role, reload restores the session, cancellation shows
+   a visible retry path, and Google still works. Confirm no Production user or
+   session was created.
+3. If approval repeats, inspect the Microsoft authorization request locally for
+   `prompt=consent`, compare client ID and scopes across attempts, check whether
+   the prior grant persists and review Development Application Logs. Escalate
+   forced consent with owned credentials to Clerk support. Record only sanitized
+   outcomes in [#67](https://github.com/iricigor/MPGA2/issues/67), not full URLs,
+   codes, tokens, cookies or personal identifiers. Keep the issue open until
+   provider behavior is verified.
+
+### Development renewal
+
+Record the owner, client and credential IDs, UTC expiry and verification date
+separately in the access-controlled maintenance record. Schedule reminders
+30 and 7 days before expiry. Manually add a replacement secret to the same
+Development registration, update only Clerk Development and repeat the fresh
+sign-in checks above. For planned rotation, keep the old valid secret available
+for rollback until verification passes, then retire it and refresh the record
+and reminders. Revoke exposed credentials promptly; never reuse them.
 
 ## Official references and completion records
 

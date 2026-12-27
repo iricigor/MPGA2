@@ -5,6 +5,11 @@ PhotoGalleryApp's Clerk production instance, using supported Azure CLI token
 acquisition and Microsoft Graph v1.0 APIs. It does not scrape portals.
 Google remains manual and is outside this script.
 
+**Production only:** changing `-DisplayName` does not change the hardcoded
+production callback or ownership marker. For Development setup and renewal,
+use the [manual Microsoft procedure](OAUTH-MAINTENANCE.md#development-microsoft-consent)
+instead of this script.
+
 For both providers' configuration inventory, current Microsoft expiry,
 Google maintenance, recurring checks and incident handling, use the
 [Google and Microsoft OAuth maintenance runbook](OAUTH-MAINTENANCE.md).
