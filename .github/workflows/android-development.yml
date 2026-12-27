@@ -28,6 +28,8 @@ jobs:
           distribution: microsoft
           java-version: '21'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android platform
         run: sdkmanager "platforms;android-37.2" "build-tools;36.0.0"
       - name: Build development testing APK
