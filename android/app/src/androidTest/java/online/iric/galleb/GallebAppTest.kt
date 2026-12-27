@@ -427,9 +427,18 @@ class GallebAppTest {
         compose.onNodeWithContentDescription("demo.png").performClick()
         waitFor("Photo 1 of 1", substring = true)
         chooseForPhoto("Delete photo")
-        waitFor("This cannot be undone.")
+        waitFor("can be restored for 30 days.", substring = true)
         compose.onNodeWithText("Delete", substring = false).performClick()
         waitFor("This album is empty.")
+        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithText("Open recycle bin").performScrollTo().performClick()
+        waitFor("Deleted by Demo Admin", substring = true)
+        compose.onNodeWithContentDescription("Restore demo.png").performClick()
+        waitFor("The recycle bin is empty.")
+        goBack()
+        waitFor("Photos")
+        compose.onNodeWithText("Photos").performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription("demo.png"), TIMEOUT)
         compose.onNodeWithContentDescription("Demo Admin · Profile. Open your profile").performClick()
         waitFor("demo.admin@example.com")
         compose.onNodeWithText("Local demo (no account)").assertExists()
@@ -493,6 +502,56 @@ class GallebAppTest {
     }
 
     @Test
+    fun restoresAndPermanentlyDeletesPhotosOfTheRecycleBin() {
+        openPhoto()
+        chooseForPhoto("Delete photo")
+        waitFor("Delete photo IMG_1.jpg?")
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("“IMG_1.jpg” moved to the recycle bin.")
+        openTool("Open recycle bin")
+        waitFor("Deleted by Ada", substring = true)
+        compose.onNodeWithContentDescription("Restore IMG_1.jpg").performClick()
+        waitFor("“IMG_1.jpg” restored to “Summer in Split”.")
+        waitFor("The recycle bin is empty.")
+        goBack()
+        compose.onNodeWithText("Photos").performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
+
+        compose.onNodeWithContentDescription("IMG_1.jpg").performClick()
+        waitForPhoto(1)
+        chooseForPhoto("Delete photo")
+        waitFor("Delete photo IMG_1.jpg?")
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("“IMG_1.jpg” moved to the recycle bin.")
+        openTool("Open recycle bin")
+        compose.waitUntilExactlyOneExists(hasContentDescription("Delete IMG_1.jpg permanently"), TIMEOUT)
+        compose.onNodeWithContentDescription("Delete IMG_1.jpg permanently").performClick()
+        waitFor("This cannot be undone.")
+        assertTrue(gallery.requests.none { it.method == "DELETE" && it.url.encodedPath == "/api/albums/split/bin/1" })
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("“IMG_1.jpg” deleted.")
+        assertEquals(1, gallery.requests.count { it.method == "DELETE" && it.url.encodedPath == "/api/albums/split/bin/1" })
+    }
+
+    @Test
+    fun movesExtraCopiesToTheRecycleBin() {
+        gallery.identicalPhotos = setOf(1, 3, 5)
+        openAlbum()
+        openTool("Find duplicates")
+        waitFor("3 identical photos")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Delete 2 other copies"))
+        compose.onNodeWithText("Delete 2 other copies").performClick()
+        waitFor("Delete extra copies?")
+        compose.onNodeWithText("Delete", substring = false).performClick()
+        waitFor("No two photos in this album are exact copies of each other.")
+        // The cover stays.
+        assertEquals(
+            listOf("/api/albums/split/photos/3", "/api/albums/split/photos/5"),
+            gallery.requests.filter { it.method == "DELETE" }.map { it.url.encodedPath },
+        )
+    }
+
+    @Test
     fun membersCanBeReadButSelfRoleCannotBeChanged() {
         openAlbum()
         compose.onNodeWithText("People").performClick()
@@ -517,6 +576,8 @@ class GallebAppTest {
         waitFor("Not set")
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithText("Delete album").assertDoesNotExist()
+        compose.onNodeWithText("Open recycle bin").assertDoesNotExist()
+        compose.onNodeWithText("Find duplicates").assertDoesNotExist()
     }
 
     @Test
@@ -597,6 +658,12 @@ class GallebAppTest {
     private fun chooseForPhoto(text: String) {
         compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithText(text).performClick()
+    }
+
+    private fun openTool(action: String) {
+        compose.onNodeWithText("Details").performClick()
+        compose.waitUntilExactlyOneExists(hasText(action), TIMEOUT)
+        compose.onNodeWithText(action).performScrollTo().performClick()
     }
 
     private fun goBack() = compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

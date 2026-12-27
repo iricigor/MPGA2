@@ -39,14 +39,15 @@ fun PhoneUploadButton(album: Album, gallery: GalleryViewModel) {
     var location by rememberSaveable { mutableStateOf(false) }
     var denied by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        gallery.uploads.enqueue(album, uris.map { phonePhoto(context.contentResolver, it, location) })
+        gallery.uploadCheck.start(album, uris.map { phonePhoto(context.contentResolver, it, location) })
     }
     fun pick() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { denied = false; choosing = false; pick() } else denied = true
     }
     val add = stringResource(R.string.add_photos)
-    ActionButton(add, { choosing = true; denied = false }, isPrimary = true)
+    val check by gallery.uploadCheck.state.collectAsStateWithLifecycle()
+    ActionButton(add, { choosing = true; denied = false }, isPrimary = true, enabled = !check.isBusy)
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(add) },

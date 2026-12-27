@@ -46,7 +46,22 @@ interface GallerySource {
      */
     suspend fun addPhoto(albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit): Photo
 
+    /** Moves the photo to the recycle bin of the album. */
     suspend fun deletePhoto(albumId: String, photoId: String): Deletion
+
+    /** The deleted photos that the user may restore, the latest first. */
+    suspend fun recycleBin(albumId: String): List<BinnedPhoto>
+
+    suspend fun restorePhoto(albumId: String, photoId: String)
+
+    /** Deletes a photo of the recycle bin for good. */
+    suspend fun deletePermanently(albumId: String, photoId: String): Deletion
+
+    /** @param until the latest [BinnedPhoto.deletedAt] that the user saw. Photos deleted later stay. */
+    suspend fun emptyBin(albumId: String, until: String): Deletion
+
+    /** Finds the photos of the album and its recycle bin that are identical to files with these SHA-256 digests. */
+    suspend fun findPhotos(albumId: String, digests: Collection<String>): List<KnownPhoto>
 
     /** Starts reading images. The reader may keep links to private photos, so it belongs to one user. */
     fun photoReader(): PhotoReader

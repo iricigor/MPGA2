@@ -84,6 +84,38 @@ class GalleryApi(
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion =
         change(url("albums", albumId, "photos", photoId), "DELETE") { json.decodeFromString<Deletion>(it) }
 
+    override suspend fun recycleBin(albumId: String): List<BinnedPhoto> =
+        list(url("albums", albumId, "bin")) { body ->
+            // Read twice, because a binned photo is a photo with a few more fields.
+            val photos = json.decodeFromString<Page<PhotoJson>>(body)
+            val deletions = json.decodeFromString<Page<BinnedJson>>(body).items
+            Page(photos.items.zip(deletions) { photo, deletion -> deletion.of(photo.toPhoto()) }, photos.cursor)
+        }.distinctBy { it.photo.id }.sortedByDescending(BinnedPhoto::deletedAt)
+
+    override suspend fun restorePhoto(albumId: String, photoId: String) =
+        change(url("albums", albumId, "bin", photoId, "restore"), "POST", "{}".toRequestBody(JSON)) { }
+
+    override suspend fun deletePermanently(albumId: String, photoId: String): Deletion =
+        change(url("albums", albumId, "bin", photoId), "DELETE") { json.decodeFromString<Deletion>(it) }
+
+    override suspend fun emptyBin(albumId: String, until: String): Deletion {
+        val target = url("albums", albumId, "bin").newBuilder().addQueryParameter("until", until).build()
+        var isPending = false
+        do {
+            // The service deletes a limited number of photos at once.
+            val result = change(target, "DELETE") { json.decodeFromString<BinDeletionJson>(it) }
+            isPending = isPending || result.cleanupPending
+        } while (result.remaining)
+        return Deletion(isPending)
+    }
+
+    override suspend fun findPhotos(albumId: String, digests: Collection<String>): List<KnownPhoto> =
+        digests.distinct().chunked(MAX_COMPARED_FILES).flatMap { some ->
+            change(url("albums", albumId, "duplicates"), "POST", jsonBody(DigestsInput(some))) { body ->
+                json.decodeFromString<Page<KnownJson>>(body).items.map(KnownJson::toKnown)
+            }
+        }
+
     override suspend fun addMember(albumId: String, input: MemberInput): Member =
         change(url("albums", albumId, "users"), "POST", jsonBody(input)) { json.decodeFromString<Member>(it) }
 
@@ -115,7 +147,7 @@ class GalleryApi(
     }
 
     private inline fun <reified T> jsonBody(value: T): RequestBody =
-        json.encodeToString(value).toRequestBody("application/json".toMediaType())
+        json.encodeToString(value).toRequestBody(JSON)
 
     override suspend fun album(id: String): Album =
         get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
@@ -144,7 +176,7 @@ class GalleryApi(
         }
 
     suspend fun photoLink(image: PhotoImage): PhotoLink =
-        get(url("albums", image.albumId, "photos", image.photoId, image.variant.path)) {
+        get(url("albums", image.albumId, if (image.isBinned) "bin" else "photos", image.photoId, image.variant.path)) {
             json.decodeFromString<PhotoLinkJson>(it).toLink()
         }
 
@@ -221,7 +253,7 @@ class GalleryApi(
 @Serializable
 private class Page<T>(
     val items: List<T>,
-    val cursor: String?,
+    val cursor: String? = null,
     val canCreate: Boolean? = null,
     val canViewStorage: JsonElement? = null,
 ) {
@@ -240,6 +272,7 @@ private class AlbumJson(
     val coverPhotoId: String? = null,
     val etag: String = "",
     val createdAt: String? = null,
+    val binDays: Int = 0,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -252,6 +285,7 @@ private class AlbumJson(
         coverPhotoId = coverPhotoId,
         etag = etag,
         createdAt = createdAt,
+        binDays = binDays,
     )
 }
 
@@ -266,13 +300,33 @@ private class PhotoJson(
     val uploadedAt: String = "",
     val width: Int = 0,
     val height: Int = 0,
+    val digest: String = "",
     val properties: List<List<String>> = emptyList(),
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
         captured = properties.find { it.firstOrNull() == DATE_TAKEN }?.getOrNull(1).orEmpty().asCaptured(),
-        fileDate, uploadedAt, width, height,
+        fileDate, uploadedAt, width, height, digest,
     )
+}
+
+/** What a photo of the recycle bin tells in addition. */
+@Serializable
+private class BinnedJson(val deletedAt: String, val deletedBy: String, val expiresAt: String) {
+    init {
+        Instant.parse(deletedAt)
+        Instant.parse(expiresAt)
+    }
+
+    fun of(photo: Photo) = BinnedPhoto(photo, deletedAt, deletedBy, expiresAt)
+}
+
+@Serializable
+private class BinDeletionJson(val cleanupPending: Boolean = false, val remaining: Boolean = false)
+
+@Serializable
+private class KnownJson(val digest: String, val id: String, val name: String, val inBin: Boolean = false) {
+    fun toKnown() = KnownPhoto(digest, id, name, inBin)
 }
 
 @Serializable
@@ -314,7 +368,15 @@ private class RoleInput(val role: Role)
 @Serializable
 private class DateInput(val photoIds: List<String>, val date: String)
 
+@Serializable
+private class DigestsInput(val digests: List<String>)
+
+private val JSON = "application/json".toMediaType()
+
 /** The gallery service changes at most this many photos at once. */
 private const val MAX_DATED_PHOTOS = 50
+
+/** The gallery service looks for at most this many files at once. */
+private const val MAX_COMPARED_FILES = 200
 
 private const val DATES_NOT_SUPPORTED = "This gallery service cannot save photo dates yet. Nothing was changed."

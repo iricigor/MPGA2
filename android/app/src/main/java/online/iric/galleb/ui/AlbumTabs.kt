@@ -120,7 +120,9 @@ fun Role.meaning(): String = stringResource(
 )
 
 @Composable
-fun AlbumFacts(model: AlbumViewModel, gallery: GalleryViewModel, page: AlbumPage, onBack: () -> Unit) {
+fun AlbumFacts(
+    model: AlbumViewModel, gallery: GalleryViewModel, page: AlbumPage, onTool: (AlbumTool) -> Unit, onBack: () -> Unit,
+) {
     val album = page.album
     val details = album.details ?: return
     val mutation by model.mutations.state.collectAsStateWithLifecycle()
@@ -142,6 +144,7 @@ fun AlbumFacts(model: AlbumViewModel, gallery: GalleryViewModel, page: AlbumPage
     Fact(stringResource(R.string.location), details.location.ifBlank { notSet })
     Fact(stringResource(R.string.description), details.description.ifBlank { notSet })
     localDay(details.createdAt)?.let { Fact(stringResource(R.string.details_created), LocalResources.current.formatDate(it)) }
+    if (details.role.canEdit) AlbumTools(details, onTool)
     if (details.role == Role.Admin) {
         Heading(stringResource(R.string.delete_this_album), 20.sp, Modifier.padding(top = 40.dp, bottom = 8.dp))
         MutedText(stringResource(R.string.delete_this_album_note), Modifier.padding(bottom = 12.dp))
@@ -153,7 +156,10 @@ fun AlbumFacts(model: AlbumViewModel, gallery: GalleryViewModel, page: AlbumPage
             false
         }
     }
-    if (deleting) ConfirmDeletion(stringResource(R.string.delete_album_named, album.title), model.mutations, { deleting = false }, gallery.isDemo) {
+    if (deleting) ConfirmDeletion(
+        stringResource(R.string.delete_album_named, album.title), model.mutations, { deleting = false }, gallery.isDemo,
+        text = if (details.binDays > 0) stringResource(R.string.delete_album_text) else null,
+    ) {
         model.mutations.run(onSuccess = {
             deleting = false
             gallery.mutations.reportCleanup(model.mutations.state.value.cleanupPending)

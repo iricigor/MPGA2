@@ -1,5 +1,6 @@
 package online.iric.galleb.gallery
 
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -9,6 +10,9 @@ import okio.source
 
 private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
 private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
+
+/** The gallery service keeps deleted photos for as many days. */
+private const val BIN_DAYS = 30
 
 /**
  * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
@@ -25,8 +29,17 @@ class DemoGallery(
     private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
     private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
 ) : GallerySource {
-    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray) {
-        fun dated(date: String) = StoredPhoto(photo.copy(date = date), details, bytes)
+    /** @property number tells the position in the album, also after the photo was deleted and restored. */
+    private class StoredPhoto(val photo: Photo, val details: PhotoDetails, val bytes: ByteArray, val number: Int) {
+        fun dated(date: String) = StoredPhoto(photo.copy(date = date), details, bytes, number)
+    }
+
+    private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
+        val deletedAt: Instant = Instant.now()
+
+        fun toBinned() = BinnedPhoto(
+            stored.photo, deletedAt.toString(), deletedBy, (deletedAt + Duration.ofDays(BIN_DAYS.toLong())).toString(),
+        )
     }
 
     private data class StoredAlbum(
@@ -34,12 +47,15 @@ class DemoGallery(
         val input: AlbumInput,
         val members: List<Member>,
         val photos: List<StoredPhoto> = emptyList(),
+        /** The latest first. */
+        val bin: List<DeletedPhoto> = emptyList(),
         val coverPhotoId: String? = null,
         val createdAt: String = Instant.now().toString(),
     )
 
     @Volatile
     private var albums = emptyList<StoredAlbum>()
+    private var addedPhotos = 0
 
     override val canCreateAlbums = true
 
@@ -121,9 +137,11 @@ class DemoGallery(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo {
         find(albumId)
-        val used = albums.sumOf { album -> album.photos.sumOf { it.bytes.size.toLong() } }
+        val used = albums.sumOf { album ->
+            (album.photos + album.bin.map { it.stored }).sumOf { it.bytes.size.toLong() }
+        }
         if (used + file.bytes.size > capacity) {
-            reject("The demo has no memory left for this photo. Delete other photos first.")
+            reject("The demo has no memory left for this photo. Delete other photos first, also from the recycle bin.")
         }
         val details = inspect(file)
         val photo = Photo(
@@ -133,20 +151,57 @@ class DemoGallery(
             uploadedAt = Instant.now().toString(),
             width = details.width,
             height = details.height,
+            digest = sha256(file.bytes),
         )
-        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes)) }
+        change(albumId) { it.copy(photos = it.photos + StoredPhoto(photo, details, file.bytes, ++addedPhotos)) }
         progress(100)
         return photo
     }
 
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {
-        change(albumId) { album -> album.copy(photos = album.photos.filter { it.photo.id != photoId }) }
+        change(albumId) { album ->
+            val deleted = album.photos.filter { it.photo.id == photoId }.map { DeletedPhoto(it, name) }
+            album.copy(
+                photos = album.photos.filter { it.photo.id != photoId },
+                bin = deleted + album.bin,
+                coverPhotoId = album.coverPhotoId.takeIf { it != photoId },
+            )
+        }
         return Deletion()
+    }
+
+    override suspend fun recycleBin(albumId: String): List<BinnedPhoto> = find(albumId).bin.map { it.toBinned() }
+
+    override suspend fun restorePhoto(albumId: String, photoId: String) {
+        val restored = binned(albumId, photoId)
+        change(albumId) { album ->
+            album.copy(photos = (album.photos + restored).sortedBy { it.number }, bin = album.bin.without(photoId))
+        }
+    }
+
+    override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
+        binned(albumId, photoId)
+        change(albumId) { album -> album.copy(bin = album.bin.without(photoId)) }
+        return Deletion()
+    }
+
+    override suspend fun emptyBin(albumId: String, until: String): Deletion {
+        val latest = Instant.parse(until)
+        change(albumId) { album -> album.copy(bin = album.bin.filter { it.deletedAt > latest }) }
+        return Deletion()
+    }
+
+    override suspend fun findPhotos(albumId: String, digests: Collection<String>): List<KnownPhoto> {
+        val album = find(albumId)
+        val known = album.photos.map { KnownPhoto(it.photo.digest, it.photo.id, it.photo.name) } +
+            album.bin.map { KnownPhoto(it.stored.photo.digest, it.stored.photo.id, it.stored.photo.name, inBin = true) }
+        return known.filter { it.digest in digests }.distinctBy(KnownPhoto::digest)
     }
 
     /** Every variant is the original, which the app scales down while it decodes it. */
     override fun photoReader() = PhotoReader { image ->
-        stored(image.albumId, image.photoId).bytes.inputStream().source().buffer()
+        val photo = if (image.isBinned) binned(image.albumId, image.photoId) else stored(image.albumId, image.photoId)
+        photo.bytes.inputStream().source().buffer()
     }
 
     private fun find(albumId: String): StoredAlbum =
@@ -155,6 +210,12 @@ class DemoGallery(
     private fun stored(albumId: String, photoId: String): StoredPhoto =
         find(albumId).photos.find { it.photo.id == photoId }
             ?: throw GalleryException(Problem.Failed(404, "This photo no longer exists."))
+
+    private fun binned(albumId: String, photoId: String): StoredPhoto =
+        find(albumId).bin.find { it.stored.photo.id == photoId }?.stored
+            ?: throw GalleryException(Problem.Failed(404, "This photo is no longer in the recycle bin."))
+
+    private fun List<DeletedPhoto>.without(photoId: String) = filter { it.stored.photo.id != photoId }
 
     private fun member(albumId: String, memberId: String): Member =
         find(albumId).members.find { it.id == memberId }
@@ -179,6 +240,7 @@ class DemoGallery(
                 photoCount = photos.size,
                 coverPhotoId = cover?.photo?.id,
                 createdAt = createdAt,
+                binDays = BIN_DAYS,
             ),
         )
     }

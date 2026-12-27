@@ -10,6 +10,8 @@ import online.iric.galleb.gallery.Problem
 data class MutationState(
     val busy: Boolean = false, val problem: Problem? = null,
     val completed: Boolean = false, val cleanupPending: Boolean = false,
+    /** What was done, when there is more to tell than that it was saved. */
+    val message: String? = null,
 )
 
 class Mutations(private val scope: CoroutineScope, private val refresh: suspend () -> Unit) {
@@ -25,14 +27,14 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
         _state.value = MutationState(completed = true, cleanupPending = pending)
     }
 
-    fun run(onSuccess: () -> Unit = {}, change: suspend () -> Boolean) {
+    fun run(onSuccess: () -> Unit = {}, message: String? = null, change: suspend () -> Boolean) {
         if (_state.value.busy) return
         _state.value = MutationState(busy = true)
         scope.launch {
             try {
                 val pending = change()
                 refresh()
-                _state.value = MutationState(completed = true, cleanupPending = pending)
+                _state.value = MutationState(completed = true, cleanupPending = pending, message = message)
                 onSuccess()
             } catch (e: GalleryException) {
                 _state.value = MutationState(problem = e.problem)

@@ -69,18 +69,24 @@ fun AlbumScreen(album: AlbumViewModel, gallery: GalleryViewModel, header: Header
     val place = rememberPhotoPlace()
     var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
     LaunchedEffect(menu.jump) {
         val jump = menu.jump ?: return@LaunchedEffect
         menu.jump = null
         tab = AlbumTab.Photos
+        tool = null
         place.showMonth(jump.key)
     }
     val index = photos.indexOfFirst { it.id == viewedId }
-    if (page == null || index < 0) {
+    val openTool = tool.takeIf { page?.album?.details?.role?.canEdit == true }
+    if (page != null && openTool != null) {
+        AlbumToolPage(openTool, album, gallery, page, header, onBack = { tool = null })
+    } else if (page == null || index < 0) {
         AlbumPage(
             album, gallery, load, periods, place, header, tab,
             onTab = { tab = it },
             onOpen = { viewedId = it.id },
+            onTool = { tool = it },
             onBack,
         )
     } else {
@@ -118,6 +124,7 @@ private fun AlbumPage(
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
+    onTool: (AlbumTool) -> Unit,
     onBack: () -> Unit,
 ) {
     val page = load.data
@@ -148,6 +155,7 @@ private fun AlbumPage(
             if (page != null) Introduction(page)
             if (album != null && canEdit) {
                 PhoneUploadButton(album, gallery)
+                UploadCheckMessage(gallery.uploadCheck, album.id)
                 UploadHistory(gallery)
             }
             MutationMessage(model.mutations)
@@ -163,7 +171,7 @@ private fun AlbumPage(
                     when (tab) {
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place)
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
-                        AlbumTab.Details -> AlbumFacts(model, gallery, page, onBack)
+                        AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
                     }
                 }
             }
