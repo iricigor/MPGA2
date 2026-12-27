@@ -544,7 +544,9 @@ theme changes. The sun/moon button on the sign-in page and gallery header
 switches directly between Light and Dark and saves that choice on the phone.
 Global administrators can open Storage from the page header,
 with measured file totals, per-album and unassigned usage, and a separate
-application-wide Table estimate. Storage permission comes only from
+application-wide Table estimate. Albums can be searched by title and sorted as on
+the website, without affecting totals or unassigned files.
+Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
 The app has no demo, and keeps photos
 and upload history in memory only, never in the phone's storage.

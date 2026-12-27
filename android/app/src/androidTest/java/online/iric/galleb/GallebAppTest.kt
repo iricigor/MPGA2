@@ -14,18 +14,21 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -200,6 +203,49 @@ class GallebAppTest {
         compose.onNodeWithText("Log in with Google").performClick()
         waitFor("Albums")
         compose.onNodeWithText("Storage").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchesAndSortsStorageAlbums() {
+        waitFor("Albums")
+        gallery.canViewStorage = true
+        gallery.storageAnswer = FakeGallery.Answer(200, """{"measuredAt":"2026-12-27T12:00:00Z","albums":[
+            {"id":"a","title":"Alps storage","original":1024,"preview":0,"thumbnail":0,"total":1024},
+            {"id":"b","title":"Beach storage","original":0,"preview":2048,"thumbnail":0,"total":2048}],
+            "blobs":{"original":1024,"preview":2048,"thumbnail":4096,"total":7168},
+            "unassigned":{"original":0,"preview":0,"thumbnail":4096,"total":4096},"tableEstimate":1024}""")
+        compose.onNodeWithText("Ada Lovelace · Profile").performClick()
+        waitFor("Storage")
+        compose.onNodeWithText("Storage").performClick()
+        waitFor("Total: 7 KiB")
+        val list = compose.onNode(hasScrollToNodeAction())
+        fun top(text: String): Float {
+            list.performScrollToNode(hasText("Files outside current albums"))
+            return compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        }
+        assertTrue(top("Beach storage") < top("Alps storage"))
+
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Sort by").performScrollTo().performClick()
+        waitFor("Largest originals")
+        compose.onNodeWithText("Largest originals").performClick()
+        compose.waitUntilDoesNotExist(hasText("Smallest first"))
+        assertTrue(top("Alps storage") < top("Beach storage"))
+
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Find an album").performScrollTo().performTextInput(" BEACH ")
+        list.performScrollToNode(hasText("Files outside current albums"))
+        compose.onNodeWithText("Alps storage").assertDoesNotExist()
+        compose.onNodeWithText("Beach storage").assertExists()
+        compose.activityRule.scenario.recreate()
+        waitFor("Total: 7 KiB")
+        compose.onNodeWithText("Largest originals").assertExists()
+        compose.onNodeWithText("Alps storage").assertDoesNotExist()
+
+        compose.onNodeWithText("Find an album").performScrollTo().performTextReplacement("city")
+        waitFor("No albums match your search.")
+        compose.onNodeWithText("Total: 7 KiB").assertExists()
+        list.performScrollToNode(hasText("Files outside current albums"))
     }
 
     @Test
