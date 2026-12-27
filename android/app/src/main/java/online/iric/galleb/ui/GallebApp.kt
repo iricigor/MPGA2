@@ -1,0 +1,128 @@
+package online.iric.galleb.ui
+
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
+import online.iric.galleb.R
+import online.iric.galleb.Services
+import online.iric.galleb.auth.Account
+import online.iric.galleb.auth.AuthStatus
+import online.iric.galleb.auth.Provider
+import online.iric.galleb.auth.SessionState
+import online.iric.galleb.gallery.Problem
+import online.iric.galleb.ui.theme.GallebTheme
+import online.iric.galleb.ui.theme.pageBackground
+
+@Serializable
+internal data object AlbumsRoute
+
+@Serializable
+internal data class AlbumRoute(val id: String)
+
+@Serializable
+internal data object ProfileRoute
+
+@Composable
+fun GallebApp(services: Services) {
+    val session by services.signIn.state.collectAsStateWithLifecycle()
+    GallebTheme {
+        Box(Modifier.fillMaxSize().pageBackground()) {
+            val status = session.status
+            when {
+                status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
+                    key(status.account.id) { Gallery(services, status.account, session.provider) }
+                status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
+                else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
+            }
+        }
+    }
+}
+
+/** Usually takes a moment only, so the text waits to avoid a flash. */
+@Composable
+private fun LoadingAuthentication() {
+    var isSlow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(600.milliseconds)
+        isSlow = true
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (isSlow) MutedText(stringResource(R.string.loading_authentication), Modifier.announced())
+    }
+}
+
+/** Everything that a signed-in user sees. Its view models, and with them the photos, are gone after signing out. */
+@Composable
+private fun Gallery(services: Services, account: Account, provider: Provider?) {
+    CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
+        val context = LocalContext.current.applicationContext
+        val gallery = viewModel { GalleryViewModel(services, context) }
+        val albums by gallery.albums.state.collectAsStateWithLifecycle()
+        if (albums.problem == Problem.NoAccess) {
+            NoAccessScreen(gallery, account, services.signIn::signOut)
+        } else {
+            Pages(gallery, account, provider, services.signIn::signOut)
+        }
+    }
+}
+
+@Composable
+private fun Pages(gallery: GalleryViewModel, account: Account, provider: Provider?, onSignOut: () -> Unit) {
+    val navigation = rememberNavController()
+    val header = Header(
+        account,
+        onProfile = { navigation.navigate(ProfileRoute) { launchSingleTop = true } },
+        onSignOut = onSignOut,
+    )
+    NavHost(
+        navigation,
+        startDestination = AlbumsRoute,
+        enterTransition = { fadeIn(tween(200)) },
+        exitTransition = { fadeOut(tween(200)) },
+    ) {
+        composable<AlbumsRoute> { entry ->
+            AlbumsScreen(
+                gallery,
+                header,
+                onOpen = { album ->
+                    // Ignores a second tap while the album opens.
+                    if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) navigation.navigate(AlbumRoute(album.id))
+                },
+            )
+        }
+        composable<AlbumRoute> { entry ->
+            val id = entry.toRoute<AlbumRoute>().id
+            val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
+            AlbumScreen(album, gallery, header, onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) })
+        }
+        composable<ProfileRoute> {
+            ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
+        }
+    }
+}
