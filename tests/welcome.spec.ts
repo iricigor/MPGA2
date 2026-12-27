@@ -65,35 +65,55 @@ async function openWelcome(page: Page) {
   });
 }
 
-test("appearance follows the system unless overridden and applies before app startup", async ({ page }) => {
+test("appearance uses the system only initially and toggles saved light and dark themes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openWelcome(page);
-  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  const appearance = page.locator("#appearance");
   const body = page.locator("body");
   const dark = "rgb(243, 246, 250)";
   const light = "rgb(36, 36, 36)";
-  await expect(appearance).toHaveValue("system");
+  await expect(appearance).toHaveAccessibleName("Switch to light theme");
+  await expect(appearance.locator(".appearance-moon")).toBeVisible();
+  await expect(appearance.locator(".appearance-sun")).toBeHidden();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
   await expect(body).toHaveCSS("color", dark);
   await page.emulateMedia({ colorScheme: "light" });
-  await expect(body).toHaveCSS("color", light);
-  await appearance.selectOption("dark");
   await expect(body).toHaveCSS("color", dark);
   await page.reload();
-  await expect(appearance).toHaveValue("dark");
+  await expect(appearance).toHaveAccessibleName("Switch to light theme");
   await expect(body).toHaveCSS("color", dark);
   for (const path of ["privacy", "terms"]) {
     await page.goto(`http://welcome.test/${path}.html`);
     await expect(body).toHaveCSS("color", dark);
   }
   await page.goto("http://welcome.test/");
-  await appearance.selectOption("light");
+  await appearance.focus();
+  await page.keyboard.press("Enter");
+  await expect(appearance).toHaveAccessibleName("Switch to dark theme");
+  await expect(appearance.locator(".appearance-sun")).toBeVisible();
+  await expect(appearance.locator(".appearance-moon")).toBeHidden();
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(body).toHaveCSS("color", light);
-  await appearance.selectOption("system");
-  await expect(body).toHaveCSS("color", dark);
   await page.reload();
-  await expect(appearance).toHaveValue("system");
+  await expect(body).toHaveCSS("color", light);
+  await expect(appearance).toHaveAccessibleName("Switch to dark theme");
+  await appearance.click();
+  await expect(body).toHaveCSS("color", dark);
 });
+
+for (const saved of ["system", "invalid"]) {
+  test(`appearance replaces a legacy ${saved} preference with a fixed theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await openWelcome(page);
+    await page.evaluate((value) => localStorage.setItem("galleb.appearance", value), saved);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", "light");
+    expect(await page.evaluate(() => localStorage.getItem("galleb.appearance"))).toBe("light");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", "light");
+  });
+}
 
 for (const [width, height] of [
   [360, 640],

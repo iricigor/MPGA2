@@ -37,21 +37,26 @@
 [data-appearance] .appearance {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  justify-content: center;
   max-width: 100%;
   font-size: 0.9375rem;
 }
 
 #appearance {
-  min-height: 44px;
-  padding: 8px 10px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 10px;
   font: inherit;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--control-border);
   border-radius: 8px;
   cursor: pointer;
+}
+
+:root[data-appearance="light"] .appearance-moon,
+:root[data-appearance="dark"] .appearance-sun {
+  display: none;
 }
 
 #appearance:hover {

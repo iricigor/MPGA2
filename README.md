@@ -11,8 +11,8 @@ My Photo Gallery App, attempt two
 
 The full product is described in the [product requirements](docs/PRD.md).
 
-Choose **Appearance** on the homepage or in the gallery header. **System**
-follows your device's current theme. **Light** and **Dark** override it.
+Use the sun/moon button on the homepage or in the gallery header to switch
+between **Light** and **Dark**. Your device's theme sets the initial choice only.
 The choice is saved in this browser and also applies to the policy pages.
 
 ## Galleb public policies

@@ -328,7 +328,7 @@ body.gallery-open {
   font-weight: 600;
 }
 
-#gallery :is(input, select:not(:where(#appearance)), textarea) {
+#gallery :is(input, select, textarea) {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
