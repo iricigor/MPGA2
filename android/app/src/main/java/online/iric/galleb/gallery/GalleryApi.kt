@@ -28,17 +28,18 @@ class GalleryApi(
     private val origin: HttpUrl,
     http: OkHttpClient,
     private val token: suspend (fresh: Boolean) -> String?,
-) {
+) : GallerySource {
+    private val photoHttp = http
     private val http = http.newBuilder().callTimeout(Duration.ofSeconds(30)).build()
     private val storageHttp = http.newBuilder().callTimeout(Duration.ofSeconds(120))
         .readTimeout(Duration.ofSeconds(120)).build()
     private val json = Json { ignoreUnknownKeys = true }
-    var canCreateAlbums: Boolean = false
+    override var canCreateAlbums: Boolean = false
         private set
 
     suspend fun albums(): List<Album> = albumListing().items
 
-    suspend fun albumListing(): AlbumListing {
+    override suspend fun albumListing(): AlbumListing {
         canCreateAlbums = false
         var canCreate = false
         var canViewStorage = false
@@ -53,26 +54,26 @@ class GalleryApi(
         return AlbumListing(items, canCreate, canViewStorage)
     }
 
-    suspend fun storage(): StorageUsage =
+    override suspend fun storage(): StorageUsage =
         get(url("storage"), storageHttp) { json.decodeFromString<StorageUsage>(it).validated() }
 
-    suspend fun members(albumId: String): List<Member> =
+    override suspend fun members(albumId: String): List<Member> =
         list(url("albums", albumId, "users")) { json.decodeFromString<Page<Member>>(it) }.distinctBy(Member::id)
 
-    suspend fun createAlbum(input: AlbumInput): Album =
+    override suspend fun createAlbum(input: AlbumInput): Album =
         change(url("albums"), "POST", jsonBody(input)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
 
-    suspend fun updateAlbum(album: Album, input: AlbumInput): Album =
+    override suspend fun updateAlbum(album: Album, input: AlbumInput): Album =
         change(url("albums", album.id), "PATCH", jsonBody(input), album.details?.etag) {
             json.decodeFromString<AlbumJson>(it).toAlbum()
         }
 
-    suspend fun setCover(albumId: String, photoId: String): Album =
+    override suspend fun setCover(albumId: String, photoId: String): Album =
         change(url("albums", albumId, "cover"), "PUT", jsonBody(CoverInput(photoId))) {
             json.decodeFromString<AlbumJson>(it).toAlbum()
         }
 
-    suspend fun deleteAlbum(album: Album): Deletion = try {
+    override suspend fun deleteAlbum(album: Album): Deletion = try {
         change(url("albums", album.id), "DELETE", etag = album.details?.etag) {
             if (it.isBlank() || it == "null") Deletion() else json.decodeFromString<Deletion>(it)
         }
@@ -80,20 +81,26 @@ class GalleryApi(
         if ((e.problem as? Problem.Failed)?.status == 404) Deletion() else throw e
     }
 
-    suspend fun deletePhoto(albumId: String, photoId: String): Deletion =
+    override suspend fun deletePhoto(albumId: String, photoId: String): Deletion =
         change(url("albums", albumId, "photos", photoId), "DELETE") { json.decodeFromString<Deletion>(it) }
 
-    suspend fun addMember(albumId: String, input: MemberInput): Member =
+    override suspend fun addMember(albumId: String, input: MemberInput): Member =
         change(url("albums", albumId, "users"), "POST", jsonBody(input)) { json.decodeFromString<Member>(it) }
 
-    suspend fun setRole(albumId: String, member: Member, role: Role): Member =
+    override suspend fun setRole(albumId: String, member: Member, role: Role): Member =
         change(url("albums", albumId, "users", member.id), "PATCH", jsonBody(RoleInput(role)), member.etag) {
             json.decodeFromString<Member>(it)
         }
 
-    suspend fun removeMember(albumId: String, member: Member) {
+    override suspend fun removeMember(albumId: String, member: Member) {
         change(url("albums", albumId, "users", member.id), "DELETE", etag = member.etag) { Unit }
     }
+
+    override suspend fun addPhoto(
+        albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
+    ): Photo = upload(albumId, batch, index, file.name, file.body(progress))
+
+    override fun photoReader(): PhotoReader = PhotoDownloads(PhotoLinks(::photoLink), photoHttp)
 
     suspend fun upload(albumId: String, batch: String, index: Int, name: String, body: RequestBody): Photo {
         val target = url("albums", albumId, "photos").newBuilder()
@@ -105,14 +112,14 @@ class GalleryApi(
     private inline fun <reified T> jsonBody(value: T): RequestBody =
         json.encodeToString(value).toRequestBody("application/json".toMediaType())
 
-    suspend fun album(id: String): Album =
+    override suspend fun album(id: String): Album =
         get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
 
-    suspend fun photos(albumId: String): List<Photo> =
+    override suspend fun photos(albumId: String): List<Photo> =
         list(url("albums", albumId, "photos")) { json.decodeFromString<Page<Photo>>(it) }
             .distinctBy(Photo::id)
 
-    suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
+    override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
         get(url("albums", albumId, "photos", photoId)) {
             json.decodeFromString<PhotoDetailsJson>(it).toDetails()
         }

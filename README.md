@@ -121,6 +121,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
+- The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
 Google/Microsoft sign-in now loads the server-backed gallery. Albums, memberships
@@ -547,8 +548,13 @@ application-wide Table estimate. Albums can be searched by title and sorted as o
 the website, without affecting totals or unassigned files.
 Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
-The app has no demo, and keeps photos
-and upload history in memory only, never in the phone's storage.
+**Continue as demo admin** opens the account-free demo on the start page, on the
+loading page when Clerk keeps it waiting, and on the page for accounts without
+access, after signing out. `DemoGallery` replaces the API behind the same gallery
+screens, so the demo has no reference to the network or a session. Its photos
+are the unchanged originals, limited to a third of the app's memory; it survives
+rotation and switching apps, and ends on logout or when Android closes the app.
+Photos and upload history are kept in memory only, never in the phone's storage.
 
 Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
 PhotoGalleryApp Development and the deployed development API. Installing a debug

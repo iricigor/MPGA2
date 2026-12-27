@@ -10,7 +10,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import online.iric.galleb.auth.SessionState.Notice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,6 +80,49 @@ class SignInControllerTest {
         assertEquals(SessionState(AuthStatus.SignedOut), controller.state.value)
     }
 
+    @Test
+    fun `opens and leaves the demo without the sign-in service`() = runTest {
+        for (status in listOf(AuthStatus.Loading, AuthStatus.Unavailable, AuthStatus.SignedOut)) {
+            val controller = start(status)
+            controller.openDemo()
+            val demo = controller.state.value.demo
+            assertNotNull(demo)
+            controller.signOut()
+            runCurrent()
+            assertEquals(SessionState(status), controller.state.value)
+            controller.openDemo()
+            assertNotSame(demo, controller.state.value.demo)
+        }
+        assertEquals(0, authentication.signOuts)
+    }
+
+    @Test
+    fun `keeps the demo open when the sign-in service becomes available`() = runTest {
+        val controller = start(AuthStatus.Loading)
+        controller.openDemo()
+        val demo = controller.state.value.demo
+        authentication.status.value = AuthStatus.SignedOut
+        runCurrent()
+        assertSame(demo, controller.state.value.demo)
+    }
+
+    @Test
+    fun `opens the demo instead of a session only after signing out`() = runTest {
+        val controller = start(user)
+        authentication.canSignOut = false
+        controller.signOutAndOpenDemo()
+        advanceTimeBy(10.seconds)
+        assertEquals(1, authentication.signOuts)
+        assertNull(controller.state.value.demo)
+
+        authentication.canSignOut = true
+        controller.signOutAndOpenDemo()
+        runCurrent()
+        assertEquals(AuthStatus.SignedOut, controller.state.value.status)
+        assertNotNull(controller.state.value.demo)
+        assertNull(controller.state.value.notice)
+    }
+
     private fun TestScope.start(status: AuthStatus): SignInController {
         authentication.status.value = status
         return SignInController(authentication, backgroundScope).also { runCurrent() }
@@ -85,11 +131,13 @@ class SignInControllerTest {
     private class FakeAuthentication : Authentication {
         override val status = MutableStateFlow<AuthStatus>(AuthStatus.Loading)
         var onSignIn: suspend () -> SignInResult = { SignInResult.Completed }
-
+                var canSignOut = true
+                var signOuts = 0
         override suspend fun signIn(provider: Provider) = onSignIn()
 
         override suspend fun signOut() {
-            status.value = AuthStatus.SignedOut
+            signOuts++
+            if (canSignOut) status.value = AuthStatus.SignedOut
         }
 
         override fun retry() = Unit

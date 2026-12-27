@@ -1,0 +1,52 @@
+package online.iric.galleb.gallery
+
+import okio.BufferedSource
+
+/** Where the screens get their albums and photos from. Every failure is a [GalleryException]. */
+interface GallerySource {
+    /** What the latest [albumListing] told. */
+    val canCreateAlbums: Boolean
+
+    suspend fun albumListing(): AlbumListing
+
+    suspend fun storage(): StorageUsage
+
+    suspend fun createAlbum(input: AlbumInput): Album
+
+    suspend fun updateAlbum(album: Album, input: AlbumInput): Album
+
+    suspend fun setCover(albumId: String, photoId: String): Album
+
+    suspend fun deleteAlbum(album: Album): Deletion
+
+    suspend fun album(id: String): Album
+
+    suspend fun members(albumId: String): List<Member>
+
+    suspend fun addMember(albumId: String, input: MemberInput): Member
+
+    suspend fun setRole(albumId: String, member: Member, role: Role): Member
+
+    suspend fun removeMember(albumId: String, member: Member)
+
+    suspend fun photos(albumId: String): List<Photo>
+
+    suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails
+
+    /**
+     * Adds a photo.
+     *
+     * @param batch identifies the photo together with [index], so that trying again does not add it twice.
+     * @param progress receives the percentage sent.
+     */
+    suspend fun addPhoto(albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit): Photo
+
+    suspend fun deletePhoto(albumId: String, photoId: String): Deletion
+
+    /** Starts reading images. The reader may keep links to private photos, so it belongs to one user. */
+    fun photoReader(): PhotoReader
+}
+
+fun interface PhotoReader {
+    suspend fun read(image: PhotoImage): BufferedSource
+}

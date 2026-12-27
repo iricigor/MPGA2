@@ -72,14 +72,20 @@ fun AlbumEditor(album: Album?, mutations: Mutations, onClose: () -> Unit, onSave
 }
 
 @Composable
-fun ConfirmDeletion(title: String, mutations: Mutations, onClose: () -> Unit, onDelete: () -> Unit) {
+fun ConfirmDeletion(
+    title: String,
+    mutations: Mutations,
+    onClose: () -> Unit,
+    isDemo: Boolean,
+    onDelete: () -> Unit,
+) {
     val state by mutations.state.collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = { if (!state.busy) onClose() },
         title = { Text(title) },
         text = {
             Column {
-                Text(stringResource(R.string.delete_warning))
+                Text(stringResource(if (isDemo) R.string.demo_delete_warning else R.string.delete_warning))
                 MutationMessage(mutations)
             }
         },
@@ -113,7 +119,7 @@ fun AlbumActions(model: AlbumViewModel, gallery: GalleryViewModel, album: Album,
         }
     }
     if (sharing) MembersDialog(model, gallery, album, onClose = { sharing = false })
-    if (deleting) ConfirmDeletion(stringResource(R.string.delete_album_named, album.title), model.mutations, { deleting = false }) {
+    if (deleting) ConfirmDeletion(stringResource(R.string.delete_album_named, album.title), model.mutations, { deleting = false }, gallery.isDemo) {
         model.mutations.run(onSuccess = {
             deleting = false
             gallery.mutations.reportCleanup(model.mutations.state.value.cleanupPending)
@@ -142,7 +148,7 @@ fun PhotoActions(model: AlbumViewModel, gallery: GalleryViewModel, album: Album,
     }
     state.problem?.let { Text(it.text(), color = palette.error.text, modifier = Modifier.announced()) }
     if (state.completed && state.cleanupPending) Text(stringResource(R.string.cleanup_pending), Modifier.announced())
-    if (deleting) ConfirmDeletion(stringResource(R.string.delete_photo_named, photo.name), model.mutations, { deleting = false }) {
+    if (deleting) ConfirmDeletion(stringResource(R.string.delete_photo_named, photo.name), model.mutations, { deleting = false }, gallery.isDemo) {
         model.mutations.run(onSuccess = { deleting = false; onDeleted(); gallery.albums.reload() }) {
             gallery.api.deletePhoto(album.id, photo.id).cleanupPending
         }
@@ -189,11 +195,11 @@ private fun MembersDialog(model: AlbumViewModel, gallery: GalleryViewModel, albu
         },
         confirmButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(R.string.close)) } },
     )
-    if (adding) MemberEditor(model.mutations, onClose = { adding = false }) { input, close ->
+    if (adding) MemberEditor(model.mutations, gallery.isDemo, onClose = { adding = false }) { input, close ->
         model.mutations.run(onSuccess = close) { gallery.api.addMember(album.id, input); false }
     }
     val target: Member? = members.data?.find { it.id == removing }
-    if (target != null) ConfirmDeletion(stringResource(R.string.remove_member_named, target.name), model.mutations, { removing = null }) {
+    if (target != null) ConfirmDeletion(stringResource(R.string.remove_member_named, target.name), model.mutations, { removing = null }, gallery.isDemo) {
         model.mutations.run(onSuccess = { removing = null }) { gallery.api.removeMember(album.id, target); false }
     }
 }
@@ -208,7 +214,12 @@ private fun RoleChoice(role: Role, enabled: Boolean, onSelect: (Role) -> Unit) {
 }
 
 @Composable
-private fun MemberEditor(mutations: Mutations, onClose: () -> Unit, onSave: (MemberInput, () -> Unit) -> Unit) {
+private fun MemberEditor(
+    mutations: Mutations,
+    isDemo: Boolean,
+    onClose: () -> Unit,
+    onSave: (MemberInput, () -> Unit) -> Unit,
+) {
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var role by rememberSaveable { mutableStateOf(Role.Reader) }
@@ -218,7 +229,7 @@ private fun MemberEditor(mutations: Mutations, onClose: () -> Unit, onSave: (Mem
         title = { Text(stringResource(R.string.add_member)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.members_add_notice))
+                Text(stringResource(if (isDemo) R.string.demo_members_add_notice else R.string.members_add_notice))
                 OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.profile_name)) }, enabled = !state.busy)
                 OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.profile_email)) }, enabled = !state.busy)
                 Text(role.label())

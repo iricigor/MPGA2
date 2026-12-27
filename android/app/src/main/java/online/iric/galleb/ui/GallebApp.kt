@@ -4,7 +4,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -35,6 +40,8 @@ import online.iric.galleb.auth.Account
 import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
+import online.iric.galleb.auth.demoAccount
+import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.ui.theme.GallebTheme
 import online.iric.galleb.ui.theme.AppearanceSettings
@@ -62,44 +69,66 @@ fun GallebApp(services: Services) {
         GallebTheme(appearance.selected) {
             Box(Modifier.fillMaxSize().pageBackground()) {
                 val status = session.status
+                val demo = session.demo
+                val signIn = services.signIn
                 when {
+                    demo != null -> key(demo) { Gallery(demo, demoAccount, provider = null, signIn::signOut) }
                     status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
-                        key(status.account.id) { Gallery(services, status.account, session.provider) }
-                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication()
-                    else -> SignInScreen(session, services.signIn::signIn, services.signIn::retry)
+                        key(status.account.id) {
+                            Gallery(
+                                services.api, status.account, session.provider, signIn::signOut, signIn::signOutAndOpenDemo,
+                            )
+                        }
+                    status == AuthStatus.Loading && session.progress == null -> LoadingAuthentication(signIn::openDemo)
+                    else -> SignInScreen(session, signIn::signIn, signIn::retry, signIn::openDemo)
         }
         }
                 }
         }
 }
 
-/** Usually takes a moment only, so the text waits to avoid a flash. */
+/** Usually takes a moment only, so the text waits to avoid a flash. When it takes longer, the demo is offered too. */
 @Composable
-private fun LoadingAuthentication() {
+private fun LoadingAuthentication(onDemo: () -> Unit) {
     var isSlow by remember { mutableStateOf(false) }
+    var isStuck by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(600.milliseconds)
         isSlow = true
+        delay(1400.milliseconds)
+        isStuck = true
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (isSlow) MutedText(stringResource(R.string.loading_authentication), Modifier.announced())
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (isSlow) MutedText(stringResource(R.string.loading_authentication), Modifier.announced())
+            if (isStuck) DemoEntry(isEnabled = true, onDemo, Modifier.padding(top = 24.dp).widthIn(max = 360.dp))
+        }
     }
 }
 
-/** Everything that a signed-in user sees. Its view models, and with them the photos, are gone after signing out. */
+/**
+ * Everything that a signed-in user, or the user of the demo, sees. Its view models, and with them the photos, are
+ * gone after signing out.
+ */
 @Composable
-private fun Gallery(services: Services, account: Account, provider: Provider?) {
+private fun Gallery(
+    source: GallerySource,
+    account: Account,
+    provider: Provider?,
+    onSignOut: () -> Unit,
+    onDemo: () -> Unit = {},
+) {
     CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
         val context = LocalContext.current.applicationContext
-        val gallery = viewModel { GalleryViewModel(services, context) }
+        val gallery = viewModel { GalleryViewModel(source, context) }
         val albums by gallery.albums.state.collectAsStateWithLifecycle()
         LaunchedEffect(albums.problem) {
             if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) gallery.uploads.clear()
         }
         if (albums.problem == Problem.NoAccess) {
-            NoAccessScreen(gallery, account, services.signIn::signOut)
+            NoAccessScreen(gallery, account, onSignOut, onDemo)
         } else {
-            Pages(gallery, account, provider, services.signIn::signOut)
+            Pages(gallery, account, provider, onSignOut)
         }
     }
 }

@@ -45,13 +45,14 @@ fun PhoneUploadButton(album: Album, gallery: GalleryViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { denied = false; choosing = false; pick() } else denied = true
     }
-    TextButton(onClick = { choosing = true; denied = false }) { Text(stringResource(R.string.upload_photos)) }
+    val add = stringResource(if (gallery.isDemo) R.string.demo_add_photos else R.string.upload_photos)
+    TextButton(onClick = { choosing = true; denied = false }) { Text(add) }
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
-        title = { Text(stringResource(R.string.upload_photos)) },
+        title = { Text(add) },
         text = {
             Column {
-                Text(stringResource(R.string.upload_notice))
+                Text(stringResource(if (gallery.isDemo) R.string.demo_upload_notice else R.string.upload_notice))
                 if (Build.VERSION.SDK_INT >= 29) Row {
                     Checkbox(location, { location = it })
                     Text(stringResource(R.string.upload_gps))
@@ -79,11 +80,12 @@ fun UploadHistory(gallery: GalleryViewModel) {
     val failed = items.count { it.stage == UploadStage.Failed }
     val succeeded = items.count { it.stage == UploadStage.Succeeded }
     TextButton(onClick = { expanded = !expanded }) {
-        Text(stringResource(R.string.upload_totals, items.size, succeeded, failed), Modifier.announced())
+        val totals = if (gallery.isDemo) R.string.demo_upload_totals else R.string.upload_totals
+        Text(stringResource(totals, items.size, succeeded, failed), Modifier.announced())
     }
     if (expanded) AlertDialog(
         onDismissRequest = { expanded = false },
-        title = { Text(stringResource(R.string.upload_photos)) },
+        title = { Text(stringResource(if (gallery.isDemo) R.string.demo_add_photos else R.string.upload_photos)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items.forEach { item ->
@@ -92,9 +94,13 @@ fun UploadHistory(gallery: GalleryViewModel) {
                         val status = when (item.stage) {
                             UploadStage.Queued -> stringResource(R.string.upload_queued)
                             UploadStage.Reading -> stringResource(R.string.upload_reading)
-                            UploadStage.Uploading -> stringResource(R.string.upload_progress, item.percent, item.attempt)
-                            UploadStage.Processing -> stringResource(R.string.upload_processing)
-                            UploadStage.Succeeded -> stringResource(R.string.upload_succeeded)
+                            UploadStage.Uploading ->
+                                if (gallery.isDemo) stringResource(R.string.demo_upload_progress)
+                                else stringResource(R.string.upload_progress, item.percent, item.attempt)
+                            UploadStage.Processing ->
+                                stringResource(if (gallery.isDemo) R.string.demo_upload_progress else R.string.upload_processing)
+                            UploadStage.Succeeded ->
+                                stringResource(if (gallery.isDemo) R.string.demo_upload_succeeded else R.string.upload_succeeded)
                             UploadStage.Failed -> item.problem?.text().orEmpty()
                         }
                         Text(status, Modifier.announced())

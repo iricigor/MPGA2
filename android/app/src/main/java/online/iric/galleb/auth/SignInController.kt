@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import online.iric.galleb.gallery.DemoGallery
+
+/** The fictional user of the demo. No sign-in service knows this account. */
+val demoAccount = Account("demo", "Demo Admin", "demo.admin@example.com", imageUrl = null, linkedProviders = emptyList())
 
 data class SessionState(
     val status: AuthStatus = AuthStatus.Loading,
@@ -16,6 +20,8 @@ data class SessionState(
     val notice: Notice? = null,
     /** The provider last used to sign in, while the app keeps running. */
     val provider: Provider? = null,
+    /** The open demo, which replaces every other page. It ends on logout, or when the app closes. */
+    val demo: DemoGallery? = null,
 ) {
     enum class Progress { SigningIn, SigningOut }
 
@@ -61,11 +67,35 @@ class SignInController(private val authentication: Authentication, private val s
         }
     }
 
-    fun signOut() = launch(SessionState.Progress.SigningOut) {
-        authentication.signOut()
-        awaitStatus { it !is AuthStatus.SignedIn }
+    /** Leaves the demo without touching the sign-in service, or else signs out. */
+    fun signOut() {
+        if (_state.value.demo != null) {
+            closeDemo()
+        } else {
+            launch(SessionState.Progress.SigningOut) {
+                endSession()
+                null
+            }
+        }
+    }
+
+    /** Opens a new, empty demo. Needs no sign-in service. */
+    fun openDemo() = _state.update { if (it.progress == null) it.copy(notice = null, demo = newDemo()) else it }
+
+    fun closeDemo() = _state.update { it.copy(demo = null) }
+
+    /** Opens the demo only once nobody is signed in any more. */
+    fun signOutAndOpenDemo() = launch(SessionState.Progress.SigningOut) {
+        if (endSession()) _state.update { it.copy(demo = newDemo()) }
         null
     }
+
+    private suspend fun endSession(): Boolean {
+        authentication.signOut()
+        return awaitStatus { it !is AuthStatus.SignedIn }
+    }
+
+    private fun newDemo() = DemoGallery(demoAccount.name, demoAccount.email)
 
     fun retry() = authentication.retry()
 

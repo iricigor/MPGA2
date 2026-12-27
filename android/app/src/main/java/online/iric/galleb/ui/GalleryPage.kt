@@ -43,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import online.iric.galleb.R
 import online.iric.galleb.auth.Account
+import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.ui.theme.palette
@@ -121,7 +122,8 @@ fun PageHeader(header: Header, role: Role? = null) {
         LinkButton(profile, header.onProfile, Modifier.semantics { contentDescription = description })
         header.onStorage?.let { LinkButton(stringResource(R.string.storage_title), it) }
     }
-    MessageBox(stringResource(R.string.members_notice), palette.warning, Modifier.padding(bottom = 16.dp))
+    val notice = if (header.account == demoAccount) R.string.demo_notice else R.string.members_notice
+    MessageBox(stringResource(notice), palette.warning, Modifier.padding(bottom = 16.dp))
 }
 
 @Composable
