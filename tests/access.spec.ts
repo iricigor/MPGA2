@@ -149,7 +149,7 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await startGallery(page);
   await page.getByRole("button", { name: /Trip/ }).click();
 
-  const viewer = page.locator(".photo-viewer");
+  const viewer = page.locator("dialog.viewer");
   const caption = page.locator(".viewer-caption");
   const deletePhoto = viewer.getByRole("button", { name: "Delete photo" });
   const confirmation = page.getByRole("dialog", { name: "Delete photo?" });
