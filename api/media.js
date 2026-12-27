@@ -31,6 +31,9 @@ function mediaStore(service, local = false) {
         await blob(prefix, variant).deleteIfExists();
       }
     },
+    async *files() {
+      for await (const { name, properties } of container.listBlobsFlat()) yield { name, size: properties.contentLength };
+    },
     async link(prefix, variant) {
       const target = blob(prefix, variant);
       const now = Date.now();

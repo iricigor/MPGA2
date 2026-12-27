@@ -1,5 +1,5 @@
 import { ValidationError, roles } from "./store.ts";
-import type { Album, Deletion, Field, GalleryStore, MediaLink, Photo, Role, UploadProgress, User } from "./store.ts";
+import type { Album, Deletion, Field, GalleryStore, MediaLink, MediaUsage, Photo, Role, UploadProgress, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import { galleryOrigin } from "./api-origin.ts";
 
@@ -22,6 +22,16 @@ export class GalleryApiError extends Error {
 
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
 function string(value: unknown): string { return typeof value === "string" ? value : invalid(); }
+function bytes(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
+}
+function mediaUsage(value: unknown): MediaUsage {
+  if (!object(value)) invalid();
+  return {
+    original: bytes(value.original), preview: bytes(value.preview),
+    thumbnail: bytes(value.thumbnail), total: bytes(value.total),
+  };
+}
 
 /** Cache only confirmed server responses; never persist tokens or use demo data as fallback. */
 export function createApiStore(
@@ -31,13 +41,14 @@ export function createApiStore(
 ): GalleryStore {
   let albums: Album[] = [];
   let canCreate = false;
+  let canViewStorage = false;
   const session = new AbortController();
   let queue = Promise.resolve();
   const links = new Map<string, { url: string; expires: number }>();
   // An album load already in flight must not bring a deleted photo back.
   const deletedPhotos = new Set<string>();
 
-  async function request(path: string, method = "GET", input?: unknown, etag?: string): Promise<unknown> {
+  async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
     const token = await getToken();
     if (!token) throw new GalleryApiError(401, "Your session ended. Sign in again.");
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -50,7 +61,7 @@ export function createApiStore(
     const response = await fetcher(`${galleryOrigin}/api${path}`, {
       method, headers, body: file ?? JSON.stringify(input),
       cache: "no-store", credentials: "omit", redirect: "error",
-      signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : 15_000)]),
+      signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : timeout)]),
     });
     if (response.status === 204 && method === "DELETE") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
@@ -69,22 +80,24 @@ export function createApiStore(
     return value;
   }
 
-  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean }> {
+  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean }> {
     const items: unknown[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
     let permission: boolean | undefined;
+    let storage = false;
     do {
       const value = await request(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       if (!object(value) || !Array.isArray(value.items) ||
           !(value.cursor === null || typeof value.cursor === "string")) invalid();
       items.push(...value.items);
       if (typeof value.canCreate === "boolean") permission = value.canCreate;
+      storage = value.canViewStorage === true;
       cursor = value.cursor;
       if (cursor && seen.has(cursor)) invalid();
       if (cursor) seen.add(cursor);
     } while (cursor);
-    return { items, canCreate: permission };
+    return { items, canCreate: permission, canViewStorage: storage };
   }
 
   function media(albumId: string, photoId: string): MediaLink {
@@ -198,12 +211,31 @@ export function createApiStore(
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,
+    canViewStorage: () => canViewStorage,
+    async storageUsage() {
+      // Every stored file is listed for each measurement, so this may outlast an ordinary request.
+      const value = await request("/storage", "GET", undefined, undefined, 120_000);
+      if (!object(value) || !Array.isArray(value.albums)) invalid();
+      const measuredAt = new Date(string(value.measuredAt));
+      if (Number.isNaN(measuredAt.getTime())) invalid();
+      return {
+        measuredAt,
+        albums: value.albums.map((album: unknown) => {
+          if (!object(album)) invalid();
+          return { id: string(album.id), title: string(album.title), ...mediaUsage(album) };
+        }),
+        unassigned: mediaUsage(value.unassigned),
+        blobs: mediaUsage(value.blobs),
+        tableEstimate: bytes(value.tableEstimate),
+      };
+    },
     async load() {
       const result = await all("/albums");
       const loaded = result.items.map(albumFrom);
       if (result.canCreate === undefined) invalid();
       albums = loaded;
       canCreate = result.canCreate;
+      canViewStorage = result.canViewStorage;
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));

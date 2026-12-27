@@ -123,7 +123,11 @@ function nextCursor(scope, token) {
 }
 
 /** One environment-specific table/partition keeps permission checks and writes atomic. */
-function createGalleryApi({ table, authenticate, media }) {
+function createGalleryApi({ table, authenticate, media, globalAdminEmail }) {
+  const globalAdmin = globalAdminEmail?.trim().toLowerCase();
+  /** Set by the operator, never by an album role. Identity emails are verified; without a setting nobody qualifies. */
+  const isGlobalAdmin = (identity) => Boolean(globalAdmin) && identity.emails.includes(globalAdmin);
+
   async function get(key) {
     try { return await table.getEntity(partitionKey, key); }
     catch (error) { if (error.statusCode === 404) return undefined; throw error; }
@@ -251,12 +255,15 @@ function createGalleryApi({ table, authenticate, media }) {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new ApiError(400, "Invalid record ID.");
     }
     const method = request.method;
-    if (!albumId) {
+    if (!albumId && resource === "storage") {
+      if (!isGlobalAdmin(identity)) throw new ApiError(403, "Only the global administrator can view storage usage.");
+      if (method === "GET") return require("./storage-usage").measureStorage({ table, media });
+    } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
         const items = [];
         for (const album of result.items) items.push(albumDto(album, await memberFor(album, identity)));
-        return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)) };
+        return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity) };
       }
       if (method === "POST") {
         const eligible = await canCreate(identity);

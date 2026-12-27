@@ -35,6 +35,10 @@ This document describes the product as a whole. It does not track what has been 
 - **Non-members of an album:** members of another album can see its ID and
   title only. Other details, photos, counts, covers and users require membership.
 - **Identity binding:** album memberships bind to a verified Clerk identity.
+- **Global administrator:** one operator-configured user, identified by verified
+  email, can view storage usage for the whole application: exact photo file sizes
+  per album and an estimate for Table records. This grants no album role, and
+  album Admins do not have it.
 
 ## User workflow and interface
 

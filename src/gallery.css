@@ -38,7 +38,7 @@ body.gallery-open {
 }
 
 .gallery-brand {
-  flex: 1;
+  flex: 1 0 auto;
   font-weight: 650;
 }
 
@@ -598,4 +598,131 @@ body:has(.viewer[open]) {
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 24px;
+}
+
+.back-link[aria-current="page"] {
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+.storage-panel {
+  margin-bottom: 16px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.storage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 48px;
+  margin: 0 0 16px;
+}
+
+.storage-summary dd {
+  margin: 4px 0 0;
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+
+.storage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.storage-controls .field {
+  flex: 0 1 320px;
+}
+
+.storage-scroll {
+  overflow-x: auto;
+}
+
+.storage-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+}
+
+.storage-table :is(th, td) {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.storage-table tbody th {
+  min-width: 180px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.storage-table :is(thead, tfoot) {
+  background: var(--subtle);
+}
+
+.storage-table tfoot :is(th, td) {
+  font-weight: 650;
+}
+
+.storage-table .back-link {
+  margin-left: 0;
+  padding: 8px 0;
+}
+
+.storage-table thead .back-link {
+  color: inherit;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.storage-table th[aria-sort] .back-link::after {
+  content: " ↕" / "";
+}
+
+.storage-table th[aria-sort="ascending"] .back-link::after {
+  content: " ↑" / "";
+}
+
+.storage-table th[aria-sort="descending"] .back-link::after {
+  content: " ↓" / "";
+}
+
+.storage-table tbody .back-link {
+  text-decoration: underline;
+}
+
+.storage-total {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.storage-total > span:first-child {
+  min-width: 5.5em;
+}
+
+.storage-bar {
+  flex: 1;
+  min-width: 120px;
+  height: 8px;
+  overflow: hidden;
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.storage-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.storage-measured {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
 }

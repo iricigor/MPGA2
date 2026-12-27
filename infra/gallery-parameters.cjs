@@ -17,6 +17,7 @@ function parameters(env) {
     clerkIssuer: env.ISSUER, clerkSecret: env.CLERK_SECRET_KEY,
     policyApproved: env.GALLERY_POLICY_APPROVED === "true",
     allowNative: env.CLERK_ALLOW_NATIVE === "true",
+    globalAdminEmail: env.GALLERY_GLOBAL_ADMIN_EMAIL ?? "",
   };
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
 }
