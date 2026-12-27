@@ -701,7 +701,8 @@ test("album deletion is Admin-only, removes only that album and resumes interrup
 
   await sweep(table, media);
   const left = await rows();
-  assert.deepEqual(left.filter((row) => row.albumId === "a" || String(row.rowKey).includes("!a")), []);
+  // Match whole key parts: album b's random batch ID can also start with "a".
+  assert.deepEqual(left.filter((row) => row.albumId === "a" || /!a(!|$)/.test(String(row.rowKey))), []);
   assert.equal(await blobCount(), 3);
   assert.equal((await call(ada, "GET", "b", kept)).status, 200);
 
