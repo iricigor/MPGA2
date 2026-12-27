@@ -13,24 +13,16 @@ const source = stripTypeScriptTypes(
     .replaceAll("import.meta.env", "environment"),
 );
 
-async function signedInPage(path: string, provider = "google", returningUser = true, access = true, signOutFails = false) {
+async function signedInPage(path: string, provider = "google", returningUser = true, signOutFails = false) {
   type PageNode = {
     hidden: boolean;
     textContent: string;
-    innerHTML: string;
-    open: boolean;
-    shown: number;
-    focused: boolean;
     clicks: number;
     click(): void;
-    onclick?: (event: { target: PageNode }) => void;
     classList: { toggle(): void };
     setAttribute(): void;
     addEventListener(): void;
-    appendChild(child: { textContent: string }): void;
     focus(): void;
-    showModal(): void;
-    close(): void;
   };
   const nodes = new Map<string, PageNode>();
   const node = (selector: string): PageNode => {
@@ -38,27 +30,12 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       nodes.set(selector, {
         hidden: true,
         textContent: "",
-        innerHTML: "",
-        open: false,
-        shown: 0,
-        focused: false,
         clicks: 0,
         click() { this.clicks++; },
         classList: { toggle() {} },
         setAttribute() {},
         addEventListener() {},
-        appendChild(child: { textContent: string }) {
-          this.innerHTML = child.textContent;
-        },
-        focus() { this.focused = true; },
-        showModal() {
-          this.open = true;
-          this.shown++;
-          node("#welcome-greeting").focus();
-        },
-        close() {
-          this.open = false;
-        },
+        focus() {},
       });
     }
     return nodes.get(selector)!;
@@ -100,8 +77,6 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     document: {
       querySelector: node,
       querySelectorAll: () => [],
-      createElement: () => node("temporary"),
-      createTextNode: (textContent: string) => ({ textContent }),
       body: node("body"),
     },
     window: {
@@ -111,7 +86,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     },
     sessionStorage: { getItem: () => provider, removeItem() {} },
     createApiStore: () => ({ persistent: true }),
-    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }, session: { onReady?: () => void; onDemo: () => void }) => {
+    startGallery: (_container: unknown, identity: ProfileInformation, logout: () => void, store: { persistent: boolean }, session: { onDemo: () => void }) => {
       assert.equal(store.persistent, true);
       galleryStarts++;
       galleryIdentity = identity;
@@ -120,7 +95,6 @@ async function signedInPage(path: string, provider = "google", returningUser = t
         logout();
       };
       openDemo = session.onDemo;
-      if (access) session.onReady?.();
       return galleryLogout;
     },
     showApiHealth: () => () => {},
@@ -142,29 +116,18 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   };
 }
 
-test("welcome has a focused heading, described message and only a dismissal action", () => {
-  const popup = homepage.match(/<dialog\s+id="welcome-popup"[\s\S]*?<\/dialog>/)?.[0];
-  assert.ok(popup);
-  assert.match(popup, /aria-labelledby="welcome-greeting"/);
-  assert.match(popup, /aria-describedby="welcome-message"/);
-  assert.match(popup, /<h2[\s\S]*?tabindex="-1"\s+autofocus/);
-  assert.match(popup, /Your gallery is ready/);
-  assert.match(popup, /id="welcome-dismiss"[^>]*type="button"[^>]*>\s*Go to gallery/);
-  assert.equal(popup.match(/<button\b/g)?.length, 1);
-  assert.doesNotMatch(popup, /Log out|Log in|Sign in|data-login-provider/i);
+test("the page has no message to show over the gallery", () => {
+  assert.doesNotMatch(homepage, /<dialog\b/);
 });
 
 for (const provider of ["google", "microsoft"]) {
   for (const returningUser of [false, true]) {
-    test(`${provider} ${returningUser ? "returning" : "first-time"} sign-in welcomes without logging out`, async () => {
+    test(`${provider} ${returningUser ? "returning" : "first-time"} sign-in opens the gallery directly`, async () => {
       const page = await signedInPage("/sso-callback", provider, returningUser);
-      const popup = page.node("#welcome-popup");
-      assert.equal(popup.open, true);
-      assert.equal(page.node("#welcome-greeting").textContent, "Welcome, Alex Example!");
-      assert.equal(page.node("#welcome-greeting").focused, true);
-      assert.equal(page.node("#profile-email").textContent, "alex@example.com");
-      assert.equal(page.node("#profile-provider").textContent, provider === "google" ? "Google" : "Microsoft");
-      assert.equal(page.node("#profile-avatar-initials").textContent, "AE");
+      assert.equal(page.galleryStarts(), 1);
+      assert.equal(page.node("#gallery").hidden, false);
+      assert.equal(page.node("#login-section").hidden, true);
+      assert.equal(page.signOuts(), 0);
       assert.deepEqual({ ...page.galleryIdentity() }, {
         name: "Alex Example",
         email: "alex@example.com",
@@ -172,17 +135,6 @@ for (const provider of ["google", "microsoft"]) {
         imageUrl: "",
         provider: provider === "google" ? "Google" : "Microsoft",
       });
-      // Button, content and backdrop clicks bubble to this same dialog handler.
-      for (const target of [page.node("#welcome-dismiss"), page.node("#welcome-message"), popup]) {
-        popup.open = true;
-        assert.ok(popup.onclick);
-        popup.onclick({ target });
-        assert.equal(popup.open, false);
-        assert.equal(page.signOuts(), 0);
-        assert.equal(page.galleryStarts(), 1);
-        assert.deepEqual(page.galleryState.albums, ["Existing album"]);
-        assert.equal(page.node("#gallery").hidden, false);
-      }
       page.logout();
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(page.signOuts(), 1);
@@ -191,15 +143,9 @@ for (const provider of ["google", "microsoft"]) {
   }
 }
 
-test("sign-in without gallery access does not announce a ready gallery", async () => {
-  const page = await signedInPage("/sso-callback", "google", true, false);
-  assert.equal(page.galleryStarts(), 1);
-  assert.equal(page.node("#welcome-popup").shown, 0);
-});
-
 test("the demo opens only after sign-out succeeds", async () => {
   for (const signOutFails of [false, true]) {
-    const page = await signedInPage("/", "google", true, false, signOutFails);
+    const page = await signedInPage("/", "google", true, signOutFails);
     page.openDemo();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(page.signOuts(), 1);
@@ -208,11 +154,10 @@ test("the demo opens only after sign-out succeeds", async () => {
   }
 });
 
-test("restoring a session opens the gallery without another welcome", async () => {
+test("restoring a session opens the gallery", async () => {
   const page = await signedInPage("/");
   assert.equal(page.galleryStarts(), 1);
   assert.equal(page.node("#gallery").hidden, false);
-  assert.equal(page.node("#welcome-popup").shown, 0);
 });
 
 test("a session changed in another tab closes the previous user's gallery without signing out the next", async () => {

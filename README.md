@@ -80,7 +80,7 @@ gallery header in both the web and Android apps, beside the application name.
 
 ### Sign-in
 
-**Log in with Microsoft** and **Log in with Google** open the gallery with a welcome message on top, showing your name, avatar, email and sign-in provider. Choose **Go to gallery**, click the message or its backdrop, or press Escape to dismiss it without changing your session or gallery. Log out remains in the gallery header, not in the welcome message. Reloading the page keeps you logged in and opens the gallery without the welcome message.
+**Log in with Microsoft** and **Log in with Google** open the gallery directly. Your name, avatar, email and sign-in provider are on the **Your profile** page. Log out is in the gallery header. Reloading the page keeps you logged in and reopens the gallery.
 
 **Continue as demo admin** opens the same gallery without an account, and works without Clerk being configured.
 
@@ -935,8 +935,8 @@ and the deployed site accepts sign-in.
 
 After completing steps 1–6, perform these checks and report results.
 
-- [ ] Google sign-in on localhost: first sign-up, close the welcome message, then
-  reload to verify session restoration, then log out.
+- [ ] Google sign-in on localhost: first sign-up, check that the gallery opens
+  directly, reload to verify session restoration, then log out.
 - [ ] Microsoft sign-in on localhost: same sequence.
 - [ ] Declined/cancelled login on localhost: error message shown with retry
   option.
