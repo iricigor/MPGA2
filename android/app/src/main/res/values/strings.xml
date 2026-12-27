@@ -19,6 +19,29 @@
     <string name="storage_thumbnails">Thumbnails: %1$s</string>
     <string name="storage_table">Gallery Table records: ~%1$s estimated, application-wide. Separate from file usage; not billed storage.</string>
     <string name="app_name">Galleb</string>
+    <string name="updates_title">App updates</string>
+    <string name="updates_installed">Installed version: %1$s</string>
+    <string name="updates_debug">In-app updates are available only in signed release builds. Development builds use a different signing key.</string>
+    <string name="updates_check">Check for updates</string>
+    <string name="updates_checking">Checking for updates…</string>
+    <string name="updates_current">You have the latest version.</string>
+    <string name="updates_unpublished">No Android update has been published.</string>
+    <string name="updates_available">Version %1$s is available.</string>
+    <string name="updates_update">Update</string>
+    <string name="updates_confirm_title">Update to %1$s?</string>
+    <string name="updates_confirm">Download %1$s from the official Galleb GitHub release? Android will ask you to confirm installation. Your account and app data are kept.</string>
+    <string name="updates_downloading">Downloading update: %1$s of %2$s</string>
+    <string name="updates_ready">Update downloaded and verified. Confirm installation in Android.</string>
+    <string name="updates_install">Install update</string>
+    <string name="updates_permission_explanation">Allow updates from Galleb in Android Settings, return here, then tap Install update. Android will still ask for installation confirmation.</string>
+    <string name="updates_open_settings">Open Android Settings</string>
+    <string name="updates_network">Could not reach the update server or finish the download. Check your connection and try again.</string>
+    <string name="updates_invalid_release">The published update information is invalid. No update was installed.</string>
+    <string name="updates_invalid_apk">The update is damaged or does not match this app, version or signing key. No update was installed.</string>
+    <string name="updates_storage">Could not save or read the update. Check available storage and try again.</string>
+    <string name="updates_permission">Android has not allowed Galleb to install updates.</string>
+    <string name="updates_no_installer">Android could not open the installation or permission screen.</string>
+    <string name="updates_incomplete">The installer closed. If the update was not installed, you can try again.</string>
 
     <!-- Start page -->
     <string name="start_title">Galleb</string>

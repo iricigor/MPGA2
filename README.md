@@ -693,6 +693,78 @@ sign-in and an actual signed update on a real phone before release. Production
 Native API enablement, production registration, backend enablement and phone
 verification require live evidence; preparing the workflow does not complete them.
 
+#### Checking for and publishing Android updates
+
+Signed release builds have **Profile -> App updates -> Check for updates**.
+Checks are manual: opening the app or Profile does not contact the update server.
+The app compares Android version codes, not version-name text, and offers only
+a strictly newer release. **Update** asks for confirmation before downloading,
+shows progress and supports cancellation. It verifies the published SHA-256 and
+byte count, APK package/version, minimum Android version and the installed app's
+signing certificate before opening Android's installer. A corrupt, incompatible
+or differently signed APK is never offered to the installer.
+
+On the first update Android may require **Allow from this source** for Galleb.
+Use **Open Android Settings**, grant it, return and tap **Install update**.
+Returning from Settings never starts installation automatically. Android always
+requires its own installation confirmation; this is not silent auto-update.
+An in-place update preserves local app data. Debug builds display their installed
+version and explain that production updates are unavailable: a debug installation
+must be replaced with an approved permanent-key-signed APK once.
+
+The public download channel is this repository's **latest non-prerelease GitHub
+Release**. Reserve that latest-release designation for Android updates. Each
+release is tagged `android-v<versionName>-<versionCode>` and contains exactly these
+update assets:
+
+| Asset | Purpose |
+|---|---|
+| `galleb-release.apk` | Approved APK already signed with the permanent key |
+| `galleb-update.json` | `versionCode`, `versionName`, `downloadUrl`, `size` (bytes), `sha256` (lowercase hex) |
+
+The app reads
+`https://github.com/iricigor/MPGA2/releases/latest/download/galleb-update.json`
+without GitHub credentials or gallery/Clerk tokens. Metadata is bounded to 16 KiB;
+the APK is bounded to 256 MiB and its URL must match the corresponding official
+tag and filename in this repository. Downloads follow HTTPS redirects for GitHub's
+asset hosting, never an HTTPS-to-HTTP downgrade. An unpublished update is
+distinguished from network failures and an already-current installation.
+
+**Publication is separate from signed-test builds.** The existing **Android signed
+APK** workflow remains non-publishing. After these changes reach `main`:
+
+1. Run **Android signed APK** as documented above with a code greater than every
+   installed release/test build. Keep the same permanent key.
+2. Verify production Google/Microsoft sign-in and an actual in-place signed update
+   on a real phone. For the first update-capable version, install the signed test
+   APK manually; an older app without the update screen cannot discover it.
+3. Manually run **Publish Android update** on `main`, supply the successful signed
+   workflow run ID while its artifact is still available, explicitly confirm
+   publication after phone verification, and approve the `android-release`
+   protected environment.
+4. The publishing job accepts only a successful manual `android-release.yml` run
+   from this repository's `main`. It downloads the signed artifact, verifies its
+   APK signature and production package, derives metadata from the actual APK,
+   and requires a code greater than every previously published stable Android
+   release. Both assets upload to a draft before it becomes the latest release.
+   A failed publication may leave a draft for maintainer inspection; it does not
+   replace the app's public channel with a partially uploaded update.
+
+Published APKs are durable public release assets rather than expiring Actions
+artifacts. Do not edit an existing release's APK, metadata or tag; publish a
+higher-code release instead. The workflow never changes production auth settings
+and does not expose signing secrets to the publication job. No release is published
+just by merging. Preserve the environment's required reviewer, no-bypass and
+main-only protections.
+
+Update APKs are stored only under the app's private cache and shared with the
+installer via a read-granted content URI, never a public storage path. Failed or
+cancelled downloads are removed; cached APKs older than one day are pruned on the
+next download. Cache clearing or process death can require checking/downloading
+again. Real-device checks must cover installation permission grant/denial,
+installer cancellation, offline/retry, and same-key upgrade with data/session
+retention. Automated tests do not establish these device/provider checks.
+
 ## Production authentication deployment
 
 | Use | `VITE_CLERK_ENVIRONMENT` | GitHub repository variable |
