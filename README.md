@@ -410,8 +410,9 @@ tests; deployment continues installing only runtime dependencies.
 ## Authentication overview
 
 Sign-in is implemented with [Clerk](https://clerk.com/) using the `@clerk/clerk-js` SDK.
-The app supports **Microsoft** and **Google** social sign-in. Development uses
-Clerk's shared provider credentials; production uses the operator-owned
+The app supports **Microsoft** and **Google** social sign-in. Development defaults
+to Clerk's shared credentials, with an optional dedicated Microsoft registration.
+Production uses the operator-owned
 Google and Microsoft connections configured in PhotoGalleryApp Production.
 
 `VITE_CLERK_PUBLISHABLE_KEY` is a **browser-side, environment-specific** key
@@ -568,9 +569,10 @@ Use the production deployment section for the live environment.
 2. Enable **Google** for all users.  
    - Select **Use Clerk credentials** (shared development credentials — no
      Google Cloud project or OAuth client ID is required).
-3. Enable **Microsoft** for all users.  
-   - Select **Use Clerk credentials** (shared development credentials — no
-     Microsoft Entra app registration is required).
+3. Enable **Microsoft** for all users. Shared Clerk credentials require no
+   Entra registration. If returning testers repeatedly see the same permission
+   request, follow the [optional Development Microsoft setup](docs/OAUTH-MAINTENANCE.md#development-microsoft-consent).
+   Keep any existing custom credentials in place when setting up a new checkout.
 4. Under **Configure → Restrictions → Sign-in and sign-up**, confirm that
    social sign-up is allowed.
 
