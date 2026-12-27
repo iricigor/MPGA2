@@ -1,6 +1,7 @@
 package online.iric.galleb.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +56,11 @@ import online.iric.galleb.ui.theme.palette
 
 /** Lets screen readers announce the text when it appears or changes. */
 fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
+
+@Composable
+fun AppIcon() {
+    Image(painterResource(R.drawable.logo), contentDescription = null, modifier = Modifier.size(32.dp))
+}
 
 /** @param isTitle whether it names the whole page. */
 @Composable

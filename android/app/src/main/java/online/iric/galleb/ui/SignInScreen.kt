@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -96,7 +97,14 @@ fun SignInScreen(session: SessionState, onSignIn: (Provider) -> Unit, onRetry: (
                     .padding(margin),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIcon()
+                    Heading(stringResource(R.string.start_title), 32.sp, isTitle = true)
+                }
                 Introduction(isShort)
                 SignInSection(session, onSignIn, onRetry, Modifier.padding(top = margin))
                 WebLinks(Modifier.padding(top = margin))

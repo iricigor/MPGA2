@@ -132,7 +132,13 @@ fun HeaderRow(onSignOut: () -> Unit, profile: @Composable () -> Unit = {}) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.gallery_name), fontWeight = FontWeight.Bold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon()
+                Text(stringResource(R.string.gallery_name), fontWeight = FontWeight.Bold)
+            }
             profile()
         }
         Row(

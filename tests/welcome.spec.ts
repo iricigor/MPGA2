@@ -53,7 +53,7 @@ async function openWelcome(page: Page) {
       await route.fulfill({ contentType: "text/html", body: homepage });
     } else if (path === "/assets/gallery-window.svg") {
       await route.fulfill({ contentType: "image/svg+xml", body: illustration });
-    } else if (["/appearance.js", "/appearance.css", "/legal.css", "/privacy.html", "/terms.html"].includes(path)) {
+    } else if (["/appearance.js", "/appearance.css", "/legal.css", "/privacy.html", "/terms.html", "/favicon-128.png"].includes(path)) {
       await route.fulfill({ path: fileURLToPath(new URL(`../public${path}`, import.meta.url)) });
     } else {
       await route.abort();
@@ -128,6 +128,12 @@ for (const [width, height] of [
   test(`normal welcome fits ${width}x${height} with accessible controls`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openWelcome(page);
+    const icon = page.locator(".start-brand .app-icon");
+    await expect(icon).toBeInViewport({ ratio: 1 });
+    expect(await icon.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    const iconBox = (await icon.boundingBox())!;
+    const titleBox = (await page.getByRole("heading", { name: "Galleb", exact: true }).boundingBox())!;
+    expect(iconBox.x + iconBox.width).toBeLessThan(titleBox.x);
     const dimensions = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth,
       height: document.documentElement.scrollHeight,
