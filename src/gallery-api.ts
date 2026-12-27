@@ -106,21 +106,21 @@ export function createApiStore(
   function uploadPhotos(id: string, files: File[], progress: UploadProgress) {
     const batch = crypto.randomUUID();
     function enqueue(jobs: { file: File; index: number }[]) {
-      for (const { index } of jobs) progress(index, "Queued");
+      for (const { index } of jobs) progress(index, "Queued", "active");
       async function worker() {
         while (jobs.length && !session.signal.aborted) {
           const job = jobs.shift()!;
           const { index, file } = job;
           if (file.size > 25_000_000) {
-            progress(index, "Photos must be at most 25 MB.");
+            progress(index, "Photos must be at most 25 MB.", "failed");
             continue;
           }
           for (let attempt = 0; !session.signal.aborted; attempt++) {
-            progress(index, attempt ? `Retrying (${attempt}/2)` : "Uploading…");
+            progress(index, attempt ? `Retrying (${attempt}/2)` : "Uploading…", "active");
             try {
               const result = await request(`${path(id)}/photos?batch=${batch}&index=${index}`, "POST", file);
               if (!object(result) || !string(result.id)) invalid();
-              progress(index, "Uploaded");
+              progress(index, "Uploaded", "succeeded");
               break;
             } catch (error) {
               if (session.signal.aborted) return;
@@ -131,7 +131,7 @@ export function createApiStore(
                 await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
                 continue;
               }
-              progress(index, error instanceof Error ? error.message : "Upload failed.", () => enqueue([job]));
+              progress(index, error instanceof Error ? error.message : "Upload failed.", "failed", () => enqueue([job]));
               break;
             }
           }
