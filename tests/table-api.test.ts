@@ -498,6 +498,82 @@ async function deletionGallery(t: TestContext) {
   return { table, media, sweep, addAlbum, call, upload, choose, album, rows, blobCount };
 }
 
+test("storage usage is measured per album for the global administrator only", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, call, upload } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"]]);
+  await addAlbum("empty", [[carol, "Reader"]]);
+  const get = (identity: typeof ada, globalAdminEmail?: string, resource?: string, method = "GET") =>
+    createGalleryApi({ table, media, globalAdminEmail, authenticate: async () => identity })({
+      method, params: { resource }, headers: new Headers(), url: "http://localhost/api/storage",
+    });
+  const setting = " Carol@Example.com ";
+
+  const none = (await get(carol, setting, "storage")).jsonBody;
+  assert.deepEqual(none.blobs, { original: 0, preview: 0, thumbnail: 0, total: 0 });
+  assert.ok(none.tableEstimate > 0, "albums and memberships are records too");
+
+  await upload(ada, "a", crypto.randomUUID());
+  await upload(bob, "a", crypto.randomUUID());
+  await upload(ada, "b", crypto.randomUUID());
+  const expected: Record<string, Record<string, number>> = {};
+  for await (const { name, size } of media.files()) {
+    const [album, , , variant] = name.split("/");
+    expected[album] ??= { original: 0, preview: 0, thumbnail: 0, total: 0 };
+    expected[album][variant] += size;
+    expected[album].total += size;
+  }
+  assert.ok(expected.a.original > 0 && expected.a.preview > 0 && expected.a.thumbnail > 0);
+
+  // Being an Admin of every album, or having no configured administrator, grants nothing.
+  for (const [identity, email] of [[ada, setting], [bob, setting], [outsider, setting], [carol, undefined], [carol, " "]] as const) {
+    const denied = await get(identity, email, "storage");
+    assert.equal(denied.status, 403);
+    assert.equal(denied.jsonBody.blobs, undefined);
+  }
+  assert.equal((await get(outsider, outsider.emails[0], "storage")).status, 403, "the administrator must also be a member");
+  assert.equal((await get({ ...carol, emails: [] }, setting, "storage")).status, 403, "only a verified email counts");
+  assert.equal((await get(carol, setting)).jsonBody.canViewStorage, true);
+  assert.equal((await get(ada, setting)).jsonBody.canViewStorage, false);
+  assert.notEqual((await get(carol, setting, "storage", "POST")).status, 200);
+
+  const measured = (await get(carol, setting, "storage")).jsonBody;
+  const row = (id: string) => measured.albums.find((album: { id: string }) => album.id === id);
+  assert.deepEqual(row("a"), { id: "a", title: "a", ...expected.a });
+  assert.deepEqual(row("b"), { id: "b", title: "b", ...expected.b });
+  assert.equal(row("empty").total, 0);
+  assert.equal(measured.unassigned.total, 0);
+  assert.equal(measured.blobs.total, expected.a.total + expected.b.total);
+  assert.ok(measured.tableEstimate > none.tableEstimate);
+
+  // A deleted album's files still use storage until they are cleaned up.
+  media.remove = async () => { throw new Error("Storage offline"); };
+  const { etag } = (await call(ada, "GET", "b")).jsonBody;
+  assert.equal((await call(ada, "DELETE", "b", undefined, etag)).status, 200);
+  const after = (await get(carol, setting, "storage")).jsonBody;
+  assert.deepEqual(after.albums.map(({ id }: { id: string }) => id).sort(), ["a", "empty"]);
+  assert.deepEqual(after.unassigned, expected.b);
+  assert.equal(after.blobs.total, measured.blobs.total);
+
+  media.files = async function* () { throw new Error("Storage offline"); };
+  const failed = await createGalleryApi({ table, media, globalAdminEmail: setting, authenticate: async () => carol })({
+    method: "GET", params: { resource: "storage" }, headers: new Headers(), url: "http://localhost/api/storage",
+  }, { error: () => {} });
+  assert.equal(failed.status, 503, "a partial measurement is never returned");
+});
+
+test("the Table estimate follows Azure's published record size formula", async () => {
+  const { measureStorage } = require("./storage-usage");
+  const table = { async *listEntities() {
+    yield { partitionKey: "ab", rowKey: "c", etag: "ignored", timestamp: "ignored", s: "hi", b: true, i: 5, big: 5n, d: new Date(), none: null };
+  } };
+  const media = { async *files() { yield { name: "unexpected", size: 7 }; } };
+  const result = await measureStorage({ table, media });
+  // 4 + keys 6; then 8 + name + value for each property.
+  assert.equal(result.tableEstimate, 10 + (8 + 2 + 8) + (8 + 2 + 1) + (8 + 2 + 4) + (8 + 6 + 8) + (8 + 2 + 8));
+  assert.deepEqual(result.unassigned, { original: 0, preview: 0, thumbnail: 0, total: 7 });
+});
+
 test("photo deletion checks ownership, keeps count and cover correct, and recovers from failed cleanup", { timeout: 60_000 }, async (t) => {
   const { table, media, sweep, addAlbum, call, upload, album, blobCount } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
@@ -838,5 +914,7 @@ test("fails closed for wrong-environment storage and authentication configuratio
   for (const [value, allowed] of [[undefined, false], ["", false], ["false", false], ["true", true]]) {
     assert.equal(parameters({ ...input, CLERK_ALLOW_NATIVE: value }).allowNative.value, allowed);
   }
+  assert.equal(parameters(input).globalAdminEmail.value, "");
+  assert.equal(parameters({ ...input, GALLERY_GLOBAL_ADMIN_EMAIL: "a@example.com" }).globalAdminEmail.value, "a@example.com");
   assert.throws(() => parameters({ ...input, GALLERY_ENVIRONMENT: "production", RESET_CONFIRMATION: "RESET DEVELOPMENT" }), /confirmed/);
 });

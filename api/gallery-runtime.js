@@ -70,6 +70,7 @@ async function gallery(request, context) {
       handler = createGalleryApi({
         table: galleryTable(env),
         media: galleryMedia(env),
+        globalAdminEmail: env.GALLERY_GLOBAL_ADMIN_EMAIL,
         authenticate: createAuthentication(env, parties, createClerkClient({ secretKey: env.CLERK_SECRET_KEY })),
       });
     } catch {
