@@ -191,84 +191,6 @@
         font-size: 0.95rem;
       }
 
-      /* ── Welcome message ──────────────────────────────────────── */
-      .welcome-card {
-        text-align: center;
-      }
-
-      .profile-avatar-wrap {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: 0 auto 16px;
-        width: 72px;
-        height: 72px;
-        border-radius: 50%;
-        overflow: hidden;
-        background: var(--subtle);
-        font-size: 1.5rem;
-        font-weight: 700;
-        color: var(--text);
-      }
-
-      .profile-avatar-wrap img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
-
-      .welcome-greeting {
-        margin: 0;
-        outline: none;
-        overflow-wrap: anywhere;
-        font-size: 1.35rem;
-        font-weight: 650;
-      }
-
-      .profile-email {
-        margin: 4px 0 0;
-        color: var(--muted);
-        font-size: 0.9rem;
-        overflow-wrap: anywhere;
-      }
-
-      .profile-provider-badge {
-        display: inline-block;
-        margin: 10px 0 0;
-        padding: 3px 10px;
-        border-radius: 99px;
-        background: var(--subtle);
-        color: var(--muted);
-        font-size: 0.8rem;
-        font-weight: 600;
-      }
-
-      .welcome-message {
-        margin: 16px 0 0;
-        color: var(--muted);
-      }
-
-      .welcome-dismiss {
-        margin-top: 20px;
-        padding: 9px 24px;
-        border: 1px solid var(--control-border);
-        border-radius: 8px;
-        background: var(--surface);
-        color: var(--text);
-        font: 600 0.9375rem/1.4 "Segoe UI", -apple-system, BlinkMacSystemFont,
-          Roboto, "Helvetica Neue", Arial, sans-serif;
-        cursor: pointer;
-      }
-
-      .welcome-dismiss:hover {
-        background: var(--hover);
-      }
-
-      .welcome-dismiss:focus-visible {
-        outline: 3px solid var(--accent);
-        outline-offset: 3px;
-      }
-
       .demo-button {
         grid-template-columns: 1fr;
         color: var(--on-accent);
@@ -523,33 +445,6 @@
       </nav>
     </main>
     <div id="gallery" hidden></div>
-
-    <!-- Welcome message, shown over the gallery after successful sign-in -->
-    <dialog
-      id="welcome-popup"
-      class="dialog welcome-card"
-      aria-labelledby="welcome-greeting"
-      aria-describedby="welcome-message"
-    >
-      <div class="profile-avatar-wrap">
-        <img id="profile-avatar" src="" alt="" hidden />
-        <span id="profile-avatar-initials" hidden></span>
-      </div>
-      <h2
-        id="welcome-greeting"
-        class="welcome-greeting"
-        tabindex="-1"
-        autofocus
-      ></h2>
-      <p id="profile-email" class="profile-email"></p>
-      <span id="profile-provider" class="profile-provider-badge"></span>
-      <p id="welcome-message" class="welcome-message">
-        Your gallery is ready. Create an album or add photos to get started.
-      </p>
-      <button id="welcome-dismiss" class="welcome-dismiss" type="button">
-        Go to gallery
-      </button>
-    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
