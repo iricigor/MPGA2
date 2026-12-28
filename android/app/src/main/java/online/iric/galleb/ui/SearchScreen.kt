@@ -53,7 +53,7 @@ fun SearchScreen(
 ) {
     val search = gallery.search
     val known by search.state.collectAsStateWithLifecycle()
-    val albums by gallery.albums.state.collectAsStateWithLifecycle()
+    val albums by gallery.listing.collectAsStateWithLifecycle()
     val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
     LifecycleStartEffect(gallery) {
         // The albums tell the dates of photos that have none.

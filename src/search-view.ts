@@ -294,11 +294,13 @@ export function createSearchView({
 
   function showAlbums(): void {
     const found = matchingAlbums(store.albums(), query, albumDateLabel);
+    const focused = albumRows.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.albumId : undefined;
     albums.hidden = !found.length;
     moreAlbums.hidden = found.length <= albumsAtFirst;
     moreAlbums.textContent = `Show all ${found.length} albums`;
     albumRows.replaceChildren(...found.map((item, index) =>
       el("li", { hidden: index >= albumsAtFirst }, albumRow(item, coverOf(item), onAlbum))));
+    if (focused) albumRows.querySelector<HTMLElement>(`[data-album-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
 
   function start(): void {
@@ -469,6 +471,8 @@ export function createSearchView({
     change,
     /** Shows changes made in the viewer, such as a removed star. */
     refresh: showResults,
+    /** Shows what became known about the albums, such as the dates of their covers. */
+    refreshAlbums: showAlbums,
     photos: () => photos,
     focus: () => text.focus(),
     jump: (key: string): void => grid?.jump(key),
