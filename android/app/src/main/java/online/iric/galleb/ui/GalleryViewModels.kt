@@ -69,7 +69,8 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
         all.map { if (it.id == seen.id) it.copy(details = it.details?.copy(newActivity = seen.details?.newActivity == true)) else it }
     }
 
-    private suspend fun onPhotosChanged(albumId: String) {
+    /** Loads the album again if it is on the screen, and the list of albums. */
+    suspend fun onPhotosChanged(albumId: String) {
         albumRefreshers[albumId]?.invoke()
         albums.reload().join()
     }
@@ -119,6 +120,14 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         if (members.state.value.data != null) members.reload().join()
         if (bin.state.value.data != null) bin.reload().join()
     }
+
+    /** Loads the recycle bin again if it was opened. */
+    suspend fun refreshBin() {
+        if (bin.state.value.data != null) bin.reload().join()
+    }
+
+    /** What the user does with several photos together. */
+    val bulk = BulkController(viewModelScope)
 
     /** Loads the album again, and its activity if the user has looked at that. */
     suspend fun reload() {

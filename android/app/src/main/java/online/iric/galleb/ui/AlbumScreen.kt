@@ -188,10 +188,13 @@ private fun AlbumPage(
     val activity by model.activity.state.collectAsStateWithLifecycle()
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
-    val selection = remember(chosen, photos, canEdit) {
+    var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
+    val isMember = details != null
+    val selection = remember(chosen, photos, isMember) {
         val known = photos.map { it.id }.toSet()
-        Selection(chosen?.intersect(known), onChange = if (canEdit) ({ chosen = it }) else null)
+        Selection(chosen?.intersect(known), onChange = if (isMember) ({ chosen = it }) else null)
     }
+    val selected = remember(selection) { photos.filter { it.id in selection.ids.orEmpty() } }
     BackHandler(enabled = selection.ids != null) { chosen = null }
 
     GalleryPage(
@@ -201,9 +204,21 @@ private fun AlbumPage(
         },
         state = place.grid,
         isLoaded = page?.photos != null,
+        grid = if (tab == AlbumTab.Photos && isMember) Modifier.dragSelection(place, selection) else Modifier,
         bar = {
-            val ids = selection.ids
-            if (ids == null) PageBar(header) else SelectionBar(ids.size, { isDating = true }, onDone = { chosen = null })
+            if (selection.ids == null) {
+                PageBar(header)
+            } else {
+                fun open(next: BulkAction, isPossible: Boolean = true) = { action = next }.takeIf { canEdit && isPossible }
+                val actions = SelectionActions(
+                    onDownload = {},
+                    onMove = open(BulkAction.Move, isPossible = (details?.movePhotos ?: 0) > 0),
+                    onDelete = open(BulkAction.Delete),
+                    onEditTags = open(BulkAction.Tag, isPossible = photos.any { it.description != null }),
+                    onChangeDate = { isDating = true }.takeIf { canEdit },
+                )
+                SelectionBar(selected.size, actions, onDone = { chosen = null })
+            }
         },
         top = {
             DemoNotice(header)
@@ -225,7 +240,7 @@ private fun AlbumPage(
                         onTab(it)
                     }
                     when (tab) {
-                        AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place)
+                        AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
                         AlbumTab.Activity -> ActivityTop(model, gallery, album)
                         AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
@@ -251,9 +266,16 @@ private fun AlbumPage(
     if (isDating && album != null) {
         DateDialog(
             model, gallery, album,
-            photos.filter { it.id in selection.ids.orEmpty() },
+            selected,
             onClose = { isDating = false },
             onSaved = { chosen = null },
+        )
+    }
+    if (album != null) {
+        BulkDialogs(
+            model, gallery, album, photos, selected, action,
+            onAction = { action = it },
+            onFinished = { left -> chosen = left.ifEmpty { null } },
         )
     }
 }
@@ -329,15 +351,16 @@ private fun PhotosTop(
     views: ViewSettings,
     selection: Selection,
     place: PhotoPlace,
+    canEdit: Boolean,
 ) {
     var isPromptClosed by rememberSaveable { mutableStateOf(false) }
     if (periods.isEmpty()) {
-        if (selection.onChange == null) EmptyBox(stringResource(R.string.album_empty))
+        if (!canEdit) EmptyBox(stringResource(R.string.album_empty))
         else EmptyState(stringResource(R.string.album_empty_advice), stringResource(R.string.album_empty))
         return
     }
     PhotoToolbar(periods, views, selection, onJump = place::showMonth)
-    if (selection.onChange == null || selection.ids != null || isPromptClosed) return
+    if (!canEdit || selection.onChange == null || selection.ids != null || isPromptClosed) return
     val uncertain = remember(album, periods) {
         val details = album.details
         periods.flatMap { it.items }.filter { details != null && photoDate(it, details).isUncertain }.map { it.id }.toSet()

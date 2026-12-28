@@ -69,7 +69,7 @@ internal fun Context.share(text: String, isDemo: Boolean) {
     }
 }
 
-private fun Context.tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+internal fun Context.tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
 /** Tells a signed-out user why the link that they opened is not on the screen yet. */
 @Composable
