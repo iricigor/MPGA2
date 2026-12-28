@@ -7,6 +7,7 @@ import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role
+import online.iric.galleb.gallery.SearchQuery
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -54,6 +55,17 @@ class AlbumArrangementTest {
         val closed = arrange("club")
         assertEquals(listOf("Club"), closed.closed.map { it.title })
         assertEquals(emptyList<OwnAlbum>(), closed.own)
+    }
+
+    @Test
+    fun `finds albums next to the photos of a search, unless a filter is about photos`() {
+        fun found(query: SearchQuery) = matchingAlbums(ownAlbums(albums) { it?.value.orEmpty() }, query).map { it.album.title }
+        assertEquals(listOf("Winter"), found(SearchQuery("ÓSLO win")))
+        assertEquals(listOf("beach", "Alps"), found(SearchQuery("2026-06")))
+        // The user cannot open this one.
+        assertEquals(emptyList<String>(), found(SearchQuery("club")))
+        assertEquals(emptyList<String>(), found(SearchQuery("winter", tag = "Snow")))
+        assertEquals(emptyList<String>(), found(SearchQuery()))
     }
 
     @Test

@@ -66,6 +66,21 @@ interface GallerySource {
     suspend fun favorites(): List<Favorite>
 
     /**
+     * Looks through some of the photos in the albums of the user.
+     *
+     * @param query has to be the same for every step of a search.
+     * @param cursor continues after an earlier step.
+     */
+    suspend fun searchPhotos(query: SearchQuery, cursor: String? = null): SearchStep
+
+    /**
+     * Tells what the user can choose in the filters, also step by step.
+     *
+     * @param albumId is empty for all albums.
+     */
+    suspend fun searchChoices(albumId: String, cursor: String? = null): ChoicesStep
+
+    /**
      * Adds a photo.
      *
      * @param batch identifies the photo together with [index], so that trying again does not add it twice.

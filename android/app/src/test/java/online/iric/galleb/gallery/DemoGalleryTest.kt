@@ -199,7 +199,7 @@ class DemoGalleryTest {
     @Test
     fun `opens with photos from several people`() = runBlocking {
         val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val album = samples.albumListing().items.single().id
+        val album = samples.albumListing().items.first { it.title == "Sample weekend" }.id
         val uploaders = samples.photos(album).map { it.uploader?.name }
         assertEquals(setOf("Nora Sample", "Luka Sample", "Demo Admin", null), uploaders.toSet())
         assertEquals(samples.members(album).filter { !it.isPending }.map { it.name }.toSet(), uploaders.filterNotNull().toSet())

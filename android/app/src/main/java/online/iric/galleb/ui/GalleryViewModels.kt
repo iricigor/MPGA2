@@ -26,11 +26,13 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
     val images = photoImageLoader(context, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val favorites = FavoritesController(viewModelScope, api)
+    val search = SearchController(viewModelScope, api)
     val albums = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
             storage.permit(listing.canViewStorage)
             favorites.permit(listing.hasFavorites)
+            search.permit(listing.hasSearch)
             listing.items
         } catch (e: GalleryException) {
             if (!e.problem.isTemporary) storage.permit(false)
