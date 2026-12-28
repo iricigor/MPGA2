@@ -208,7 +208,10 @@ not edit your account or change any role.
   not connected to any account or member. A person without any tag left disappears.
 - **The same person in several albums** can be connected with **Connect with another album** on
   the page of the person, or while tagging, by choosing a suggestion such as "Igor, also in A1".
-  Typing the same name does not connect anybody. You need to be a Contributor or an Admin in
+  Typing the same name does not connect anybody. The **Faces** page also asks, for example
+  **Is this the same Anna?**, when faces of two albums look similar or two people have the same
+  name. **Yes** connects them, **No** is remembered for everybody, and **Later** asks again
+  another time. You need to be a Contributor or an Admin in
   every connected album. The page then shows the photos from all connected albums that you can
   open, by year, under the name used on most of them. Each album keeps its own name.
   Everybody sees only what is in their own albums, and nothing hints at others. **Not the same
@@ -224,7 +227,9 @@ not edit your account or change any role.
   **Faces** then shows similar faces together, so that one name tags all of them, and marks
   every guess with a question mark, as in **Mira?**. Confirm it, reject it or give another
   name, for a group or for one face; a rejected guess does not come back, and names that
-  people gave are never replaced. Admins and Contributors do this in
+  people gave are never replaced. A guess can also come from another of your albums, which it
+  names; confirming it connects the two people. Your device compares only albums that use face
+  recognition and where you are a Contributor or an Admin. Admins and Contributors do this in
   all photos. Readers see only confirmed names. Turning it off deletes all face data of the album and
   keeps the names. Without a suitable browser or phone, tagging by hand works as before.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
@@ -703,7 +708,8 @@ Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, a
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
 People tagged in an album are `n!{albumId}!{personId}`, with the same `sharedId` for the same
-human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. [Face recognition](#face-recognition) uses `d!!{albumId}`,
+human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. `x!{personId}!{personId}`,
+with the smaller ID first, says that two people of different albums are not the same. [Face recognition](#face-recognition) uses `d!!{albumId}`,
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
 `l!{albumId}!photos` is the list of dates and places that the
 [map and the calendar](#overview-of-dates-and-places) read.
@@ -745,6 +751,8 @@ The standalone API exposes:
 | `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin or Contributor) |
 | `/api/albums/{albumId}/faces/{personId}/join` | POST `{albumId,personId}` of the same human in another album (Contributor in every connected album) |
 | `/api/albums/{albumId}/faces/{personId}/separate` | POST to separate the person from other albums (the same right) |
+| `/api/albums/{albumId}/faces/{personId}/different` | POST `{albumId,personId}` to remember that the two are not the same human (the same right) |
+| `/api/people` | GET everybody whom you may connect with others, from all albums, and who is known to be different |
 | `/api/albums/{albumId}/faces/{personId}/correct` | POST `{photoIds,to}` for up to 50 photos, where `to` is `{name,join}` or absent to remove the person (Admin or Contributor) |
 | `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId,join}` |
 | `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area,join}`; DELETE |
@@ -752,7 +760,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet |
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
 | `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
-| `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces}` to say who they are not |
+| `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces,albumId}` to say who they are not, where `albumId` is that of a person in another album |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST `{email,role,name}` to add, where `name` is optional |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -974,8 +982,9 @@ cleanup. A write that meets a deletion is taken back and answers 404.
 
 Members can read who is tagged in an album's ready photos. Admins and
 Contributors write tags in every photo and merge people; renaming and deleting people is for Admins.
-Albums return `faces`, `{nameLength,connect}`, for members; clients that do not receive it hide
-everything about it. `connect` says that the service knows these rights and people in several albums. Nothing
+Albums return `faces`, `{nameLength,connect,compare}`, for members; clients that do not receive it hide
+everything about it. `connect` says that the service knows these rights and people in several albums, and
+`compare` that it has the routes for suggesting them. Nothing
 about people is on the photo row. The people routes return `{id,name,photoCount,face}`, where
 `face` is `{photoId,area}` with the largest box of the person, for clients to cut the face out
 of the thumbnail or preview they may see anyway. The tag routes return
@@ -1009,6 +1018,13 @@ two people of one album, the answer is 409 with `code: "connect_conflict"`. Merg
 connections of both people. `join`, `{albumId,personId}`, does the same while tagging or correcting:
 the tag goes to whoever is connected with that person in this album, or else to the given name, who
 is then connected. A name without `join` never connects.
+
+`/api/people` is for suggesting such connections, and returns `{items,different}`. An item is a human,
+`{albumIds,people}`, where `people` are `{albumId,albumTitle,id,name,photoCount,face}`. It lists only
+humans all of whose albums the caller may change, so it leaves out somebody who is connected to
+another album without saying so. `different` has pairs of positions in `items` who are not the same,
+as somebody said with `different` or by separating them. These answers follow a merge, are deleted
+with either person or album, and do not prevent a later `join`.
 
 `connected` is `{name,photoCount,face,people}` for the human as the caller may see them: `people` has
 an entry with `albumId`, `albumTitle`, `photoIds` and `mayChange` for each album the caller is a
@@ -1073,6 +1089,13 @@ Before a scan, each device also calculates one known face. The website finds fac
 describes them with WebGPU where that is available, otherwise on the CPU as well, in one thread.
 `src/recognition/match.ts` and `FaceMatching.kt` compare faces: a suggestion needs a similarity of 0.42
 to the average of the named faces of a person, a group of unnamed faces more than 0.5.
+`src/recognition/across.ts` and `AcrossAlbums.kt` do the same between albums, for the caller's albums
+where recognition is on with the same version, and need 0.5: all albums together have more people, so
+more strangers look alike. Measured with 5,749 people of the public
+[LFW](https://en.wikipedia.org/wiki/Labeled_Faces_in_the_Wild) pictures, two people known by 3 faces
+each were recognized as the same in 99.9 of 100 cases, and somebody was mistaken for one of 200 others in
+at most 1 of 100, instead of up to 8 with 0.42. People whose faces cannot be compared are suggested
+by the same name. Nothing of this is sent to the API before the user answers.
 
 To change a model or a step, change it on both platforms together with the version in
 `api/recognition.js`, `src/recognition/models.ts`, `FaceModels.kt` and
@@ -1267,7 +1290,7 @@ website: draw the box with a finger, mouse or stylus, or choose **Add a box** an
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
 photo, and the arrows next to **Done** lead to other photos. The same person can be connected
 across albums as on the website; touch and hold a photo of a person, or choose **Select**, to say
-that it shows somebody else. **Face recognition** works as on the
+that it shows somebody else. The **Faces** tab asks the same questions about people of other albums. **Face recognition** works as on the
 website, with the same models and results. A scan goes on in the background, with its progress in a
 notification that can pause or cancel it. The app downloads the models, about 39 MB, from the website
 when a scan starts. The star is in the photo viewer

@@ -28,6 +28,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.gallery.FaceArea
+import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.ui.ViewSettings
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -62,6 +63,7 @@ class RecognitionTest {
 
     @Test
     fun scansNamesConfirmsRejectsAndForgets() {
+        signIn()
         openAlbum()
         choose("Faces")
         waitFor(hasText("Set up face recognition"))
@@ -137,6 +139,43 @@ class RecognitionTest {
         compose.waitUntilDoesNotExist(hasText("Seen in one photo", substring = true), TIMEOUT)
     }
 
+    @Test
+    fun findsPeopleOfAnotherAlbum() {
+        signIn()
+        val demo = checkNotNull(app.services.signIn.state.value.demo)
+        fun scan(album: String, vararg names: String?) = runBlocking {
+            val id = demo.albumListing().items.single { it.title == album }.id
+            val photo = demo.photos(id).last().id
+            demo.recognition.switch(id, true)
+            demo.recognition.save(id, photo, listOf(faceOf(REX, RIGHT), faceOf(ELLIE, LEFT)))
+            val faces = demo.recognition.read(id).photos.single().faces.sortedByDescending { it.area!!.x }
+            names.zip(faces) { name, face -> if (name != null) demo.recognition.name(id, name, listOf(FaceKey(photo, face.id))) }
+            id
+        }
+        scan("Autumn in Šarac", "Mr Rex", "Ellie")
+        val here = scan(ALBUM, "Rex", null)
+        // The list of albums tells where recognition is on, and is read again when the user returns to it.
+        openAlbum("Autumn in Šarac")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor(hasText(ALBUM))
+        openAlbum()
+        choose("Faces")
+
+        scrollTo(hasText("Are Rex and Mr Rex the same person?"))
+        scrollTo(hasText("Their faces look similar."))
+        scrollTo(hasContentDescription("Yes, “Rex” and “Mr Rex” are the same person")).performClick()
+        compose.waitUntilDoesNotExist(hasText("Same person?"), TIMEOUT)
+
+        scrollTo(hasContentDescription("Ellie? from Autumn in Šarac, 1 photo")).performClick()
+        waitFor(hasText("is from your album “Autumn in Šarac”", substring = true))
+        inDialog(hasText("Confirm")).performClick()
+        scrollTo(hasText("Ellie") and hasText("1 photo"))
+        val connected = runBlocking {
+            demo.faces.people(here).associate { it.name to demo.faces.person(here, it.id).connected?.people?.size }
+        }
+        assertEquals(listOf(2, 2), listOf(connected["Rex"], connected["Ellie"]))
+    }
+
     private fun namesIn(photo: String): List<String> = runBlocking {
         val demo = checkNotNull(app.services.signIn.state.value.demo)
         val album = demo.albumListing().items.single { it.title == ALBUM }.id
@@ -144,11 +183,14 @@ class RecognitionTest {
         demo.faces.tags(album, id).map { it.person.name }.sorted()
     }
 
-    private fun openAlbum() {
+    private fun signIn() {
         waitFor(hasText("Continue as demo admin"))
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
         waitFor(hasText("Sample weekend"))
-        scrollTo(hasText(ALBUM)).performClick()
+    }
+
+    private fun openAlbum(title: String = ALBUM) {
+        scrollTo(hasText(title)).performClick()
         waitFor(hasText("Slideshow"))
     }
 
