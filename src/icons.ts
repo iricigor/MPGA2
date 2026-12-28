@@ -21,6 +21,8 @@ const paths = {
   shuffle: "M4 7h3.5l8 10H20m-3-3 3 3-3 3M4 17h3.5l2-2.5m4-5 2-2.5H20m-3-3 3 3-3 3",
   repeat: "M5 11V9a3 3 0 0 1 3-3h11m-3-3 3 3-3 3M19 13v2a3 3 0 0 1-3 3H5m3 3-3-3 3-3",
   captions: "M4 5h16v14H4zM7.5 11h5M7.5 15h9",
+  smile: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01",
+  comment: "M4 5h16v11H11l-5 4v-4H4z",
 } as const;
 
 export type IconName = keyof typeof paths;

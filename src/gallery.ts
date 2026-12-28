@@ -14,6 +14,7 @@ import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-da
 import { createPhotoGrid } from "./photo-grid";
 import type { PhotoSelection } from "./photo-grid";
 import { readMetadata } from "./photo-properties";
+import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
 import { binView } from "./recycle-bin";
 import { createShell } from "./shell";
@@ -110,6 +111,8 @@ export function startGallery(
   let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
   const albumsState = { query: "" };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
+  /** Comments that were not sent yet. */
+  const commentDrafts = new Map<string, string>();
   /** Which copies to keep, as chosen on the duplicates page. */
   const keptCopies = new Set<string>();
   /** A month chosen in the sidebar while another page was open. */
@@ -1124,6 +1127,7 @@ export function startGallery(
       return;
     }
     const canEdit = mayEdit(store.album(albumId));
+    const responseOptions = store.album(albumId)?.responses;
     const viewer = createPhotoViewer({
       photos,
       albumTitle: () => store.album(albumId)?.title ?? "",
@@ -1133,6 +1137,22 @@ export function startGallery(
       },
       onEditDate: canEdit ? (photo, onSaved) => changeDates(albumId, [photo.id], onSaved) : undefined,
       privacyNote: store.persistent ? "Album members can see the original and its GPS details." : undefined,
+      responses: responseOptions && createResponsesPanel({
+        options: responseOptions,
+        responses: store.responses,
+        albumId,
+        drafts: commentDrafts,
+        onChange: (changedId) => {
+          const photo = store.album(albumId)?.photos.find(({ id }) => id === changedId);
+          if (photo) photoGrid?.showResponses(photo);
+        },
+        confirmDeletion: (message, remove, onDeleted) => openDialog(
+          deletionDialog("Delete comment", el("p", {}, message), async (dialog) => {
+            await remove();
+            dialog.close();
+            onDeleted();
+          })),
+      }),
       photoId,
       coverId: () => coverPhoto(store.album(albumId))?.id,
       onSetCover: canEdit ? async (chosenId) => {

@@ -32,7 +32,13 @@ const captionText = (caption: string): HTMLElement =>
 
 /** The caption and tags of the photo in the viewer, with an editor for those who may change them. */
 export function createDescriptionPanel({ current, knownTags, save }: DescriptionPanelOptions) {
-  const element = el("section", { className: "viewer-description" });
+  const element = el("section", {
+    className: "viewer-description",
+    // Keeps the keyboard of a phone open, and the button under the finger: without it the layout changes before the click.
+    onmousedown: (event) => {
+      if (editor && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+    },
+  });
   element.setAttribute("aria-label", "Caption and tags");
   /** The open editor. It stays with its photo until it is saved or cancelled. */
   let editor: { readonly changed: () => boolean; readonly focus: () => void } | undefined;

@@ -53,8 +53,12 @@ function createPeople(clerk, now = Date.now) {
     if (known.size > 1000) known.clear();
     const missing = subjects.filter((subject) => !(known.get(subject)?.expires > now()));
     if (missing.length) {
-      // A page of photos has at most 50 uploaders, which is within one page of accounts.
-      const { data } = await clerk.users.getUserList({ userId: missing, limit: missing.length });
+      const data = [];
+      // Clerk answers for at most 100 accounts at once, and a popular photo can have more reactions.
+      for (let start = 0; start < missing.length; start += 100) {
+        const userId = missing.slice(start, start + 100);
+        data.push(...(await clerk.users.getUserList({ userId, limit: userId.length })).data);
+      }
       const expires = now() + rememberMs;
       // A deleted account is remembered as well, without a name.
       for (const subject of missing) known.set(subject, { expires });

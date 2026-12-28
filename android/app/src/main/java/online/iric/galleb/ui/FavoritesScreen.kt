@@ -134,8 +134,8 @@ fun FavoritesScreen(
 
 /** The star on a photo of the grid. */
 @Composable
-fun FavoriteBadge(modifier: Modifier) {
-    Box(modifier.padding(4.dp).background(Color.Black.copy(alpha = 0.65f), CircleShape).padding(5.dp)) {
+fun FavoriteBadge() {
+    Box(Modifier.padding(4.dp).background(Color.Black.copy(alpha = 0.65f), CircleShape).padding(5.dp)) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             AppSymbol(R.drawable.star_filled, stringResource(R.string.is_favorite), 14.dp)
         }

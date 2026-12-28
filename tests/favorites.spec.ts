@@ -19,7 +19,9 @@ test.beforeAll(async () => {
 test.afterAll(() => server.close());
 
 // The real gallery and API client, without a live authentication service.
-const signedIn = `<!DOCTYPE html><html lang="en"><head><link rel="stylesheet" href="/appearance.css"></head><body>
+const signedIn = `<!DOCTYPE html><html lang="en"><head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <link rel="stylesheet" href="/appearance.css"></head><body>
   <div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div>
   <script type="module">
     import { startGallery } from "/src/gallery.ts";
@@ -220,6 +222,19 @@ test("on a phone the viewer and slideshow fit, and a tap brings the way out back
   await expect(page.locator(".is-idle")).toHaveCount(0);
   await page.getByRole("button", { name: "Exit slideshow" }).tap();
   await expect(slideshow(page)).toBeHidden();
+
+  // The open keyboard leaves the fields in view, and one tap saves although the photo comes back.
+  await button(page, "Previous photo").tap();
+  await button(page, "Info").tap();
+  await page.getByRole("button", { name: "Edit caption and tags" }).tap();
+  await page.setViewportSize({ width: 360, height: 360 });
+  await page.getByRole("textbox", { name: "Caption" }).fill("From the phone");
+  await expect(page.getByRole("textbox", { name: "Caption" })).toBeInViewport({ ratio: 0.9 });
+  await expect(page.locator(".viewer-main")).toBeHidden();
+  await page.getByRole("textbox", { name: "Tags" }).tap();
+  await expect(page.getByRole("textbox", { name: "Tags" })).toBeInViewport({ ratio: 0.9 });
+  await page.getByRole("button", { name: "Save" }).tap();
+  await expect(page.locator(".description-caption")).toHaveText("From the phone");
   await context.close();
 });
 

@@ -27,7 +27,8 @@ export function avatar({ name, imageUrl }: Uploader): HTMLElement {
   return frame;
 }
 
-const person = (uploader: Uploader): HTMLElement[] =>
+/** Somebody's picture and name. */
+export const person = (uploader: Uploader): HTMLElement[] =>
   [avatar(uploader), el("span", { className: "uploader-name" }, uploader.isSelf ? "You" : uploader.name)];
 
 /** The uploader on a photo in the grid, or nothing where the settings or missing records leave it out. */

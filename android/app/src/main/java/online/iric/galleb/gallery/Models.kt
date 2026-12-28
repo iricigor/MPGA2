@@ -25,6 +25,8 @@ data class AlbumDetails(
     val cover: Photo? = null,
     /** How long deleted photos can be restored. Zero when the gallery service has no recycle bin yet. */
     val binDays: Int = 0,
+    /** Null when the gallery service does not know reactions and comments yet. */
+    val responses: ResponseRules? = null,
     /** How long the activity goes back. Zero when the gallery service records none yet. */
     val activityDays: Int = 0,
     /** Whether others did something since the user last looked at the activity. */
@@ -56,10 +58,12 @@ data class Photo(
     val description: Description? = null,
     /** Whether the user marked it, which nobody else can see. Null when the gallery service has no favorites yet. */
     val isFavorite: Boolean? = null,
+    val reactionCount: Int = 0,
+    val commentCount: Int = 0,
 )
 
 /**
- * Whoever added a photo, also after leaving the album.
+ * Whoever added a photo or responded to one, also after leaving the album.
  *
  * @property id is the same in every album.
  * @property imageUrl is empty when there is no picture.

@@ -100,6 +100,7 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
     }
 
     private val details = mutableMapOf<String, Loader<PhotoDetails>>()
+    private val responses = mutableMapOf<String, ResponsesController>()
     val members = Loader(viewModelScope) { api.members(albumId) }
     val bin = Loader(viewModelScope) { api.recycleBin(albumId) }
 
@@ -143,10 +144,23 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
     suspend fun describe(photoId: String, description: Description) = api.describePhoto(albumId, photoId, description)
 
     /** Shows a favorite that the gallery service already keeps. */
-    fun showFavorite(photoId: String, isFavorite: Boolean) = page.update { page ->
-        page.copy(photos = page.photos?.map { if (it.id == photoId) it.copy(isFavorite = isFavorite) else it })
-    }
+    fun showFavorite(photoId: String, isFavorite: Boolean) = changePhoto(photoId) { it.copy(isFavorite = isFavorite) }
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }
+
+    fun responses(photoId: String): ResponsesController = responses.getOrPut(photoId) {
+        ResponsesController(
+            ReactionsController(viewModelScope, api.responses, albumId, photoId) { count ->
+                changePhoto(photoId) { it.copy(reactionCount = count) }
+            },
+            CommentsController(viewModelScope, api.responses, albumId, photoId) { change ->
+                changePhoto(photoId) { it.copy(commentCount = change(it.commentCount)) }
+            },
+        )
+    }
+
+    private fun changePhoto(photoId: String, change: (Photo) -> Photo) = page.update { page ->
+        page.copy(photos = page.photos?.map { if (it.id == photoId) change(it) else it })
+    }
 }

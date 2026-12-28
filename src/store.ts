@@ -3,6 +3,8 @@ import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
+import { createResponses, responseOptions } from "./responses.ts";
+import type { PhotoResponses, ResponseOptions } from "./responses.ts";
 
 export const roles = ["Admin", "Contributor", "Reader"] as const;
 export type Role = (typeof roles)[number];
@@ -52,6 +54,8 @@ export interface Photo extends PhotoDates {
   readonly canDescribe?: boolean;
   /** Marked by the signed-in person, who alone can see it. Absent when the service has no favorites. */
   readonly favorite?: boolean;
+  readonly reactionCount?: number;
+  readonly commentCount?: number;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -117,6 +121,8 @@ export interface Album extends AlbumDetails {
   readonly coverDates?: PhotoDates;
   /** How long deleted photos can be restored; absent when the service deletes them at once. */
   readonly binDays?: number;
+  /** Absent when the service does not know reactions and comments. */
+  readonly responses?: ResponseOptions;
   /** How long activity is kept; absent when the service does not record any. */
   readonly activityDays?: number;
   /** Others did something since this person last looked at the activity. */
@@ -162,6 +168,7 @@ export type Store = ReturnType<typeof createStore>;
 export interface GalleryStore {
   readonly currentUser: User;
   readonly persistent?: boolean;
+  readonly responses: PhotoResponses;
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
@@ -275,6 +282,15 @@ export function createStore(signedInUser: Omit<User, "id">) {
     return changed;
   }
 
+  const { responses, addSamples, forget } = createResponses(currentUser, requireAlbum, (albumId, photoId, changes) => {
+    changePhoto(albumId, photoId, () => changes);
+  });
+
+  function forgetBinned(leaving: (photo: (typeof binned)[number]) => boolean): void {
+    forget(binned.filter(leaving).map(({ id }) => id));
+    binned = binned.filter((photo) => !leaving(photo));
+  }
+
   function withDetails(album: Album): Album {
     const cover = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
     return { ...album, ...(cover && { coverDates: cover }), newActivity: log.isNew(album.id) };
@@ -290,6 +306,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
 
   return {
     currentUser,
+    responses,
+    addSamples,
 
     albums: (): readonly Album[] => albums.map(withDetails),
 
@@ -305,6 +323,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         users: [currentUser],
         createdAt: new Date().toISOString(),
         binDays,
+        responses: responseOptions,
         activityDays,
       };
       albums = [...albums, album];
@@ -365,12 +384,12 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deletePermanently(albumId: string, photoId: string): Deletion {
-      binned = binned.filter((photo) => photo.albumId !== albumId || photo.id !== photoId);
+      forgetBinned((photo) => photo.albumId === albumId && photo.id === photoId);
       return { cleanupPending: false };
     },
 
     emptyBin(albumId: string): Deletion {
-      binned = binned.filter((photo) => photo.albumId !== albumId);
+      forgetBinned((photo) => photo.albumId === albumId);
       return { cleanupPending: false };
     },
 
@@ -383,9 +402,9 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deleteAlbum(albumId: string): Deletion {
-      requireAlbum(albumId);
+      forget(requireAlbum(albumId).photos.map(({ id }) => id));
       albums = albums.filter(({ id }) => id !== albumId);
-      binned = binned.filter((photo) => photo.albumId !== albumId);
+      forgetBinned((photo) => photo.albumId === albumId);
       log.remove(albumId);
       return { cleanupPending: false };
     },

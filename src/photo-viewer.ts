@@ -42,6 +42,8 @@ interface ViewerOptions {
   onClose: () => void;
   /** Shown under the photo information. */
   privacyNote?: string;
+  /** What members say about the photo, at the end of the panel. `show` gets nothing while the panel is closed. */
+  responses?: { element: HTMLElement; show: (photo: Photo | undefined) => void };
 }
 
 const idleDelay = 2500;
@@ -139,14 +141,15 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     },
   }, "Delete photo");
 
-  const panel = el("aside", { className: "viewer-panel" },
+  const panel = el("aside", { className: "viewer-panel", hidden: true },
     el("h2", {}, "Photo information"),
     description.element,
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
     el("div", { className: "viewer-actions" }, coverStatus, albumButton, coverButton, deleteButton),
-    ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []));
+    ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []),
+    ...(options.responses ? [options.responses.element] : []));
   panel.setAttribute("aria-label", "Photo information");
 
   function showPanel(open: boolean): void {
@@ -382,7 +385,10 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
   async function showProperties(): Promise<void> {
     const photo = current();
     const read = ++latestRead;
-    if (panel.hidden || !photo) return;
+    // A slideshow hides the panel, so nothing is loaded for photos that only pass by.
+    const isShown = !panel.hidden && !slideshow.active;
+    options.responses?.show(isShown ? photo : undefined);
+    if (!isShown || !photo) return;
     const outdated = () => read !== latestRead || panel.hidden;
     properties.replaceChildren(el("p", { className: "muted" }, "Reading details…"));
     if (photo.loadProperties) {
@@ -454,10 +460,12 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     if (!immersive) return;
     immersive = false;
     const button = slideshow.active ? slideshowButton : fullScreenButton;
+    const missed = slideshow.active;
     slideshow.stop();
     frame.classList.remove("is-immersive", "is-slideshow");
     exitText.textContent = "Exit full screen";
     describe();
+    if (missed) void showProperties();
     wake();
     if (document.fullscreenElement === frame) void document.exitFullscreen().catch(() => {});
     button.focus();
@@ -509,7 +517,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
         wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "Escape" && (immersive || description.editing)) {
+        if (event.key === "Escape" && !event.defaultPrevented && (immersive || description.editing)) {
           event.preventDefault();
           if (immersive) leaveFullScreen();
           else description.close();
@@ -538,6 +546,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     window.clearTimeout(noticeTimer);
     immersive = false;
     thumbnails.clear();
+    options.responses?.show(undefined);
   });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));

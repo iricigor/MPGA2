@@ -178,8 +178,12 @@ private fun PhotoCell(
                 }
             }
         }
-        if (photo.isFavorite == true) FavoriteBadge(Modifier.align(Alignment.TopEnd))
         UploaderBadge(photo, views, images, interactions, Modifier.align(Alignment.BottomStart))
+        // A narrow photo shows the star above the totals.
+        FlowRow(Modifier.align(Alignment.TopEnd), Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+            if (photo.isFavorite == true) FavoriteBadge()
+            ResponseBadge(photo)
+        }
     }
 }
 

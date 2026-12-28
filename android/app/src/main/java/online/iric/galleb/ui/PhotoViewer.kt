@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -63,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -113,8 +117,10 @@ private const val IDLE_MILLIS = 2500L
  * @param onEditDate is null when the user may not change the date.
  * @param favorite is null when the gallery service has no favorites.
  * @param message stands above the photo.
+ * @param responses what members did with a photo, or null when the gallery service does not know that.
  * @param menu more to do with the photo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoViewer(
     album: (Photo) -> Album,
@@ -131,6 +137,7 @@ fun PhotoViewer(
     privacy: String?,
     startsSlideshow: Boolean,
     message: @Composable () -> Unit = {},
+    responses: (@Composable (Photo) -> Unit)? = null,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
 ) {
     val slideshow = rememberSaveable(saver = Slideshow.Saver) {
@@ -159,6 +166,8 @@ fun PhotoViewer(
     var informationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var isExpanded by rememberSaveable { mutableStateOf(false) }
     val isFullScreen = isExpanded || slideshow.isOn
+    var hasPanelFocus by remember { mutableStateOf(false) }
+    val isTyping = hasPanelFocus && WindowInsets.isImeVisible
     var fingers by remember { mutableIntStateOf(0) }
     // Counted too, as a finger can come and go before anything notices.
     var touches by remember { mutableIntStateOf(0) }
@@ -249,10 +258,13 @@ fun PhotoViewer(
             }
         }
         val panel = @Composable { modifier: Modifier ->
-            InformationPanel(photo, album(photo), details(photo.id), images, onDescribe, onEditDate, privacy, modifier)
+            InformationPanel(
+                photo, album(photo), details(photo.id), images, onDescribe, onEditDate, privacy, responses,
+                modifier.onFocusChanged { hasPanelFocus = it.hasFocus },
+            )
         }
         Column(Modifier.fillMaxSize()) {
-            if (!isFullScreen) {
+            if (!isFullScreen && !(isTyping && isLow)) {
                 val place = album(photo)
                 val startSlideshow = if (pages.size > 1) ({ slideshow.start(photo) }) else null
                 // Otherwise little of the name would be left.
@@ -291,8 +303,11 @@ fun PhotoViewer(
                     if (showsInformation) panel(Modifier.width(320.dp).fillMaxHeight())
                 }
             } else {
-                main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
-                if (showsInformation) panel(Modifier.fillMaxWidth().heightIn(max = panelHeight))
+                // The keyboard leaves no room for both.
+                if (!isTyping) main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
+                if (showsInformation) {
+                    panel(Modifier.fillMaxWidth().then(if (isTyping) Modifier.weight(1f) else Modifier.heightIn(max = panelHeight)))
+                }
             }
         }
     }
@@ -484,11 +499,12 @@ private fun InformationPanel(
     onDescribe: (() -> Unit)?,
     onEditDate: (() -> Unit)?,
     privacy: String?,
+    responses: (@Composable (Photo) -> Unit)?,
     modifier: Modifier,
 ) {
     val load by loader.state.collectAsStateWithLifecycle()
     LaunchedEffect(loader) { if (loader.state.value.data == null) loader.refresh() }
-    SelectionContainer(modifier.background(palette.surface)) {
+    SelectionContainer(modifier.background(palette.surface).windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))) {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -524,6 +540,7 @@ private fun InformationPanel(
                 Text(stringResource(R.string.properties_loading), Modifier.announced())
             }
             if (privacy != null) MutedText(privacy)
+            responses?.invoke(photo)
         }
     }
 }

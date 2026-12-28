@@ -7,6 +7,8 @@ interface GallerySource {
     /** What the latest [albumListing] told. */
     val canCreateAlbums: Boolean
 
+    val responses: PhotoResponses
+
     suspend fun albumListing(): AlbumListing
 
     suspend fun storage(): StorageUsage

@@ -4,6 +4,7 @@ import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, 
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
+import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -74,6 +75,30 @@ function descriptionFrom(value: ObjectValue): Pick<Photo, "caption" | "tags" | "
   return typeof caption === "string" && Array.isArray(tags) && typeof descriptionVersion === "number" ? {
     caption, tags: tags.filter((tag: unknown) => typeof tag === "string"), descriptionVersion, canDescribe: canDescribe === true,
   } : {};
+}
+const tally = (value: unknown): number | undefined => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined;
+function responseOptionsFrom(value: unknown): ResponseOptions | undefined {
+  if (!object(value) || !Array.isArray(value.reactions)) return undefined;
+  const reactions = value.reactions.filter((reaction: unknown) => typeof reaction === "string" && reaction !== "");
+  const commentLength = pixels(value.commentLength);
+  return reactions.length && commentLength ? { reactions, commentLength } : undefined;
+}
+function reactionsFrom(value: unknown): Reactions {
+  if (!object(value) || !Array.isArray(value.items)) invalid();
+  return {
+    mine: optional(value.mine) ?? null,
+    items: value.items.map((item: unknown) => {
+      if (!object(item)) invalid();
+      return { reaction: string(item.reaction), person: uploaderFrom(item.person) };
+    }),
+  };
+}
+function commentFrom(value: unknown): PhotoComment {
+  if (!object(value)) invalid();
+  return {
+    id: string(value.id), text: string(value.text), createdAt: string(value.createdAt), editedAt: optional(value.editedAt),
+    author: uploaderFrom(value.author), canEdit: value.canEdit === true, canDelete: value.canDelete === true,
+  };
 }
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
@@ -228,7 +253,8 @@ export function createApiStore(
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
-      createdAt: optional(value.createdAt), binDays: pixels(value.binDays), activityDays: pixels(value.activityDays),
+      createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
+      activityDays: pixels(value.activityDays),
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -243,6 +269,7 @@ export function createApiStore(
       width: pixels(value.width), height: pixels(value.height), digest: optional(value.digest), ...datesFrom(value),
       uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
       ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
+      reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
       loadProperties: async () => propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(id)}`)),
     };
   }
@@ -315,8 +342,44 @@ export function createApiStore(
     for (const key of links.keys()) if (key.startsWith(`${prefix}/`)) links.delete(key);
   }
 
+  /** Keeps the counts in the grid in step with what this person sees and changes. */
+  function countResponses(albumId: string, photoId: string, counts: (photo: Photo) => Partial<Photo>): void {
+    const album = albums.find(({ id }) => id === albumId);
+    if (album) replace({ ...album, photos: album.photos.map((photo) => photo.id === photoId ? { ...photo, ...counts(photo) } : photo) });
+  }
+  const reactionsPath = (albumId: string, photoId: string) => `${path(albumId)}/reactions/${encodeURIComponent(photoId)}`;
+  const commentsPath = (albumId: string, photoId: string) => `${path(albumId)}/comments/${encodeURIComponent(photoId)}`;
+  async function reactionRequest(albumId: string, photoId: string, method: string, input?: unknown): Promise<Reactions> {
+    const reactions = reactionsFrom(await request(reactionsPath(albumId, photoId), method, input));
+    countResponses(albumId, photoId, () => ({ reactionCount: reactions.items.length }));
+    return reactions;
+  }
+  const responses: PhotoResponses = {
+    reactions: (albumId, photoId) => reactionRequest(albumId, photoId, "GET"),
+    react: (albumId, photoId, reaction) => reaction
+      ? reactionRequest(albumId, photoId, "PUT", { reaction }) : reactionRequest(albumId, photoId, "DELETE"),
+    async comments(albumId, photoId, cursor) {
+      const page = await request(`${commentsPath(albumId, photoId)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+      if (!object(page) || !Array.isArray(page.items) || !(page.cursor === null || typeof page.cursor === "string")) invalid();
+      const items = page.items.map(commentFrom);
+      if (!cursor && page.cursor === null) countResponses(albumId, photoId, () => ({ commentCount: items.length }));
+      return { items, cursor: page.cursor };
+    },
+    async addComment(albumId, photoId, text, requestId) {
+      const comment = commentFrom(await request(commentsPath(albumId, photoId), "POST", { text, requestId }));
+      countResponses(albumId, photoId, ({ commentCount = 0 }) => ({ commentCount: commentCount + 1 }));
+      return comment;
+    },
+    editComment: async (albumId, photoId, commentId, text) =>
+      commentFrom(await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "PATCH", { text })),
+    async deleteComment(albumId, photoId, commentId) {
+      await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "DELETE");
+      countResponses(albumId, photoId, ({ commentCount = 1 }) => ({ commentCount: Math.max(0, commentCount - 1) }));
+    },
+  };
+
   return {
-    persistent: true, currentUser,
+    persistent: true, currentUser, responses,
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,
