@@ -9,6 +9,8 @@ import online.iric.galleb.auth.ClerkAuthentication
 import online.iric.galleb.gallery.MapTiles
 import online.iric.galleb.gallery.galleryHttpClient
 import online.iric.galleb.gallery.mapHttpClient
+import online.iric.galleb.recognition.DeviceFaces
+import online.iric.galleb.recognition.RecognitionFiles
 
 open class GallebApplication : Application() {
     lateinit var services: Services
@@ -19,6 +21,9 @@ open class GallebApplication : Application() {
         services = createServices()
     }
 
+    /** Reads a picture of the demo's film album. */
+    protected fun film(name: String): ByteArray = assets.open("sprite-fright/$name").use { it.readBytes() }
+
     /** Tests replace the connections to Clerk and to the gallery. */
     protected open fun createServices(): Services {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -28,6 +33,8 @@ open class GallebApplication : Application() {
             http = galleryHttpClient(),
             scope = scope,
             mapImages = lazy { MapTiles(mapHttpClient(cacheDir.resolve("map"))).imageLoader(this) },
+            faces = DeviceFaces(RecognitionFiles(cacheDir.resolve("recognition"))),
+            films = ::film,
         )
     }
 }

@@ -62,11 +62,10 @@ fun rememberDownload(
 ): (isWholeAlbum: Boolean) -> Unit {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val activity = LocalActivity.current
     val downloads = gallery.downloads
     var name by rememberSaveable { mutableStateOf("") }
     var place by rememberSaveable { mutableStateOf<String?>(null) }
-    val askToNotify = rememberLauncherForActivityResult(RequestPermission()) {}
+    val askToNotify = rememberNotificationRequest()
     val choosePlace = rememberLauncherForActivityResult(CreateDocument("application/zip")) { place = it?.toString() }
     LaunchedEffect(place, album, photos) {
         val address = place?.toUri()
@@ -80,12 +79,7 @@ fun rememberDownload(
         }
         DownloadService.start(context)
         onStarted()
-        // The download works without notifications, so the user is not asked again after a no.
-        if (Build.VERSION.SDK_INT >= 33 && !DownloadService.canNotify(context) &&
-            activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false
-        ) {
-            askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        askToNotify()
     }
     return { isWholeAlbum ->
         if (downloads.isRunning) {
@@ -99,6 +93,22 @@ fun rememberDownload(
             } catch (_: ActivityNotFoundException) {
                 context.tell(resources.getString(R.string.download_choose_failed))
             }
+        }
+    }
+}
+
+/** Returns what asks for the permission to show the progress of long work outside of the app. */
+@Composable
+fun rememberNotificationRequest(): () -> Unit {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val request = rememberLauncherForActivityResult(RequestPermission()) {}
+    return {
+        // Everything works without notifications, so the user is not asked again after a no.
+        if (Build.VERSION.SDK_INT >= 33 && !DownloadService.canNotify(context) &&
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false
+        ) {
+            request.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

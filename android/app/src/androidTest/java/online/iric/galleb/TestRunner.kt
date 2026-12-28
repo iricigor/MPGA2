@@ -19,6 +19,8 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import online.iric.galleb.gallery.MapTiles
 import online.iric.galleb.gallery.galleryHttpClient
+import online.iric.galleb.recognition.DeviceFaces
+import online.iric.galleb.recognition.RecognitionFiles
 import online.iric.galleb.ui.ViewSettings
 
 /** Runs the app without Clerk and without a network. */
@@ -65,6 +67,8 @@ class TestApplication : GallebApplication() {
         http = galleryHttpClient().newBuilder().addInterceptor(gallery).build(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         mapImages = lazy { MapTiles(fakeMapService()).imageLoader(this) },
+        faces = DeviceFaces(RecognitionFiles(cacheDir.resolve("recognition"))),
+        films = ::film,
     )
 
     /** Answers every request for a tile with the same picture. */

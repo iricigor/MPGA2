@@ -1,0 +1,139 @@
+package online.iric.galleb.ui
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.PersonName
+import online.iric.galleb.gallery.Photo
+import online.iric.galleb.gallery.Problem
+import online.iric.galleb.recognition.FaceRecognition
+import online.iric.galleb.recognition.NamingResult
+
+/**
+ * What became of the user's answer for some faces.
+ *
+ * @property isNamed whether the faces are [name], or are not.
+ * @property skipped the number of other faces by the reason, which is one of the constants in [FaceRecognition].
+ */
+class FaceAnswer(val isNamed: Boolean, val name: String, val done: Int, val skipped: Map<String, Int>)
+
+/**
+ * The faces of an album that wait for a scan or for a name.
+ *
+ * @param onTurnedOff is called when an Admin turned recognition off meanwhile.
+ * @param onChange gets the latest version of the album after somebody was named.
+ */
+@Stable
+class RecognitionController(
+    private val scope: CoroutineScope,
+    private val api: FaceRecognition,
+    private val albumId: String,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    onTurnedOff: () -> Unit = {},
+    private val onChange: (Album) -> Unit,
+) {
+    val known = KnownFaces(scope, api, albumId, dispatcher, onTurnedOff)
+
+    /** The IDs of photos that this user may scan and nobody has scanned, or null while that is not known. */
+    var pending by mutableStateOf<Set<String>?>(null)
+        private set
+
+    /** The faces that the user is naming. */
+    var review by mutableStateOf<FaceBundle?>(null)
+        private set
+    var isSaving by mutableStateOf(false)
+        private set
+
+    /** Why the last answer was not saved. */
+    var problem by mutableStateOf<Problem?>(null)
+        private set
+    var answer by mutableStateOf<FaceAnswer?>(null)
+        private set
+    private var counting: Job? = null
+
+    /** Asks the gallery for the newest state. */
+    fun refresh() {
+        known.load(isFresh = true)
+        counting?.cancel()
+        counting = scope.launch {
+            pending = try {
+                api.pending(albumId).toSet()
+            } catch (_: GalleryException) {
+                // The faces have the same problem, and tell it.
+                null
+            }
+        }
+    }
+
+    fun forget() {
+        counting?.cancel()
+        pending = null
+        known.forget()
+        review = null
+        clear()
+    }
+
+    fun clear() {
+        problem = null
+        answer = null
+    }
+
+    fun open(faces: FaceBundle) {
+        if (isSaving) return
+        clear()
+        review = faces
+    }
+
+    fun closeReview() {
+        if (isSaving) return
+        review = null
+        problem = null
+    }
+
+    /** Gives the faces a name. */
+    fun name(faces: List<OpenFace>, name: String) = save(isNamed = true, name) {
+        api.name(albumId, name, faces.map(OpenFace::key)).also { result ->
+            val person = result.person
+            if (person != null) known.named(result.done, person)
+        }
+    }
+
+    /** The faces are not this person, and will not be suggested to be again. */
+    fun reject(faces: List<OpenFace>, person: PersonName) = save(isNamed = false, person.name) {
+        api.reject(albumId, person.id, faces.map(OpenFace::key)).also { known.rejected(it.done, person.id) }
+    }
+
+    private fun save(isNamed: Boolean, name: String, request: suspend () -> NamingResult) {
+        if (isSaving) return
+        clear()
+        isSaving = true
+        scope.launch {
+            try {
+                val result = request()
+                review = null
+                // The album may already know the person in another spelling.
+                answer = FaceAnswer(isNamed, result.person?.name ?: name, result.done.size, result.skipped.groupingBy { it.reason }.eachCount())
+                onChange(result.album)
+                // Somebody else has changed something.
+                if (result.skipped.isNotEmpty()) known.load(isFresh = true)
+            } catch (e: GalleryException) {
+                problem = e.problem
+                // Some of many faces may have their name already.
+                known.load(isFresh = true)
+            } finally {
+                isSaving = false
+            }
+        }
+    }
+}
+
+/** How many of these photos the user can still scan. */
+fun RecognitionController.waiting(photos: List<Photo>): Int = pending.orEmpty().let { ids -> photos.count { it.id in ids } }

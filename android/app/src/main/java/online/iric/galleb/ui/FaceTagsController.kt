@@ -21,15 +21,24 @@ import online.iric.galleb.gallery.isSamePerson
 import online.iric.galleb.gallery.suggestTags
 import online.iric.galleb.gallery.tidyName
 
-/** @property tag the one that is being changed, or null for somebody new. */
+/**
+ * @property tag the one that is being changed, or null for somebody new.
+ * @property found the face that a new tag is for, if recognition found it.
+ */
 data class FaceDraft(
     val tag: FaceTag? = null,
     val name: String = tag?.person?.name.orEmpty(),
     val area: FaceArea? = tag?.area,
+    val found: OpenFace? = null,
 ) {
+    /** Whether it is about somebody already, so that leaving it is a step of its own. */
+    val isOpen: Boolean get() = tag != null || found != null || isChanged
     val isChanged: Boolean
-        get() = if (tag == null) name.isNotBlank() || area != null
-        else tidyName(name) != tag.person.name || area?.rounded() != tag.area
+        get() = when {
+            tag != null -> tidyName(name) != tag.person.name || area?.rounded() != tag.area
+            found != null -> tidyName(name) != found.person?.name.orEmpty() || area != found.area
+            else -> name.isNotBlank() || area != null
+        }
 }
 
 /** Why something was not done. */
@@ -54,6 +63,7 @@ enum class FacePart { Start, Name, Box }
  * The people in the photo that the viewer shows, and the tag that the user is working on.
  *
  * @param onEdited is called when somebody has edited the photo since it was loaded.
+ * @param onTags gets the tags of a photo whenever they are loaded or changed.
  * @param onChange gets the latest version of the album.
  */
 @Stable
@@ -62,6 +72,7 @@ class FaceTagsController(
     private val api: PhotoFaces,
     private val albumId: String,
     private val onEdited: () -> Unit = {},
+    private val onTags: (photoId: String, editVersion: Int?, tags: List<FaceTag>) -> Unit = { _, _, _ -> },
     private val onChange: (Album) -> Unit,
 ) {
     private class Attempt(val content: Any, val requestId: String)
@@ -131,7 +142,7 @@ class FaceTagsController(
         } else if (editVersion != this.editVersion) {
             // The areas belong to the earlier picture. A name that was typed is still right.
             tags = null
-            draft = draft?.let { it.copy(tag = it.tag?.copy(area = null), area = null) }
+            draft = draft?.let { it.copy(tag = it.tag?.copy(area = null), found = null, area = null) }
         }
         this.editVersion = editVersion
         if (!canTag) draft = null
@@ -159,9 +170,11 @@ class FaceTagsController(
             try {
                 val found = api.tags(albumId, photoId)
                 tags = found
+                onTags(photoId, editVersion, found)
                 draft = draft?.let { current ->
                     val tag = found.find { it.id == current.tag?.id }
                     when {
+                        current.found != null -> current
                         !current.isChanged -> FaceDraft(tag)
                         tag != null && current.area == current.tag?.area -> current.copy(tag = tag, area = tag.area)
                         else -> current.copy(tag = tag)
@@ -178,12 +191,14 @@ class FaceTagsController(
         if (!canTag || tags == null || isTagging) return
         clear()
         draft = FaceDraft()
-        scope.launch {
-            try {
-                people = api.people(albumId).map { it.name }
-            } catch (_: GalleryException) {
-                // They are only suggestions.
-            }
+        loadNames()
+    }
+
+    private fun loadNames() = scope.launch {
+        try {
+            people = api.people(albumId).map { it.name }
+        } catch (_: GalleryException) {
+            // They are only suggestions.
         }
     }
 
@@ -205,7 +220,7 @@ class FaceTagsController(
     /** Leaves the tag first, and then the editor. */
     fun back() {
         val current = draft ?: return
-        if (current.tag != null || current.isChanged) cancel() else stop()
+        if (current.isOpen) cancel() else stop()
     }
 
     fun cancel() {
@@ -219,6 +234,15 @@ class FaceTagsController(
         if (!isTagging || !release()) return false
         clear()
         draft = FaceDraft(tag)
+        return true
+    }
+
+    /** Starts a tag for a face that recognition found, with the name that it may have. */
+    fun select(face: OpenFace): Boolean {
+        if (!canTag || tags == null || !release()) return false
+        if (!isTagging) loadNames()
+        clear()
+        draft = FaceDraft(null, face.person?.name.orEmpty(), face.area, face)
         return true
     }
 
@@ -243,12 +267,12 @@ class FaceTagsController(
             refusal = FaceRefusal.NoName
             return
         }
-        if (!current.isChanged) {
+        val tag = current.tag
+        if (tag != null && !current.isChanged) {
             draft = FaceDraft()
             return
         }
         val area = current.area?.rounded()
-        val tag = current.tag
         if (tag != null) {
             write(FaceNotice.Kind.Saved, name) {
                 api.changeTag(
@@ -288,10 +312,12 @@ class FaceTagsController(
         loading?.cancel()
         isSaving = true
         val shown = photoId
+        val version = editVersion
         scope.launch {
             var isOutdated = false
             try {
                 val change = request()
+                if (shown != null) onTags(shown, version, change.tags)
                 if (photoId == shown) {
                     tags = change.tags
                     problem = null
