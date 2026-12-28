@@ -1,5 +1,5 @@
-const { ApiError, binDays, photoPrefix, orderedPhotoId } = require("./gallery");
-const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum } = require("./photos");
+const { ApiError, binDays, photoPrefix } = require("./gallery");
+const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum } = require("./photos");
 const { publicName } = require("./uploaders");
 const { record } = require("./activity");
 
@@ -23,19 +23,9 @@ async function moveToBin(request, identity, { table, access, guard, findPhoto, d
     }
     // Clients repeat this request after a lost response, which must never delete a binned photo for good.
     if (photo.state !== "ready") return { cleanupPending: photo.state === "deleting" };
-    const changes = { photoCount: Math.max(0, album.photoCount - 1) };
-    if (album.coverPhotoId === photo.id) {
-      let cover = "";
-      for await (const candidate of listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`)) {
-        if (candidate.id === photo.id) continue;
-        cover = candidate.id;
-        break;
-      }
-      changes.coverPhotoId = cover;
-      changes.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
-    }
     // The count changes only together with leaving "ready", so a retry cannot decrement twice.
-    await record({ table, guard }, { ...album, ...changes }, [["update", {
+    await removeFromAlbum(table, album, [photo.id]);
+    await record({ table, guard }, album, [["update", {
       ...photo, state: "binned", deletedAt: new Date().toISOString(),
       deletedBy: publicName(member.name) || publicName(identity.name),
       // This write replaces the row timestamp, so keep the upload date it stood for.

@@ -55,9 +55,30 @@ resource gallery 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05
   properties: {}
 }
 
+// Lets the website read originals through their signed links to put them into a ZIP file. It opens
+// nothing: without a signed link every request is still refused.
+resource photoService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: dataAccount
+  name: 'default'
+  properties: {
+    cors: {
+      corsRules: [
+        {
+          allowedOrigins: origins
+          allowedMethods: ['GET', 'HEAD']
+          allowedHeaders: []
+          exposedHeaders: []
+          maxAgeInSeconds: 3600
+        }
+      ]
+    }
+  }
+}
+
 resource photos 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   name: '${dataAccount.name}/default/photos'
   properties: { publicAccess: 'None' }
+  dependsOn: [photoService]
 }
 
 resource mediaAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

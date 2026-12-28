@@ -36,6 +36,7 @@ for (const [name, route, methods] of [
   ["reactions", "albums/{albumId}/{resource:regex(^reactions$)}/{recordId}", ["GET", "PUT", "DELETE"]],
   ["comments", "albums/{albumId}/{resource:regex(^comments$)}/{recordId}", ["GET", "POST"]],
   ["comment", "albums/{albumId}/{resource:regex(^comments$)}/{recordId}/{variant}", ["PATCH", "DELETE"]],
+  ["move", "albums/{albumId}/{resource:regex(^move$)}", ["POST"]],
   ["duplicates", "albums/{albumId}/{resource:regex(^duplicates$)}", ["POST"]],
   ["activity", "albums/{albumId}/{resource:regex(^activity$)}", ["GET", "PUT"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],
