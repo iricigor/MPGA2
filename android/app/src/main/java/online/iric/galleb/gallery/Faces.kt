@@ -11,9 +11,12 @@ data class FaceRules(val nameLength: Int)
 @Serializable
 data class PersonName(val id: String, val name: String)
 
-/** @property area is null when nobody marked the face. */
+/**
+ * @property area is null when nobody marked the face.
+ * @property editVersion is the one of the [Photo].
+ */
 @Serializable
-data class FacePhoto(val photoId: String, val area: FaceArea? = null)
+data class FacePhoto(val photoId: String, val area: FaceArea? = null, val editVersion: Int = 0)
 
 /**
  * @property face the photo that shows the face best.
@@ -28,9 +31,14 @@ data class Person(
     val photoIds: List<String> = emptyList(),
 )
 
-/** A person in one photo, with or without a marked face. */
+/**
+ * A person in one photo, with or without a marked face.
+ *
+ * @property area is relative to the photo as members see it, which may be edited.
+ * @property hidden whether the face was marked, but the edited photo is cropped without it.
+ */
 @Serializable
-data class FaceTag(val id: String, val person: PersonName, val area: FaceArea? = null)
+data class FaceTag(val id: String, val person: PersonName, val area: FaceArea? = null, val hidden: Boolean = false)
 
 /** @property album its latest state, because a new person changes the version of the album. */
 class TagChange(val tags: List<FaceTag>, val album: Album)
@@ -53,11 +61,18 @@ interface PhotoFaces {
 
     suspend fun tags(albumId: String, photoId: String): List<FaceTag>
 
-    /** @param requestId identifies the tag, so that trying again does not add it twice. */
-    suspend fun addTag(albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String): TagChange
+    /**
+     * @param requestId identifies the tag, so that trying again does not add it twice.
+     * @param editVersion of the photo on which the area was drawn. Fails when somebody edited it since then.
+     */
+    suspend fun addTag(
+        albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int? = null,
+    ): TagChange
 
     /** Leaves whatever is null as it is. */
-    suspend fun changeTag(albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?): TagChange
+    suspend fun changeTag(
+        albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int? = null,
+    ): TagChange
 
     suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange
 

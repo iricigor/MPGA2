@@ -10,7 +10,7 @@ const stepRows = 20_000;
 const stepMs = 6000;
 const stepPhotos = 3000;
 
-const columns = ["RowKey", "Timestamp", "id", "state", "date", "fileDate", "uploadedAt", "properties"];
+const columns = ["RowKey", "Timestamp", "id", "state", "date", "fileDate", "uploadedAt", "properties", "editVersion"];
 
 /** A row holds at most 1 MB, and each of its properties 64 KB. */
 const maxBytes = 900_000;
@@ -26,12 +26,17 @@ function coordinates(text) {
 
 /**
  * The facts of one photo: its ID, the date somebody assigned or its camera wrote, a timestamp to estimate the date
- * from, and where it was taken. They hold for everybody; the date also depends on the album and the time zone.
+ * from, where it was taken, and the version of its edit, which tells its pictures apart in the caches of the clients.
+ * They hold for everybody; the date also depends on the album and the time zone.
  */
 function compact(photo) {
   const { captured, location } = factsOf(photo);
   const estimate = [photo.fileDate, photo.uploadedAt, photo.timestamp].find((value) => Number.isFinite(Date.parse(value || "")));
-  return [photo.id, photo.date || captured.slice(0, 10), estimate || "", ...coordinates(location) ?? []];
+  const place = coordinates(location);
+  return [
+    photo.id, photo.date || captured.slice(0, 10), estimate || "",
+    ...photo.editVersion ? [...place ?? [null, null], photo.editVersion] : place ?? [],
+  ];
 }
 
 /**
@@ -117,8 +122,9 @@ async function overview(request, identity, { table, liveAlbum, memberFor }) {
         last = await readPhotos(album.id, row, { table, step, columns, visit(photo) { facts.push(compact(photo)); } });
         if (!row && !last) await remember(table, liveAlbum, album, facts);
       }
-      const photos = facts.map(([id, date, uploadedAt, ...location]) => ({
-        id, date: photoDate({ photo: { date, uploadedAt } }, album, localDay).slice(0, 10), ...(location.length ? { location } : {}),
+      const photos = facts.map(([id, date, uploadedAt, latitude, longitude, editVersion]) => ({
+        id, date: photoDate({ photo: { date, uploadedAt } }, album, localDay).slice(0, 10),
+        ...(Number.isFinite(latitude) && { location: [latitude, longitude] }), ...(editVersion && { editVersion }),
       })).filter(({ date }) => isWanted(date));
       if (photos.length) found.push({ id: album.id, title: album.title, photos });
       count += photos.length;

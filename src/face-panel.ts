@@ -3,6 +3,7 @@ import { areaBetween, moveArea, resizeArea, roundArea, sameArea, shownRectangle 
 import type { Corner, FaceArea, Point, Size } from "./face-areas";
 import { samePerson, smallestSide, tidyName } from "./faces";
 import type { FaceOptions, FaceTag, PhotoFaces } from "./faces";
+import { isEdited } from "./faces-api";
 import { field, submitForm } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -67,6 +68,9 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   let known: readonly string[] = [];
   let mayLeave = () => true;
   let move = (_step: number) => {};
+  let refresh = () => {};
+  /** The photo without its edit is shown, where the places of the faces do not fit. */
+  let isOriginal = false;
 
   const status = el("p", { className: "visually-hidden", role: "status" });
   const announce = (message: string) => { status.textContent = message; };
@@ -156,10 +160,10 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
 
   function layOut(): void {
     const stage = layer.parentElement;
-    const visible = Boolean(photo && (draft || boxesShown) && image?.complete && image.naturalWidth);
+    const visible = Boolean(photo && (draft || boxesShown) && !isOriginal && image?.complete && image.naturalWidth);
     layer.hidden = !visible;
-    if (!visible || !stage || !image) return;
     if (draft) showActions();
+    if (!visible || !stage || !image) return;
     const place = shownRectangle({ width: stage.clientWidth, height: stage.clientHeight },
       { width: image.naturalWidth, height: image.naturalHeight }, false);
     for (const [side, length] of Object.entries(place)) layer.style.setProperty(side, `${length}px`);
@@ -229,7 +233,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     if (!gesture || !draft || event.pointerId !== gesture.pointerId) return;
     if (!gesture.moving) {
       if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < clickDistance) return;
-      if (gesture.kind === "draw" && draft.tag?.area) {
+      if (gesture.kind === "draw" && (draft.tag?.area || draft.tag?.hidden)) {
         // Another face, unless the chosen one has changes to lose.
         if (!release()) {
           error.textContent = "Save or cancel this change first.";
@@ -327,6 +331,8 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   function showHint(): void {
     const byKeyboard = draftBox.isConnected && draftBox.matches(":focus-visible");
     hint.textContent = byKeyboard ? keyboardHelp
+      : isOriginal ? "Show the edited version to mark faces."
+      : draft?.tag?.hidden ? "The face is outside the edited picture. You can change the name or remove the tag."
       : draft?.tag ? draft.area ? "Change the name or the box, or remove the tag." : "Draw a box around the face, or change the name."
       : draft?.area ? "Who is this? Drag the box or its corners to adjust it."
       : "Draw a box around a face, or enter a name without a box.";
@@ -336,7 +342,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     const busy = changed() || Boolean(draft?.tag);
     cancelButton.hidden = !busy;
     removeButton.hidden = !draft?.tag;
-    addBoxButton.hidden = Boolean(draft?.area) || !image?.naturalWidth;
+    addBoxButton.hidden = Boolean(draft?.area || draft?.tag?.hidden) || isOriginal || !image?.naturalWidth;
     saveButton.textContent = draft?.tag ? "Save" : "Add";
     if (saving) saveButton.setAttribute("aria-disabled", "true");
     else saveButton.removeAttribute("aria-disabled");
@@ -426,6 +432,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     if (saving || !photo) return false;
     const target = photo.id;
     let result: readonly FaceTag[] | undefined;
+    let edited = false;
     saving = true;
     showActions();
     await submitForm(error, { name: input }, async () => {
@@ -433,13 +440,22 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
         result = await action(target);
       } catch (reason) {
         // The tag may be gone, or somebody else tagged the same person.
-        if (!(reason instanceof ValidationError)) result = await recheck(target);
+        edited = isEdited(reason);
+        if (!edited && !(reason instanceof ValidationError)) result = await recheck(target);
         throw reason;
       }
     });
     saving = false;
     const succeeded = !error.textContent;
     if (succeeded) onChange();
+    if (edited && photo?.id === target) {
+      const name = draft?.tag ? "" : input.value;
+      refresh();
+      if (draft) input.value = name;
+      error.textContent = "Someone else edited this photo. Mark the face again.";
+      showActions();
+      return false;
+    }
     if (!result || photo?.id !== target) {
       showActions();
       return false;
@@ -468,17 +484,18 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     const { tag } = draft;
     const name = tidyName(input.value);
     const area = draft.area && roundArea(draft.area);
+    const editVersion = photo?.editVersion;
     const saved = await change((photoId) => {
       if (!name) throw new ValidationError("name", "Enter a name.");
       if (tag) {
         return changed() ? faces.changeTag(albumId, photoId, tag.id, {
-          ...(name !== tag.person.name && { name }), ...(area && !sameArea(area, tag.area) && { area }),
+          ...(name !== tag.person.name && { name }), ...(area && !sameArea(area, tag.area) && { area, editVersion }),
         }) : Promise.resolve(tags);
       }
       // Trying again after a lost answer does not tag the person twice.
       const key = JSON.stringify([photoId, name, area]);
       if (attempt.key !== key) attempt = { key, requestId: crypto.randomUUID() };
-      return faces.addTag(albumId, photoId, name, area, attempt.requestId);
+      return faces.addTag(albumId, photoId, name, area, attempt.requestId, editVersion);
     });
     if (!saved) return;
     attempt = { key: "", requestId: "" };
@@ -507,7 +524,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     if (draft) {
       tagged.replaceChildren(...tags.map((tag) => {
         const button = el("button", { type: "button", onclick: () => select(tag) },
-          tag.area ? tag.person.name : `${tag.person.name} (no box)`);
+          tag.area ? tag.person.name : `${tag.person.name} (${tag.hidden ? "outside the picture" : "no box"})`);
         button.setAttribute("aria-pressed", String(tag.id === draft?.tag?.id));
         return el("li", {}, button);
       }));
@@ -547,19 +564,20 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     /** Goes over the photo in the viewer. */
     layer,
     /** Connects the panel with its viewer, which tells whether nothing unsaved would be lost. */
-    attach(viewer: { stage: HTMLElement; mayLeave: () => boolean; move: (step: number) => void }): void {
-      ({ mayLeave, move } = viewer);
+    attach(viewer: { stage: HTMLElement; mayLeave: () => boolean; move: (step: number) => void; refresh: () => void }): void {
+      ({ mayLeave, move, refresh } = viewer);
       resized.observe(viewer.stage);
     },
     /** The image that shows the photo now, which may be the only one. */
-    placeOver(shown: HTMLImageElement, isOnly: boolean): void {
+    placeOver(shown: HTMLImageElement, isOnly: boolean, isUnedited = false): void {
       image = shown;
+      isOriginal = isUnedited;
       for (const button of steps) button.hidden = isOnly;
       shown.addEventListener("load", () => { if (image === shown) layOut(); });
       layOut();
     },
     show(next: Photo | undefined): void {
-      if (next && next.id === photo?.id) return;
+      if (next && next.id === photo?.id && next.editVersion === photo.editVersion) return;
       dropGesture();
       photo = next;
       tags = [];

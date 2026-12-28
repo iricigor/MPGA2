@@ -13,6 +13,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.PHOTO_EDITED
 import online.iric.galleb.gallery.PhotoFaces
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.TagChange
@@ -52,6 +53,7 @@ enum class FacePart { Start, Name, Box }
 /**
  * The people in the photo that the viewer shows, and the tag that the user is working on.
  *
+ * @param onEdited is called when somebody has edited the photo since it was loaded.
  * @param onChange gets the latest version of the album.
  */
 @Stable
@@ -59,6 +61,7 @@ class FaceTagsController(
     private val scope: CoroutineScope,
     private val api: PhotoFaces,
     private val albumId: String,
+    private val onEdited: () -> Unit = {},
     private val onChange: (Album) -> Unit,
 ) {
     private class Attempt(val content: Any, val requestId: String)
@@ -100,6 +103,9 @@ class FaceTagsController(
     /** The names in the album, most used first. */
     private var people by mutableStateOf(emptyList<String>())
     private var loading: Job? = null
+
+    /** Which version of the photo the areas belong to. */
+    private var editVersion: Int? = null
     private var attempt: Attempt? = null
 
     /** Names of the album that fit what is being typed, without those who are in the photo already. */
@@ -115,14 +121,19 @@ class FaceTagsController(
         }
 
     /** Loads the people of a photo. The user keeps tagging when the next photo allows it too. */
-    fun show(photoId: String, canTag: Boolean) {
+    fun show(photoId: String, canTag: Boolean, editVersion: Int? = null) {
         this.canTag = canTag
         if (photoId != this.photoId) {
             this.photoId = photoId
             tags = null
             clear()
             draft = if (isTagging) FaceDraft() else null
+        } else if (editVersion != this.editVersion) {
+            // The areas belong to the earlier picture. A name that was typed is still right.
+            tags = null
+            draft = draft?.let { it.copy(tag = it.tag?.copy(area = null), area = null) }
         }
+        this.editVersion = editVersion
         if (!canTag) draft = null
         load()
     }
@@ -150,7 +161,11 @@ class FaceTagsController(
                 tags = found
                 draft = draft?.let { current ->
                     val tag = found.find { it.id == current.tag?.id }
-                    if (current.isChanged) current.copy(tag = tag) else FaceDraft(tag)
+                    when {
+                        !current.isChanged -> FaceDraft(tag)
+                        tag != null && current.area == current.tag?.area -> current.copy(tag = tag, area = tag.area)
+                        else -> current.copy(tag = tag)
+                    }
                 }
             } catch (e: GalleryException) {
                 problem = e.problem
@@ -240,16 +255,17 @@ class FaceTagsController(
                     albumId, photoId, tag.id,
                     name.takeIf { it != tag.person.name },
                     area.takeIf { it != tag.area },
+                    editVersion,
                 )
             }
             return
         }
         // The gallery may have saved the tag even though its answer got lost.
-        val content = listOf(photoId, name, area)
+        val content = listOf(photoId, name, area, editVersion)
         val sent = attempt?.takeIf { it.content == content } ?: Attempt(content, UUID.randomUUID().toString())
         attempt = sent
         write(FaceNotice.Kind.Added, name) {
-            api.addTag(albumId, photoId, name, area, sent.requestId).also { attempt = null }
+            api.addTag(albumId, photoId, name, area, sent.requestId, editVersion).also { attempt = null }
         }
     }
 
@@ -287,7 +303,9 @@ class FaceTagsController(
                 onChange(change.album)
             } catch (e: GalleryException) {
                 if (photoId == shown) refusal = FaceRefusal.Failed(e.problem)
-                isOutdated = (e.problem as? Problem.Failed)?.status != 400
+                val failed = e.problem as? Problem.Failed
+                // The areas of the new picture come together with it.
+                if (failed?.code == PHOTO_EDITED) onEdited() else isOutdated = failed?.status != 400
             } finally {
                 isSaving = false
             }

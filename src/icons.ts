@@ -29,6 +29,15 @@ const paths = {
   trash: "M4.5 7h15M9.5 7V4h5v3M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5",
   smile: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01",
   comment: "M4 5h16v11H11l-5 4v-4H4z",
+  edit: "M4 20h4L19 9l-4-4L4 16v4M13 7l4 4",
+  "rotate-left": "M4 4v5h5M4.5 9A8 8 0 1 1 4 13",
+  "rotate-right": "M20 4v5h-5M19.5 9A8 8 0 1 0 20 13",
+  undo: "M9 4 4 9l5 5M4 9h10a5.5 5.5 0 0 1 0 11h-3",
+  redo: "m15 4 5 5-5 5M20 9H10a5.5 5.5 0 0 0 0 11h3",
+  enhance: "M12 3l2 6.5L20.5 12 14 14.5 12 21l-2-6.5L3.5 12 10 9.5z",
+  compare: "M4 5h16v14H4zM12 3v18",
+  minus: "M6 12h12",
+  plus: "M6 12h12M12 6v12",
 } as const;
 
 export type IconName = keyof typeof paths;

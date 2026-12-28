@@ -9,16 +9,17 @@ private val INVISIBLE = Regex("""[\p{Cc}\p{Cf}&&[^\u200C\u200D]]""")
  * photo is in the recycle bin.
  *
  * @param photoIds the photos that the album shows.
- * @param requirePhoto fails unless the album shows the photo.
+ * @param photo fails unless the album shows the photo.
  */
 class DemoFaces(
     private val album: (albumId: String) -> Album,
     private val photoIds: (albumId: String) -> Set<String>,
-    private val requirePhoto: (albumId: String, photoId: String) -> Unit,
+    private val photo: (albumId: String, photoId: String) -> Photo,
     private val newId: () -> String,
 ) : PhotoFaces {
     private data class StoredPerson(val id: String, val albumId: String, val name: String)
 
+    /** @property area is relative to the unedited photo, so that a revert finds the face again. */
     private data class StoredTag(
         val id: String, val albumId: String, val photoId: String, val personId: String, val area: FaceArea?,
     )
@@ -68,35 +69,38 @@ class DemoFaces(
     }
 
     override suspend fun tags(albumId: String, photoId: String): List<FaceTag> {
-        requirePhoto(albumId, photoId)
-        return tagsOf(photoId)
+        return tagsOf(photo(albumId, photoId))
     }
 
-    fun peopleIn(photoId: String): List<PersonName> = tagsOf(photoId).map(FaceTag::person).distinct()
+    fun peopleIn(photoId: String): List<PersonName> = tags.filter { it.photoId == photoId }.map(::nameOf).distinct()
 
     override suspend fun addTag(
-        albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String,
+        albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
     ): TagChange {
-        requirePhoto(albumId, photoId)
-        add(albumId, photoId, name, area, requestId)
+        val photo = photo(albumId, photoId)
+        if (area != null) photo.requireVersion(editVersion)
+        add(albumId, photoId, name, area?.let { photo.stored(it) }, requestId)
         return changeOf(albumId, photoId)
     }
 
     override suspend fun changeTag(
-        albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?,
+        albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
     ): TagChange {
-        requirePhoto(albumId, photoId)
+        val photo = photo(albumId, photoId)
         val tag = tags.find { it.id == tagId } ?: throw GalleryException(Problem.Failed(404, "This tag was removed."))
+        // An area that comes back as it was shown keeps its exact place.
+        val moved = area?.takeIf { it != photo.shown(tag.area) }
+        if (moved != null) photo.requireVersion(editVersion)
         val changed = tag.copy(
             personId = if (name == null) tag.personId else personFor(albumId, name.checked()),
-            area = area?.rounded() ?: tag.area,
+            area = moved?.let { photo.stored(it) } ?: tag.area,
         )
         tags = tags.map { if (it == tag) changed else it }
         return changeOf(albumId, photoId)
     }
 
     override suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange {
-        requirePhoto(albumId, photoId)
+        photo(albumId, photoId)
         val tag = tags.find { it.id == tagId }
         // Mentions without an area are hidden behind this tag and would appear once it is gone.
         if (tag != null) tags = tags.filter {
@@ -105,18 +109,31 @@ class DemoFaces(
         return changeOf(albumId, photoId)
     }
 
-    /** Marks a fictional person. */
+    /** Marks a fictional person in a photo that is not edited. */
     fun addSample(albumId: String, photoId: String, name: String, area: FaceArea?) =
-        add(albumId, photoId, name, area, newId())
+        add(albumId, photoId, name, area?.rounded(), newId())
 
     /** For photos that are deleted permanently. */
     fun forget(photoIds: Collection<String>) {
         tags = tags.filter { it.photoId !in photoIds }
     }
 
-    private fun add(albumId: String, photoId: String, name: String, area: FaceArea?, id: String) {
+    /** An area means nothing on another version of the picture. */
+    private fun Photo.requireVersion(expected: Int?) {
+        if (expected != null && expected != (editVersion ?: 0)) {
+            throw GalleryException(Problem.Failed(412, "Someone else edited this photo. Mark the face again.", PHOTO_EDITED))
+        }
+    }
+
+    /** Where a stored area is in the picture that members see. An edit can cut it off. */
+    private fun Photo.shown(area: FaceArea?): FaceArea? =
+        if (edit == null || area == null) area else edit.shownArea(PhotoSize(width, height), area)
+
+    private fun Photo.stored(area: FaceArea): FaceArea = (edit?.sourceArea(PhotoSize(width, height), area) ?: area).rounded()
+
+    /** @param place is relative to the unedited photo. */
+    private fun add(albumId: String, photoId: String, name: String, place: FaceArea?, id: String) {
         val checked = name.checked()
-        val place = area?.rounded()
         if (tags.any { it.id == id }) return
         val personId = personFor(albumId, checked)
         val own = visible(tags.filter { it.photoId == photoId && it.personId == personId })
@@ -144,19 +161,30 @@ class DemoFaces(
         }
     }
 
-    private fun tagsOf(photoId: String): List<FaceTag> = visible(tags.filter { it.photoId == photoId }).map { tag ->
-        val person = people.first { it.id == tag.personId }
-        FaceTag(tag.id, PersonName(person.id, person.name), tag.area)
+    private fun nameOf(tag: StoredTag) = people.first { it.id == tag.personId }.let { PersonName(it.id, it.name) }
+
+    private fun tagsOf(photo: Photo): List<FaceTag> {
+        val all = visible(tags.filter { it.photoId == photo.id }).map { tag ->
+            val area = photo.shown(tag.area)
+            FaceTag(tag.id, nameOf(tag), area, hidden = tag.area != null && area == null)
+        }
+        // For faces that were cut off, one mention of each person is enough.
+        return all.filterIndexed { index, tag ->
+            !tag.hidden || all.withIndex().none { (at, other) ->
+                at != index && other.person == tag.person && (other.area != null || at < index)
+            }
+        }
     }
 
-    private fun changeOf(albumId: String, photoId: String) = TagChange(tagsOf(photoId), album(albumId))
+    private fun changeOf(albumId: String, photoId: String) = TagChange(tagsOf(photo(albumId, photoId)), album(albumId))
 
     private fun describe(person: StoredPerson): Person {
         val shown = photoIds(person.albumId)
         val own = visible(tags.filter { it.personId == person.id && it.photoId in shown })
-        val best = own.maxByOrNull { it.area?.run { width * height } ?: 0.0 }
+        val best = own.map { photo(person.albumId, it.photoId).run { FacePhoto(id, shown(it.area), editVersion ?: 0) } }
+            .maxByOrNull { it.area?.run { width * height } ?: 0.0 }
         val photoIds = own.map { it.photoId }.distinct()
-        return Person(person.id, person.name, photoIds.size, best?.let { FacePhoto(it.photoId, it.area) }, photoIds)
+        return Person(person.id, person.name, photoIds.size, best, photoIds)
     }
 
     private fun String.checked(): String {

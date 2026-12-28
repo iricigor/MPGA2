@@ -3,6 +3,7 @@ const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, 
 const { publicName } = require("./uploaders");
 const { record } = require("./activity");
 const { removeUnused } = require("./faces");
+const { linkVariants, mediaLink } = require("./edits");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -152,13 +153,13 @@ async function binRoute(request, identity, tools) {
     for (const photo of items) if (await visible(photo)) result.push(binDto(photo, photoDto));
     return { items: result, cursor };
   }
-  if (method === "GET" && ["original", "preview", "thumbnail"].includes(variant)) {
+  if (method === "GET" && linkVariants.includes(variant)) {
     const { member } = await access(albumId, identity, allowed);
     const photo = await findPhoto(albumId, recordId);
     if (photo?.state !== "binned" || !photo.blobPrefix || !await deletionRule(albumId, member, identity)(photo)) {
       throw new ApiError(404, "Photo not found.");
     }
-    return media.link(photo.blobPrefix, variant);
+    return mediaLink(media, photo, variant);
   }
   if (method === "POST" && recordId && variant === "restore") {
     const photo = await restore(albumId, recordId, identity, tools);

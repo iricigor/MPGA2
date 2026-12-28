@@ -30,6 +30,7 @@ for (const [name, route, methods] of [
   ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET", "POST", "PATCH"]],
   ["media", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant}", ["GET"]],
   ["description", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant:regex(^description$)}", ["PUT"]],
+  ["edit", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant:regex(^edit$)}", ["PUT"]],
   ["favorite", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant:regex(^favorite$)}", ["PUT", "DELETE"]],
   ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET", "DELETE"]],
   ["bin", "albums/{albumId}/{resource:regex(^bin$)}", ["GET", "DELETE"]],

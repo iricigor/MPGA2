@@ -10,7 +10,7 @@ import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.SMALLEST_FACE
 import online.iric.galleb.gallery.areaBetween
 
-/** How far an arrow key moves the edges of a face, as a share of the photo. */
+/** How far an arrow key moves the edges of a box, as a share of the photo. */
 private const val STEP = 0.01
 private const val SMALL_STEP = 0.002
 
@@ -66,19 +66,24 @@ data class PhotoFrame(val photo: Rect, val stage: Size, val leastSide: Float) {
      * @return null for other keys.
      */
     fun steered(area: FaceArea, key: Key, resizes: Boolean, isSmall: Boolean): FaceArea? {
-        val step = if (isSmall) SMALL_STEP else STEP
-        val (across, down) = when (key) {
-            Key.DirectionLeft -> -step to 0.0
-            Key.DirectionRight -> step to 0.0
-            Key.DirectionUp -> 0.0 to -step
-            Key.DirectionDown -> 0.0 to step
-            else -> return null
-        }
+        val (across, down) = arrowStep(key, isSmall) ?: return null
         return if (resizes) area.resized(Corner.BottomRight, across, down, leastWidth, leastHeight) else area.moved(across, down)
     }
 
     private fun across(pixels: Float) = pixels.toDouble() / photo.width
     private fun down(pixels: Float) = pixels.toDouble() / photo.height
+}
+
+/** How far an arrow key goes across and down, or null for other keys. */
+internal fun arrowStep(key: Key, isSmall: Boolean): Pair<Double, Double>? {
+    val step = if (isSmall) SMALL_STEP else STEP
+    return when (key) {
+        Key.DirectionLeft -> -step to 0.0
+        Key.DirectionRight -> step to 0.0
+        Key.DirectionUp -> 0.0 to -step
+        Key.DirectionDown -> 0.0 to step
+        else -> null
+    }
 }
 
 /** What a finger takes hold of. */

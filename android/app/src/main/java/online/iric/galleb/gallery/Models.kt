@@ -35,7 +35,15 @@ data class AlbumDetails(
     val faces: FaceRules? = null,
     /** How many photos can move to another album at once. Zero when the gallery service cannot move photos yet. */
     val movePhotos: Int = 0,
-)
+    /** Whether the gallery service can edit photos. */
+    val editPhotos: Boolean = false,
+    /** Grows whenever the picture of the cover may have changed, because a photo of the album was edited. */
+    val coverVersion: Int = 0,
+) {
+    fun coverImage(albumId: String): PhotoImage? = coverPhotoId?.let {
+        PhotoImage(albumId, it, PhotoVariant.Thumbnail, version = if (coverVersion == 0) "" else "cover-$coverVersion")
+    }
+}
 
 /** The dates are empty when there are none. See [photoDate] for the one to show. */
 data class Photo(
@@ -68,7 +76,20 @@ data class Photo(
     val size: Long = 0,
     /** Where the camera took it. Null when nobody recorded it. */
     val location: Coordinates? = null,
-)
+    /** The steps from the original to the picture that members see. Null when nobody edited the photo. */
+    val edit: PhotoEdit? = null,
+    /** Grows with every edit and revert, so that no outdated picture is shown. Null when the gallery service cannot edit. */
+    val editVersion: Int? = null,
+    /** The size of an edited photo as members see it. Zero for other photos. */
+    val shownWidth: Int = 0,
+    val shownHeight: Int = 0,
+) {
+    fun image(albumId: String, variant: PhotoVariant) = PhotoImage(
+        albumId, id, variant,
+        // An edit never changes the others.
+        version = if (variant == PhotoVariant.Thumbnail || variant == PhotoVariant.Preview) versionOf(editVersion) else "",
+    )
+}
 
 /**
  * Whoever added a photo or responded to one, also after leaving the album.
@@ -118,9 +139,15 @@ data class PhotoDetails(
     val properties: List<Pair<String, String>>,
 )
 
+/** What tells the pictures of a photo apart in the caches. */
+fun versionOf(editVersion: Int?): String = if (editVersion == null || editVersion == 0) "" else "$editVersion"
+
 enum class PhotoVariant(val path: String) {
     Thumbnail("thumbnail"),
     Preview("preview"),
+
+    /** The preview of the photo as it was before it was edited. */
+    Unedited("unedited"),
     Original("original"),
 }
 
@@ -131,9 +158,11 @@ data class PhotoImage(
     val variant: PhotoVariant,
     /** Whether the photo is in the recycle bin of the album. */
     val isBinned: Boolean = false,
+    /** Tells the pictures apart that an edited photo has over time. */
+    val version: String = "",
 ) {
     /** Identifies the image in the memory cache. Deleting and restoring a photo does not change its images. */
-    val cacheKey: String get() = "$albumId/$photoId/${variant.path}"
+    val cacheKey: String get() = "$albumId/$photoId/${variant.path}/$version"
 }
 
 /** A temporary address that gives access to one image, so it must never be logged or stored. */

@@ -1,5 +1,6 @@
 import "./gallery.css";
 import "./faces.css";
+import "./photo-editor.css";
 import "./overview.css";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
@@ -12,6 +13,7 @@ import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
+import { createEditDialogs } from "./edit-dialogs";
 import { createFacePanel } from "./face-panel";
 import { personGone } from "./faces";
 import type { Person, PersonPhotos } from "./faces";
@@ -135,6 +137,23 @@ export function startGallery(
   }
   const store: GalleryStore = galleryStore ?? createDemoStore(signedInUser);
   const photoUrls = new Set<string>();
+  const edits = createEditDialogs({
+    store, photoUrls, openDialog,
+    onChange(albumId) {
+      if (!active) return;
+      facesChanged = true;
+      if (!listsPhotosOf(albumId)) {
+        albumsPage?.refresh();
+        updateShell();
+        return;
+      }
+      // Whoever left the editor while it was saving may be in the grid already.
+      const focused = document.activeElement?.closest<HTMLElement>(".gallery-content [data-photo-id]")?.dataset.photoId;
+      render();
+      if (focused) content.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    },
+    onFailure: (message) => { if (active) announce(message, true); },
+  });
   const uploads = createUploadHistory();
   const thumbnails = createThumbnails();
   // The sidebar outlives each page, and so do its small covers.
@@ -692,7 +711,7 @@ export function startGallery(
 
   function sidebarCover(album: Album): HTMLElement {
     const photo = coverPhoto(album);
-    const source = album.coverPhotoId ?? photo?.id ?? "";
+    const source = [album.coverPhotoId ?? photo?.id, album.coverVersion, photo?.editVersion].join();
     const known = sidebarCovers.get(album.id);
     if (known?.source === source) return known.element;
     const image = el("img", { alt: "" });
@@ -900,7 +919,9 @@ export function startGallery(
   }
 
   function revokeUrls(photos: readonly Photo[]): void {
-    for (const { url } of photos) if (photoUrls.delete(url)) URL.revokeObjectURL(url);
+    for (const url of photos.flatMap((photo) => [photo.url, photo.unedited?.url ?? ""])) {
+      if (photoUrls.delete(url)) URL.revokeObjectURL(url);
+    }
   }
 
   /** Shows a page of one album again after a change, unless the person has left it. */
@@ -1644,6 +1665,7 @@ export function startGallery(
       },
       knownTags: () => tagsOf(store.album(albumId)?.photos ?? []),
       onDescribe: async ({ id }, description, version) => store.describePhoto(albumId, id, description, version),
+      ...edits.of(albumId),
       onShow: (shownId) => {
         view = of ? { name: "face", albumId, personId: of.id, photoId: shownId } : { name: "album", id: albumId, photoId: shownId };
         history.replaceState(view, "", addressOfView(view));

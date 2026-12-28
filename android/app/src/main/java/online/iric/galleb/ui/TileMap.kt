@@ -75,8 +75,6 @@ import online.iric.galleb.gallery.CLOSEST_ZOOM
 import online.iric.galleb.gallery.Coordinates
 import online.iric.galleb.gallery.MapTile
 import online.iric.galleb.gallery.OverviewPhoto
-import online.iric.galleb.gallery.PhotoImage
-import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.gallery.PlaceGroup
 import online.iric.galleb.gallery.groupPlaces
 import online.iric.galleb.gallery.mapSize
@@ -411,7 +409,7 @@ private fun PhotoMarker(marker: Marker, images: ImageLoader, onOpen: () -> Unit)
         Modifier.layoutId(marker).size(56.dp).clip(shape).background(Color.White).clickable(role = Role.Button, onClick = onOpen)
             .semantics(mergeDescendants = true) { contentDescription = description }.padding(2.dp),
     ) {
-        Thumbnail(PhotoImage(latest.albumId, latest.id, PhotoVariant.Thumbnail), images, Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)))
+        Thumbnail(latest.thumbnail, images, Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)))
         if (marker.group.photos.size > 1) PhotoCountBadge(marker.group.photos.size, Modifier.align(Alignment.BottomEnd))
     }
 }

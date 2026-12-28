@@ -152,7 +152,7 @@ private fun BinnedRow(
     Column(Modifier.padding(vertical = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumbnail(
-                PhotoImage(album.id, photo.id, PhotoVariant.Thumbnail, isBinned = true),
+                photo.image(album.id, PhotoVariant.Thumbnail).copy(isBinned = true),
                 images,
                 Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)),
             )

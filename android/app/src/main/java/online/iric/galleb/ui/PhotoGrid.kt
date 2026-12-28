@@ -166,7 +166,7 @@ private fun PhotoCell(
             )
             .semantics { if (isSelecting) selected = isSelected },
     ) {
-        CroppedPhoto(PhotoImage(albumId, photo.id, PhotoVariant.Thumbnail), photo.name, images, attempt)
+        CroppedPhoto(photo.image(albumId, PhotoVariant.Thumbnail), photo.name, images, attempt)
         if (isSelecting) {
             if (isSelected) Box(Modifier.matchParentSize().background(palette.accent.copy(alpha = 0.3f)))
             Box(

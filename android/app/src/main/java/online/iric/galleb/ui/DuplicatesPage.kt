@@ -160,7 +160,7 @@ private fun DuplicateGroup(
                 ) {
                     RadioButton(photo == keep, onClick = null, enabled = enabled)
                     Thumbnail(
-                        PhotoImage(album.id, photo.id, PhotoVariant.Thumbnail),
+                        photo.image(album.id, PhotoVariant.Thumbnail),
                         images,
                         Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)),
                     )

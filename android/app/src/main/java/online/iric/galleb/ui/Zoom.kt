@@ -111,14 +111,16 @@ fun ZoomablePhoto(
     val isLoaded = state is AsyncImagePainter.State.Success
     LaunchedEffect(image, isLoaded) { onLoaded(isLoaded) }
     val request = remember(image) {
-        // The gallery already shows a smaller image of this photo.
-        val known = image.copy(
-            variant = if (image.variant == PhotoVariant.Original) PhotoVariant.Preview else PhotoVariant.Thumbnail,
-        )
+        // The gallery already shows a smaller image of this photo, but that is the edited one.
+        val known = when (image.variant) {
+            PhotoVariant.Unedited -> null
+            PhotoVariant.Original -> PhotoVariant.Preview
+            else -> PhotoVariant.Thumbnail
+        }
         ImageRequest.Builder(context)
             .data(image)
             .size(coil3.size.Size.ORIGINAL)
-            .placeholderMemoryCacheKey(known.cacheKey)
+            .placeholderMemoryCacheKey(known?.let { image.copy(variant = it).cacheKey })
             .build()
     }
     val gestures =

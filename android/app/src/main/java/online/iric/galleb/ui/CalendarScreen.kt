@@ -47,8 +47,6 @@ import java.time.temporal.WeekFields
 import online.iric.galleb.R
 import online.iric.galleb.gallery.CalendarMonth
 import online.iric.galleb.gallery.OverviewPhoto
-import online.iric.galleb.gallery.PhotoImage
-import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.gallery.calendarMonth
 import online.iric.galleb.gallery.calendarMonths
 import online.iric.galleb.gallery.monthFor
@@ -241,7 +239,7 @@ private fun Day(date: String, isToday: Boolean, photos: List<OverviewPhoto>, ima
         modifier.clip(dayShape).clickable(role = Role.Button, onClick = onOpen)
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
-        Thumbnail(PhotoImage(latest.albumId, latest.id, PhotoVariant.Thumbnail), images, Modifier.fillMaxSize())
+        Thumbnail(latest.thumbnail, images, Modifier.fillMaxSize())
         if (isToday) Box(Modifier.fillMaxSize().border(2.dp, palette.accent, dayShape))
         Text(
             dayNumber(date),
