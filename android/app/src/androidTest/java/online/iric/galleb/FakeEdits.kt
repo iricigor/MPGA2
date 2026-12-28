@@ -1,6 +1,8 @@
 package online.iric.galleb
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -20,6 +22,10 @@ class FakeEdits {
     /** Whether the service fails to create the next picture. */
     @Volatile
     var failsOnce = false
+
+    /** Holds an answer back until this is open. */
+    @Volatile
+    var gate = CountDownLatch(0)
 
     /** What an album tells about editing, after its other fields. */
     val album = ""","editPhotos":true,"coverVersion":0"""
@@ -64,6 +70,7 @@ class FakeEdits {
             return FakeGallery.Answer(503, """{"error":"The edited picture could not be created."}""")
         }
         store(id, input["edit"] ?: JsonNull)
+        gate.await(30, TimeUnit.SECONDS)
         return FakeGallery.Answer(200, """{"photo":{${photo(id)}},"album":$album}""")
     }
 }

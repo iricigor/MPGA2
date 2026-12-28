@@ -455,10 +455,6 @@ export function createPhotoEditor(options: PhotoEditorOptions): HTMLDialogElemen
       event.preventDefault();
     },
     onclose: () => {
-      resized.disconnect();
-      cancelAnimationFrame(frameRequest);
-      window.clearTimeout(placeTimer);
-      unedited?.release();
       dialog.remove();
       options.onClose(photo !== options.photo);
     },
@@ -467,6 +463,13 @@ export function createPhotoEditor(options: PhotoEditorOptions): HTMLDialogElemen
       el("div", { className: "viewer-caption" }, heading, el("span", {}, photo.name)), cancelButton, saveButton),
     el("div", { className: "viewer-body" }, stage, tools)));
   dialog.setAttribute("aria-labelledby", heading.id);
+  // Also when the page takes the dialog away, which drops `onclose`.
+  dialog.addEventListener("close", () => {
+    resized.disconnect();
+    cancelAnimationFrame(frameRequest);
+    window.clearTimeout(placeTimer);
+    unedited?.release();
+  });
   refresh();
   resized.observe(stage);
   // The dialog is opened by the page right after this.

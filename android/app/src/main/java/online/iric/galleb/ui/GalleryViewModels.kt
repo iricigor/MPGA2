@@ -160,6 +160,9 @@ class AlbumViewModel(
         if (bin.state.value.data != null) bin.reload().join()
     }
 
+    /** The photo whose edit was just saved, until its editor is gone. */
+    var editedPhotoId by mutableStateOf<String?>(null)
+
     /** Loads the recycle bin again if it was opened. */
     suspend fun refreshBin() {
         if (bin.state.value.data != null) bin.reload().join()

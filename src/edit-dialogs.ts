@@ -11,10 +11,12 @@ interface EditDialogOptions {
   photoUrls: Set<string>;
   openDialog: (dialog: HTMLDialogElement) => void;
   onChange: (albumId: string) => void;
+  /** A change failed after somebody had left its dialog. */
+  onFailure: (message: string) => void;
 }
 
 /** Edits photos and takes edits back. */
-export function createEditDialogs({ store, photoUrls, openDialog, onChange }: EditDialogOptions) {
+export function createEditDialogs({ store, photoUrls, openDialog, onChange, onFailure }: EditDialogOptions) {
   async function save(albumId: string, photo: Photo, edit: PhotoEdit | null): Promise<Photo> {
     const saved = await store.editPhoto(albumId, photo.id, edit, photo.editVersion ?? 0);
     if (saved.url !== photo.url) {
@@ -22,6 +24,23 @@ export function createEditDialogs({ store, photoUrls, openDialog, onChange }: Ed
       if (photo.edit && photoUrls.delete(photo.url)) URL.revokeObjectURL(photo.url);
     }
     return saved;
+  }
+
+  /** Going back in the browser takes the dialog away while it is saving, so then the page has to hear how that ended. */
+  async function follow(dialog: HTMLDialogElement, albumId: string, photo: Photo, edit: PhotoEdit | null): Promise<Photo> {
+    try {
+      const saved = await save(albumId, photo, edit);
+      if (!dialog.isConnected) onChange(albumId);
+      return saved;
+    } catch (reason) {
+      if (!dialog.isConnected) {
+        const isConflict = reason instanceof EditConflict;
+        if (isConflict) onChange(albumId);
+        onFailure(`The change to "${photo.name}" was not saved. ${isConflict ? "Someone else changed the photo in the meantime."
+          : reason instanceof Error && reason.name !== "TimeoutError" ? reason.message : "Saving took too long."}`);
+      }
+      throw reason;
+    }
   }
 
   function revertDialog(albumId: string, shown: Photo, onReverted: () => void): HTMLDialogElement {
@@ -50,7 +69,7 @@ export function createEditDialogs({ store, photoUrls, openDialog, onChange }: Ed
         confirm.textContent = "Reverting…";
         await submitForm(error, {}, async () => {
           try {
-            photo = await save(albumId, photo, null);
+            photo = await follow(dialog, albumId, photo, null);
           } catch (reason) {
             if (!(reason instanceof EditConflict)) throw reason;
             photo = reason.latest;
@@ -72,14 +91,17 @@ export function createEditDialogs({ store, photoUrls, openDialog, onChange }: Ed
     of(albumId: string) {
       if (!store.album(albumId)?.editPhotos) return {};
       return {
-        onEdit: (photo: Photo, onEdited: () => void) => openDialog(createPhotoEditor({
-          photo,
-          save: (latest, edit) => save(albumId, latest, edit),
-          onClose: (changed) => {
-            if (changed) onChange(albumId);
-            onEdited();
-          },
-        })),
+        onEdit: (photo: Photo, onEdited: () => void) => {
+          const dialog = createPhotoEditor({
+            photo,
+            save: (latest, edit) => follow(dialog, albumId, latest, edit),
+            onClose: (changed) => {
+              if (changed) onChange(albumId);
+              onEdited();
+            },
+          });
+          openDialog(dialog);
+        },
         onRevert: (photo: Photo, onReverted: () => void) => openDialog(revertDialog(albumId, photo, onReverted)),
       };
     },

@@ -31,6 +31,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import online.iric.galleb.auth.AuthStatus
@@ -127,13 +128,7 @@ class PhotoEditingTest {
 
     @Test
     fun keepsAnEditThatSomeoneElseSavedMeanwhile() {
-        val edits = FakeEdits()
-        app.connect(FakeSignIn(), FakeGallery(edits = edits))
-        compose.activityRule.scenario.recreate()
-        waitFor(hasText("Summer in Split"))
-        compose.onNodeWithText("Summer in Split").performClick()
-        waitFor(hasContentDescription("IMG_1.jpg"))
-        openPhoto("IMG_1.jpg", "Photo 1 of 5")
+        val edits = openPhotoOfTheService()
 
         openEditor()
         compose.onNodeWithText("Rotate right").performScrollTo().performClick()
@@ -160,6 +155,41 @@ class PhotoEditingTest {
         waitFor(hasText("Photo 1 of 5", substring = true))
         assertEquals(2, edits.turnsOf("1"))
         assertEquals(3, edits.versionOf("1"))
+    }
+
+    @Test
+    fun leavesTheEditorWhenTheScreenTurnedWhileSaving() {
+        val edits = openPhotoOfTheService()
+        openEditor()
+        compose.onNodeWithText("Rotate right").performScrollTo().performClick()
+        edits.gate = CountDownLatch(1)
+        compose.onNodeWithText("Save").performClick()
+        waitFor(hasText("Saving…"))
+        compose.activityRule.scenario.recreate()
+        waitFor(hasText("Saving…"))
+        edits.gate.countDown()
+        waitFor(hasText("Photo 1 of 5", substring = true))
+
+        // The next edit goes on from the saved one.
+        openEditor()
+        compose.onNodeWithText("Rotate right").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        waitFor(hasText("Photo 1 of 5", substring = true))
+        assertEquals(2, edits.turnsOf("1"))
+        assertEquals(2, edits.versionOf("1"))
+
+        compose.onNodeWithContentDescription("Photo information").performClick()
+        waitFor(hasText("Revert to original"))
+        compose.onNodeWithText("Revert to original").performScrollTo().performClick()
+        waitFor(hasText("Revert to original?"))
+        edits.gate = CountDownLatch(1)
+        compose.onNode(hasText("Revert to original") and hasAnyAncestor(isDialog())).performClick()
+        waitFor(hasText("Saving…"))
+        compose.activityRule.scenario.recreate()
+        waitFor(hasText("Saving…"))
+        edits.gate.countDown()
+        compose.waitUntilDoesNotExist(hasText("Revert to original?"), TIMEOUT)
+        assertNull(edits.turnsOf("1"))
     }
 
     @Test
@@ -223,6 +253,17 @@ class PhotoEditingTest {
             )
             assertTrue("Quarter $index is ${Integer.toHexString(pixel)}, not ${Integer.toHexString(color)}", difference <= 8)
         }
+    }
+
+    private fun openPhotoOfTheService(): FakeEdits {
+        val edits = FakeEdits()
+        app.connect(FakeSignIn(), FakeGallery(edits = edits))
+        compose.activityRule.scenario.recreate()
+        waitFor(hasText("Summer in Split"))
+        compose.onNodeWithText("Summer in Split").performClick()
+        waitFor(hasContentDescription("IMG_1.jpg"))
+        openPhoto("IMG_1.jpg", "Photo 1 of 5")
+        return edits
     }
 
     private fun openPhoto(name: String, position: String) {

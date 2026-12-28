@@ -128,7 +128,7 @@ fun RevertDialog(model: AlbumViewModel, gallery: GalleryViewModel, photo: Photo,
             Button(
                 enabled = !state.busy,
                 onClick = {
-                    mutations.run(onSuccess = { onClose(); gallery.albums.reload() }) {
+                    mutations.run(onSuccess = { model.editedPhotoId = photo.id; gallery.albums.reload() }) {
                         model.edit(photo.id, null, version)
                         false
                     }

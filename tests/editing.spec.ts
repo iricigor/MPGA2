@@ -231,6 +231,55 @@ test("faces stay on the right people, and those outside the crop return after a 
   await expect.poll(rectangles).toEqual(before);
 });
 
+test("going back in the browser while saving still shows the result, or why there is none", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Saving ends when the test says so.
+  await page.addInitScript(() => {
+    const { toBlob } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...rest) {
+      Object.assign(window, { endSaving: (fails: boolean) => fails ? callback(null) : toBlob.call(this, callback, ...rest) });
+    };
+  });
+  const endSaving = async (fails: boolean) => {
+    await page.waitForFunction(() => "endSaving" in window);
+    await page.evaluate((failing) => {
+      const { endSaving: end } = window as unknown as { endSaving: (fails: boolean) => void };
+      delete (window as { endSaving?: unknown }).endSaving;
+      end(failing);
+    }, fails);
+  };
+  /** The first photo is the cover of the album too. */
+  const name = "Morning hills.svg";
+  const leaveWhileSaving = async () => {
+    await openEditor(page, name);
+    await button(page, "Rotate right").click();
+    await button(page, "Save").click();
+    await expect(button(page, "Saving…")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(tile(page, name)).toBeFocused();
+  };
+  await openDemo(page);
+  const picture = tile(page, name).locator("img");
+  await leaveWhileSaving();
+  await endSaving(true);
+  await expect(page.locator(".gallery-notices")).toContainText('The change to "Morning hills.svg" was not saved.');
+  expect(await shapeOf(picture)).toBe(150);
+
+  await leaveWhileSaving();
+  await endSaving(false);
+  await expect.poll(() => shapeOf(picture)).toBe(67);
+  await expect(tile(page, name)).toBeFocused();
+
+  // Further back, the list of albums shows the new cover.
+  await leaveWhileSaving();
+  await page.goBack();
+  const cover = page.locator(".gallery-content").getByRole("button", { name: "Sample weekend" }).locator("img");
+  expect(await shapeOf(cover)).toBe(67);
+  await endSaving(false);
+  await expect.poll(() => shapeOf(cover)).toBe(150);
+});
+
 test("the edited version and the untouched original can both be downloaded", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openDemo(page);

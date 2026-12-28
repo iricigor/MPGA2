@@ -44,16 +44,22 @@ class OverviewApiTest {
     fun `reads dates and places step by step`() = runBlocking {
         reply(
             """{"albums":[{"id":"a","title":"Alps","photos":[{"id":"p","date":"2020-06-15","location":[50.0875,14.4213]},
-                {"id":"q","date":"2019"},{"id":"r","date":"2019","location":[95,1]}]}],"cursor":"next"}""",
+                {"id":"q","date":"2019","editVersion":2},{"id":"r","date":"2019","location":[95,1]}]}],"cursor":"next"}""",
         )
         val step = api.overview.step()
         assertEquals("next", step.cursor)
         assertEquals(
             listOf(
-                OverviewPhoto("p", "a", "Alps", "2020-06-15", Coordinates(50.0875, 14.4213)), OverviewPhoto("q", "a", "Alps", "2019"),
+                OverviewPhoto("p", "a", "Alps", "2020-06-15", Coordinates(50.0875, 14.4213)),
+                OverviewPhoto("q", "a", "Alps", "2019", editVersion = 2),
                 OverviewPhoto("r", "a", "Alps", "2019"),
             ),
             step.photos,
+        )
+        // An edited photo is loaded again here too, and its picture is shared with the albums.
+        assertEquals(
+            listOf(Photo("p", "p.jpg", editVersion = 0), Photo("q", "q.jpg", editVersion = 2)).map { it.image("a", PhotoVariant.Thumbnail).cacheKey },
+            step.photos.take(2).map { it.thumbnail.cacheKey },
         )
         val first = server.takeRequest().url
         assertEquals("/api/overview", first.encodedPath)

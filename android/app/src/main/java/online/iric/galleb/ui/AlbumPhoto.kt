@@ -52,6 +52,14 @@ fun AlbumPhoto(
     val mutations = model.mutations
     val state by mutations.state.collectAsStateWithLifecycle()
     LaunchedEffect(mutations) { mutations.clear() }
+    // Not told by the editor itself, because Android creates that again when the screen turns while it is saving.
+    LaunchedEffect(model.editedPhotoId, photo.id) {
+        if (model.editedPhotoId == null) return@LaunchedEffect
+        model.editedPhotoId = null
+        isEditing = false
+        isReverting = false
+        mutations.clear()
+    }
     val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
     LaunchedEffect(gallery) { gallery.favorites.forgetProblem() }
 

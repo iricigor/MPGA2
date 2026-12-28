@@ -136,7 +136,7 @@ fun PhotoEditor(model: AlbumViewModel, gallery: GalleryViewModel, album: Album, 
             return
         }
         val edit = editor.edit.takeIf { it != NO_EDIT }
-        model.mutations.run(onSuccess = { onClose(); gallery.albums.reload() }) {
+        model.mutations.run(onSuccess = { model.editedPhotoId = photo.id; gallery.albums.reload() }) {
             model.edit(photo.id, edit, version)
             false
         }

@@ -142,8 +142,17 @@ export function startGallery(
     onChange(albumId) {
       if (!active) return;
       facesChanged = true;
-      if (listsPhotosOf(albumId)) render();
+      if (!listsPhotosOf(albumId)) {
+        albumsPage?.refresh();
+        updateShell();
+        return;
+      }
+      // Whoever left the editor while it was saving may be in the grid already.
+      const focused = document.activeElement?.closest<HTMLElement>(".gallery-content [data-photo-id]")?.dataset.photoId;
+      render();
+      if (focused) content.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     },
+    onFailure: (message) => { if (active) announce(message, true); },
   });
   const uploads = createUploadHistory();
   const thumbnails = createThumbnails();
