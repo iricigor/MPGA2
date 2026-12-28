@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -43,7 +44,7 @@ class CaptionsAndSlideshowTest {
 
     @Test
     fun describesAPhotoAndSuggestsTagsOfTheAlbum() {
-        openPhoto("Evening walk.jpg", 3)
+        openPhoto("Evening walk.jpg", 4)
         compose.onNodeWithContentDescription("Photo information").performClick()
         waitFor(hasText("Add caption and tags"))
         compose.onNodeWithText("Add caption and tags").performScrollTo().performClick()
@@ -65,11 +66,11 @@ class CaptionsAndSlideshowTest {
 
     @Test
     fun collectsFavorites() {
-        openPhoto("Pine ridge.jpg", 2)
+        openPhoto("Pine ridge.jpg", 3)
         compose.onNodeWithContentDescription("Add to your favorites").performClick()
         waitFor(hasContentDescription("Remove from your favorites"))
         goBack()
-        waitFor(hasContentDescription("Pine ridge.jpg"))
+        waitFor(hasText("People"))
 
         compose.onNodeWithContentDescription("Menu").performClick()
         val item = hasText("Favorites") and hasAnyAncestor(hasScrollToIndexAction())
@@ -88,7 +89,7 @@ class CaptionsAndSlideshowTest {
         waitForPhoto(1, 1)
         compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithText("Show in album").performClick()
-        waitForPhoto(2, SAMPLES)
+        waitForPhoto(3, SAMPLES)
     }
 
     @Test
@@ -99,15 +100,15 @@ class CaptionsAndSlideshowTest {
         compose.onNodeWithContentDescription("3 seconds per photo").performClick()
         // Goes on by itself, and the buttons leave the photos alone.
         compose.waitUntilDoesNotExist(hasText("Exit slideshow"), TIMEOUT)
-        waitFor(isShown("Pine ridge.jpg"))
-        compose.onNodeWithContentDescription("Pine ridge.jpg").performTouchInput { click() }
+        waitFor(isShown("Morning hills.jpg"))
+        compose.onNodeWithContentDescription("Morning hills.jpg").performTouchInput { click() }
         waitFor(hasContentDescription("Pause"))
         compose.onNodeWithContentDescription("Pause").performClick()
         waitFor(hasContentDescription("Play"))
 
         // The way out goes to the photo, not out of the album.
         compose.onNodeWithContentDescription("Next photo").performClick()
-        waitFor(isShown("Evening walk.jpg"))
+        waitFor(isShown("Pine ridge.jpg"))
         compose.onNodeWithText("Exit slideshow").performClick()
         waitForPhoto(3, SAMPLES)
         goBack()
@@ -116,7 +117,7 @@ class CaptionsAndSlideshowTest {
 
     @Test
     fun startsASlideshowWithThisPhotoAndEndsAfterTheLast() {
-        openPhoto("Way home.jpg", 5)
+        openPhoto("Way home.jpg", SAMPLES)
         if (compose.onAllNodes(hasContentDescription("Slideshow")).fetchSemanticsNodes().isEmpty()) {
             compose.onNodeWithContentDescription("More").performClick()
             compose.onNode(hasText("Slideshow") and hasAnyAncestor(isPopup())).performClick()
@@ -141,12 +142,13 @@ class CaptionsAndSlideshowTest {
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
         waitFor(hasText("Sample weekend"))
         compose.onNodeWithText("Sample weekend").performClick()
-        waitFor(hasContentDescription("Morning hills.jpg"))
+        waitFor(hasText("Slideshow"))
     }
 
     private fun openPhoto(name: String, position: Int) {
         openAlbum()
-        compose.onNodeWithContentDescription(name).performScrollTo().performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(name))
+        compose.onNodeWithContentDescription(name).performClick()
         waitForPhoto(position, SAMPLES)
     }
 

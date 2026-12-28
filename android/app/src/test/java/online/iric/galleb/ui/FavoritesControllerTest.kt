@@ -54,5 +54,7 @@ class FavoritesControllerTest {
         assertEquals(listOf(false, false), calls)
         assertEquals(1, done)
         assertNull(favorites.state.value.isFavorite(photo.copy(isFavorite = null)))
+        favorites.dropRemoved()
+        assertEquals(emptyList<Favorite>(), favorites.list.state.value.data)
     }
 }

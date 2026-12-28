@@ -54,6 +54,11 @@ fun FavoritesScreen(
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     val place = rememberPhotoPlace()
+    fun open(photo: Photo, asSlideshow: Boolean) {
+        gallery.favorites.dropRemoved()
+        startsSlideshow = asSlideshow
+        viewedId = photo.id
+    }
     // A photo that loses its star stays until the viewer closes, so that the star can be set again.
     val favorites = remember(load.data, viewedId == null) {
         load.data.orEmpty().filter { viewedId != null || it.photo.isFavorite == true }
@@ -100,10 +105,7 @@ fun FavoritesScreen(
             if (photos.size > 1) {
                 LinkButton(
                     stringResource(R.string.slideshow),
-                    onClick = {
-                        startsSlideshow = true
-                        viewedId = photos.first().id
-                    },
+                    onClick = { open(photos.first(), asSlideshow = true) },
                 )
             }
             load.problem?.let { ProblemMessage(it, onRetry = { gallery.favorites.list.refresh() }, header.onSignOut) }
@@ -123,10 +125,7 @@ fun FavoritesScreen(
         val content: LazyGridScope.() -> Unit = {
             photos(
                 lines, { places.getValue(it.id) }, gallery.images, load.attempt, views, Selection(null, null),
-                onOpen = {
-                    startsSlideshow = false
-                    viewedId = it.id
-                },
+                onOpen = { open(it, asSlideshow = false) },
             )
         }
         content
