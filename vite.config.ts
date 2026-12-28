@@ -1,10 +1,15 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { validateClerkPublishableKey } from './src/clerk-config'
 import { apiOrigin } from './src/api-origin.ts'
+import { buildIdentity } from './src/build-identity.ts'
+
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }
 
 export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, '.', 'VITE_')
+  const identity = { __GALLEB_BUILD__: JSON.stringify(buildIdentity(process.env, version, new Date())) }
   if (command === 'build') {
     validateClerkPublishableKey(
       env.VITE_CLERK_PUBLISHABLE_KEY,
@@ -14,7 +19,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
       throw new Error('VITE_GALLERY_API_ORIGIN is required for builds.')
     }
     // appearance.css needs light-dark() too, and rewriting it loses the theme's colors.
-    return { build: { cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'] } }
+    return { define: identity, build: { cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'] } }
   }
   if (isPreview) return { preview: { port: 3000, open: true } }
 
@@ -25,6 +30,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
   return {
     plugins: local ? [] : [basicSsl()],
     define: {
+      ...identity,
       'import.meta.env.VITE_CLERK_ENVIRONMENT': JSON.stringify('development'),
       'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(key),
       'import.meta.env.VITE_GALLERY_API_ORIGIN': JSON.stringify(origin),

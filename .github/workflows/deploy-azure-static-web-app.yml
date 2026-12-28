@@ -78,6 +78,12 @@ jobs:
           VITE_GALLERY_API_ORIGIN: ${{ vars.GALLERY_DEVELOPMENT_API_ORIGIN }}
           VITE_CLERK_ENVIRONMENT: development
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_DEVELOPMENT_PUBLISHABLE_KEY }}
+          # Shown in Settings. A preview is named after the head of its pull request, not the temporary merge commit.
+          GALLEB_BUILD_ENVIRONMENT: preview
+          GALLEB_BUILD_COMMIT: ${{ github.event.pull_request.head.sha }}
+          GALLEB_BUILD_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          GALLEB_BUILD_RUN: ${{ github.run_number }}
+          GALLEB_BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - name: Stage deployment files
         shell: bash
@@ -369,6 +375,10 @@ jobs:
           VITE_GALLERY_API_ORIGIN: ${{ needs.infrastructure.outputs.origin || format('https://{0}.azurewebsites.net', vars.GALLERY_FUNCTION_APP) }}
           VITE_CLERK_ENVIRONMENT: production
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
+          GALLEB_BUILD_ENVIRONMENT: production
+          GALLEB_BUILD_COMMIT: ${{ github.sha }}
+          GALLEB_BUILD_RUN: ${{ github.run_number }}
+          GALLEB_BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { albumDate, byPeriod, formatDate, localDay, parsePartialDate, photoDate } from "../src/photo-dates.ts";
+import { albumDate, byPeriod, dateFormat, formatDate, formatMoment, localDay, parsePartialDate, photoDate } from "../src/photo-dates.ts";
 
 const album = { date: "2020-02-03", createdAt: "2024-05-05T12:00:00.000Z" };
 
@@ -40,6 +40,20 @@ test("dates are shown only as precisely as they are known", () => {
   assert.ok(!/\b1\b/.test(formatDate("1999-07")), "a month shows no invented day");
   assert.match(formatDate("1999-07-14 23:59"), /14/);
   assert.equal(localDay("not a date"), "");
+});
+
+test("full dates follow the chosen format, less precise ones keep their names", () => {
+  const month = formatDate("1999-07");
+  assert.equal(formatDate("1999-07-04 23:59"), "04.07.1999");
+  dateFormat.value = "iso";
+  assert.equal(formatDate("1999-07-04"), "1999-07-04");
+  assert.deepEqual([formatDate("1999"), formatDate("1999-07")], ["1999", month]);
+  dateFormat.value = "browser";
+  assert.match(formatDate("1999-07-04"), new RegExp(`4.*1999|1999.*4`));
+  assert.notEqual(formatDate("1999-07-04"), "1999-07-04");
+  dateFormat.value = "european";
+  assert.match(formatMoment(new Date(1999, 6, 4, 13, 5)), /^04\.07\.1999, .*05/);
+  assert.equal(formatMoment("not a date"), "");
 });
 
 test("partial dates accept a year, month or day and reject impossible or future ones", () => {

@@ -31,11 +31,12 @@ interface ShellState {
  * The gallery sidebar. On narrow screens it becomes a top bar, and its navigation a drawer.
  * The wider layout can be collapsed to a rail, which this browser remembers.
  */
-export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onSearch, onFavorites, onMap, onCalendar, onAlbum, onPeriod }: {
+export function createShell(container: HTMLElement, { main, foot, storageButton, settingsButton, cover, onAlbums, onSearch, onFavorites, onMap, onCalendar, onAlbum, onPeriod }: {
   main: HTMLElement;
   /** Always visible: the profile button and the health indicator. */
   foot: readonly HTMLElement[];
   storageButton: HTMLElement;
+  settingsButton: HTMLElement;
   cover: (album: Album) => HTMLElement;
   onAlbums: () => void;
   onSearch: () => void;
@@ -82,7 +83,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const noMatch = el("p", { className: "nav-empty", hidden: true }, "No match.");
   const albums = el("section", { className: "nav-section" }, el("h2", {}, "Your albums"), filter, list, noMatch);
   const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, search, allAlbums, favorites, map, calendar, timeline, albums,
-    storageButton);
+    storageButton, settingsButton);
   nav.setAttribute("aria-label", "Gallery");
 
   const footer = el("div", { className: "gallery-foot" }, ...foot);
@@ -140,6 +141,8 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   narrow.addEventListener("change", onWidthChange);
   document.addEventListener("keydown", onKeyDown);
   storageButton.addEventListener("click", () => closeDrawer(false));
+  // Settings show at once, so the page must be reachable again before they take the focus.
+  settingsButton.addEventListener("click", () => closeDrawer(false), { capture: true });
 
   function renderAlbums(): void {
     const query = filter.hidden ? "" : filter.value.trim().toLocaleLowerCase();

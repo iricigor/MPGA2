@@ -38,7 +38,7 @@ import online.iric.galleb.ui.theme.palette
 
 /** @param usedProvider what the user signed in with, when that is known. */
 @Composable
-fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provider?, onBack: () -> Unit) {
+fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provider?, onSettings: () -> Unit, onBack: () -> Unit) {
     LifecycleStartEffect(gallery) {
         gallery.albums.refresh()
         onStopOrDispose { }
@@ -65,11 +65,8 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
                 Fact(stringResource(R.string.profile_provider), account.providerText(usedProvider))
                 AlbumRoles(gallery, header.onSignOut)
             }
-            UploaderSettings(gallery.views)
-            OnThisDaySetting(gallery)
-            ActionButton(stringResource(R.string.log_out), header.onSignOut, Modifier.padding(top = 20.dp))
-            UpdateSection()
-            LicensesLink(Modifier.padding(top = 20.dp))
+            ActionButton(stringResource(R.string.settings_open), onSettings, Modifier.padding(top = 20.dp))
+            ActionButton(stringResource(R.string.log_out), header.onSignOut, Modifier.padding(top = 12.dp))
         },
     )
 }

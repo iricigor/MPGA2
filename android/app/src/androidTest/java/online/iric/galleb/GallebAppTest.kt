@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
@@ -609,7 +610,7 @@ class GallebAppTest {
     }
 
     @Test
-    fun showsUploadersAsChosenInTheProfile() {
+    fun showsUploadersAsChosenInSettings() {
         val ana = hasContentDescription("Uploaded by Ana Kova")
         val self = hasContentDescription("Uploaded by You")
         openAlbum()
@@ -636,9 +637,28 @@ class GallebAppTest {
         waitFor("Unknown")
     }
 
-    /** Changes a setting of the profile, and returns to the album. */
+    @Test
+    fun keepsTheSettings() {
+        waitFor("Albums")
+        chooseInMenu("Settings")
+        waitFor("Every choice here is saved on this phone only.")
+        compose.onNodeWithText("Dark").performScrollTo().performClick()
+        assertAppearance(dark = true)
+        compose.onNodeWithContentDescription("Rose").performScrollTo().performClick()
+        compose.onNodeWithText("2026-12-31").performScrollTo().performClick()
+        compose.onNodeWithText("Installed version: ", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Open storage overview").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        waitFor("Every choice here is saved on this phone only.")
+        compose.onNodeWithContentDescription("Rose").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("2026-12-31").performScrollTo().assertIsSelected()
+        goBack()
+        waitFor("Albums")
+    }
+
+    /** Changes a setting, and returns to the album. */
     private fun chooseUploader(text: String) {
-        compose.onNodeWithContentDescription(PROFILE).performClick()
+        chooseInMenu("Settings")
         waitFor("Show who uploaded a photo")
         compose.onNodeWithText(text).performScrollTo().performClick()
         goBack()

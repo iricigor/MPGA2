@@ -14,7 +14,7 @@ export function storageSettings(): HTMLElement {
     .map(([value, label]) => el("option", { value }, label)));
   currency.value = storageCurrency.value;
   return el("section", { className: "account-section" },
-    el("h2", {}, "Storage costs"),
+    el("h3", {}, "Storage costs"),
     el("div", { className: "field" }, el("label", { htmlFor: currency.id }, "Currency"), currency),
-    el("p", { className: "muted" }, "None hides storage costs. Saved in this browser only."));
+    el("p", { className: "muted" }, "None hides storage costs."));
 }

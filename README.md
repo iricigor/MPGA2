@@ -11,7 +11,7 @@ My Photo Gallery App, attempt two
 
 The full product is described in the [product requirements](docs/PRD.md).
 
-Use the sun/moon button on the homepage or on the **Your profile** page to switch
+Use the sun/moon button on the homepage or in [**Settings**](#settings) to switch
 between **Light** and **Dark**. Your device's theme sets the initial choice only.
 The choice is saved in this browser and also applies to the policy pages.
 The photo viewer is always dark.
@@ -65,7 +65,7 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
 access" page, links, album activity, invitations, reactions, comments, captions, favorites,
-tagged people, face recognition, the slideshow, the search, the map, the calendar, bulk actions and photo editing in the
+tagged people, face recognition, the slideshow, the search, the map, the calendar, bulk actions, photo editing and the settings in the
 same browser, also without Clerk.
 
 ## Favicon
@@ -159,7 +159,7 @@ not edit your account or change any role.
   your albums. It uses only dates known to the day: set by an editor, recorded by the camera
   or given to the album. On 28 February of a year without a 29th it also shows photos from
   29 February. It is absent when there are none. **Hide** removes it in this browser, and
-  **Your profile** brings it back.
+  [**Settings**](#settings) brings it back.
 - **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
@@ -168,7 +168,7 @@ not edit your account or change any role.
   a key. Where a browser cannot fill the screen, the photo fills the window.
 - **Who uploaded a photo** is shown on the photo in an album, as a small picture or
   initials with the name, and always in the photo information panel together with the
-  upload time. **Show who uploaded a photo** on **Your profile** offers **On hover or
+  upload time. **Show who uploaded a photo** in [**Settings**](#settings) offers **On hover or
   focus** (the default), **Always** and **Never**. **Only for other people's photos** is
   on by default. Touch screens have no hover, so there only **Always** shows uploaders
   in the album. Photos without a known uploader show nothing in the album, and
@@ -272,8 +272,8 @@ not edit your account or change any role.
   The first sign-in makes them a normal member and adds "joined" to the activity.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
-show uploaders, the slideshow settings, whether you want the map, and whether **On this day**
-is hidden.
+show uploaders, the slideshow settings, whether you want the map, whether **On this day**
+is hidden, and the other choices in [**Settings**](#settings).
 
 Dates come from the best information available, in this order:
 
@@ -290,6 +290,54 @@ Admins and Contributors can correct one photo with **Edit date**, or many with
 **Select** and **Change date**, giving a year, a month or a full day. Corrections
 never change the original files or the date the camera recorded, and **Use automatic
 date** removes them. Files uploaded before file dates were kept have none.
+
+### Settings
+
+**Settings** is the last item of the sidebar, which is a menu on narrow screens. **Your profile**
+has a link to it. Choices apply at once and are saved in this browser only, not in your account.
+The page also opens while the gallery service cannot be reached.
+
+| Group | Choices |
+|---|---|
+| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet |
+| Dates and greeting | Date format; greeting |
+| Photos | On this day; who uploaded a photo |
+| Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
+| About Galleb | The version of the website that is running |
+
+The theme, **On this day**, uploader and currency choices were on **Your profile** before. They kept
+their saved values and are now only here. **Your profile** keeps what concerns the account. The
+storage overview is a report, not a setting, so it keeps its own page and sidebar item.
+
+Choices about one view stay in that view, where their effect is visible: the view and order of
+the albums, thumbnail size and shape, the sidebar, the photo information panel, the slideshow
+options, and permission to load the map.
+
+- **Date format** offers **dd.mm.yyyy** (the default, such as 28.12.2026), **yyyy-mm-dd** and
+  **Browser language**. It changes only how full dates are shown, never what is stored. Dates
+  known only by month or year keep that precision, such as "December 2026".
+- **Greeting** is the short line above the **Albums** heading. **Surprise me** (the default)
+  picks "Hello" or "Welcome back" at random, and from 5:00 to 12:00 local time also "Good
+  morning". It is picked once per visit and stays while you move around the gallery. A new one is
+  picked when you reload the page, change the choice, or the morning ends while "Good morning" is
+  shown. You can also always have **Hello** or **Welcome back**, or turn it **Off**.
+
+#### Running version
+
+**About Galleb** describes the files that are running, not the latest deployment. The build
+writes the identity into the JavaScript bundle, so it needs no request, works offline, and is
+right for a cached copy and after a rollback to an earlier artifact.
+
+| Build | Shown |
+|---|---|
+| Production | Version from `package.json`, commit, workflow run and build time |
+| Pull request preview | The same with the pull request number. The commit is the head of the pull request, not GitHub's temporary merge commit |
+| Local | "Local development" and the build time |
+
+The deployment workflow supplies `GALLEB_BUILD_ENVIRONMENT` (`production` or `preview`),
+`GALLEB_BUILD_COMMIT`, `GALLEB_BUILD_RUN`, `GALLEB_BUILD_RUN_URL` and, for previews,
+`GALLEB_BUILD_PULL_REQUEST`. A build that names an environment without a valid commit and run
+fails. These values are public; never add secrets to them.
 
 ### Links to albums and photos
 
@@ -351,7 +399,7 @@ awaiting cleanup are shown separately.
   Sizes use binary units: 1 GiB = 1,073,741,824 bytes.
 - The size of Table records is an estimate from their contents, for the whole
   application. It is not physical Azure allocation and is not assigned to albums.
-- In **Your profile**, **Storage costs → Currency** defaults to **None**, which
+- In [**Settings**](#settings), **Storage costs → Currency** defaults to **None**, which
   hides all cost summaries, columns and pricing details and skips the price lookup.
   The global administrator can choose **USD ($)**, **EUR (€)** or **CZK (Kč)**.
   This preference is saved in this browser only; costs display only the short symbol.
@@ -1177,8 +1225,12 @@ cancels a download and removes its file.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.
+**Settings** in the menu has the same [choices](#settings) as the website, saved on the phone only,
+with **Like this phone** as the third date format and examples as the names of the other two. It shows the installed version name and code,
+apart from any newer version that is available. The cover in the page background and the stacked
+album covers are only on the website.
 The menu button opens the same albums and timeline as the website's sidebar, with
-**Your profile** and **Log out** below. Albums have the same three views, albums show
+**Settings**, **Your profile** and **Log out** below. Albums have the same three views, albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
 Touching the screen brings the buttons back; Back leaves full screen first. Unlike the

@@ -29,7 +29,7 @@ test("labels name the filters, and removing one keeps the rest of the search", (
   const used = query({ q: "lake", album: "gone", from: "2025-10-01", tag: "Fog", uploader: "u1", person: "p1", favorite: "1" });
   const labels = activeFilters(used, { album: () => undefined, uploader: () => "Nora Sample", person: () => "Ida" });
   assert.deepEqual(labels.map(({ label }) => label),
-    ["Album: not found", "From October 1, 2025", "Added by Nora Sample", "Person: Ida", "Tag: Fog", "My favorites"]);
+    ["Album: not found", "From 01.10.2025", "Added by Nora Sample", "Person: Ida", "Tag: Fog", "My favorites"]);
   assert.deepEqual(labels[4].rest, { ...used, tag: "" });
   assert.deepEqual(withoutFilters(used), query({ q: "lake" }));
 });

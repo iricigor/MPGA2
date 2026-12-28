@@ -66,7 +66,7 @@ class MenuState {
     var jump by mutableStateOf<Jump?>(null)
 }
 
-enum class MenuPlace { Search, Albums, Favorites, Map, Calendar, Album, Storage, Profile }
+enum class MenuPlace { Search, Albums, Favorites, Map, Calendar, Album, Storage, Settings, Profile }
 
 /**
  * @property onSearch null when the gallery service cannot search. The menu then has a field that filters its albums.
@@ -83,6 +83,7 @@ class MenuActions(
     val onAlbum: (Album) -> Unit,
     val onJump: (key: String?) -> Unit,
     val onStorage: (() -> Unit)?,
+    val onSettings: () -> Unit,
     val onProfile: () -> Unit,
     val onSignOut: () -> Unit,
 )
@@ -165,6 +166,9 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
             item(key = "storage") {
                 MenuItem(stringResource(R.string.storage_title), onStorage, isSelected = place == MenuPlace.Storage)
             }
+        }
+        item(key = "settings") {
+            MenuItem(stringResource(R.string.settings_title), actions.onSettings, isSelected = place == MenuPlace.Settings)
         }
         item(key = "profile") {
             MenuItem(stringResource(R.string.profile_title), actions.onProfile, isSelected = place == MenuPlace.Profile)

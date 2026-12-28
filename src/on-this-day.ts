@@ -64,7 +64,6 @@ export function onThisDaySettings(): HTMLElement {
     onchange: () => { sectionChoice.value = isShown.checked ? "shown" : "hidden"; },
   });
   return el("section", { className: "account-section" },
-    el("h2", {}, "On this day"),
-    el("label", { className: "check-field" }, isShown, "Show photos from the same day in earlier years on the start page"),
-    el("p", { className: "muted" }, "Saved in this browser only."));
+    el("h3", {}, "On this day"),
+    el("label", { className: "check-field" }, isShown, "Show photos from the same day in earlier years on the start page"));
 }

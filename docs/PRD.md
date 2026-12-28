@@ -43,7 +43,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Global administrator:** one operator-configured user, identified by verified
   email, can view storage usage for the whole application: exact photo file sizes
   per album, an estimate for Table records, and optional estimated monthly costs in total
-  and per album. A browser-saved profile setting defaults to None (costs hidden), or
+  and per album. A browser-saved setting defaults to None (costs hidden), or
   selects USD ($), EUR (€) or CZK (Kč); costs show only the short symbol.
   Rates in the selected currency are obtained online with a clearly marked saved estimate as
   fallback. The page explains Azure's published capacity guidance rather than
@@ -52,12 +52,16 @@ This document describes the product as a whole. It does not track what has been 
 
 ## User workflow and interface
 
-- **Gallery after sign-in:** a successful sign-in by an album member opens the album list directly, with no welcome message on top, and moves focus to the page heading. The name, picture, email and sign-in provider are on the **Your profile** page, together with logout. Reloading the page while signed in also opens the album list.
+- **Gallery after sign-in:** a successful sign-in by an album member opens the album list directly, with only a short greeting above the page heading, and moves focus to that heading. The name, picture, email and sign-in provider are on the **Your profile** page, together with logout. Reloading the page while signed in also opens the album list.
 - **Gallery-centric UI:** centers around the albums, with a prominent primary action to create a new album. People choose between a list, a grid and a timeline of the same albums, and the choice is remembered.
 - **Navigation:** a sidebar, or a menu on small screens, holds all albums, a timeline of years and months, and the user's own albums. Photos get the rest of the screen.
 - **Album page:** photos come first, grouped by month and in their own proportions. People, activity and details have pages of their own, and deleting the album is kept apart from everyday actions.
 - **Links:** every album and photo has an address of its own that can be copied, shared, opened in a new tab and refreshed. A link gives nobody access: a non-member sees only that they have no access. Someone who is signed out reaches the linked album or photo after signing in. On Android these links open in the app when it is installed.
 - **Dates:** every photo and album gets the best date available: set by an editor, recorded by the camera, the album date, the file date, the upload date, or when the album was created. The app says where a date came from. "No date yet" is only for items with none of these.
+- **Date format:** full dates are shown as dd.mm.yyyy unless the person chooses yyyy-mm-dd or the format of their browser or phone. Dates known only by month or year keep that precision. Stored dates never change.
+- **Settings:** one page holds the lasting choices of a person on a device: theme, accent color, date format, greeting, On this day, who uploaded a photo and, for the global administrator, the currency of storage costs. It also shows the version that is running or installed, without a connection too. Choices that concern one view, such as the order of albums, stay in that view.
+- **Greeting:** "Hello", "Welcome back" or, only in the local morning, "Good morning" is shown above the albums. It is picked at random once per visit and does not change while the person uses the gallery. People can choose a fixed one or none. There are no custom texts.
+- **Look:** the dark theme is near-black with separate tones for the page, sidebar and cards, and the page has a barely visible glow. On the web an album has a pale, blurred imprint of its cover behind it, and albums with several photos look like a small stack. Text stays readable with every accent color in both themes, and nothing moves when the person prefers reduced motion.
 - **Date correction:** Admins and Contributors can set a year, month or day for one or many photos. This never changes the original file.
 - **Album management:** albums can be renamed and have a description, location and date.
 - **Deletion:** a deleted photo moves to the recycle bin of its album. Whole albums are permanently deleted, including their recycle bin, after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
