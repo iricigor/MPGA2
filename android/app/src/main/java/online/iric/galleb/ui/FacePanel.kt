@@ -124,6 +124,7 @@ private fun Guesses(faces: ViewerFaces, recognition: RecognitionController, gues
         problem != null -> ErrorText(problem.text())
         answer == null -> Unit
         answer.done == 0 -> ErrorText(stringResource(R.string.recognition_not_tagged))
+        answer.notConnected != null -> ErrorText(stringResource(R.string.recognition_not_connected, answer.name, answer.notConnected.text()))
         else -> NoticeText(stringResource(if (answer.isNamed) R.string.face_added else R.string.recognition_is_not, answer.name))
     }
     if (guesses.isEmpty()) return
@@ -132,17 +133,16 @@ private fun Guesses(faces: ViewerFaces, recognition: RecognitionController, gues
         val person = face.person ?: return@forEach
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             faces.picture(face.photo, Modifier.padding(4.dp).dashedCircle(palette.muted).size(40.dp))
-            Text(
-                stringResource(R.string.recognition_guess, person.name),
-                Modifier.padding(horizontal = 8.dp),
-                fontStyle = FontStyle.Italic,
-            )
+            Column(Modifier.padding(horizontal = 8.dp)) {
+                Text(stringResource(R.string.recognition_guess, person.name), fontStyle = FontStyle.Italic)
+                face.from?.let { MutedText(stringResource(R.string.recognition_from, it.albumTitle)) }
+            }
             val yes = stringResource(R.string.recognition_yes_named, person.name)
             val no = stringResource(R.string.recognition_no_named, person.name)
             val change = stringResource(R.string.recognition_change_named, person.name)
             QuietButton(
                 stringResource(R.string.recognition_yes),
-                { recognition.name(listOf(face), person.name) },
+                { recognition.name(listOf(face), person.name, face.from?.place) },
                 Modifier.semantics { contentDescription = yes },
                 enabled = !isBusy,
             )
@@ -305,6 +305,7 @@ private fun NameField(faces: ViewerFaces, draft: FaceDraft, onAfter: () -> Unit)
             }
         }
         OfferChips(controller.suggestedOffers, !isBusy, controller::choose)
+        draft.from?.let { MutedText(stringResource(R.string.recognition_also_connects, it.name, it.albumTitle)) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             ActionButton(stringResource(R.string.save), { controller.save() }, isPrimary = true, enabled = !isBusy)
             if (draft.isOpen) {

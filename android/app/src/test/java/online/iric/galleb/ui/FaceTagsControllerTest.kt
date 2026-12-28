@@ -9,6 +9,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.HumanPerson
 import online.iric.galleb.gallery.NewName
 import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.PHOTO_EDITED
@@ -291,6 +292,26 @@ class FaceTagsControllerTest {
         advanceUntilIdle()
         assertEquals(listOf<Pair<String?, FaceArea?>>("Igor" to null), api.edits)
         assertEquals(igor.place, api.joins.last())
+    }
+
+    @Test
+    fun `a face that looks like somebody of another album connects them, unless the user types another name`() = runTest {
+        val igor = HumanPerson("summer", "Summer", "i2", "Igor", 3)
+        val face = OpenFace(FaceKey("p1", "f1"), area, 0, PersonName("i2", "Igor"), igor)
+        val faces = FaceTagsController(this, api, "album", connects = { true }) { changes++ }
+        faces.show("p1", canTag = true)
+        advanceUntilIdle()
+        faces.select(face)
+        assertEquals("Igor" to igor, faces.draft?.name to faces.draft?.from)
+        faces.rename("Ivan")
+        assertNull(faces.draft?.from)
+        faces.save()
+        advanceUntilIdle()
+        faces.select(face)
+        faces.rename(" igor")
+        faces.save()
+        advanceUntilIdle()
+        assertEquals(listOf(null, igor.place), api.joins)
     }
 
     @Test
