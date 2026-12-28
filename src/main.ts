@@ -4,7 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { showApiHealth } from "./api-health";
-import { demoIsTemporary, isDemoPlace, keepDestination, placeAt, takeDestination } from "./addresses";
+import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
@@ -127,10 +127,11 @@ async function completeOAuth(): Promise<void> {
 
 // ── Login section ─────────────────────────────────────────────────────────────
 
-/** Says what the album or photo in the address needs. Signing in opens it. */
+/** Says what the page in the address needs. Signing in opens it. */
 function noteLink(): void {
   const place = placeAt(window.location.pathname);
-  setStatusMessage("#link-note", !place ? ""
+  setStatusMessage("#link-note", window.location.pathname === favoritesAddress ? "Sign in to see your favorites."
+    : !place ? ""
     : isDemoPlace(place) ? demoIsTemporary
     : `Sign in to open the linked ${place.photoId ? "photo" : "album"}. Only members of the album can see it.`);
 }

@@ -11,7 +11,11 @@ sealed interface Problem {
     /** The gallery API did not accept the session. */
     data class SignedOut(val message: String?) : Problem
 
-    data class Failed(val status: Int, val message: String?) : Problem
+    /** @property code tells some reasons apart. */
+    data class Failed(val status: Int, val message: String?, val code: String? = null) : Problem
+
+    /** Someone else changed the caption or the tags in the meantime. */
+    data class DescriptionChanged(val latest: Description) : Problem
 
     data object InvalidResponse : Problem
 
@@ -19,7 +23,7 @@ sealed interface Problem {
     val isTemporary: Boolean
         get() = when (this) {
             Offline, InvalidResponse -> true
-            NoAccess, is SignedOut -> false
+            NoAccess, is SignedOut, is DescriptionChanged -> false
             is Failed -> status == 408 || status == 429 || status >= 500
         }
 }

@@ -54,6 +54,10 @@ data class Photo(
     val uploader: Uploader? = null,
     /** The SHA-256 of the file. Photos from before it was stored have none. */
     val digest: String = "",
+    /** Null when the gallery service cannot store one yet. */
+    val description: Description? = null,
+    /** Whether the user marked it, which nobody else can see. Null when the gallery service has no favorites yet. */
+    val isFavorite: Boolean? = null,
     val reactionCount: Int = 0,
     val commentCount: Int = 0,
 )

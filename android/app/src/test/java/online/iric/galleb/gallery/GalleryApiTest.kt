@@ -71,6 +71,57 @@ class GalleryApiTest {
     }
 
     @Test
+    fun `reads captions, tags and favorites where the gallery service has them`() = runBlocking {
+        reply(
+            """{"items":[{"id":"p","name":"p.jpg","caption":"Sunset","tags":["Sea"],"descriptionVersion":2,"canDescribe":true,
+                "favorite":true},{"id":"q","name":"q.jpg","caption":"","tags":[],"favorite":false}],"cursor":null}""",
+        )
+        assertEquals(
+            listOf(
+                Photo("p", "p.jpg", description = Description("Sunset", listOf("Sea"), 2, canEdit = true), isFavorite = true),
+                Photo("q", "q.jpg", description = Description(), isFavorite = false),
+            ),
+            api.photos("a"),
+        )
+        reply("""{"items":[],"cursor":null,"favorites":true}""")
+        assertEquals(true, api.albumListing().hasFavorites)
+        reply("""{"items":[],"cursor":null}""")
+        assertEquals(false, api.albumListing().hasFavorites)
+    }
+
+    @Test
+    fun `saves a caption with the version that the user has seen`() = runBlocking {
+        val photo = """{"id":"p","name":"p.jpg","caption":"Dawn","tags":["Sea"],"descriptionVersion":3,"canDescribe":true}"""
+        reply("""{"photo":$photo,"album":{"id":"a","title":"Alps","role":null}}""")
+        val latest = Description("Dawn", listOf("Sea"), 3, canEdit = true)
+        assertEquals(latest, api.describePhoto("a", "p", Description("Dawn", listOf("Sea"), 2)).description)
+        val request = server.takeRequest()
+        assertEquals("PUT /api/albums/a/photos/p/description", "${request.method} ${request.url.encodedPath}")
+        assertEquals("""{"caption":"Dawn","tags":["Sea"],"version":2}""", request.body!!.utf8())
+
+        reply("""{"error":"Someone else changed it.","code":"description_changed"}""", 412)
+        reply(photo)
+        assertEquals(Problem.DescriptionChanged(latest), problem { api.describePhoto("a", "p", Description("Dusk", version = 2)) })
+        reply("""{"error":"The album is busy."}""", 412)
+        assertEquals(Problem.Failed(412, "The album is busy."), problem { api.describePhoto("a", "p", Description("Dusk")) })
+    }
+
+    @Test
+    fun `marks favorites and collects them from pages that can be empty`() = runBlocking {
+        repeat(2) { reply("""{"favorite":true}""") }
+        api.setFavorite("a", "p", true)
+        api.setFavorite("a", "p", false)
+        assertEquals(
+            listOf("PUT /api/albums/a/photos/p/favorite", "DELETE /api/albums/a/photos/p/favorite"),
+            List(2) { server.takeRequest() }.map { "${it.method} ${it.url.encodedPath}" },
+        )
+        reply("""{"items":[],"cursor":"next"}""")
+        reply("""{"items":[{"id":"p","name":"p.jpg","albumId":"a","albumTitle":"Alps","favorite":true}],"cursor":null}""")
+        assertEquals(listOf(Favorite(Photo("p", "p.jpg", isFavorite = true), "a", "Alps")), api.favorites())
+        assertEquals(listOf(null, "next"), List(2) { server.takeRequest() }.map { it.url.queryParameter("cursor") })
+    }
+
+    @Test
     fun `saves photo dates in groups that the API accepts`() = runBlocking {
         repeat(2) { reply("""{"items":[],"album":{"id":"a","title":"Alps","role":null}}""") }
         api.setPhotoDate("a", List(51) { "p$it" }, "1987-07")

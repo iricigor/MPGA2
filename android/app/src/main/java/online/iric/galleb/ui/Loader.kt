@@ -55,8 +55,11 @@ class Loader<T>(
         return refresh()
     }
 
-    /** Corrects what is known without another request. */
-    fun update(change: (T) -> T) = _state.update { it.copy(data = it.data?.let(change)) }
+    /** Changes what is known without asking for all of it again. A request that began earlier would undo the change. */
+    fun update(change: (T) -> T) {
+        _state.update { it.copy(data = it.data?.let(change)) }
+        if (running?.isActive == true) reload()
+    }
 
     private fun show(data: T) = _state.update { it.copy(data = data) }
 }

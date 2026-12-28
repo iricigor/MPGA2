@@ -69,6 +69,9 @@ internal data object AlbumsRoute
 internal data class AlbumRoute(val id: String, val photo: String? = null)
 
 @Serializable
+internal data object FavoritesRoute
+
+@Serializable
 internal data object ProfileRoute
 
 @Serializable
@@ -214,6 +217,7 @@ private fun Pages(
                 // Screen readers would find the closed menu too.
                 if (drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open) {
                     val storage by gallery.storage.state.collectAsStateWithLifecycle()
+                    val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
                     val listing by gallery.listing.collectAsStateWithLifecycle()
                     val entry by navigation.currentBackStackEntryAsState()
                     fun closing(action: () -> Unit) = {
@@ -228,6 +232,12 @@ private fun Pages(
                         gallery.images,
                         MenuActions(
                             onAlbums = closing(toAlbums),
+                            onFavorites = closing {
+                                navigation.navigate(FavoritesRoute) {
+                                    popUpTo(AlbumsRoute)
+                                    launchSingleTop = true
+                                }
+                            }.takeIf { favorites.isAvailable },
                             onAlbum = { album ->
                                 closing {
                                     navigation.navigate(AlbumRoute(album.id)) {
@@ -280,6 +290,14 @@ private fun Pages(
                     onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
                 )
             }
+            composable<FavoritesRoute> {
+                FavoritesScreen(
+                    gallery,
+                    header,
+                    onAlbum = { albumId, photoId -> navigation.navigate(AlbumRoute(albumId, photoId)) },
+                    onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
+                )
+            }
             composable<ProfileRoute> {
                 ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
             }
@@ -300,6 +318,7 @@ private fun Pages(
 
 private fun NavDestination.place(): MenuPlace? = when {
     hasRoute<AlbumsRoute>() -> MenuPlace.Albums
+    hasRoute<FavoritesRoute>() -> MenuPlace.Favorites
     hasRoute<AlbumRoute>() -> MenuPlace.Album
     hasRoute<StorageRoute>() -> MenuPlace.Storage
     hasRoute<ProfileRoute>() -> MenuPlace.Profile

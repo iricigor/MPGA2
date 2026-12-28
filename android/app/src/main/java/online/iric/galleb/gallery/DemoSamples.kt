@@ -24,13 +24,19 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
     val album = AlbumInput("Sample weekend", "Drawn pictures from fictional people.", "Sampleton", "")
     val photos = listOf(
         Landscape(1200, 800, sky = 0xFFF7CFA8, sun = 0xFFFFF4D6, hills = 0xFF8A6F8F, ground = 0xFF4D5B4A)
-            .photo("Morning hills.jpg", "2026-08-14", noraAdded, nora.asUploader()),
+            .photo(
+                "Morning hills.jpg", "2026-08-14", noraAdded, nora.asUploader(),
+                "First light over the hills. Worth getting up at five.", listOf("Hills", "Sunrise"),
+            ),
         Landscape(800, 1100, sky = 0xFFA9D3EA, sun = 0xFFFFF8DC, hills = 0xFF4F7F86, ground = 0xFF2F5D3A)
-            .photo("Pine ridge.jpg", "2026-08-14", noraAdded, nora.asUploader()),
+            .photo("Pine ridge.jpg", "2026-08-14", noraAdded, nora.asUploader(), tags = listOf("Hills", "Pines")),
         Landscape(1200, 800, sky = 0xFF5A4A78, sun = 0xFFF6B26B, hills = 0xFF33304F, ground = 0xFF1D2433)
             .photo("Evening walk.jpg", "2026-08-15", lukaAdded, luka.asUploader()),
         Landscape(1000, 800, sky = 0xFFCFE8EF, sun = 0xFFFFE9A8, hills = 0xFF7FA08A, ground = 0xFF3F7EA6)
-            .photo("Lakeside.jpg", "2026-08-15", lukaAdded, luka.asUploader()),
+            .photo(
+                "Lakeside.jpg", "2026-08-15", lukaAdded, luka.asUploader(),
+                "The water was colder than it looks.", listOf("Lake", "Swimming"), isFavorite = true,
+            ),
         Landscape(1200, 700, sky = 0xFFE8D5E0, sun = 0xFFFFFFFF, hills = 0xFFA07A8C, ground = 0xFF6B8056)
             .photo("Way home.jpg", "2026-08-16", selfAdded, self),
         // As in galleries with photos from before uploaders were recorded.
@@ -93,10 +99,14 @@ private class Landscape(
     val hills: Long,
     val ground: Long,
 ) {
-    fun photo(name: String, date: String, uploadedAt: String, uploader: Uploader?): SamplePhoto {
+    fun photo(
+        name: String, date: String, uploadedAt: String, uploader: Uploader?,
+        caption: String = "", tags: List<String> = emptyList(), isFavorite: Boolean = false,
+    ): SamplePhoto {
         val photo = Photo(
             UUID.randomUUID().toString(), name, canDelete = true, contentType = "image/jpeg",
             date = date, uploadedAt = uploadedAt, width = width, height = height, uploader = uploader,
+            description = Description(caption, tags, canEdit = true), isFavorite = isFavorite,
         )
         return SamplePhoto(photo) {
             val bytes = draw()

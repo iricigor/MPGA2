@@ -72,7 +72,7 @@ import online.iric.galleb.ui.theme.palette
 
 /** Lies on a photo of the grid that somebody reacted to or commented on. */
 @Composable
-fun ResponseBadge(photo: Photo, modifier: Modifier) {
+fun ResponseBadge(photo: Photo) {
     val counts = listOf(
         Triple(photo.reactionCount, R.drawable.reaction, R.plurals.reactions),
         Triple(photo.commentCount, R.drawable.comment, R.plurals.comments),
@@ -80,7 +80,7 @@ fun ResponseBadge(photo: Photo, modifier: Modifier) {
     if (counts.isEmpty()) return
     val description = counts.map { (count, _, name) -> pluralStringResource(name, count, count) }.joinToString()
     Row(
-        modifier
+        Modifier
             .padding(4.dp)
             .background(Color.Black.copy(alpha = 0.65f), CircleShape)
             .padding(horizontal = 8.dp, vertical = 4.dp)

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.DemoGallery
+import online.iric.galleb.gallery.Description
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Photo
@@ -24,10 +25,12 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
     val isDemo = api is DemoGallery
     val images = photoImageLoader(context, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
+    val favorites = FavoritesController(viewModelScope, api)
     val albums = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
             storage.permit(listing.canViewStorage)
+            favorites.permit(listing.hasFavorites)
             listing.items
         } catch (e: GalleryException) {
             if (!e.problem.isTemporary) storage.permit(false)
@@ -137,6 +140,11 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
 
     /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */
     suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
+
+    suspend fun describe(photoId: String, description: Description) = api.describePhoto(albumId, photoId, description)
+
+    /** Shows a favorite that the gallery service already keeps. */
+    fun showFavorite(photoId: String, isFavorite: Boolean) = changePhoto(photoId) { it.copy(isFavorite = isFavorite) }
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }

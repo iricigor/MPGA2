@@ -56,7 +56,7 @@ class DemoGallery(
         /** A sample that nobody has looked at yet is not drawn for its digest. It has no copies, so any other text will do. */
         val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number")
 
-        fun dated(date: String) = StoredPhoto(described.copy(date = date), number, file)
+        fun changed(change: (Photo) -> Photo) = StoredPhoto(change(described), number, file)
     }
 
     private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
@@ -85,7 +85,7 @@ class DemoGallery(
 
     override val canCreateAlbums = true
 
-    override suspend fun albumListing() = AlbumListing(albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false)
+    override suspend fun albumListing() = AlbumListing(albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false, hasFavorites = true)
 
     override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
 
@@ -198,9 +198,30 @@ class DemoGallery(
             partialDate(parts[0], parts.getOrNull(1)?.toInt(), parts.getOrNull(2)?.toInt()) != null
         if (!isValid) reject("Enter a past year, month or day (yyyy, yyyy-mm or yyyy-mm-dd), or clear the date.")
         photoIds.forEach { stored(albumId, it) }
-        change(albumId) { album ->
-            album.copy(photos = album.photos.map { if (it.photo.id in photoIds) it.dated(date) else it })
+        changePhotos(albumId, photoIds) { it.copy(date = date) }
+    }
+
+    override suspend fun describePhoto(albumId: String, photoId: String, description: Description): Photo {
+        val caption = description.caption.trim()
+        val tags = uniqueTags(description.tags.map(::tidyTag).filter { it.isNotEmpty() })
+        if (caption.length > CAPTION_LIMIT) reject("A caption can have up to $CAPTION_LIMIT characters.")
+        if (tags.size > TAG_LIMIT) reject("A photo can have up to $TAG_LIMIT tags.")
+        if (tags.any { it.length > TAG_LENGTH || "," in it }) reject("A tag can have up to $TAG_LENGTH characters and no commas.")
+        val latest = stored(albumId, photoId).photo.description ?: Description(canEdit = true)
+        if (latest.version != description.version) throw GalleryException(Problem.DescriptionChanged(latest))
+        changePhotos(albumId, listOf(photoId)) {
+            it.copy(description = latest.copy(caption = caption, tags = tags, version = latest.version + 1))
         }
+        return photo(albumId, photoId)
+    }
+
+    override suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean) {
+        stored(albumId, photoId)
+        changePhotos(albumId, listOf(photoId)) { it.copy(isFavorite = isFavorite) }
+    }
+
+    override suspend fun favorites(): List<Favorite> = albums.flatMap { album ->
+        album.photos.map { it.photo }.filter { it.isFavorite == true }.map { Favorite(it, album.id, album.input.title) }
     }
 
     override suspend fun addPhoto(
@@ -220,6 +241,8 @@ class DemoGallery(
             width = details.width,
             height = details.height,
             uploader = self,
+            description = Description(canEdit = true),
+            isFavorite = false,
         )
         val stored = StoredPhoto(photo, ++addedPhotos, lazyOf(StoredFile(details, file.bytes)))
         change(albumId) { it.copy(photos = it.photos + stored) }
@@ -309,6 +332,10 @@ class DemoGallery(
         val changed = change(find(albumId))
         albums = albums.map { if (it.id == albumId) changed else it }
         return changed
+    }
+
+    private fun changePhotos(albumId: String, photoIds: List<String>, change: (Photo) -> Photo) = change(albumId) { album ->
+        album.copy(photos = album.photos.map { if (it.photo.id in photoIds) it.changed(change) else it })
     }
 
     private fun StoredAlbum.toAlbum(): Album {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -90,13 +91,16 @@ class Zoom {
  * Shows a whole photo, or tells why it cannot be shown.
  *
  * @param zoom enlarges the photo with two fingers or a double tap. Null while the photo is not in front.
+ * @param onLoaded tells whether the photo itself is shown, rather than a smaller image of it or nothing.
  */
 @Composable
-fun ZoomablePhoto(image: PhotoImage, name: String, images: ImageLoader, zoom: Zoom?) {
+fun ZoomablePhoto(image: PhotoImage, name: String, images: ImageLoader, zoom: Zoom?, onLoaded: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     var attempt by remember(image) { mutableIntStateOf(0) }
     var state by remember(image, attempt) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     var stage by remember { mutableStateOf(Size.Zero) }
+    val isLoaded = state is AsyncImagePainter.State.Success
+    LaunchedEffect(image, isLoaded) { onLoaded(isLoaded) }
     val request = remember(image) {
         // The gallery already shows a smaller image of this photo.
         val known = image.copy(

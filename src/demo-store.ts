@@ -42,13 +42,15 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
   });
   store.addPhotos(album.id, [
     { ...photo("Morning hills.svg", "2026-08-14", uploads.nora,
-      landscape("#f7cfa8", "#fff4d6", "#8a6f8f", "#4d5b4a", 1200, 800)), uploader: nora },
+      landscape("#f7cfa8", "#fff4d6", "#8a6f8f", "#4d5b4a", 1200, 800)), uploader: nora,
+      caption: "First light over the hills. Worth getting up at five.", tags: ["Hills", "Sunrise"] },
     { ...photo("Pine ridge.svg", "2026-08-14", uploads.nora,
-      landscape("#a9d3ea", "#fff8dc", "#4f7f86", "#2f5d3a", 800, 1100)), uploader: nora },
+      landscape("#a9d3ea", "#fff8dc", "#4f7f86", "#2f5d3a", 800, 1100)), uploader: nora, tags: ["Hills", "Pines"] },
     { ...photo("Evening walk.svg", "2026-08-15", uploads.luka,
       landscape("#5a4a78", "#f6b26b", "#33304f", "#1d2433", 1200, 800)), uploader: luka },
     { ...photo("Lakeside.svg", "2026-08-15", uploads.luka,
-      landscape("#cfe8ef", "#ffe9a8", "#7fa08a", "#3f7ea6", 1000, 800)), uploader: luka },
+      landscape("#cfe8ef", "#ffe9a8", "#7fa08a", "#3f7ea6", 1000, 800)), uploader: luka,
+      caption: "The water was colder than it looks.", tags: ["Lake", "Swimming"], favorite: true },
     photo("Way home.svg", "2026-08-16", uploads.self,
       landscape("#e8d5e0", "#ffffff", "#a07a8c", "#6b8056", 1200, 700)),
     // As in galleries with photos from before uploaders were recorded.

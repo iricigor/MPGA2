@@ -31,9 +31,16 @@ class ViewSettings(context: Context) {
     /** Whether the user's own photos stay without an uploader. */
     var uploaderOthersOnly by Choice(preferences, "uploader-others-only", listOf(false, true), true)
 
+    /** How long a slideshow stays on a photo. */
+    var slideshowSeconds by Choice(preferences, "slideshow-seconds", SLIDESHOW_SECONDS, 5)
+    var slideshowShuffle by Choice(preferences, "slideshow-shuffle", listOf(false, true), false)
+    var slideshowRepeat by Choice(preferences, "slideshow-repeat", listOf(false, true), false)
+    var slideshowCaptions by Choice(preferences, "slideshow-captions", listOf(false, true), true)
+
     companion object {
         const val PREFERENCES = "views"
         val PHOTO_SIZES = (120..320 step 40).toList()
+        val SLIDESHOW_SECONDS = listOf(3, 5, 10)
     }
 }
 
