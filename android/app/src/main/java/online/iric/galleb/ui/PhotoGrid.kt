@@ -79,7 +79,10 @@ class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) 
     }
 }
 
-/** @param album the one that a photo belongs to. */
+/**
+ * @param album the one that a photo belongs to.
+ * @param byYear whether the headings are years instead of months.
+ */
 fun LazyGridScope.photos(
     lines: List<PhotoLine>,
     album: (Photo) -> Album,
@@ -87,6 +90,7 @@ fun LazyGridScope.photos(
     attempt: Int,
     views: ViewSettings,
     selection: Selection,
+    byYear: Boolean = false,
     onOpen: (Photo) -> Unit,
 ) {
     items(
@@ -100,7 +104,7 @@ fun LazyGridScope.photos(
         contentType = { it::class },
     ) { line ->
         when (line) {
-            is PhotoLine.Month -> MonthHeading(line.period, album, selection)
+            is PhotoLine.Month -> PeriodHeading(line.period, album, selection, byYear)
             is PhotoLine.Row -> Row(
                 Modifier.fillMaxWidth().padding(bottom = PHOTO_GAP).height(line.height.dp),
                 Arrangement.spacedBy(PHOTO_GAP),
@@ -114,7 +118,7 @@ fun LazyGridScope.photos(
 }
 
 @Composable
-private fun MonthHeading(period: Period<Photo>, album: (Photo) -> Album, selection: Selection) {
+private fun PeriodHeading(period: Period<Photo>, album: (Photo) -> Album, selection: Selection, byYear: Boolean) {
     val resources = LocalResources.current
     val label = resources.periodLabel(period.key)
     val hint = remember(period, album, resources) {
@@ -127,9 +131,9 @@ private fun MonthHeading(period: Period<Photo>, album: (Photo) -> Album, selecti
             MutedText(joinFacts(photoCount(period.items.size), hint))
         }
         if (selection.ids != null) {
-            val description = stringResource(R.string.select_month_named, label)
+            val description = stringResource(if (byYear) R.string.select_year_named else R.string.select_month_named, label)
             QuietButton(
-                stringResource(R.string.select_month),
+                stringResource(if (byYear) R.string.select_year else R.string.select_month),
                 onClick = { selection.toggle(period.items) },
                 Modifier.semantics { contentDescription = description },
             )
@@ -251,13 +255,17 @@ private fun ViewOptions(views: ViewSettings) {
  * What the user can do with the chosen photos.
  *
  * @property onMove null when the photos cannot move. The same goes for the other actions.
+ * @property onCorrect gives the faces of the shown person to somebody else.
+ * @property onUntag takes the shown person off the photos.
  */
 class SelectionActions(
-    val onDownload: () -> Unit,
+    val onDownload: (() -> Unit)? = null,
     val onMove: (() -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
     val onEditTags: (() -> Unit)? = null,
     val onChangeDate: (() -> Unit)? = null,
+    val onCorrect: (() -> Unit)? = null,
+    val onUntag: (() -> Unit)? = null,
 )
 
 /** Takes the place of the usual bar while the user chooses photos. */
@@ -271,10 +279,15 @@ fun SelectionBar(count: Int, actions: SelectionActions, onDone: () -> Unit) {
             Modifier.weight(1f).padding(horizontal = 4.dp).announced(),
             fontWeight = FontWeight.SemiBold,
         )
-        IconAction(R.drawable.download, stringResource(R.string.download), actions.onDownload, enabled = enabled)
+        actions.onDownload?.let { IconAction(R.drawable.download, stringResource(R.string.download), it, enabled = enabled) }
         actions.onMove?.let { IconAction(R.drawable.move, stringResource(R.string.move), it, enabled = enabled) }
         actions.onDelete?.let { IconAction(R.drawable.delete, stringResource(R.string.delete), it, enabled = enabled) }
-        val more = listOf(R.string.edit_tags to actions.onEditTags, R.string.change_date to actions.onChangeDate)
+        val more = listOf(
+            R.string.edit_tags to actions.onEditTags,
+            R.string.change_date to actions.onChangeDate,
+            R.string.person_correct to actions.onCorrect,
+            R.string.person_untag to actions.onUntag,
+        )
         if (more.any { it.second != null }) MoreActions(more, enabled)
     }
 }

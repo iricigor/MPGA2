@@ -545,7 +545,7 @@ private fun InformationPanel(
 ) {
     val load by loader.state.collectAsStateWithLifecycle()
     LaunchedEffect(loader) { if (loader.state.value.data == null) loader.refresh() }
-    val canTag = photo.description?.canEdit == true
+    val canTag = faces?.canTagAll ?: (photo.description?.canEdit == true)
     if (faces != null) {
         LaunchedEffect(faces.controller, photo.id, canTag, photo.editVersion) {
             faces.controller.show(photo.id, canTag, photo.editVersion)

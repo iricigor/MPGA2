@@ -146,7 +146,7 @@ class FacesTest {
         compose.onNode(hasText("Ana") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor(
             "1 photo of “Ivan” will show “Ana” instead, and “Ivan” will be gone from this album. " +
-                "Photos in the recycle bin change too. This cannot be undone.",
+                "Photos in the recycle bin change too. This cannot be undone in one step: to separate them again, every photo has to be corrected.",
         )
         compose.onNode(hasText("Merge") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         waitFor("2 photos · Summer in Split")

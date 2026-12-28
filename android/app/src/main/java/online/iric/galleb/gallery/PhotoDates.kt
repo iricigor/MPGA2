@@ -57,11 +57,15 @@ private val CAPTURED = Regex("""^\d{4}-\d{2}-\d{2}""")
 /** @property key yyyy-mm, or yyyy when no month is known, or null for the items without a date. */
 data class Period<T>(val key: String?, val items: List<T>)
 
-/** Groups [items] by month, in the order of their dates and otherwise in their own order. Those without a date come last. */
-fun <T> byPeriod(items: List<T>, newestFirst: Boolean = false, dateOf: (T) -> String?): List<Period<T>> {
+/**
+ * Groups [items] by month, in the order of their dates and otherwise in their own order. Those without a date come last.
+ *
+ * @param length how much of a date makes a period: 7 for months, or 4 for years.
+ */
+fun <T> byPeriod(items: List<T>, newestFirst: Boolean = false, length: Int = 7, dateOf: (T) -> String?): List<Period<T>> {
     val (dated, undated) = items.map { it to dateOf(it) }.partition { it.second != null }
     val sorted = if (newestFirst) dated.sortedByDescending { it.second } else dated.sortedBy { it.second }
-    val periods = sorted.groupBy({ it.second!!.take(7) }, { it.first }).map { (key, group) -> Period(key, group) }
+    val periods = sorted.groupBy({ it.second!!.take(length) }, { it.first }).map { (key, group) -> Period(key, group) }
     return if (undated.isEmpty()) periods else periods + Period(null, undated.map { it.first })
 }
 

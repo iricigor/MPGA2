@@ -62,6 +62,14 @@ class PhotoDatesTest {
     }
 
     @Test
+    fun `groups by year`() {
+        val items = listOf("2026-06-14", "2025", null, "2026-01", "2025-12-31")
+        val years = byPeriod(items, length = 4) { it }
+        assertEquals(listOf("2025" to listOf("2025", "2025-12-31"), "2026" to listOf("2026-01", "2026-06-14"), null to listOf(null)),
+            years.map { it.key to it.items })
+    }
+
+    @Test
     fun `accepts only real dates that are not in the future`() {
         val today = LocalDate.of(2026, 7, 20)
         fun date(year: String, month: Int? = null, day: Int? = null) = partialDate(year, month, day, today)

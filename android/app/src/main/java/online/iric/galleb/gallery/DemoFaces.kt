@@ -21,7 +21,8 @@ class DemoFaces(
     private val photo: (albumId: String, photoId: String) -> Photo,
     private val newId: () -> String,
 ) : PhotoFaces {
-    private data class StoredPerson(val id: String, val albumId: String, val name: String)
+    /** @property sharedId the same for one human in several albums, and null for somebody who is in no other. */
+    private data class StoredPerson(val id: String, val albumId: String, val name: String, val sharedId: String? = null)
 
     /** @property area is relative to the unedited photo, so that a revert finds the face again. */
     private data class StoredTag(
@@ -57,7 +58,7 @@ class DemoFaces(
             .sortedWith(compareByDescending(Person::photoCount).thenBy(Collator.getInstance(), Person::name))
     }
 
-    override suspend fun person(albumId: String, personId: String): Person = describe(find(albumId, personId))
+    override suspend fun person(albumId: String, personId: String): Person = describeConnected(find(albumId, personId))
 
     override suspend fun rename(albumId: String, personId: String, name: String): Person {
         val person = find(albumId, personId)
@@ -75,6 +76,8 @@ class DemoFaces(
     override suspend fun merge(albumId: String, personId: String, into: String): Person {
         val person = find(albumId, personId)
         val target = find(albumId, into)
+        val connected = groupOf(person).drop(1)
+        if (connected.isNotEmpty() && person.sharedId != target.sharedId) connect(groupOf(target), connected)
         follower?.merged(person.id, target.id)
         tags = tags.map { if (it.personId == person.id) it.copy(personId = target.id) else it }
         return describe(target)
@@ -95,15 +98,17 @@ class DemoFaces(
 
     override suspend fun addTag(
         albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
+        join: PersonPlace?,
     ): TagChange {
         val photo = photo(albumId, photoId)
         if (area != null) photo.requireVersion(editVersion)
-        add(albumId, photoId, name, area?.let { photo.stored(it) }, requestId)
+        add(albumId, photoId, name, area?.let { photo.stored(it) }, requestId, join)
         return changeOf(albumId, photoId)
     }
 
     override suspend fun changeTag(
         albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
+        join: PersonPlace?,
     ): TagChange {
         val photo = photo(albumId, photoId)
         val tag = tags.find { it.id == tagId } ?: throw GalleryException(Problem.Failed(404, "This tag was removed."))
@@ -111,7 +116,7 @@ class DemoFaces(
         val moved = area?.takeIf { it != photo.shown(tag.area) }
         if (moved != null) photo.requireVersion(editVersion)
         val changed = tag.copy(
-            personId = if (name == null) tag.personId else personFor(albumId, name.checked()),
+            personId = if (name == null) tag.personId else personFor(albumId, name.checked(), join),
             area = moved?.let { photo.stored(it) } ?: tag.area,
         )
         if (changed.personId != tag.personId) follower?.corrected(photoId, tag.id)
@@ -128,6 +133,59 @@ class DemoFaces(
             it != tag && !(it.photoId == photoId && it.personId == tag.personId && it.area == null)
         }
         return changeOf(albumId, photoId)
+    }
+
+    override suspend fun offers(albumId: String, personId: String?): List<Offer> {
+        album(albumId)
+        val own = personId?.let { groupOf(find(albumId, it)) }
+        fun isOffered(person: StoredPerson): Boolean {
+            if (person.albumId == albumId || !person.isLive || describe(person).photoCount == 0) return false
+            if (own != null) return person !in own
+            val group = groupOf(person)
+            if (group.any { it.albumId == albumId }) return false
+            // The name would belong to somebody who cannot be the same human.
+            val namesake = named(albumId, person.name) ?: return true
+            val albums = groupOf(namesake).map { it.albumId }
+            return group.none { it.albumId in albums }
+        }
+        val collator = Collator.getInstance()
+        return people.filter(::isOffered).groupBy { (it.sharedId ?: it.id) to tidyName(it.name).lowercase() }.values.map { same ->
+            val first = same.first()
+            Offer(first.albumId, first.id, first.name, same.map { album(it.albumId).title }, describe(first).face)
+        }.sortedWith(compareBy(collator, Offer::name).thenBy(collator) { it.albums.first() })
+    }
+
+    override suspend fun join(albumId: String, personId: String, other: PersonPlace): Person {
+        connect(groupOf(find(albumId, personId)), groupOf(find(other.albumId, other.personId)))
+        return describeConnected(find(albumId, personId))
+    }
+
+    override suspend fun separate(albumId: String, personId: String): Person {
+        val group = groupOf(find(albumId, personId))
+        // Two people who are separated leave nobody to be connected with.
+        val separated = if (group.size <= 2) group else group.take(1)
+        people = people.map { if (it in separated) it.copy(sharedId = null) else it }
+        return describeConnected(find(albumId, personId))
+    }
+
+    override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?): List<Correction> {
+        val person = find(albumId, personId)
+        val here = photoIds(albumId)
+        val wrong = tags.filter { it.personId == person.id && it.photoId in here && it.photoId in photoIds }
+        val results = photoIds.map { photoId ->
+            when {
+                photoId !in here -> Correction(photoId, "skipped", Correction.GONE)
+                wrong.any { it.photoId == photoId } -> Correction(photoId, "changed")
+                else -> Correction(photoId, "skipped", Correction.UNTAGGED)
+            }
+        }
+        val name = to?.name?.checked()
+        if (wrong.isEmpty()) return results
+        val target = name?.let { personFor(albumId, it, to.join) }
+        if (target == person.id) throw GalleryException(Problem.Failed(400, "Choose somebody else."))
+        for (tag in visible(wrong)) follower?.corrected(tag.photoId, tag.id)
+        tags = if (target == null) tags - wrong.toSet() else tags.map { if (it in wrong) it.copy(personId = target) else it }
+        return results
     }
 
     /** Marks a fictional person in a photo that is not edited. */
@@ -158,10 +216,10 @@ class DemoFaces(
     private fun Photo.stored(area: FaceArea): FaceArea = (edit?.sourceArea(PhotoSize(width, height), area) ?: area).rounded()
 
     /** @param place is relative to the unedited photo. */
-    private fun add(albumId: String, photoId: String, name: String, place: FaceArea?, id: String) {
+    private fun add(albumId: String, photoId: String, name: String, place: FaceArea?, id: String, join: PersonPlace? = null) {
         val checked = name.checked()
         if (tags.any { it.id == id }) return
-        val personId = personFor(albumId, checked)
+        val personId = personFor(albumId, checked, join)
         val own = visible(tags.filter { it.photoId == photoId && it.personId == personId })
         if (own.any { place == null || it.area == place }) return
         val unmarked = own.find { it.area == null }
@@ -172,9 +230,76 @@ class DemoFaces(
     private fun named(albumId: String, name: String) =
         people.find { it.albumId == albumId && isSamePerson(it.name, name) }
 
-    /** The ID of the person with this name, who joins the album if necessary. */
-    private fun personFor(albumId: String, name: String): String =
-        named(albumId, name)?.id ?: StoredPerson(newId(), albumId, name).also { people += it }.id
+    /**
+     * The ID of the person with this name, who joins the album if necessary. With [join], it is whoever is connected to
+     * that person of another album.
+     */
+    private fun personFor(albumId: String, name: String, join: PersonPlace?): String {
+        val other = join?.let { groupOf(find(it.albumId, it.personId)) }
+        other?.find { it.albumId == albumId }?.let { return it.id }
+        val known = named(albumId, name)
+        val person = known ?: StoredPerson(newId(), albumId, name)
+        if (known == null) people += person
+        if (other != null) {
+            try {
+                connect(groupOf(person), other)
+            } catch (e: GalleryException) {
+                if (known == null) people -= person
+                throw e
+            }
+        }
+        return person.id
+    }
+
+    /** False once the album is deleted. */
+    private val StoredPerson.isLive get() = titleOf(this) != null
+
+    private fun titleOf(person: StoredPerson): String? = try {
+        album(person.albumId).title
+    } catch (_: GalleryException) {
+        null
+    }
+
+    /** Everybody who is the same human as this person, who comes first. */
+    private fun groupOf(person: StoredPerson): List<StoredPerson> = listOf(person) + people.filter {
+        it.id != person.id && person.sharedId != null && it.sharedId == person.sharedId && it.isLive
+    }
+
+    /** Makes two groups one. Nobody can be two people of the same album. */
+    private fun connect(group: List<StoredPerson>, other: List<StoredPerson>) {
+        val shared = group.first().sharedId ?: other.first().sharedId
+        if (shared != null && group.first().sharedId == other.first().sharedId) return
+        val all = group + other
+        val twins = all.groupBy { it.albumId }.values.find { it.size > 1 }
+        if (twins != null) {
+            val (one, two) = twins
+            val both = if (one.name == two.name) "two people called “${one.name}”" else "“${one.name}” and “${two.name}”"
+            val message = "This would connect $both in the album “${titleOf(one)}”. If they are the same person, merge them there first."
+            throw GalleryException(Problem.Failed(409, message, PhotoFaces.CONNECT_CONFLICT))
+        }
+        val sharedId = shared ?: newId()
+        val ids = all.map { it.id }
+        people = people.map { if (it.id in ids) it.copy(sharedId = sharedId) else it }
+    }
+
+    private fun describeConnected(person: StoredPerson): Person {
+        val group = groupOf(person).map { entry ->
+            describe(entry).run {
+                ConnectedPerson(entry.albumId, titleOf(entry).orEmpty(), id, name, photoCount, face, photoIds, mayChange = true)
+            }
+        }
+        val others = group.drop(1).filter { it.photoCount > 0 }
+        val all = group.take(1) + others.sortedWith(compareBy(Collator.getInstance(), ConnectedPerson::albumTitle))
+        val best = all.maxBy { entry -> entry.face?.run { area?.run { width * height } ?: 0.0 } ?: -1.0 }
+        return describe(person).copy(
+            connected = Connected(
+                name = all.maxBy { entry -> all.filter { isSamePerson(it.name, entry.name) }.sumOf { it.photoCount } }.name,
+                photoCount = all.sumOf { it.photoCount },
+                face = best.face?.run { ConnectedFace(best.albumId, photoId, area, editVersion) },
+                people = all,
+            ),
+        )
+    }
 
     private fun find(albumId: String, personId: String): StoredPerson =
         people.find { it.id == personId && it.albumId == albumId }
@@ -223,6 +348,6 @@ class DemoFaces(
 
     companion object {
         /** The same as in the gallery service. */
-        val RULES = FaceRules(nameLength = 80)
+        val RULES = FaceRules(nameLength = 80, connect = true)
     }
 }

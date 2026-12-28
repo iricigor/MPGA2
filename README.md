@@ -1259,7 +1259,9 @@ edited picture and the original can be saved to a place you choose.
 **Faces** and **Tag people** work as on the
 website: draw the box with a finger, mouse or stylus, or choose **Add a box** and move it with
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
-photo, and the arrows next to **Done** lead to other photos. **Face recognition** works as on the
+photo, and the arrows next to **Done** lead to other photos. The same person can be connected
+across albums as on the website; touch and hold a photo of a person, or choose **Select**, to say
+that it shows somebody else. **Face recognition** works as on the
 website, with the same models and results. A scan goes on in the background, with its progress in a
 notification that can pause or cancel it. The app downloads the models, about 39 MB, from the website
 when a scan starts. The star is in the photo viewer

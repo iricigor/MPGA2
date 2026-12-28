@@ -54,6 +54,7 @@ import online.iric.galleb.ui.theme.palette
  * @property onPerson shows all photos of a person.
  * @property recognition finds and suggests people, or null when this user cannot use it in the album.
  * @property picture shows a face.
+ * @property canTagAll whether this user can tag people in all photos of the album, or null when that depends on the photo.
  */
 class ViewerFaces(
     val controller: FaceTagsController,
@@ -61,6 +62,7 @@ class ViewerFaces(
     val onPerson: (personId: String) -> Unit,
     val recognition: RecognitionController? = null,
     val picture: @Composable (face: FacePhoto, modifier: Modifier) -> Unit = { _, _ -> },
+    val canTagAll: Boolean? = null,
 ) {
     /** The faces in this photo that recognition found and nobody named. */
     fun open(): List<OpenFace> {
@@ -302,8 +304,9 @@ private fun NameField(faces: ViewerFaces, draft: FaceDraft, onAfter: () -> Unit)
                 }
             }
         }
+        OfferChips(controller.suggestedOffers, !isBusy, controller::choose)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            ActionButton(stringResource(R.string.save), controller::save, isPrimary = true, enabled = !isBusy)
+            ActionButton(stringResource(R.string.save), { controller.save() }, isPrimary = true, enabled = !isBusy)
             if (draft.isOpen) {
                 QuietButton(
                     stringResource(R.string.cancel),

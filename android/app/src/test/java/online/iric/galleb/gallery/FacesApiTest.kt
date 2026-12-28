@@ -114,9 +114,62 @@ class FacesApiTest {
         assertEquals(Problem.InvalidResponse, problem { api.faces.tags("a", "p") })
     }
 
+    @Test
+    fun `connects, separates and corrects people`() = runBlocking {
+        val face = """{"albumId":"b","photoId":"q","area":$areaBody}"""
+        val own = """{"albumId":"a","albumTitle":"Alps","id":"n","name":"Nora","photoCount":1,"face":null,"photoIds":["p"],"mayChange":true}"""
+        val other = """{"albumId":"b","albumTitle":"Rome","id":"m","name":"mum","photoCount":2,"face":{"photoId":"q","area":$areaBody},"photoIds":["q","r"],"mayChange":false}"""
+        val person = """{"id":"n","name":"Nora","photoCount":1,"face":null,"photoIds":["p"],""" +
+            """"connected":{"name":"mum","photoCount":3,"face":$face,"people":[$own,$other]}}"""
+        reply("""{$album,"faces":{"nameLength":80,"connect":true}}""")
+        reply(person)
+        reply("""{"items":[{"albumId":"b","personId":"m","name":"mum","albums":["Rome","Split"],"face":null}]}""")
+        reply("""{"items":[]}""")
+        reply("""{"person":$person,"album":{$album}}""")
+        reply("""{"person":$person,"album":{$album}}""")
+        reply("""{"items":[{"photoId":"p","status":"changed"},{"photoId":"x","status":"skipped","reason":"gone"}],"album":{$album}}""")
+        reply("""{"items":[],"album":{$album}}""")
+        reply("""{"error":"No.","code":"connect_conflict"}""", 409)
+
+        assertEquals(FaceRules(80, connect = true), api.album("a").details?.faces)
+        val connected = Connected(
+            "mum", 3, ConnectedFace("b", "q", area),
+            listOf(
+                ConnectedPerson("a", "Alps", "n", "Nora", 1, null, listOf("p"), mayChange = true),
+                ConnectedPerson("b", "Rome", "m", "mum", 2, FacePhoto("q", area), listOf("q", "r")),
+            ),
+        )
+        assertEquals(connected, api.faces.person("a", "n").connected)
+        assertEquals(listOf(Offer("b", "m", "mum", listOf("Rome", "Split"))), api.faces.offers("a", "n"))
+        api.faces.offers("a")
+        assertEquals(connected, api.faces.join("a", "n", PersonPlace("b", "m")).connected)
+        api.faces.separate("a", "n")
+        assertEquals(
+            listOf(Correction("p", "changed"), Correction("x", "skipped", Correction.GONE)),
+            api.faces.correct("a", "n", listOf("p", "x"), NewName("Ida", PersonPlace("b", "i"))),
+        )
+        api.faces.correct("a", "n", listOf("p"), null)
+        assertEquals(
+            Problem.Failed(409, "No.", PhotoFaces.CONNECT_CONFLICT),
+            problem { api.faces.addTag("a", "p", "mum", null, "r", join = PersonPlace("b", "m")) },
+        )
+        assertEquals(
+            listOf(
+                "GET /api/albums/a/people?person=n",
+                "GET /api/albums/a/people",
+                """POST /api/albums/a/faces/n/join {"albumId":"b","personId":"m"}""",
+                "POST /api/albums/a/faces/n/separate {}",
+                """POST /api/albums/a/faces/n/correct {"photoIds":["p","x"],"to":{"name":"Ida","join":{"albumId":"b","personId":"i"}}}""",
+                """POST /api/albums/a/faces/n/correct {"photoIds":["p"]}""",
+                """POST /api/albums/a/face-tags/p {"name":"mum","requestId":"r","join":{"albumId":"b","personId":"m"}}""",
+            ),
+            requests(9).drop(2),
+        )
+    }
+
     private fun requests(count: Int) = List(count) {
         val request = server.takeRequest()
-        "${request.method} ${request.url.encodedPath} ${request.body?.utf8().orEmpty()}".trim()
+        "${request.method} ${request.url.encodedPath}${request.url.encodedQuery?.let { "?$it" }.orEmpty()} ${request.body?.utf8().orEmpty()}".trim()
     }
 
     private fun problem(call: suspend () -> Unit): Problem =

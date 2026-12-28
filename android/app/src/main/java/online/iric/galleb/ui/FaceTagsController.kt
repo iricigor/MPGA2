@@ -13,7 +13,9 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.PHOTO_EDITED
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.PhotoFaces
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.TagChange
@@ -64,6 +66,7 @@ enum class FacePart { Start, Name, Box }
  *
  * @param onEdited is called when somebody has edited the photo since it was loaded.
  * @param onTags gets the tags of a photo whenever they are loaded or changed.
+ * @param connects whether somebody can also be connected with a person of another album.
  * @param onChange gets the latest version of the album.
  */
 @Stable
@@ -73,6 +76,7 @@ class FaceTagsController(
     private val albumId: String,
     private val onEdited: () -> Unit = {},
     private val onTags: (photoId: String, editVersion: Int?, tags: List<FaceTag>) -> Unit = { _, _, _ -> },
+    private val connects: () -> Boolean = { false },
     private val onChange: (Album) -> Unit,
 ) {
     private class Attempt(val content: Any, val requestId: String)
@@ -113,6 +117,7 @@ class FaceTagsController(
 
     /** The names in the album, most used first. */
     private var people by mutableStateOf(emptyList<String>())
+    private var offers by mutableStateOf(emptyList<Offer>())
     private var loading: Job? = null
 
     /** Which version of the photo the areas belong to. */
@@ -131,6 +136,10 @@ class FaceTagsController(
             val own = draft.tag?.person?.name
             return suggestTags(people + names, chosen + listOfNotNull(own), if (tidyName(draft.name) == own) "" else draft.name)
         }
+
+    /** People of other albums who fit what is being typed. */
+    val suggestedOffers: List<Offer>
+        get() = draft?.let { suggestOffers(offers, it.name, it.tag?.person?.name) }.orEmpty()
 
     /** Loads the people of a photo. The user keeps tagging when the next photo allows it too. */
     fun show(photoId: String, canTag: Boolean, editVersion: Int? = null) {
@@ -195,11 +204,25 @@ class FaceTagsController(
         loadNames()
     }
 
-    private fun loadNames() = scope.launch {
-        try {
-            people = api.people(albumId).map { it.name }
-        } catch (_: GalleryException) {
-            // They are only suggestions.
+    private fun loadNames() {
+        scope.launch {
+            try {
+                people = api.people(albumId).map { it.name }
+            } catch (_: GalleryException) {
+                // They are only suggestions.
+            }
+        }
+        loadOffers()
+    }
+
+    private fun loadOffers() {
+        if (!connects()) return
+        scope.launch {
+            offers = try {
+                api.offers(albumId)
+            } catch (_: GalleryException) {
+                emptyList()
+            }
         }
     }
 
@@ -258,7 +281,14 @@ class FaceTagsController(
     /** Takes back a movement that did not end. */
     fun restore(earlier: FaceDraft) = change { earlier }
 
-    fun save() {
+    /** Saves the name of an offer, and connects the person with the one of the other album. */
+    fun choose(offer: Offer) {
+        if (draft == null || isSaving) return
+        rename(offer.name)
+        save(offer.place)
+    }
+
+    fun save(join: PersonPlace? = null) {
         val photoId = photoId ?: return
         val current = draft ?: return
         if (isSaving) return
@@ -269,28 +299,29 @@ class FaceTagsController(
             return
         }
         val tag = current.tag
-        if (tag != null && !current.isChanged) {
+        if (tag != null && !current.isChanged && join == null) {
             draft = FaceDraft()
             return
         }
         val area = current.area?.rounded()
         if (tag != null) {
-            write(FaceNotice.Kind.Saved, name) {
+            write(FaceNotice.Kind.Saved, name, join) {
                 api.changeTag(
                     albumId, photoId, tag.id,
-                    name.takeIf { it != tag.person.name },
+                    name.takeIf { it != tag.person.name || join != null },
                     area.takeIf { it != tag.area },
                     editVersion,
+                    join,
                 )
             }
             return
         }
         // The gallery may have saved the tag even though its answer got lost.
-        val content = listOf(photoId, name, area, editVersion)
+        val content = listOf(photoId, name, area, editVersion, join)
         val sent = attempt?.takeIf { it.content == content } ?: Attempt(content, UUID.randomUUID().toString())
         attempt = sent
-        write(FaceNotice.Kind.Added, name) {
-            api.addTag(albumId, photoId, name, area, sent.requestId, editVersion).also { attempt = null }
+        write(FaceNotice.Kind.Added, name, join) {
+            api.addTag(albumId, photoId, name, area, sent.requestId, editVersion, join).also { attempt = null }
         }
     }
 
@@ -309,7 +340,7 @@ class FaceTagsController(
         draft = change(current)
     }
 
-    private fun write(kind: FaceNotice.Kind, name: String, request: suspend () -> TagChange) {
+    private fun write(kind: FaceNotice.Kind, name: String, join: PersonPlace? = null, request: suspend () -> TagChange) {
         loading?.cancel()
         isSaving = true
         val shown = photoId
@@ -328,6 +359,8 @@ class FaceTagsController(
                     notice = FaceNotice(kind, known ?: name)
                 }
                 onChange(change.album)
+                // Somebody who is connected now may be offered in a different way.
+                if (join != null) loadOffers()
             } catch (e: GalleryException) {
                 if (photoId == shown) refusal = FaceRefusal.Failed(e.problem)
                 val failed = e.problem as? Problem.Failed

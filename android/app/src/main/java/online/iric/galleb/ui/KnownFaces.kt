@@ -148,9 +148,12 @@ class KnownFaces(
     fun openIn(photoId: String, editVersion: Int?): List<OpenFace> =
         data?.photos.orEmpty().filter { it.photoId == photoId && it.editVersion == (editVersion ?: 0) }.flatMap(::open)
 
-    /** @param photos those whose faces the user may name. */
-    fun bundles(photos: List<Photo>): FaceBundles {
-        val allowed = photos.filter { it.description?.canEdit == true }.mapTo(mutableSetOf(), Photo::id)
+    /**
+     * @param photos those with faces that the user may name.
+     * @param isAll whether that is so for all of them, and not only for those that the user may describe.
+     */
+    fun bundles(photos: List<Photo>, isAll: Boolean = false): FaceBundles {
+        val allowed = photos.filter { isAll || it.description?.canEdit == true }.mapTo(mutableSetOf(), Photo::id)
         val open = data?.photos.orEmpty().filter { it.photoId in allowed }.flatMap(::open)
         val suggested = open.filter { it.person != null }.groupBy { it.person }.map { (person, faces) -> FaceBundle(faces, person) }
         val unknown = open.filter { it.person == null }.associateBy { it.key.id }

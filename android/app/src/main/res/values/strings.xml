@@ -282,6 +282,8 @@
     <string name="select_all">Select all</string>
     <string name="select_month">Select month</string>
     <string name="select_month_named">Select month: %1$s</string>
+    <string name="select_year">Select year</string>
+    <string name="select_year_named">Select year: %1$s</string>
     <string name="selected_photos">%1$d selected</string>
     <string name="change_date">Change date</string>
     <string name="done">Done</string>
@@ -722,12 +724,16 @@
     <string name="face_hint_hidden">The face is outside the edited picture. You can change the name or remove the tag.</string>
     <string name="face_keys">Arrow keys move the box, Shift and arrow keys change its size, Ctrl makes small steps. Enter goes to the name.</string>
     <string name="face_suggestions">People already tagged in this album</string>
+    <string name="offer_heading">People in your other albums</string>
+    <string name="offer_in">%1$s, also in %2$s</string>
+    <string name="offer_many">%1$s, also in %2$s and %3$d other albums</string>
+    <string name="list_and">%1$s and %2$s</string>
     <string name="face_no_name">Enter a name.</string>
     <string name="face_unsaved">Save or cancel this change first.</string>
     <string name="face_added">%1$s added.</string>
     <string name="face_saved">%1$s saved.</string>
     <string name="face_removed">%1$s removed from this photo.</string>
-    <string name="faces_about">People tagged in the photos. These are only names in this album, not members or accounts.</string>
+    <string name="faces_about">People tagged in the photos. These are only names, not members or accounts.</string>
     <string name="faces_empty">Nobody is tagged in this album yet.</string>
     <string name="faces_empty_advice">Open a photo, choose Photo information and then Tag people.</string>
     <string name="faces_back">← Faces</string>
@@ -779,6 +785,7 @@
     <string name="recognition_confirm">Confirm</string>
     <string name="recognition_not">Not %1$s</string>
     <string name="recognition_named">%1$s tagged as “%2$s”.</string>
+    <string name="recognition_not_connected">The faces are tagged as “%1$s”, but not connected. %2$s</string>
     <string name="recognition_rejected">%1$s will not be suggested as “%2$s” again.</string>
     <string name="recognition_skipped_taken">%1$s skipped: somebody else gave another name meanwhile.</string>
     <string name="recognition_skipped_forbidden">%1$s skipped: you can tag only photos that you added.</string>
@@ -878,7 +885,37 @@
     <string name="person_delete_text">The name “%1$s” and its boxes will be removed from %2$s. The photos stay in the album. This cannot be undone.</string>
     <string name="person_delete_text_bin">The name “%1$s” and its boxes will be removed from %2$s, and from any photos in the recycle bin. The photos stay in the album. This cannot be undone.</string>
     <string name="person_deleted">“%1$s” was removed from the photos.</string>
-    <string name="cannot_be_undone">This cannot be undone.</string>
+    <string name="person_merge_undo">This cannot be undone in one step: to separate them again, every photo has to be corrected.</string>
+    <string name="person_also">Also %1$s</string>
+    <string name="person_in_album">%1$s in %2$s</string>
+    <string name="person_connect">Connect with another album</string>
+    <string name="person_connect_text">Choose who is the same person as “%1$s” in “%2$s”. Their photos then appear on one page. Everybody still sees only photos from albums they can open, and each album keeps its own name.</string>
+    <string name="person_connect_filter">Find a person or an album</string>
+    <string name="person_connect_people">People in other albums</string>
+    <string name="person_connect_nobody">There is nobody to connect with in the other albums where you are a Contributor or an Admin.</string>
+    <string name="person_connect_save">Connect</string>
+    <string name="person_connected">“%1$s” is now connected with “%2$s” in %3$s.</string>
+    <string name="person_separate">Not the same person</string>
+    <string name="person_separate_who">Who is somebody else?</string>
+    <string name="person_separate_two">“%1$s” in “%2$s” and “%3$s” in “%4$s” will no longer be connected.</string>
+    <string name="person_separate_text">Names and tags stay as they are. You can connect them again later.</string>
+    <string name="person_separate_save">Separate</string>
+    <string name="person_separated">“%1$s” in “%2$s” is no longer connected.</string>
+    <string name="person_correct">This is someone else</string>
+    <plurals name="person_correct_text">
+        <item quantity="one">Who is in this photo instead of “%2$s”? Marked faces keep their places.</item>
+        <item quantity="other">Who is in these %1$d photos instead of “%2$s”? Marked faces keep their places.</item>
+    </plurals>
+    <string name="person_corrected">“%1$s” replaced “%2$s” in %3$s.</string>
+    <string name="person_untag">Remove from this person</string>
+    <string name="person_untag_text">“%1$s” will no longer be tagged in %2$s. The photos stay where they are.</string>
+    <string name="person_untag_save">Remove</string>
+    <string name="person_untagged">“%1$s” was removed from %2$s.</string>
+    <string name="person_not_changed">%1$s not changed: %2$s.</string>
+    <string name="person_not_changed_album">you can\'t change people in “%1$s”</string>
+    <string name="person_not_changed_untagged">the person is not tagged there any more</string>
+    <string name="person_not_changed_gone">no longer in the album</string>
+    <string name="person_not_changed_other">not possible</string>
 
     <!-- Links -->
     <string name="copy_link">Copy link</string>

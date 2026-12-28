@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.isSamePerson
 import online.iric.galleb.gallery.suggestTags
@@ -144,6 +145,7 @@ private fun Point(@StringRes title: Int, @StringRes text: Int) {
  *
  * @param photos those of the album, for their names.
  * @param names the people who are already tagged in the album.
+ * @param offers people of other albums, who can be connected.
  */
 @Composable
 fun ReviewDialog(
@@ -154,10 +156,12 @@ fun ReviewDialog(
     nameLength: Int,
     images: ImageLoader,
     attempt: Int,
+    offers: List<Offer> = emptyList(),
 ) {
     val bundle = recognition.review ?: return
     val guess = bundle.person
     var name by remember(bundle) { mutableStateOf(guess?.name.orEmpty()) }
+    var other by remember(bundle) { mutableStateOf<Offer?>(null) }
     var chosen by remember(bundle) { mutableStateOf(bundle.faces.mapTo(mutableSetOf<FaceKey>(), OpenFace::key).toSet()) }
     var isNameMissing by remember(bundle) { mutableStateOf(false) }
     var isNoneChosen by remember(bundle) { mutableStateOf(false) }
@@ -169,7 +173,7 @@ fun ReviewDialog(
         isNameMissing = tidy.isEmpty()
         if (tidy.isEmpty()) return
         val faces = chosenFaces()
-        if (faces.isNotEmpty()) recognition.name(faces, tidy)
+        if (faces.isNotEmpty()) recognition.name(faces, tidy, other?.place)
     }
     AlertDialog(
         onDismissRequest = recognition::closeReview,
@@ -193,11 +197,13 @@ fun ReviewDialog(
                         }
                         PersonField(
                             name, names, guess?.name, nameLength, isNameMissing, isBusy,
-                            onName = {
-                                name = it
+                            onName = { typed, offer ->
+                                name = typed
+                                other = offer
                                 isNameMissing = false
                             },
                             onDone = ::save,
+                            offers, other,
                         )
                         recognition.problem?.let { ErrorText(it.text()) }
                         if (isNoneChosen) ErrorText(stringResource(R.string.recognition_none_selected))
@@ -237,22 +243,31 @@ fun ReviewDialog(
     )
 }
 
+/**
+ * Asks for the name of somebody, with the people of this album and of others who fit.
+ *
+ * @param guess the name that was there before the user typed.
+ * @param onName gets what the user typed or chose, and the offer that it belongs to.
+ * @param chosen the offer that the user has chosen.
+ */
 @Composable
-private fun PersonField(
+internal fun PersonField(
     name: String,
     names: List<String>,
     guess: String?,
     nameLength: Int,
     isMissing: Boolean,
     isBusy: Boolean,
-    onName: (String) -> Unit,
+    onName: (String, Offer?) -> Unit,
     onDone: () -> Unit,
+    offers: List<Offer> = emptyList(),
+    chosen: Offer? = null,
 ) {
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             name,
             // Never leaves half of a character at the end.
-            { onName(it.take(nameLength).dropLastWhile(Char::isHighSurrogate)) },
+            { onName(it.take(nameLength).dropLastWhile(Char::isHighSurrogate), null) },
             Modifier.fillMaxWidth(),
             readOnly = isBusy,
             label = { Text(stringResource(R.string.profile_name)) },
@@ -269,9 +284,13 @@ private fun PersonField(
         if (others.isNotEmpty()) {
             MutedText(stringResource(R.string.face_suggestions), Modifier.padding(top = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                others.forEach { other -> SuggestionChip({ onName(other) }, { Text(other) }, enabled = !isBusy) }
+                others.forEach { other -> SuggestionChip({ onName(other, null) }, { Text(other) }, enabled = !isBusy) }
             }
         }
+        OfferChips(
+            remember(offers, name, guess) { suggestOffers(offers, name, guess) }, !isBusy,
+            onChoose = { onName(it.name, it) }, isMarking = true, chosen,
+        )
     }
 }
 
@@ -329,7 +348,7 @@ fun AnswerMessage(recognition: RecognitionController) {
     val context = LocalContext.current
     val answer = recognition.answer ?: return
     val text = answer.text(LocalResources.current)
-    if (answer.skipped.isEmpty()) {
+    if (answer.skipped.isEmpty() && answer.notConnected == null) {
         LaunchedEffect(answer) {
             context.tell(text)
             recognition.clear()
@@ -356,5 +375,9 @@ private fun FaceAnswer.text(resources: Resources): String {
         resources.getString(text, faces(count))
     }
     val result = resources.getString(if (isNamed) R.string.recognition_named else R.string.recognition_rejected, faces(done), name)
+    if (notConnected != null) {
+        val refusal = resources.getString(R.string.recognition_not_connected, name, notConnected.text(resources))
+        return (listOf(refusal) + sentences).joinToString(" ")
+    }
     return (listOfNotNull(result.takeIf { done > 0 }) + sentences).joinToString(" ")
 }

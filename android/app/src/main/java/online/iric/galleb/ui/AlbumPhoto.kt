@@ -96,6 +96,7 @@ fun AlbumPhoto(
                         model.faceTags, it.nameLength, onPerson,
                         recognition = model.recognition.takeIf { album.details.canRecognize },
                         picture = { face, modifier -> FaceImage(album.id, face, gallery.images, attempt = 0, modifier) },
+                        canTagAll = canEdit.takeIf { _ -> it.connect },
                     )
                 },
                 message = {
