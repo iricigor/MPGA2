@@ -198,6 +198,17 @@ export class ValidationError extends Error {
   }
 }
 
+/** The person already has access to the album. Nothing was changed. */
+export class AlreadyMember extends ValidationError {
+  constructor(message = "This person already has access to this album. Their role was not changed.") {
+    super("email", message);
+  }
+}
+
+/** The name of a person, or empty when only the email address is known, which then also stands in for the name. */
+export const nameOf = ({ name, email }: Pick<User, "name" | "email">): string =>
+  name.toLowerCase() === email.toLowerCase() ? "" : name;
+
 export interface Deletion {
   /** Stored files remain and are removed later; the item itself is already gone. */
   readonly cleanupPending: boolean;
@@ -289,6 +300,7 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
+  /** An empty name is allowed. Throws AlreadyMember when the person already has access. */
   addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
   removeUser(albumId: string, userId: string): void | Promise<void>;
@@ -311,6 +323,15 @@ function required(field: Field, value: string, message: string): string {
     throw new ValidationError(field, message);
   }
   return trimmed;
+}
+
+/** The address without surrounding space. Throws a ValidationError when it cannot be right. */
+export function checkEmail(value: string): string {
+  const email = required("email", value, "Enter an email address.");
+  if (!emailPattern.test(email)) {
+    throw new ValidationError("email", "Enter a valid email address, such as name@example.com.");
+  }
+  return email;
 }
 
 function cleanDetails(details: AlbumDetails): AlbumDetails {
@@ -402,7 +423,8 @@ export function createStore(
     return { ...album, ...(cover && { coverDates: cover }), newActivity: log.isNew(album.id) };
   }
 
-  const personOf = ({ id, name }: User): Uploader => ({ id, name, isSelf: id === currentUser.id });
+  // The activity never shows an email address.
+  const personOf = (user: User): Uploader => ({ id: user.id, name: nameOf(user), isSelf: user.id === currentUser.id });
 
   function requireOtherUser(id: string, message: string): void {
     if (id === currentUser.id) {
@@ -610,21 +632,12 @@ export function createStore(
 
     addUser(albumId: string, input: Omit<User, "id">): User {
       const { users } = requireAlbum(albumId);
-      const name = required("name", input.name, "Enter a name.");
-      const email = required("email", input.email, "Enter an email address.");
-      if (!emailPattern.test(email)) {
-        throw new ValidationError(
-          "email",
-          "Enter a valid email address, such as name@example.com.",
-        );
-      }
+      const email = checkEmail(input.email);
+      const name = input.name.trim() || email;
       if (
         users.some((user) => user.email.toLowerCase() === email.toLowerCase())
       ) {
-        throw new ValidationError(
-          "email",
-          "This album already has a user with this email address.",
-        );
+        throw new AlreadyMember();
       }
       const user: User = {
         id: createDemoId(), name, email, role: input.role,

@@ -24,6 +24,8 @@ import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { createGreeting } from "./greetings";
 import { icon } from "./icons";
+import { roleHelp } from "./invitations";
+import { openInviteDialog } from "./invite-dialog";
 import { createMapPage } from "./map-view";
 import { createOnThisDay } from "./on-this-day";
 import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
@@ -39,7 +41,7 @@ import { createRecognitionPages } from "./recognition/recognition-pages";
 import { binView } from "./recycle-bin";
 import { settingsView } from "./settings-view";
 import { createShell } from "./shell";
-import { roles, ValidationError } from "./store";
+import { nameOf, roles, ValidationError } from "./store";
 import type { Album, Deletion, FavoritePhoto, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
 import { storageView } from "./storage-view";
 import { storageCurrency } from "./storage-settings";
@@ -1883,7 +1885,7 @@ export function startGallery(
         "div",
         { className: "user-details" },
         el("strong", {}, isSelf ? `${user.name} (you)` : user.name),
-        el("span", { className: "muted" }, user.email),
+        ...(nameOf(user) ? [el("span", { className: "muted" }, user.email)] : []),
         ...(user.pending ? [el("span", { className: "invited" }, el("strong", {}, "Invited"),
           user.addedAt ? ` on ${formatDate(localDay(user.addedAt))}` : "")] : []),
       );
@@ -1934,7 +1936,7 @@ export function startGallery(
         type: "button", className: "button",
         onclick: async () => {
           const title = store.album(album.id)?.title ?? album.title;
-          const { copied, message } = await copyInvitation({ albumId: album.id }, title, user);
+          const { copied, message } = await copyInvitation([{ id: album.id, title }], user);
           if (active && list.isConnected) announce(message, !copied);
         },
       }, "Copy message");
@@ -1965,35 +1967,49 @@ export function startGallery(
             renderList();
             announce(user.pending
               ? `${user.name} added. Galleb sends no email: copy the message and send it yourself.` : `${user.name} added.`);
-            name.focus();
+            email.focus();
           });
           submit.disabled = false;
         },
       },
-      field("Name", name),
       field("Email", email),
+      field("Name (optional)", name),
       field("Role", role),
       el("button", { type: "submit", className: "button primary" }, "Give access"),
       error,
     );
+    const managed = canManage ? store.albums().filter((candidate) => !store.persistent || candidate.role === "Admin") : [];
+    const several = el("button", {
+      type: "button", className: "button",
+      onclick: () => openInviteDialog({
+        store, albums: managed, albumId: album.id, openDialog, announce,
+        draft: { name: name.value, email: email.value, role: role.value as Role },
+        onAdded: () => {
+          if (!active || !form.isConnected) return;
+          name.value = "";
+          email.value = "";
+          role.value = "Reader";
+          renderList();
+        },
+      }),
+    }, "Add to several albums…");
 
     renderList();
     return [
       ...(canManage ? [el("section", {},
         el("h2", {}, "Add a person"),
         el("p", { className: "muted" },
-          "They get access to this album only, after signing in with this email address. " +
+          "They get access after signing in with this email address. " +
           "Galleb sends no email and creates no account: copy the message next to their name and send it yourself."),
-        form)] : []),
+        form,
+        ...(managed.length > 1 ? [several] : []))] : []),
       el("section", {},
         el("h2", {}, "People with access"),
         list,
         el("dl", { className: "facts role-help" },
           ...(store.album(album.id)?.users.some(({ pending }) => pending) ? [
             el("dt", {}, "Invited"), el("dd", {}, "Has access, but has not signed in to Galleb since being added.")] : []),
-          el("dt", {}, "Reader"), el("dd", {}, "Sees the photos, including originals and GPS details."),
-          el("dt", {}, "Contributor"), el("dd", {}, "Also adds photos, edits details and dates, and deletes or restores photos they added."),
-          el("dt", {}, "Admin"), el("dd", {}, "Also manages people, deletes or restores any photo, and deletes the album."))),
+          ...[...roles].reverse().flatMap((value) => [el("dt", {}, value), el("dd", {}, roleHelp[value])]))),
     ];
   }
 

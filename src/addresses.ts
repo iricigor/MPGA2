@@ -1,4 +1,5 @@
 import { calendarAddress, calendarPath, mapAddress, mapPath, parseCalendar, parseMap } from "./overview.ts";
+import { invitationText } from "./invitations.ts";
 import { parseSearch, searchAddress, searchPath } from "./search.ts";
 
 export { searchPath };
@@ -55,19 +56,25 @@ export async function copyLink(place: Place): Promise<{ copied: boolean; message
   };
 }
 
-/** Copies a message for somebody who was added to an album, because the gallery sends none itself. */
-export async function copyInvitation(place: Place, albumTitle: string, { name, email }: { name: string; email: string }):
+/** Copies a message for somebody who was added to albums, because the gallery sends none itself. */
+export async function copyInvitation(albums: readonly { id: string; title: string }[], person: { name: string; email: string }):
 Promise<{ copied: boolean; message: string }> {
-  const link = window.location.origin + addressOf(place);
-  const text = `Hi ${name},\n\nI added you to the album “${albumTitle}” on Galleb. To see it, open this link and sign in as ${email}:\n${link}\n`;
+  const links = albums.map(({ id, title }) => ({ title, link: window.location.origin + addressOf({ albumId: id }) }));
+  const who = person.name || person.email;
+  const isOne = links.length === 1;
   try {
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(invitationText(links, person));
   } catch {
-    return { copied: false, message: `The message was not copied. Send ${name} this link yourself: ${link}` };
+    return {
+      copied: false,
+      message: `The message was not copied. Send ${who} ${isOne ? "this link" : "these links"} yourself: ${links.map(({ link }) => link).join(" ")}`,
+    };
   }
+  const demo = albums.some(({ id }) => isDemoPlace({ albumId: id }));
   return {
     copied: true,
-    message: `Message copied. Send it to ${name} yourself.${isDemoPlace(place) ? " Its link leads to temporary demo content." : ""}`,
+    message: `Message copied. Send it to ${who} yourself.` +
+      (demo ? ` Its ${isOne ? "link leads" : "links lead"} to temporary demo content.` : ""),
   };
 }
 

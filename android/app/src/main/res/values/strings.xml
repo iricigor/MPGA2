@@ -153,6 +153,49 @@
     <string name="saving">Saving…</string>
     <string name="cancel">Cancel</string>
     <string name="add_member">Add a person</string>
+    <string name="member_name">Name (optional)</string>
+    <string name="add_to_albums">Add to several albums…</string>
+    <string name="add_to_albums_title">Add a person to several albums</string>
+    <plurals name="album_count">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <string name="invite_albums">Albums</string>
+    <plurals name="invite_all">
+        <item quantity="one">Select %1$d album</item>
+        <item quantity="other">Select all %1$d albums</item>
+    </plurals>
+    <string name="invite_selected">%1$d of %2$s selected</string>
+    <string name="invite_continue">Continue</string>
+    <string name="invite_back">Back</string>
+    <string name="invite_email_invalid">Enter a valid email address, such as name@example.com.</string>
+    <string name="invite_email_own">This is your own email address. You already have access to these albums.</string>
+    <plurals name="invite_question">
+        <item quantity="one">Give access to %1$d album?</item>
+        <item quantity="other">Give access to %1$d albums?</item>
+    </plurals>
+    <string name="invite_name_and_email">%1$s (%2$s)</string>
+    <plurals name="invite_who">
+        <item quantity="one">%1$s gets the role %2$s in this album:</item>
+        <item quantity="other">%1$s gets the role %2$s in each of these albums:</item>
+    </plurals>
+    <string name="invite_note">Where they already have access, their role does not change. Galleb sends no email.</string>
+    <string name="invite_running">Giving access…</string>
+    <string name="invite_done">Access given</string>
+    <string name="invite_unchanged">Nothing changed</string>
+    <string name="invite_added">Added as %1$s</string>
+    <string name="invite_known">Already had access, role not changed</string>
+    <string name="invite_failed">Not added: %1$s</string>
+    <string name="invite_waiting">Not tried</string>
+    <string name="invite_send">Galleb sends no email: copy or share the message with the links and send it yourself.</string>
+    <plurals name="invite_retry">
+        <item quantity="one">Retry %1$d album</item>
+        <item quantity="other">Retry %1$d albums</item>
+    </plurals>
+    <plurals name="invite_continue_with">
+        <item quantity="one">Continue with %1$d album</item>
+        <item quantity="other">Continue with %1$d albums</item>
+    </plurals>
     <string name="give_access">Give access</string>
     <string name="remove_member">Remove</string>
     <string name="remove_member_action">Remove %1$s</string>
@@ -162,11 +205,15 @@
     <string name="invited">Invited</string>
     <string name="invited_on">Invited on %1$s</string>
     <string name="invited_meaning">Has access, but has not signed in to Galleb since being added.</string>
-    <string name="invitation_message">Hi %1$s,\n\nI added you to the album “%2$s” on Galleb. To see it, open this link and sign in as %3$s:\n%4$s\n</string>
+    <string name="invitation_greeting">Hi,</string>
+    <string name="invitation_greeting_named">Hi %1$s,</string>
+    <string name="invitation_message">%1$s\n\nI added you to the album “%2$s” on Galleb. To see it, open this link and sign in as %3$s:\n%4$s\n</string>
+    <string name="invitation_message_several">%1$s\n\nI added you to %2$s on Galleb. To see them, open these links and sign in as %3$s:\n\n%4$s</string>
     <string name="invitation_copy">Copy message</string>
     <string name="invitation_copy_named">Copy message for %1$s</string>
     <string name="invitation_copied">Message copied. Send it to %1$s yourself.</string>
     <string name="invitation_copied_demo">Message copied. Its link works only while this demo is open.</string>
+    <string name="invitation_copied_demo_several">Message copied. Its links work only while this demo is open.</string>
     <string name="invitation_share">Share message</string>
     <string name="invitation_share_named">Share message for %1$s</string>
     <string name="invitation_cancel">Cancel invitation</string>

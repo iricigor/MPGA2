@@ -1,5 +1,5 @@
 const { randomUUID, createHash } = require("node:crypto");
-const { describeUploaders } = require("./uploaders");
+const { describeUploaders, publicName } = require("./uploaders");
 
 const roles = ["Admin", "Contributor", "Reader"];
 const partitionKey = "gallery";
@@ -62,7 +62,7 @@ function membershipInput(input) {
   if (Object.keys(input).some((key) => !["name", "email", "role"].includes(key))) {
     throw new ApiError(400, "Supply only name, email and role.");
   }
-  const name = text(input.name, "name", 200, true);
+  const name = text(input.name ?? "", "name", 200);
   const email = text(input.email, "email", 254, true).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new ApiError(400, "Enter a valid email address.", "email");
@@ -102,7 +102,9 @@ function albumDto(album, member) {
 
 function memberDto(member, identity) {
   return {
-    id: member.id, name: member.name, email: member.email, role: member.role,
+    // Clients, among them older versions of the Android app, can rely on a name: it is the email address
+    // until a better one is known.
+    id: member.id, name: member.name || member.email, email: member.email, role: member.role,
     isSelf: member.subject === identity.subject, etag: member.etag,
     // Nobody signed in with this membership yet. When older members were added is unknown.
     pending: !member.subject, addedAt: member.addedAt || "",
@@ -229,6 +231,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         // The first sign-in is also when the person joins, which only the request that binds them records.
         await record(album, [["update", {
           ...member, subject: identity.subject, joinedAt: new Date().toISOString(),
+          // The account names people who were added without a name. A name that an Admin typed stays.
+          name: member.name || publicName(identity.name).slice(0, 200),
         }, "Replace", { etag: member.etag }]], { member, identity }, [{ type: "member-joined" }]);
         // Read the guard before the membership: a later demotion/removal must
         // invalidate the guard, not pair stale privileges with a newer ETag.
@@ -504,9 +508,20 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "POST" && !recordId) {
         const input = membershipInput(await body(request));
         if (identity.emails.includes(input.email)) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
+        const alreadyMember = async () => {
+          if (!await get(memberKey(albumId, input.email))) return;
+          throw new ApiError(409, "This person already has access to this album. Their role was not changed.", "email", "already_member");
+        };
+        await alreadyMember();
         const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
-        await record(album, [["create", member]], { member: admin, identity },
-          [{ type: "member-added", ...memberFields(member), role: member.role }]);
+        try {
+          await record(album, [["create", member]], { member: admin, identity },
+            [{ type: "member-added", ...memberFields(member), role: member.role }]);
+        } catch (error) {
+          // Somebody else may have added the same person at the same time.
+          if (error.statusCode === 409) await alreadyMember();
+          throw error;
+        }
         return memberDto(await get(member.rowKey), identity);
       }
       if (recordId && ["PATCH", "DELETE"].includes(method)) {
