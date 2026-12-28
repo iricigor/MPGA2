@@ -22,25 +22,37 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
     val luka = member("Luka Sample", "luka@example.com", Role.Contributor, added)
     val mira = member("Mira Sample", "mira@example.com", Role.Reader, invited).copy(isPending = true)
     val album = AlbumInput("Sample weekend", "Drawn pictures from fictional people.", "Sampleton", "")
+    val onTheHills = listOf(Figure(Look.Nora, 0.3, 0.55, 0.08), Figure(Look.Luka, 0.47, 0.5, 0.085))
+    val onTheWalk = listOf(
+        Figure(Look.Nora, 0.27, 0.58, 0.075), Figure(Look.Luka, 0.44, 0.52, 0.08), Figure(Look.Ida, 0.6, 0.6, 0.07),
+    )
+    val atTheLake = listOf(Figure(Look.Luka, 0.4, 0.62, 0.1))
     val photos = listOf(
-        Landscape(1200, 800, sky = 0xFFF7CFA8, sun = 0xFFFFF4D6, hills = 0xFF8A6F8F, ground = 0xFF4D5B4A)
+        Landscape(1200, 800, sky = 0xFFF7CFA8, sun = 0xFFFFF4D6, hills = 0xFF8A6F8F, ground = 0xFF4D5B4A, onTheHills)
             .photo(
                 "Morning hills.jpg", "2026-08-14", noraAdded, nora.asUploader(),
                 "First light over the hills. Worth getting up at five.", listOf("Hills", "Sunrise"),
             ),
         Landscape(800, 1100, sky = 0xFFA9D3EA, sun = 0xFFFFF8DC, hills = 0xFF4F7F86, ground = 0xFF2F5D3A)
             .photo("Pine ridge.jpg", "2026-08-14", noraAdded, nora.asUploader(), tags = listOf("Hills", "Pines")),
-        Landscape(1200, 800, sky = 0xFF5A4A78, sun = 0xFFF6B26B, hills = 0xFF33304F, ground = 0xFF1D2433)
+        Landscape(1200, 800, sky = 0xFF5A4A78, sun = 0xFFF6B26B, hills = 0xFF33304F, ground = 0xFF1D2433, onTheWalk)
             .photo("Evening walk.jpg", "2026-08-15", lukaAdded, luka.asUploader()),
-        Landscape(1000, 800, sky = 0xFFCFE8EF, sun = 0xFFFFE9A8, hills = 0xFF7FA08A, ground = 0xFF3F7EA6)
+        Landscape(1000, 800, sky = 0xFFCFE8EF, sun = 0xFFFFE9A8, hills = 0xFF7FA08A, ground = 0xFF3F7EA6, atTheLake)
             .photo(
                 "Lakeside.jpg", "2026-08-15", lukaAdded, luka.asUploader(),
                 "The water was colder than it looks.", listOf("Lake", "Swimming"), isFavorite = true,
             ),
-        Landscape(1200, 700, sky = 0xFFE8D5E0, sun = 0xFFFFFFFF, hills = 0xFFA07A8C, ground = 0xFF6B8056)
+        // Nobody is tagged in the last two, so that there is somebody left to tag.
+        Landscape(
+            1200, 700, sky = 0xFFE8D5E0, sun = 0xFFFFFFFF, hills = 0xFFA07A8C, ground = 0xFF6B8056,
+            listOf(Figure(Look.Luka, 0.36, 0.52, 0.085), Figure(Look.Nora, 0.55, 0.56, 0.08)),
+        )
             .photo("Way home.jpg", "2026-08-16", selfAdded, self),
         // As in galleries with photos from before uploaders were recorded.
-        Landscape(1100, 800, sky = 0xFFE6DCC3, sun = 0xFFF3ECD8, hills = 0xFFA8987A, ground = 0xFF7D6F55)
+        Landscape(
+            1100, 800, sky = 0xFFE6DCC3, sun = 0xFFF3ECD8, hills = 0xFFA8987A, ground = 0xFF7D6F55,
+            listOf(Figure(Look.Ida, 0.42, 0.5, 0.09)),
+        )
             .photo("Old postcard.jpg", "1998-07", "2026-08-18T07:06:00Z", uploader = null),
     )
     fun photosOf(person: Uploader) = photos.map { it.photo }.filter { it.uploader == person }.map { it.id }
@@ -79,6 +91,11 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
         listOf(SampleComment(nora.asUploader(), "Let's go back there next summer.", ago(4, 20, 31))),
     )
     addSampleResponses("Way home.jpg", listOf(Reaction("😢", luka.asUploader())))
+    for ((name, figures) in listOf("Morning hills.jpg" to onTheHills, "Evening walk.jpg" to onTheWalk, "Lakeside.jpg" to atTheLake)) {
+        val photo = photos.first { it.photo.name == name }.photo
+        addSampleFaces(name, figures.map { it.look.title to it.face(photo.width, photo.height) })
+    }
+    addSampleFaces("Pine ridge.jpg", listOf(Look.Nora.title to null))
 }
 
 /** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */
@@ -98,6 +115,7 @@ private class Landscape(
     val sun: Long,
     val hills: Long,
     val ground: Long,
+    val people: List<Figure> = emptyList(),
 ) {
     fun photo(
         name: String, date: String, uploadedAt: String, uploader: Uploader?,
@@ -128,6 +146,7 @@ private class Landscape(
             lineTo(100 * w, 66 * h)
         }, paint(hills))
         canvas.drawPath(area(74 * h) { quadTo(50 * w, 62 * h, 100 * w, 78 * h) }, paint(ground))
+        people.forEach { it.draw(canvas) }
         return ByteArrayOutputStream().also {
             bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
             bitmap.recycle()

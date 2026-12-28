@@ -44,6 +44,13 @@ class DemoGallery(
 
     override val responses = DemoResponses(self, requirePhoto = ::stored)
 
+    override val faces = DemoFaces(
+        album = { find(it).toAlbum() },
+        photoIds = { id -> find(id).photos.map { it.photo.id }.toSet() },
+        requirePhoto = ::stored,
+        newId = ::newId,
+    )
+
     /** @property number tells the position in the album, also after the photo was deleted and restored. */
     private class StoredPhoto(private val described: Photo, val number: Int, private val file: Lazy<StoredFile>) {
         val details get() = file.value.details
@@ -113,6 +120,13 @@ class DemoGallery(
         responses.addSamples(photo.id, reactions, comments)
     }
 
+    /** Tags fictional people in a photo of a sample. */
+    fun addSampleFaces(photoName: String, people: List<Pair<String, FaceArea?>>) {
+        val album = albums.first { album -> album.photos.any { it.photo.name == photoName } }
+        val photo = album.photos.first { it.photo.name == photoName }.photo
+        for ((name, area) in people) faces.addSample(album.id, photo.id, name, area)
+    }
+
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
         val checked = input.checked()
         val previous = find(album.id).input
@@ -130,7 +144,7 @@ class DemoGallery(
     }
 
     override suspend fun deleteAlbum(album: Album): Deletion {
-        albums.find { it.id == album.id }?.run { responses.forget((photos + bin.map { it.stored }).map { it.photo.id }) }
+        albums.find { it.id == album.id }?.run { forget((photos + bin.map { it.stored }).map { it.photo.id }) }
         albums = albums.filter { it.id != album.id }
         log.remove(album.id)
         return Deletion()
@@ -275,10 +289,16 @@ class DemoGallery(
         record(albumId, ActivityType.PhotosRestored) { it.copy(photoIds = listOf(photoId)) }
     }
 
+    /** Deletes what is kept apart from the photos. */
+    private fun forget(photoIds: List<String>) {
+        responses.forget(photoIds)
+        faces.forget(photoIds)
+    }
+
     override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
         binned(albumId, photoId)
         change(albumId) { album -> album.copy(bin = album.bin.without(photoId)) }
-        responses.forget(listOf(photoId))
+        forget(listOf(photoId))
         return Deletion()
     }
 
@@ -286,7 +306,7 @@ class DemoGallery(
         val latest = Instant.parse(until)
         val (kept, deleted) = find(albumId).bin.partition { it.deletedAt > latest }
         change(albumId) { album -> album.copy(bin = kept) }
-        responses.forget(deleted.map { it.stored.photo.id })
+        forget(deleted.map { it.stored.photo.id })
         return Deletion()
     }
 
@@ -353,6 +373,7 @@ class DemoGallery(
                 createdAt = createdAt,
                 binDays = BIN_DAYS,
                 responses = DemoResponses.RULES,
+                faces = DemoFaces.RULES,
                 activityDays = ACTIVITY_DAYS,
                 newActivity = log.isNew(id),
             ),
