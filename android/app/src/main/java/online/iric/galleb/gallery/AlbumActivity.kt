@@ -8,6 +8,8 @@ enum class ActivityType(val key: String) {
     PhotosAdded("photos-added"),
     PhotosBinned("photos-binned"),
     PhotosRestored("photos-restored"),
+    PhotosMovedOut("photos-moved-out"),
+    PhotosMovedIn("photos-moved-in"),
     MemberAdded("member-added"),
     MemberJoined("member-joined"),
     MemberRemoved("member-removed"),
@@ -37,7 +39,12 @@ data class ActivityEntry(
     val previousTitle: String = "",
     /** The new album date as yyyy-mm-dd, or empty when it was removed. */
     val date: String = "",
+    /** The album that photos moved to or came from. Null when the user has no access to it. */
+    val otherAlbum: AlbumName? = null,
 )
+
+@Serializable
+data class AlbumName(val id: String, val title: String)
 
 /**
  * What happened in an album, the latest first.
@@ -67,6 +74,7 @@ internal class ActivityJson(
     val title: String = "",
     val previousTitle: String = "",
     val date: String = "",
+    val album: AlbumName? = null,
 ) {
     init {
         Instant.parse(at)
@@ -77,6 +85,7 @@ internal class ActivityJson(
         val known = ActivityType.entries.find { it.key == type } ?: return null
         return ActivityEntry(
             known, actor, at, id, person, count, photoIds, role.toRole(), previousRole.toRole(), invited, title, previousTitle, date,
+            album,
         )
     }
 

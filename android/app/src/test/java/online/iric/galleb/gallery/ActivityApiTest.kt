@@ -50,6 +50,28 @@ class ActivityApiTest {
     }
 
     @Test
+    fun `reads moves with and without the other album`() = runBlocking {
+        val ana = """{"id":"u1","name":"Ana","imageUrl":"","isSelf":false}"""
+        val at = "2026-12-20T10:00:00.000Z"
+        reply(
+            """{"items":[
+                {"id":"2","type":"photos-moved-in","at":"$at","actor":$ana,"count":1,"photoIds":["p"],"album":{"id":"b","title":"Baltic"}},
+                {"id":"1","type":"photos-moved-out","at":"$at","actor":$ana,"count":2,"photoIds":[],"album":null}
+            ],"cursor":null,"latest":"$at"}""",
+        )
+        val other = Uploader("u1", "Ana")
+        assertEquals(
+            listOf(
+                ActivityEntry(
+                    ActivityType.PhotosMovedIn, other, at, "2", count = 1, photoIds = listOf("p"), otherAlbum = AlbumName("b", "Baltic"),
+                ),
+                ActivityEntry(ActivityType.PhotosMovedOut, other, at, "1", count = 2),
+            ),
+            api.activity("a").entries,
+        )
+    }
+
+    @Test
     fun `rejects activity without a time`() {
         reply("""{"items":[{"id":"1","type":"member-joined","at":"soon","actor":{"id":"u","name":"Ana"}}],"cursor":null,"latest":""}""")
         val problem = assertThrows(GalleryException::class.java) { runBlocking { api.activity("a") } }.problem

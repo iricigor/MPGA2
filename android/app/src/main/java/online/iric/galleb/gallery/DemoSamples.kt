@@ -11,7 +11,7 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.min
 
-/** The demo with one album already in it, which fictional people share. It has the same content as on the website. */
+/** The demo with two albums already in it, which fictional people share. They have the same content as on the website. */
 fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply {
     val added = ago(8, 17, 20)
     val noraAdded = ago(6, 9, 12)
@@ -79,6 +79,25 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
         listOf(SampleComment(nora.asUploader(), "Let's go back there next summer.", ago(4, 20, 31))),
     )
     addSampleResponses("Way home.jpg", listOf(Reaction("😢", luka.asUploader())))
+    addSampleGarden()
+}
+
+/** A second album, so that photos can move from one to the other. */
+private fun DemoGallery.addSampleGarden() {
+    val added = ago(20, 10, 0)
+    val photoAdded = ago(20, 10, 30)
+    val iva = member("Iva Sample", "iva@example.com", Role.Reader, added)
+    val photo = Landscape(1100, 800, sky = 0xFFD8ECC8, sun = 0xFFFFF3C4, hills = 0xFF7FA36B, ground = 0xFF54783F)
+        .photo("Behind the house.jpg", "2025-06-21", photoAdded, self)
+    addSample(
+        AlbumInput("Sample garden", "A small album with other members.", "Sampleton", "2025-06-21"),
+        others = listOf(iva),
+        listOf(photo),
+        activity = listOf(
+            ActivityEntry(ActivityType.MemberAdded, self, added, person = iva.asUploader(), role = Role.Reader),
+            ActivityEntry(ActivityType.PhotosAdded, self, photoAdded, photoIds = listOf(photo.photo.id)),
+        ),
+    )
 }
 
 /** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */

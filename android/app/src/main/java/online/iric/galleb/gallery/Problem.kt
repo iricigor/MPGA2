@@ -1,5 +1,7 @@
 package online.iric.galleb.gallery
 
+import kotlinx.serialization.Serializable
+
 /** Why the gallery could not be read. */
 sealed interface Problem {
     /** The gallery API or the sign-in service could not be reached. */
@@ -11,8 +13,13 @@ sealed interface Problem {
     /** The gallery API did not accept the session. */
     data class SignedOut(val message: String?) : Problem
 
-    /** @property code tells some reasons apart. */
-    data class Failed(val status: Int, val message: String?, val code: String? = null) : Problem
+    /**
+     * @property code tells some reasons apart.
+     * @property movedTo where the photo is now, if it moved to an album that the user can open.
+     */
+    data class Failed(val status: Int, val message: String?, val code: String? = null, val movedTo: PhotoPlace? = null) : Problem {
+        val isMoved: Boolean get() = code == PHOTO_MOVED
+    }
 
     /** Someone else changed the caption or the tags in the meantime. */
     data class DescriptionChanged(val latest: Description) : Problem
@@ -27,5 +34,10 @@ sealed interface Problem {
             is Failed -> status == 408 || status == 429 || status >= 500
         }
 }
+
+internal const val PHOTO_MOVED = "photo_moved"
+
+@Serializable
+data class PhotoPlace(val albumId: String, val photoId: String)
 
 class GalleryException(val problem: Problem, cause: Throwable? = null) : Exception(problem.toString(), cause)

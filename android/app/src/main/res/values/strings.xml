@@ -544,6 +544,10 @@
     <string name="activity_photos_added">%1$s added %2$s</string>
     <string name="activity_photos_binned">%1$s moved %2$s to the recycle bin</string>
     <string name="activity_photos_restored">%1$s restored %2$s from the recycle bin</string>
+    <string name="activity_photos_moved_out">%1$s moved %2$s to “%3$s”</string>
+    <string name="activity_photos_moved_out_unknown">%1$s moved %2$s to another album</string>
+    <string name="activity_photos_moved_in">%1$s moved %2$s here from “%3$s”</string>
+    <string name="activity_photos_moved_in_unknown">%1$s moved %2$s here from another album</string>
     <string name="activity_member_added">%1$s added %2$s as %3$s</string>
     <string name="activity_member_joined">%1$s joined the album</string>
     <string name="activity_member_removed">%1$s removed %2$s</string>
