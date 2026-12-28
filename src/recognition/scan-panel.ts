@@ -27,18 +27,21 @@ async function pictureOf(photo: Photo, refresh: boolean): Promise<Blob> {
 }
 
 /** Finds the faces in an album's photos on this device. One scan at a time, which continues on every page. */
-export function createFaceScan({ openDialog, recognition, isShown, open, onFinished }: {
+export function createFaceScan({ openDialog, recognition, isShown, open, onStarted, onFinished }: {
   openDialog: (dialog: HTMLDialogElement) => void;
   recognition: FaceRecognition;
   /** Whether the faces of this album are on the screen. */
   isShown: (albumId: string) => boolean;
   /** Shows the faces of the album. */
   open: (albumId: string) => void;
+  onStarted: (albumId: string) => void;
   /** Called when a scan ends, also when it was cancelled. */
   onFinished: (albumId: string) => void;
 }) {
   const panel = createTaskPanel({ label: "Face scan", symbol: "person" });
   let running: AbortController | undefined;
+  /** The album that is being scanned. */
+  let scanned: string | undefined;
   const stop = () => running?.abort();
 
   async function scan(album: Album, photos: readonly Photo[], device: DeviceCheck, signal: AbortSignal, reader: FaceReader): Promise<void> {
@@ -117,6 +120,8 @@ export function createFaceScan({ openDialog, recognition, isShown, open, onFinis
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     let reader: FaceReader | undefined;
+    scanned = album.id;
+    onStarted(album.id);
     try {
       reader = createFaceReader(device);
       await scan(album, photos, device, signal, reader);
@@ -132,6 +137,7 @@ export function createFaceScan({ openDialog, recognition, isShown, open, onFinis
       reader?.close();
       window.removeEventListener("beforeunload", warn);
       if (running === session) running = undefined;
+      if (!running) scanned = undefined;
       onFinished(album.id);
     }
   }
@@ -160,6 +166,7 @@ export function createFaceScan({ openDialog, recognition, isShown, open, onFinis
 
   return {
     elements: panel.elements,
+    isScanning: (albumId: string): boolean => scanned === albumId,
 
     /** Scans the photos that nobody has scanned yet and this person may scan. */
     async start(album: Album): Promise<void> {

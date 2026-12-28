@@ -223,7 +223,7 @@ test("the person filter names the album, keeps its name after a refresh and goes
   const person = page.getByLabel("Person in the photo");
   const album = page.getByRole("combobox", { name: "Album" });
   await expect(person.locator("option")).toHaveText(
-    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)"]);
+    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)", "Victoria (Sprite Fright)"]);
   await person.selectOption("Nora (Autumn in Šarac)");
   await expect(labels(page)).toHaveText(["Person: Nora (Autumn in Šarac)"]);
   await expect(status(page)).toHaveText("1 photo from 1 album", visible);

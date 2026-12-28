@@ -219,6 +219,8 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
       ...(draft?.area ? [draftBox] : []));
     if (hadFocus && draftBox.isConnected) draftBox.focus({ preventScroll: true });
     layOut();
+    // Opening the editor can still change the space for the photo, back to what the observer saw last.
+    requestAnimationFrame(layOut);
   }
 
   function setArea(area: FaceArea | null): void {
@@ -558,9 +560,10 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
     return el("li", {},
       faceImage(photo, face.area, (picture, link, failed) => void loadMedia(picture, link, "thumbnail", failed)),
       el("span", { className: "face-guess-name" }, `${person.name}?`),
-      answer("Yes", `Yes, this is ${person.name}`, () => void decide(face, person, true)),
-      answer("No", `No, this is not ${person.name}`, () => void decide(face, person, false)),
-      answer("Change", `Change ${person.name} to another name`, () => { if (mayLeave()) start(face); }));
+      el("div", { className: "face-guess-answers" },
+        answer("Yes", `Yes, this is ${person.name}`, () => void decide(face, person, true)),
+        answer("No", `No, this is not ${person.name}`, () => void decide(face, person, false)),
+        answer("Change", `Change ${person.name} to another name`, () => { if (mayLeave()) start(face); })));
   }
 
   async function save(): Promise<void> {

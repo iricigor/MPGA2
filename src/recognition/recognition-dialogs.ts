@@ -15,7 +15,7 @@ const point = (term: string, text: string): readonly HTMLElement[] => [el("dt", 
 
 /** Explains recognition before an Admin turns it on. `turnOn` closes the dialog. */
 export function consentDialog(album: Album, turnOn: () => Promise<void>): HTMLDialogElement {
-  return formDialog({
+  const dialog = formDialog({
     title: `Turn on face recognition for “${album.title}”?`, label: "Turn on", inputs: {}, action: turnOn,
     content: [
       el("p", {}, "Galleb can find the faces in this album and suggest which of them show the same person. It never names anybody by itself."),
@@ -27,6 +27,11 @@ export function consentDialog(album: Album, turnOn: () => Promise<void>): HTMLDi
       el("p", { className: "muted" }, "Face data is personal. Make sure that the people in the photos agree."),
     ],
   });
+  // Starts at the top of the explanation, not at the buttons under it.
+  const heading = dialog.querySelector("h2")!;
+  heading.tabIndex = -1;
+  heading.autofocus = true;
+  return dialog;
 }
 
 export function turnOffDialog(album: Album, turnOff: () => Promise<void>): HTMLDialogElement {

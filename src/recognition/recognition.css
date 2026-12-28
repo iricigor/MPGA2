@@ -77,7 +77,7 @@
 }
 
 .recognition-facts {
-  margin: 16px 0;
+  margin: 0;
 }
 
 .recognition-facts dt {
@@ -87,6 +87,10 @@
 .recognition-facts dd {
   color: var(--muted);
   margin: 0 0 12px;
+}
+
+.recognition-facts dd:last-child {
+  margin-bottom: 0;
 }
 
 /* The faces of a suggestion or a group */
@@ -173,7 +177,8 @@ label.face-choice {
   display: none;
 }
 
-.face-guesses li {
+.face-guesses li,
+.face-guess-answers {
   align-items: center;
   display: flex;
   flex-wrap: wrap;

@@ -29,6 +29,7 @@ export function createRecognitionPages({ store, isAdmin, mayTag, openDialog, ann
   const scan = createFaceScan({
     openDialog, recognition, open: onOpen,
     isShown: (albumId) => page?.albumId === albumId && page.isShown,
+    onStarted(albumId) { if (page?.albumId === albumId) void page.recount(); },
     onFinished(albumId) {
       if (page?.albumId === albumId && page.isShown) void page.refresh();
       else state.forget();
@@ -82,7 +83,10 @@ export function createRecognitionPages({ store, isAdmin, mayTag, openDialog, ann
           el("button", { type: "button", className: "button", onclick: () => turnOn(album) }, "Set up face recognition")),
         ...showPeople(people)] : showPeople(people);
       }
-      page = createFacesPage({ album, people, showPeople, faces, recognition, state, openDialog, announce, load, onScan: () => scan.start(album) });
+      page = createFacesPage({
+        album, people, showPeople, faces, recognition, state, openDialog, announce, load,
+        isScanning: () => scan.isScanning(album.id), onScan: () => scan.start(album),
+      });
       return page.elements;
     },
 

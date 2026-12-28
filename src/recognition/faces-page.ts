@@ -33,6 +33,7 @@ interface FacesPageOptions {
   faces: PhotoFaces;
   recognition: FaceRecognition;
   state: RecognitionState;
+  isScanning: () => boolean;
   onScan: () => Promise<void>;
   openDialog: (dialog: HTMLDialogElement) => void;
   announce: (message: string, isError?: boolean) => void;
@@ -40,7 +41,7 @@ interface FacesPageOptions {
 }
 
 /** The Faces page of an album with recognition: named people, suggestions, and similar faces without a name. */
-export function createFacesPage({ album, people, showPeople, faces, recognition, state, onScan, openDialog, announce, load }: FacesPageOptions) {
+export function createFacesPage({ album, people, showPeople, faces, recognition, state, isScanning, onScan, openDialog, announce, load }: FacesPageOptions) {
   const photos: ReadonlyMap<string, Photo> = new Map(album.photos.map((photo) => [photo.id, photo]));
   const mayTag = (photoId: string) => Boolean(photos.get(photoId)?.canDescribe);
   let known = people;
@@ -224,9 +225,10 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     try {
       const pending = (await recognition.pending(album.id)).filter((id) => photos.has(id)).length;
       const all = album.photos.filter(({ canDescribe }) => canDescribe).length;
-      progress.textContent = pending ? `${photosText(pending)} ${pending === 1 ? "is" : "are"} not scanned for faces yet.`
+      progress.textContent = isScanning() ? "New faces appear here when the scan is done."
+        : pending ? `${photosText(pending)} ${pending === 1 ? "is" : "are"} not scanned for faces yet.`
         : all ? "All photos are scanned for faces." : "Add photos to find the faces in them.";
-      scanButton.hidden = !pending;
+      scanButton.hidden = !pending || isScanning();
     } catch {
       // The faces show the same problem, with a way to try again.
       progress.textContent = "";
@@ -261,6 +263,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     /** Whether the page is still on the screen. */
     get isShown() { return bar.isConnected; },
     refresh,
+    recount: countPending,
     close(): void { closed = true; },
   };
 }
