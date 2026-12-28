@@ -80,7 +80,7 @@ fun UpdateSection(controller: UpdateController = rememberUpdates()) {
     }
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading(stringResource(R.string.updates_title), 24.sp)
-        MutedText(stringResource(R.string.updates_installed, controller.updates.versionName))
+        MutedText(stringResource(R.string.updates_installed, controller.updates.versionName, BuildConfig.VERSION_CODE))
         if (!controller.updates.enabled) {
             MutedText(stringResource(R.string.updates_debug))
         } else {

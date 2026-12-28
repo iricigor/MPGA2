@@ -286,7 +286,7 @@ test("the calendar shows the edited version, and the original after a revert", a
   const close = () => page.getByRole("button", { name: "Close", exact: true }).click();
   const showsInCalendar = async (shape: number) => {
     await page.getByRole("main").getByRole("button", { name: "Calendar", exact: true }).click();
-    await expect.poll(() => shapeOf(page.getByRole("button", { name: "August 16, 2026, 1 photo" }).locator("img"))).toBe(shape);
+    await expect.poll(() => shapeOf(page.getByRole("button", { name: "16.08.2026, 1 photo" }).locator("img"))).toBe(shape);
     await page.goBack();
     await expect(tile(page, "Way home.svg")).toBeVisible();
   };

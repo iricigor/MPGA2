@@ -46,6 +46,14 @@ for (const width of [360, 1280]) {
   });
 }
 
+/** On narrow screens the entry is in the drawer. */
+async function openSettings(page: import("@playwright/test").Page) {
+  const settings = page.getByRole("navigation", { name: "Gallery" }).getByRole("button", { name: "Settings", exact: true });
+  if (!await settings.isVisible()) await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await settings.click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeFocused();
+}
+
 async function startGallery(page: import("@playwright/test").Page, provider?: string, providerBadgeNeeded = false) {
   await page.goto(`${origin}privacy.html`);
   // Run the real gallery and API client without a live authentication service.
@@ -117,12 +125,13 @@ test("appearance remains available across demo navigation and logout", async ({ 
   const appearance = page.locator("#appearance");
   await appearance.click();
   await page.locator("#demo-login").click();
-  await page.getByRole("button", { name: /Open your profile/ }).click();
+  await openSettings(page);
   await expect(page.locator(".gallery-content #appearance")).toHaveAccessibleName("Switch to light theme");
-  const profile = page.locator(".profile-details");
-  await expect(profile).toHaveCSS("background-color", "rgb(31, 31, 31)");
+  const profile = page.locator(".settings-group").first();
+  await expect(profile).toHaveCSS("background-color", "rgb(23, 25, 29)");
   await appearance.click();
   await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: /Open your profile/ }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.locator(".policy-links #appearance")).toHaveAccessibleName("Switch to dark theme");
 });
@@ -142,7 +151,7 @@ test("the production build keeps the gallery colors in both themes", async ({ pa
     await page.route("**/*", (route) => route.request().url().startsWith(url) ? route.continue() : route.abort());
     for (const [colorScheme, surface, accent, onAccent] of [
       ["light", "rgb(255, 255, 255)", "rgb(11, 92, 173)", "rgb(255, 255, 255)"],
-      ["dark", "rgb(31, 31, 31)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
+      ["dark", "rgb(23, 25, 29)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
     ] as const) {
       await page.emulateMedia({ colorScheme });
       await page.goto(url);
@@ -767,7 +776,7 @@ for (const width of [360, 1280]) {
     await page.route("**/api/albums", (route) => route.fulfill({ json: { ...member, canViewStorage: true } }));
     await page.route("**/api/storage?*", (route) => route.fulfill({ json: usage }));
     await startGallery(page);
-    await page.getByRole("button", { name: /Open your profile/ }).click();
+    await openSettings(page);
     await page.getByLabel("Currency", { exact: true }).selectOption("USD");
     await page.getByRole("button", { name: "Return to gallery" }).click();
     if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
@@ -818,8 +827,7 @@ test("storage currency defaults to None, persists, and displays only the selecte
     } });
   });
   await startGallery(page);
-  const profile = page.getByRole("button", { name: /Open your profile/ });
-  await profile.click();
+  await openSettings(page);
   const selector = page.getByLabel("Currency", { exact: true });
   await expect(selector).toHaveValue("none");
   await expect(selector.locator("option")).toHaveText(["None", "USD ($)", "EUR (\u20ac)", "CZK (K\u010d)"]);
@@ -835,11 +843,11 @@ test("storage currency defaults to None, persists, and displays only the selecte
   expect(requests.at(-1)).toBe("none");
 
   for (const [currency, expected] of [["USD", "~$0.02"], ["EUR", "~\u20ac0.02"], ["CZK", "~0.44 K\u010d"]]) {
-    await profile.click();
+    await openSettings(page);
     await selector.selectOption(currency);
     // A real navigation reloads the module and its browser preference.
     await startGallery(page);
-    await profile.click();
+    await openSettings(page);
     await expect(selector).toHaveValue(currency);
     await page.getByRole("button", { name: "Return to gallery" }).click();
     await open.click();
@@ -848,7 +856,7 @@ test("storage currency defaults to None, persists, and displays only the selecte
     await expect(summary).not.toContainText(currency);
     expect(requests.at(-1)).toBe(currency);
   }
-  await profile.click();
+  await openSettings(page);
   await selector.selectOption("none");
   await page.getByRole("button", { name: "Return to gallery" }).click();
   await expect(summary).not.toContainText("Estimated cost");
@@ -964,9 +972,6 @@ test("full screen leaves only the photo, and Escape steps back one level at a ti
   await expect(page.getByRole("button", { name: "Scan 1.jpg" })).toBeFocused();
 });
 
-const openProfile = (page: import("@playwright/test").Page) =>
-  page.getByRole("button", { name: /Open your profile/ }).click();
-
 test("each setting changes which photos show their uploader; the photo information always does", async ({ page }) => {
   await mockLibrary(page);
   await startGallery(page);
@@ -986,7 +991,7 @@ test("each setting changes which photos show their uploader; the photo informati
   await expect(lake).toBeFocused();
   await expect(uploaders).toHaveCSS("opacity", "1");
 
-  await openProfile(page);
+  await openSettings(page);
   const others = page.getByLabel("Only for other people's photos");
   await expect(page.getByRole("radio", { name: "On hover or focus" })).toBeChecked();
   await expect(others).toBeChecked();
@@ -998,7 +1003,7 @@ test("each setting changes which photos show their uploader; the photo informati
   await expect(uploaders.locator(".uploader-name")).toHaveText(["You", "Ana Kova"]);
   for (const uploader of await uploaders.all()) await expect(uploader).toHaveCSS("opacity", "1");
 
-  await openProfile(page);
+  await openSettings(page);
   await page.getByRole("radio", { name: "Never" }).check({ force: true });
   await expect(others).toBeDisabled();
   await page.goBack();
@@ -1021,7 +1026,7 @@ test("on a touch screen only the Always setting shows uploaders in the grid", as
   await openAlbum(page, "Trip").tap();
   await expect(page.locator('[data-photo-id="a"]')).toBeVisible();
   await expect(page.locator(".photo-uploader")).toBeHidden();
-  await openProfile(page);
+  await openSettings(page);
   await page.getByRole("radio", { name: "Always" }).check({ force: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   await page.goBack();

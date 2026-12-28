@@ -1,14 +1,14 @@
-/* Neutral surroundings, so that the colors on the page are those of the photos. */
+/* Nearly neutral surroundings, so that the colors on the page are those of the photos. */
 body.gallery-open {
-  --page: light-dark(#f6f6f6, #161616);
-  --surface: light-dark(#ffffff, #1f1f1f);
-  --subtle: light-dark(#ececec, #2a2a2a);
-  --text: light-dark(#1f1f1f, #f2f2f2);
-  --muted: light-dark(#595959, #b5b5b5);
-  --border: light-dark(#dcdcdc, #363636);
-  --control-border: light-dark(#767676, #7d7d7d);
-  --hover: light-dark(#efefef, #2c2c2c);
-  --active: light-dark(#e4e4e4, #383838);
+  --page: light-dark(#f5f5f4, #101114);
+  --surface: light-dark(#ffffff, #17191d);
+  --subtle: light-dark(#ebebea, #22252b);
+  --text: light-dark(#1d1e20, #f1f2f4);
+  --muted: light-dark(#57595d, #b1b5bc);
+  --border: light-dark(#dcdcda, #2c3037);
+  --control-border: light-dark(#75777b, #7b818b);
+  --hover: light-dark(#efefee, #22252b);
+  --active: light-dark(#e3e3e2, #2f333a);
   --accent: light-dark(#0b5cad, #7db8f5);
   --accent-hover: light-dark(#084480, #a3cffb);
   --on-accent: light-dark(#ffffff, #0e1c2b);

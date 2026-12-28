@@ -2,10 +2,12 @@ import "./gallery.css";
 import "./faces.css";
 import "./photo-editor.css";
 import "./overview.css";
+import "./look.css";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
-import { albumDateLabel, createAlbumsView } from "./albums-view";
+import { createAlbumImprint } from "./album-imprint";
+import { albumDateLabel, createAlbumsView, loadingAlbums } from "./albums-view";
 import { createBulkActions } from "./bulk-dialogs";
 import { createCalendarPage } from "./calendar-view";
 import { dateDialog } from "./date-dialog";
@@ -20,11 +22,12 @@ import type { Person, PersonPhotos } from "./faces";
 import { facesView, mergeDialog, photoTotal, removalEffect, renameDialog } from "./faces-view";
 import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
+import { createGreeting } from "./greetings";
 import { icon } from "./icons";
 import { roleHelp } from "./invitations";
 import { openInviteDialog } from "./invite-dialog";
 import { createMapPage } from "./map-view";
-import { createOnThisDay, onThisDaySettings } from "./on-this-day";
+import { createOnThisDay } from "./on-this-day";
 import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
 import type { CalendarQuery, MapQuery } from "./overview";
 import type { OverviewPage, OverviewPageOptions } from "./overview-page";
@@ -36,15 +39,15 @@ import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
 import { createRecognitionPages } from "./recognition/recognition-pages";
 import { binView } from "./recycle-bin";
+import { settingsView } from "./settings-view";
 import { createShell } from "./shell";
 import { nameOf, roles, ValidationError } from "./store";
 import type { Album, Deletion, FavoritePhoto, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
 import { storageView } from "./storage-view";
-import { storageCurrency, storageSettings } from "./storage-settings";
+import { storageCurrency } from "./storage-settings";
 import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
-import { uploaderSettings } from "./uploader";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 import { parseSearch, searchAddress, searchPath, searchQuery } from "./search";
@@ -65,7 +68,7 @@ type GalleryView =
   | { name: "calendar"; photoId?: string } & CalendarQuery
   | { name: "storage" };
 
-type View = GalleryView | { name: "profile"; returnTo: GalleryView };
+type View = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
 
 function albumIdOf(view: View): string {
   if (view.name === "album") return view.id;
@@ -162,6 +165,8 @@ export function startGallery(
   const thumbnails = createThumbnails();
   // The sidebar outlives each page, and so do its small covers.
   const sidebarThumbnails = createThumbnails();
+  const albumImprint = createAlbumImprint(thumbnails.add);
+  const greeting = createGreeting();
   const sidebarCovers = new Map<string, { source: string; element: HTMLElement }>();
   let view: View = { name: "albums" };
   let active = true;
@@ -213,7 +218,7 @@ export function startGallery(
     type: "button",
     className: "profile-link",
     onclick: () => {
-      if (view.name !== "profile") navigate({ name: "profile", returnTo: view });
+      if (view.name !== "profile") navigate({ name: "profile", returnTo: pageBehind() });
     },
   }, el("span", { className: "profile-avatar" }, icon("person")), ...providerBadges,
   el("span", { className: "profile-text" }, el("span", { className: "profile-name" }, profile.name), profileRole));
@@ -232,7 +237,13 @@ export function startGallery(
     hidden: true,
     onclick: () => { if (view.name !== "storage") navigate({ name: "storage" }); },
   }, "Storage overview");
-
+  const settingsButton = el("button", {
+    type: "button",
+    className: "nav-item",
+    onclick: () => { if (view.name !== "settings") navigate({ name: "settings", returnTo: pageBehind() }); },
+  }, el("span", { className: "nav-label" }, "Settings"), icon("settings"));
+  /** Where the profile and the settings lead back to. */
+  const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view;
 
   let clearStatus = 0;
   /** Problems stay until something else happens; confirmations make way for the photos again. */
@@ -260,7 +271,7 @@ export function startGallery(
     searchPage = undefined;
     overviewPage?.dispose();
     overviewPage = undefined;
-    // The account page borrows the appearance button; it must survive the page.
+    // The settings page borrows the appearance button; it must survive the page.
     if (appearance && content.contains(appearance)) appearancePosition?.append(appearance);
     content.removeAttribute("aria-busy");
     content.replaceChildren(...nodes);
@@ -270,7 +281,7 @@ export function startGallery(
   const isOverview = (candidate: View) => candidate.name === "map" || candidate.name === "calendar";
   /** Whether the list of albums is all that a page needs before it can be shown. */
   const needsAlbumsOnly = (candidate: View) =>
-    ["albums", "profile", "search"].includes(candidate.name) || (isOverview(candidate) && !albumIdOf(candidate));
+    ["albums", "profile", "settings", "search"].includes(candidate.name) || (isOverview(candidate) && !albumIdOf(candidate));
 
   /** Going back to a search leads to the results as they were; everything else is always current. */
   async function show(next: View, isReturn = false): Promise<void> {
@@ -284,10 +295,16 @@ export function startGallery(
       const measuring = next.name === "storage";
       // Moving between the pages of one album keeps the current one until the next is ready.
       if (sameAlbum) content.setAttribute("aria-busy", "true");
-      else setContent(el("p", { className: "loading" }, measuring ? "Measuring storage…" : "Loading gallery…"));
+      else setContent(el("p", { className: "loading" }, measuring ? "Measuring storage…" : "Loading gallery…"),
+        ...(next.name === "albums" ? [loadingAlbums()] : []));
       announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
-        if (needsAlbumsOnly(next)) await store.load?.();
+        // The settings and the version stay readable without a connection.
+        if (next.name === "settings") {
+          await store.load?.().catch((reason: unknown) => {
+            if (reason instanceof GalleryApiError && reason.noAccess) throw reason;
+          });
+        } else if (needsAlbumsOnly(next)) await store.load?.();
         else if (next.name === "storage") {
           const measured = await store.storageUsage?.(storageCurrency.value);
           if (current === navigation) usage = measured;
@@ -462,8 +479,20 @@ export function startGallery(
     labelProfile(album && roleIn(album));
     if (view.name === "profile") profileButton.setAttribute("aria-current", "page");
     else profileButton.removeAttribute("aria-current");
+    if (view.name === "settings") settingsButton.setAttribute("aria-current", "page");
+    else settingsButton.removeAttribute("aria-current");
     if (view.name === "profile") {
       setContent(...profileView(view.returnTo));
+    } else if (view.name === "settings") {
+      setContent(
+        backButton("Return to gallery", view.returnTo),
+        pageHeader("Settings"),
+        ...settingsView({
+          appearance: appearance ?? null,
+          hasOverview: hasOverview(),
+          onStorage: store.canViewStorage?.() ? () => navigate({ name: "storage" }) : undefined,
+        }),
+      );
     } else if (view.name === "storage" && usage) {
       setContent(
         backButton("All albums", { name: "albums" }),
@@ -653,14 +682,9 @@ export function startGallery(
           : el("p", {}, "You do not belong to any albums yet."),
         el("p", { className: "muted" }, "Roles apply to individual albums, not to the application as a whole."),
       ),
-      ...(appearance ? [el("section", { className: "account-section account-appearance" },
-        el("div", {}, el("h2", {}, "Appearance"), el("p", { className: "muted" }, "Saved in this browser only.")),
-        appearance)] : []),
-      ...(hasOverview() ? [onThisDaySettings()] : []),
-      uploaderSettings(),
-      ...(store.canViewStorage?.() ? [storageSettings()] : []),
-      el("section", { className: "account-section" },
-        el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
+      el("section", { className: "account-section" }, el("div", { className: "access-actions" },
+        el("button", { type: "button", className: "button", onclick: () => navigate({ name: "settings", returnTo }) }, "Open settings"),
+        el("button", { type: "button", className: "button", onclick: logOut }, "Log out"))),
     ];
   }
 
@@ -674,6 +698,7 @@ export function startGallery(
       canCreate,
       cover: albumCover,
       onOpen: (id) => navigate({ name: "album", id }),
+      onCopyLink: (id) => void copyAlbumLink(id),
       onCreate: create,
     });
     const memories = createOnThisDay({
@@ -682,10 +707,12 @@ export function startGallery(
       onOpen: (date) => navigate({ name: "calendar", albumId: "", month: date.slice(0, 7), date }),
       onHide: () => {
         content.querySelector<HTMLElement>("h1")?.focus();
-        announce("Hidden in this browser. You can show it again on your profile page.");
+        announce("Hidden in this browser. You can show it again in Settings.");
       },
     });
+    const welcome = greeting();
     setContent(
+      ...(welcome ? [el("p", { className: "greeting" }, welcome)] : []),
       pageHeader("Albums", el("div", { className: "page-actions" },
         ...(hasSearch() ? [el("button", {
           type: "button", className: "button", onclick: () => navigate({ name: "search", query: searchQuery() }),
@@ -1097,6 +1124,11 @@ export function startGallery(
     }
   }
 
+  async function copyAlbumLink(albumId: string): Promise<void> {
+    const { copied, message } = await copyLink({ albumId });
+    if (active) announce(message, !copied);
+  }
+
   /** The title, facts and tabs shared by the pages of one album. */
   function albumHeader(album: Album, page: "album" | "faces" | "users" | "activity" | "details", ...actions: Child[]): Node[] {
     const tab = (label: string, name: typeof page, ...marks: Child[]) => {
@@ -1115,14 +1147,12 @@ export function startGallery(
       tab("Details", "details"));
     tabs.setAttribute("aria-label", "Album pages");
     return [
+      ...albumImprint(album, album.cover ? undefined : coverPhoto(album)?.url),
       backButton("All albums", { name: "albums" }),
       pageHeader(album.title, el("div", { className: "page-actions" },
         el("button", {
           type: "button", className: "button",
-          onclick: async () => {
-            const { copied, message } = await copyLink({ albumId: album.id });
-            if (active) announce(message, !copied);
-          },
+          onclick: () => void copyAlbumLink(album.id),
         }, "Copy link"),
         ...actions)),
       el("p", { className: "muted album-facts" }, joinDetails(
@@ -2047,6 +2077,7 @@ export function startGallery(
     main,
     foot: [profileButton, healthIndicator],
     storageButton,
+    settingsButton,
     cover: sidebarCover,
     onAlbums: () => navigate({ name: "albums" }),
     onSearch: () => navigate({ name: "search", query: searchQuery() }),
@@ -2061,7 +2092,7 @@ export function startGallery(
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
   const opened = viewHere();
-  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || isOverview(opened)) view = opened;
+  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || isOverview(opened)) view = opened;
   if (view.name === "album" && view.photoId && !history.state) {
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };

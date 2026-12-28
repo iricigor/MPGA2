@@ -91,16 +91,16 @@ class OverviewTest {
     }
 
     @Test
-    fun hidesThisDayUntilTheProfileBringsItBack() {
+    fun hidesThisDayUntilTheSettingsBringItBack() {
         openDemo()
         compose.onNodeWithText("Hide").performScrollTo().performClick()
         compose.waitUntilDoesNotExist(hasText("On this day"), TIMEOUT)
-        chooseInMenu("Your profile")
+        chooseInMenu("Settings")
         val setting = "Show photos from the same day in earlier years on the start page"
         waitFor(hasText(setting))
         compose.onNodeWithText(setting).performScrollTo().performClick()
         goBack()
-        // The profile has the same heading, but not this button.
+        // The settings have the same heading, but not this button.
         waitFor(hasText("Hide"))
         compose.onNodeWithText("Hide").performScrollTo().assertIsDisplayed()
     }

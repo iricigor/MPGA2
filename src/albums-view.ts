@@ -17,6 +17,13 @@ const photoTotal = (album: Album) => {
   return total === 0 ? "No\u00a0photos" : `${total}\u00a0photo${total === 1 ? "" : "s"}`;
 };
 
+/** Marks an album of several photos as a small pile, and clips its cover while that grows on hover. */
+const pile = (album: Album, cover: HTMLElement) => {
+  const total = album.photoCount ?? album.photos.length;
+  return el("span", { className: `album-pile${total > 2 ? " is-deep" : total > 1 ? " is-pair" : ""}` },
+    el("span", { className: "album-frame" }, cover));
+};
+
 /** The album date as precisely as it is known. A date we only inferred is never shown as a day. */
 export function albumDateLabel(album: Album): string {
   const best = albumDate(album);
@@ -36,16 +43,25 @@ const albumText = (album: Album, ...details: (string | undefined)[]) => el("span
   el("span", { className: "album-title" }, album.title, ...activityMark(album)),
   el("span", { className: "album-meta" }, joinDetails(...details)));
 
+/** Stands in for the albums. The styles show it only once loading takes noticeably long. */
+export function loadingAlbums(): HTMLElement {
+  const isList = preference("albums-view", layouts, "list").value === "list";
+  const placeholder = el("ul", { className: `album-skeletons ${isList ? "album-list" : "album-grid"}` },
+    ...Array.from({ length: isList ? 6 : 8 }, () => el("li", {}, el("span"), el("span"))));
+  placeholder.setAttribute("aria-hidden", "true");
+  return placeholder;
+}
+
 /** An album of the signed-in person as one line of a list. */
 export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) => void): HTMLElement =>
   openButton(album, "album-row", onOpen,
-    cover,
+    pile(album, cover),
     albumText(album, albumDateLabel(album), album.location, photoTotal(album)),
     ...(album.role ? [el("span", { className: "album-role" }, album.role)] : []),
     icon("next"));
 
 /** The albums page: one collection shown as a list, a grid or a timeline. */
-export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, onOpen, onCreate }: {
+export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, onOpen, onCopyLink, onCreate }: {
   albums: () => readonly Album[];
   /** Outlives this page, so a search is still there after visiting an album. */
   state: { query: string };
@@ -54,6 +70,7 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
   canCreate: boolean;
   cover: (album: Album) => HTMLElement;
   onOpen: (id: string) => void;
+  onCopyLink: (id: string) => void;
   onCreate: () => void;
 }) {
   if (hasSearch) state.query = "";
@@ -79,8 +96,14 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
   }
 
   const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen));
-  const tile = (album: Album) => el("li", {}, openButton(album, "album-tile", onOpen, coverOf(album),
-    albumText(album, albumDateLabel(album), photoTotal(album))));
+  const tile = (album: Album) => {
+    const copy = el("button", { type: "button", className: "album-action", title: "Copy album link", onclick: () => onCopyLink(album.id) },
+      icon("link"));
+    copy.setAttribute("aria-label", "Copy album link");
+    copy.setAttribute("aria-description", album.title);
+    return el("li", {}, openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
+      albumText(album, albumDateLabel(album), photoTotal(album))), copy);
+  };
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
     const periods = byPeriod(shown, albumDate, newestFirst);
@@ -97,7 +120,8 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
   function refresh(): void {
     const query = state.query.trim().toLocaleLowerCase();
     const all = albums();
-    const matching = all.filter((album) => [album.title, album.location, album.description, albumDateLabel(album)]
+    const matching = all.filter((album) => [album.title, album.location, album.description, albumDateLabel(album),
+      formatDate(album.date.slice(0, 7))]
       .some((value) => value.toLocaleLowerCase().includes(query)));
     const byName = (a: Album, b: Album) => a.title.localeCompare(b.title);
     const mine = matching.filter(({ role }) => role !== null).sort(byName);

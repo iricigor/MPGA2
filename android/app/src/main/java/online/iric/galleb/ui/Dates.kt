@@ -2,6 +2,9 @@ package online.iric.galleb.ui
 
 import android.content.res.Resources
 import android.text.format.DateFormat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -16,19 +19,34 @@ import online.iric.galleb.gallery.isUncertain
 
 internal val Resources.locale: Locale get() = configuration.locales[0]
 
+/** How complete dates are written. Months and years without a day are not affected. */
+enum class DateStyle {
+    European, Iso, Phone;
+
+    fun format(date: LocalDate, locale: Locale): String = when (this) {
+        European -> DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT).format(date)
+        Iso -> DateTimeFormatter.ISO_LOCAL_DATE.format(date)
+        Phone -> DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(date)
+    }
+}
+
+/** The choice of the user, which [ViewSettings] keeps. Dates are written in many places that cannot reach those. */
+internal var dateStyle by mutableStateOf(DateStyle.European)
+
 /** @param value yyyy, yyyy-mm or yyyy-mm-dd, which is written as precisely as that. */
 fun Resources.formatDate(value: String): String = when (value.length) {
     4 -> value
     7 -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(YearMonth.parse(value))
-    else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(LocalDate.parse(value))
+    else -> dateStyle.format(LocalDate.parse(value), locale)
 }
 
 /** @return the date and time of an ISO instant where the phone is, or null when there is none. */
 fun Resources.formatMoment(instant: String): String? = if (instant.isEmpty()) {
     null
 } else {
-    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale)
-        .format(Instant.parse(instant).atZone(ZoneId.systemDefault()))
+    val moment = Instant.parse(instant).atZone(ZoneId.systemDefault())
+    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(moment)
+    "${dateStyle.format(moment.toLocalDate(), locale)}, $time"
 }
 
 /** @param month from 1 to 12. */

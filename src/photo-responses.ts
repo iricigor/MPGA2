@@ -1,5 +1,6 @@
 import { el } from "./dom";
 import { icon } from "./icons";
+import { formatMoment } from "./photo-dates";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses";
 import type { Photo, Uploader } from "./store";
 import { person } from "./uploader";
@@ -301,9 +302,7 @@ export function createResponsesPanel({ options, responses, albumId, drafts, onCh
   function commentItem(comment: PhotoComment): HTMLLIElement {
     const { id, text, author } = comment;
     const by = author?.isSelf ? "your comment" : `the comment by ${author?.name ?? "a former member"}`;
-    const created = new Date(comment.createdAt);
-    const time = el("time", { dateTime: comment.createdAt },
-      Number.isNaN(created.getTime()) ? "" : created.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+    const time = el("time", { dateTime: comment.createdAt }, formatMoment(comment.createdAt));
     const item = el("li", {},
       el("div", { className: "comment-author" }, ...whoIs(author)),
       el("p", { className: "muted" }, time, ...(comment.editedAt ? [" · Edited"] : [])));

@@ -1,3 +1,8 @@
+import { preference } from "./preferences.ts";
+
+/** How full dates are written. Months and years alone keep their usual names. */
+export const dateFormat = preference("date-format", ["european", "iso", "browser"], "european");
+
 /** What is known about when a photo was made. Every value is optional. */
 export interface PhotoDates {
   /** Chosen by an album editor: yyyy, yyyy-mm or yyyy-mm-dd. */
@@ -61,9 +66,19 @@ export function formatDate(value: string): string {
   // Noon UTC names the same day everywhere.
   const date = new Date(`${year}-${month ?? "01"}-${day ?? "01"}T12:00:00Z`);
   if (Number.isNaN(date.getTime())) return value;
+  if (day && dateFormat.value !== "browser") {
+    return dateFormat.value === "iso" ? `${year}-${month}-${day}` : `${day}.${month}.${year}`;
+  }
   return date.toLocaleDateString(undefined, {
     timeZone: "UTC", year: "numeric", ...(month && { month: "long" }), ...(day && { day: "numeric" }),
   });
+}
+
+/** The day and time of a timestamp where the viewer is, or nothing when it is unusable. */
+export function formatMoment(timestamp: string | Date | undefined, timeStyle: "short" | "long" = "short"): string {
+  const time = new Date(timestamp || "");
+  if (Number.isNaN(time.getTime())) return "";
+  return `${formatDate(localDay(time.toISOString()))}, ${time.toLocaleTimeString(undefined, { timeStyle })}`;
 }
 
 /** The month name of a yyyy-mm key, or the year when that is all there is. */

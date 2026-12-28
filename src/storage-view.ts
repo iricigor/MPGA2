@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { formatDate, formatMoment, localDay } from "./photo-dates";
 import type { MediaUsage, StorageCurrency, StorageUsage } from "./store";
 import { blobMonthlyCost, currencySymbol, formatStorageCost, tableMonthlyCost } from "./storage-cost";
 
@@ -146,7 +147,7 @@ export function storageView(
     pricingMethod.hidden = !showCosts;
     pricingLine.textContent = pricing
       ? `${pricing.source === "live" ? "Online retail rates" : "Saved price estimate"}: ${pricing.region}, ` +
-        `Hot LRS blobs + Standard LRS Tables. Rates checked ${new Date(pricing.checkedAt).toLocaleDateString()}. ` +
+        `Hot LRS blobs + Standard LRS Tables. Rates checked ${formatDate(localDay(pricing.checkedAt))}. ` +
         (pricing.warning ?? "")
       : "Storage prices in the selected currency are unavailable from this version of the service.";
     pricingMethod.textContent = pricing
@@ -156,9 +157,7 @@ export function storageView(
         "Blob volume discounts are calculated across all files and shared proportionally by album. " +
         "The total also includes the estimated Table cost; album rows and the file total exclude it."
       : "Cost estimates require storage rates from the service.";
-    measuredAt.textContent = `Measured at: ${usage.measuredAt.toLocaleString(undefined, {
-      dateStyle: "medium", timeStyle: "long",
-    })}`;
+    measuredAt.textContent = `Measured at: ${formatMoment(usage.measuredAt, "long")}`;
     totals.replaceChildren(row("Total, all files", usage.blobs));
     empty.hidden = usage.blobs.total > 0;
     ledger.hidden = usage.blobs.total === 0;
