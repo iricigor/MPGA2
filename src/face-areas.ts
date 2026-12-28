@@ -39,17 +39,24 @@ export const moveArea = (area: FaceArea, across: number, down: number): FaceArea
   ...area, x: limit(area.x + across, 0, 1 - area.width), y: limit(area.y + down, 0, 1 - area.height),
 });
 
-/** Moves one corner. The opposite one stays, and the area keeps the smallest size at least. */
+function resizeSide(start: number, length: number, side: -1 | 1, by: number, least: number): [start: number, length: number] {
+  if (side < 0) {
+    const end = limit(start + length, least, 1);
+    const moved = limit(start + by, 0, end - least);
+    return [moved, end - moved];
+  }
+  const fixed = Math.min(start, 1 - least);
+  return [fixed, limit(start + length + by, fixed + least, 1) - fixed];
+}
+
+/**
+ * Moves one corner, and the area keeps the smallest size at least. The opposite corner stays, unless
+ * that size would not fit between it and the edge of the photo.
+ */
 export function resizeArea(area: FaceArea, [acrossSide, downSide]: Corner, across: number, down: number, smallest: Size): FaceArea {
-  const right = area.x + area.width;
-  const bottom = area.y + area.height;
-  const x = acrossSide < 0 ? limit(area.x + across, 0, right - smallest.width) : area.x;
-  const y = downSide < 0 ? limit(area.y + down, 0, bottom - smallest.height) : area.y;
-  return {
-    x, y,
-    width: (acrossSide > 0 ? limit(right + across, x + smallest.width, 1) : right) - x,
-    height: (downSide > 0 ? limit(bottom + down, y + smallest.height, 1) : bottom) - y,
-  };
+  const [x, width] = resizeSide(area.x, area.width, acrossSide, across, smallest.width);
+  const [y, height] = resizeSide(area.y, area.height, downSide, down, smallest.height);
+  return { x, y, width, height };
 }
 
 /** The precision in which areas are stored. */

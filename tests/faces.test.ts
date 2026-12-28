@@ -137,6 +137,14 @@ test("boxes stay inside the photo while they are drawn, moved and resized", () =
   near(resizeArea(area, [-1, 1], 5, -5, smallest), { x: 0.25, y: 0.2, width: 0.05, height: 0.05 });
 });
 
+test("a box that is too small at the edge of the photo grows inwards", () => {
+  const smallest = { width: 0.2, height: 0.2 };
+  const grown = resizeArea({ x: 0.95, y: 0.88, width: 0.05, height: 0.12 }, [1, 1], 0.01, 0.01, smallest);
+  near(grown, { x: 0.8, y: 0.8, width: 0.2, height: 0.2 });
+  near(resizeArea(grown, [-1, -1], -5, -5, smallest), { x: 0, y: 0, width: 1, height: 1 });
+  near(resizeArea({ x: 0, y: 0, width: 0.05, height: 0.12 }, [-1, -1], 0.01, 0.01, smallest), { x: 0, y: 0, width: 0.2, height: 0.2 });
+});
+
 test("boxes and crops follow the photo as it is shown", () => {
   const photo = { width: 400, height: 200 };
   near(shownRectangle({ width: 1000, height: 400 }, photo, false), { left: 300, top: 100, width: 400, height: 200 });

@@ -131,13 +131,19 @@ fun FaceEditor(faces: ViewerFaces, onStep: ((Int) -> Unit)?) {
         // Without the keyboard there is room for the photo again.
         if (usesKeys) controller.wantsFocus = FacePart.Name else focusManager.clearFocus()
     }
+    fun step(by: Int) {
+        if (onStep == null || !controller.release()) return
+        // Shows the next photo, which the keyboard would cover.
+        if (!usesKeys) focusManager.clearFocus()
+        onStep(by)
+    }
     DisableSelection {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Heading(stringResource(R.string.face_tag), 17.6.sp, Modifier.weight(1f))
                 if (onStep != null) {
-                    IconAction(R.drawable.chevron_left, stringResource(R.string.previous_photo), { if (controller.release()) onStep(-1) })
-                    IconAction(R.drawable.chevron_right, stringResource(R.string.next_photo), { if (controller.release()) onStep(1) })
+                    IconAction(R.drawable.chevron_left, stringResource(R.string.previous_photo), { step(-1) })
+                    IconAction(R.drawable.chevron_right, stringResource(R.string.next_photo), { step(1) })
                 }
                 QuietButton(
                     stringResource(R.string.done),

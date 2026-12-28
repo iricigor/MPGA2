@@ -19,6 +19,15 @@ class FaceAreasTest {
     }
 
     @Test
+    fun `an area that is too small at the edge of the photo grows inwards`() {
+        val atEnd = FaceArea(0.95, 0.88, 0.05, 0.12)
+        val grown = atEnd.resized(Corner.BottomRight, 0.01, 0.01, 0.2, 0.2)
+        near(FaceArea(0.8, 0.8, 0.2, 0.2), grown)
+        near(FaceArea(0.0, 0.0, 1.0, 1.0), grown.resized(Corner.TopLeft, -5.0, -5.0, 0.2, 0.2))
+        near(FaceArea(0.0, 0.0, 0.2, 0.2), FaceArea(0.0, 0.0, 0.05, 0.12).resized(Corner.TopLeft, 0.01, 0.01, 0.2, 0.2))
+    }
+
+    @Test
     fun `a stored area does not leave the photo because of its precision`() {
         val rounded = FaceArea(0.6666666, 0.3333333, 0.3333334, 0.1234567).rounded()
         assertEquals(FaceArea(0.66667, 0.33333, 0.33333, 0.12346), rounded)

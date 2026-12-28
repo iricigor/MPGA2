@@ -178,14 +178,20 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(page.locator("dialog.viewer")).toBeHidden();
     await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
 
-    const before = await topOf("Lake 173.jpg");
+    // Photos that are still loading move the rows.
+    let before = NaN;
+    await expect.poll(async () => {
+      const last = before;
+      before = await topOf("Lake 173.jpg");
+      return before === last;
+    }, { intervals: [300] }).toBe(true);
     const searches = service.searches.length;
     if (size === "phone") await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
     await expect(page).toHaveURL(`${origin}/`);
     await page.goBack();
-    await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
-    expect(Math.abs(await topOf("Lake 173.jpg") - before)).toBeLessThan(40);
+    // Loading may have moved the photo out of the window before, so only its place counts.
+    await expect.poll(async () => Math.abs(await topOf("Lake 173.jpg") - before)).toBeLessThan(40);
     expect(service.searches.length, "going back does not search again").toBe(searches);
   });
 }

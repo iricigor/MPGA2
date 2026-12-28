@@ -211,6 +211,8 @@ fun PhotoViewer(
     ) {
         val isWide = maxWidth > 720.dp
         val isLow = maxHeight < 480.dp
+        // The keyboard leaves no room for both the photo and the information.
+        val showsPhoto = isWide || !isTyping
         val panelHeight = maxHeight * 0.45f
         val showsInformation = !isFullScreen && (tagging != null || informationChoice ?: (maxWidth >= 1100.dp))
         // The space for the photo changes with these.
@@ -218,7 +220,8 @@ fun PhotoViewer(
         val scope = rememberCoroutineScope()
         fun goTo(page: Int) {
             zoom.reset()
-            val isNext = abs(page - pager.targetPage) == 1
+            // Pages that are not on the screen cannot slide.
+            val isNext = showsPhoto && abs(page - pager.targetPage) == 1
             // Android itself leaves out the animation for people who turned animations off.
             scope.launch { if (isNext) pager.animateScrollToPage(page) else pager.scrollToPage(page) }
         }
@@ -325,8 +328,7 @@ fun PhotoViewer(
                     if (showsInformation) panel(Modifier.width(320.dp).fillMaxHeight())
                 }
             } else {
-                // The keyboard leaves no room for both.
-                if (!isTyping) main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
+                if (showsPhoto) main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
                 if (showsInformation) {
                     panel(Modifier.fillMaxWidth().then(if (isTyping) Modifier.weight(1f) else Modifier.heightIn(max = panelHeight)))
                 }

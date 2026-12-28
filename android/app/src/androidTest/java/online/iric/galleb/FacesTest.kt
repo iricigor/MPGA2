@@ -95,6 +95,23 @@ class FacesTest {
     }
 
     @Test
+    fun goesToTheNextPhotoWhileTheKeyboardIsOpen() {
+        openPhoto(2)
+        waitFor("Tag people")
+        compose.onNodeWithText("Tag people").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("face-layer"), TIMEOUT)
+        compose.onNode(hasSetTextAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Next photo").performScrollTo().performClick()
+        waitFor("Photo 3 of 3", substring = true)
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("Mia")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor("Mia added.")
+        assertEquals(listOf("Mia"), faces.on("3").map { it.first })
+        assertEquals(listOf("Ana", "Ivo"), faces.on("2").map { it.first })
+    }
+
+    @Test
     fun namesSomebodyWithoutABoxAndOpensTheirPhotos() {
         openPhoto(3)
         waitFor("Tag people")

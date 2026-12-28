@@ -36,15 +36,14 @@ data class FaceArea(val x: Double, val y: Double, val width: Double, val height:
     fun moved(across: Double, down: Double) =
         copy(x = limit(x + across, 0.0, 1 - width), y = limit(y + down, 0.0, 1 - height))
 
-    /** Moves one corner. The opposite one stays, and the area keeps the smallest size at least. */
+    /**
+     * Moves one corner, and the area keeps the smallest size at least. The opposite corner stays, unless that size
+     * would not fit between it and the edge of the photo.
+     */
     fun resized(corner: Corner, across: Double, down: Double, leastWidth: Double, leastHeight: Double): FaceArea {
-        val left = if (corner.isLeft) limit(x + across, 0.0, right - leastWidth) else x
-        val top = if (corner.isTop) limit(y + down, 0.0, bottom - leastHeight) else y
-        return FaceArea(
-            left, top,
-            width = (if (corner.isLeft) right else limit(right + across, left + leastWidth, 1.0)) - left,
-            height = (if (corner.isTop) bottom else limit(bottom + down, top + leastHeight, 1.0)) - top,
-        )
+        val (left, width) = resizedSide(x, right, corner.isLeft, across, leastWidth)
+        val (top, height) = resizedSide(y, bottom, corner.isTop, down, leastHeight)
+        return FaceArea(left, top, width, height)
     }
 
     /** In the precision in which areas are stored. */
@@ -68,6 +67,17 @@ fun areaBetween(fromX: Double, fromY: Double, toX: Double, toY: Double): FaceAre
     val (left, right) = listOf(fromX, toX).map { limit(it, 0.0, 1.0) }.sorted()
     val (top, bottom) = listOf(fromY, toY).map { limit(it, 0.0, 1.0) }.sorted()
     return FaceArea(left, top, right - left, bottom - top)
+}
+
+/** @return where the side starts and how long it is. */
+private fun resizedSide(start: Double, end: Double, movesStart: Boolean, by: Double, least: Double): Pair<Double, Double> {
+    if (movesStart) {
+        val fixed = limit(end, least, 1.0)
+        val moved = limit(start + by, 0.0, fixed - least)
+        return moved to fixed - moved
+    }
+    val fixed = min(start, 1 - least)
+    return fixed to limit(end + by, fixed + least, 1.0) - fixed
 }
 
 private fun limit(value: Double, low: Double, high: Double) = min(max(value, low), max(low, high))
