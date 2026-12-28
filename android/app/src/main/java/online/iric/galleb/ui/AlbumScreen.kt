@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -257,8 +258,8 @@ private fun AlbumPage(
     val recognition = model.recognition
     val showsRecognition = tab == AlbumTab.Faces && details?.canRecognize == true
     if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, photos)
-    val bundles = remember(showsRecognition, recognition.known.groupKey, recognition.known.isGrouped, photos) {
-        if (showsRecognition) recognition.known.bundles(photos) else FaceBundles()
+    val bundles by remember(showsRecognition, recognition, photos) {
+        derivedStateOf { if (showsRecognition) recognition.known.bundles(photos) else FaceBundles() }
     }
     var showsOnce by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }

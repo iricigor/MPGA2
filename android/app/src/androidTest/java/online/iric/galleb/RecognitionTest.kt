@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -113,6 +114,7 @@ class RecognitionTest {
         waitFor(hasText("Victoria added."))
         assertEquals(listOf("Rex", "Victoria"), namesIn("Phil and Jay.webp"))
         compose.onNodeWithContentDescription("Close").performClick()
+        compose.waitUntilDoesNotExist(hasContentDescription("Close"), TIMEOUT)
 
         // The other one is confirmed next to the people.
         choose("Faces")
@@ -151,6 +153,9 @@ class RecognitionTest {
     }
 
     private fun choose(tab: String) {
+        // After a photo was open, the list is scrolled to it and the tabs are out of reach.
+        waitFor(hasScrollToIndexAction())
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         waitFor(hasText(tab) and isTab)
         scrollTo(hasText(tab) and isTab).performScrollTo().performClick()
     }
