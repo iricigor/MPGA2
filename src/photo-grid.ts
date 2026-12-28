@@ -22,13 +22,17 @@ export interface PhotoSelection {
 }
 
 /** Photos by month, with display options and date correction. */
-export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOpen, onChangeDate, onPeriod }: {
+export function createPhotoGrid({
+  photos, dateOf, canEdit, selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
+}: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
   canEdit: boolean;
   selection: PhotoSelection;
   /** Loads a thumbnail once it comes near the visible area. */
   load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  /** Shapes known from their images, for a page that builds its grid more than once. */
+  ratios?: Map<string, number>;
   onOpen: (photoId: string) => void;
   onChangeDate: (photoIds: readonly string[]) => void;
   /** Reports the month being looked at. */
@@ -44,7 +48,6 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
 
   const groups = el("div", { className: "photo-groups" });
   const stars = new Map<string, HTMLElement>();
-  const ratios = new Map<string, number>();
   let layoutFrame = 0;
 
   function layOut(): void {

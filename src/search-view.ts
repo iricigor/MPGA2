@@ -28,6 +28,8 @@ export interface SearchState {
   goal: number;
   place?: Place;
   filtersOpen: boolean;
+  /** Keeps every photo in its place when more are found or the person returns. */
+  ratios: Map<string, number>;
 }
 
 const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -378,6 +380,7 @@ export function createSearchView({
         canEdit: false,
         selection: { active: false, ids: new Set(), promptDismissed: true },
         load,
+        ratios: state.ratios,
         onOpen,
         onChangeDate: () => {},
         onPeriod,

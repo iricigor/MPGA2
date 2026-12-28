@@ -121,7 +121,7 @@ export function startGallery(
   let albumsPage: ReturnType<typeof createAlbumsView> | undefined;
   let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
   let searchPage: ReturnType<typeof createSearchView> | undefined;
-  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false };
+  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** Comments that were not sent yet. */
