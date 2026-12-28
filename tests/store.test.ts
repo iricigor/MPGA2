@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createStore, DescriptionConflict, ValidationError } from "../src/store.ts";
+import { AlreadyMember, createStore, DescriptionConflict, ValidationError } from "../src/store.ts";
 
 const newStore = () =>
   createStore({ name: "Ada", email: "ada@example.com", role: "Admin" });
@@ -143,17 +143,23 @@ test("keeps users and roles separate for each album", () => {
   ]);
 });
 
-test("rejects missing names and missing, invalid or duplicate emails", () => {
+test("rejects missing, invalid or duplicate emails", () => {
   const store = newStore();
   const { id } = store.createAlbum(details("Album"));
   const add = (name: string, email: string) => () =>
     store.addUser(id, { name, email, role: "Reader" });
 
-  assert.throws(add(" ", "bob@example.com"), rejects("name"));
   assert.throws(add("Bob", ""), rejects("email"));
   assert.throws(add("Bob", "bob@example"), rejects("email"));
-  assert.throws(add("Bob", "ADA@example.com"), rejects("email"));
+  assert.throws(add("Bob", "ADA@example.com"), AlreadyMember);
   assert.equal(store.album(id)?.users.length, 1);
+});
+
+test("shows the email of a person without a name, but not in the activity", () => {
+  const store = newStore();
+  const { id } = store.createAlbum(details("Album"));
+  assert.equal(store.addUser(id, { name: " ", email: "bob@example.com", role: "Reader" }).name, "bob@example.com");
+  assert.equal(store.activity(id).entries[0]?.person?.name, "");
 });
 
 test("does not let the signed-in user be removed or demoted", () => {

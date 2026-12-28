@@ -29,6 +29,7 @@ import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.gallery.canEdit
+import online.iric.galleb.gallery.knownName
 import online.iric.galleb.gallery.localDay
 import online.iric.galleb.ui.theme.palette
 
@@ -38,7 +39,10 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
     val members by model.members.state.collectAsStateWithLifecycle()
     val mutation by model.mutations.state.collectAsStateWithLifecycle()
     val canManage = album.details?.role == Role.Admin
+    val albums by gallery.listing.collectAsStateWithLifecycle()
+    val managed = albums.data.orEmpty().filter { it.details?.role == Role.Admin }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var inviting by rememberSaveable { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
     LaunchedEffect(model) { model.members.refresh() }
@@ -46,6 +50,11 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
         if (canManage) {
             ActionButton(stringResource(R.string.add_member), { adding = true }, isPrimary = true, enabled = !mutation.busy)
         }
+    }
+    if (canManage && managed.size > 1) {
+        ActionButton(
+            stringResource(R.string.add_to_albums), { inviting = true }, Modifier.padding(bottom = 8.dp), enabled = !mutation.busy,
+        )
     }
     MutedText(stringResource(R.string.members_notice), Modifier.padding(bottom = 8.dp))
     members.problem?.let {
@@ -68,11 +77,14 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
     Role.entries.reversed().forEach { Fact(it.label(), it.meaning()) }
 
     if (adding) MemberEditor(model.mutations, gallery.isDemo, onClose = { adding = false }) { input, close ->
-        model.mutations.run(onSuccess = close, message = resources.getString(R.string.member_added, input.name.trim())) {
+        model.mutations.run(onSuccess = close, message = resources.getString(R.string.member_added, input.name.trim().ifEmpty { input.email.trim() })) {
             gallery.api.addMember(album.id, input)
             false
         }
     }
+    if (inviting) InviteDialogs(
+        model.invitations, managed, album.id, members.data?.find { it.isSelf }?.email, gallery.isDemo, onClose = { inviting = false },
+    )
     val target = members.data?.find { it.id == removing }
     val remove = { message: String? ->
         if (target != null) model.mutations.run(onSuccess = { removing = null }, message) {
@@ -109,7 +121,7 @@ private fun Person(
     ) {
         Column(Modifier.padding(end = 16.dp)) {
             Text(joinFacts(member.name, if (member.isSelf) stringResource(R.string.current_user) else null), fontWeight = FontWeight.SemiBold)
-            MutedText(member.email)
+            if (member.knownName != null) MutedText(member.email)
             if (member.isPending) {
                 val date = localDay(member.addedAt)?.let { LocalResources.current.formatDate(it) }
                 Text(if (date == null) stringResource(R.string.invited) else stringResource(R.string.invited_on, date), fontSize = 14.sp)

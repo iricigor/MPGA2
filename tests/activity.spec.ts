@@ -81,7 +81,7 @@ test("in the demo an invitation is copied, cancelled and written down", async ({
   expect(message).toContain("sign in as mira@example.com");
   expect(message).toContain(page.url());
 
-  await page.getByLabel("Name", { exact: true }).fill("Ivo Sample");
+  await page.getByLabel("Name (optional)").fill("Ivo Sample");
   await page.getByLabel("Email").fill("ivo@example.com");
   await page.getByRole("button", { name: "Give access" }).click();
   await expect(page.locator(".gallery-status")).toContainText("Galleb sends no email");

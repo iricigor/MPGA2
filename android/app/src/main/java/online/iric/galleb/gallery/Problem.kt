@@ -40,6 +40,7 @@ sealed interface Problem {
 
 internal const val PHOTO_MOVED = "photo_moved"
 internal const val PHOTO_EDITED = "photo_edited"
+internal const val ALREADY_MEMBER = "already_member"
 
 @Serializable
 data class PhotoPlace(val albumId: String, val photoId: String)
