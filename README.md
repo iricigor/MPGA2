@@ -646,8 +646,9 @@ receive it filter albums only.
   photos are read and skipped. In addition each step reads one row per album of that person,
   and all membership rows of the gallery when it looks for memberships under an earlier email
   address. **My favorites** also reads that person's favorites, and skips albums without any.
-  The total grows in proportion to the photos in the person's own albums, not to the whole
-  gallery. A search for `album` reads only that album.
+  So the total grows with the photos in the person's own albums, and other people's photos
+  add nothing; only the membership rows grow with the whole gallery. A search for `album`
+  reads neither those nor any other album.
 - **Limits:** a step ends after about 2,000 rows, 4 seconds or 50 results, whichever is first.
   A search for something rare in 10,000 photos takes about five steps.
 - Searching writes nothing, and the API does not log the words.
