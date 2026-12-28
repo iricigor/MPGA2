@@ -43,15 +43,17 @@ class GalleryApi(
         canCreateAlbums = false
         var canCreate = false
         var canViewStorage = false
+        var hasFavorites = false
         val items = list(url("albums")) {
             val page = json.decodeFromString<Page<AlbumJson>>(it)
             canCreate = canCreate || page.canCreate == true
+            hasFavorites = hasFavorites || page.favorites == true
             val storage = page.canViewStorage as? JsonPrimitive
             canViewStorage = storage != null && !storage.isString && storage.booleanOrNull == true
             page.map(AlbumJson::toAlbum)
         }.distinctBy(Album::id)
         canCreateAlbums = canCreate
-        return AlbumListing(items, canCreate, canViewStorage)
+        return AlbumListing(items, canCreate, canViewStorage, hasFavorites)
     }
 
     override suspend fun storage(): StorageUsage =
@@ -170,6 +172,32 @@ class GalleryApi(
         throw GalleryException(Problem.Failed(problem!!.status, DATES_NOT_SUPPORTED), e)
     }
 
+    override suspend fun describePhoto(albumId: String, photoId: String, description: Description): Photo {
+        val input = DescriptionInput(description.caption, description.tags, description.version)
+        return try {
+            change(url("albums", albumId, "photos", photoId, "description"), "PUT", jsonBody(input)) {
+                json.decodeFromString<DescribedJson>(it).photo.toPhoto()
+            }
+        } catch (e: GalleryException) {
+            if ((e.problem as? Problem.Failed)?.code != "description_changed") throw e
+            val latest = photo(albumId, photoId).description ?: throw e
+            throw GalleryException(Problem.DescriptionChanged(latest), e)
+        }
+    }
+
+    override suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean) {
+        val target = url("albums", albumId, "photos", photoId, "favorite")
+        if (isFavorite) change(target, "PUT", "{}".toRequestBody(JSON)) { } else change(target, "DELETE") { }
+    }
+
+    override suspend fun favorites(): List<Favorite> =
+        list(url("favorites")) { body ->
+            // Read twice, because a favorite is a photo with a few more fields.
+            val photos = json.decodeFromString<Page<PhotoJson>>(body)
+            val places = json.decodeFromString<Page<FavoriteJson>>(body).items
+            Page(photos.items.zip(places) { photo, place -> Favorite(photo.toPhoto(), place.albumId, place.albumTitle) }, photos.cursor)
+        }.distinctBy { it.photo.id }
+
     override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
         get(url("albums", albumId, "photos", photoId)) {
             json.decodeFromString<PhotoDetailsJson>(it).toDetails()
@@ -243,7 +271,7 @@ class GalleryApi(
         return when {
             reply.status == 401 -> Problem.SignedOut(error?.error)
             reply.status == 403 && error?.code == "no_membership" -> Problem.NoAccess
-            else -> Problem.Failed(reply.status, error?.error)
+            else -> Problem.Failed(reply.status, error?.error, error?.code)
         }
     }
 
@@ -256,6 +284,7 @@ private class Page<T>(
     val cursor: String? = null,
     val canCreate: Boolean? = null,
     val canViewStorage: JsonElement? = null,
+    val favorites: Boolean? = null,
 ) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
 }
@@ -303,13 +332,27 @@ private class PhotoJson(
     val digest: String = "",
     val properties: List<List<String>> = emptyList(),
     val uploader: Uploader? = null,
+    val caption: String? = null,
+    val tags: List<String> = emptyList(),
+    val descriptionVersion: Int = 0,
+    val canDescribe: Boolean = false,
+    val favorite: Boolean? = null,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
         captured = properties.find { it.firstOrNull() == DATE_TAKEN }?.getOrNull(1).orEmpty().asCaptured(),
         fileDate, uploadedAt, width, height, uploader, digest,
+        description = caption?.let { Description(it, tags, descriptionVersion, canDescribe) },
+        isFavorite = favorite,
     )
 }
+
+/** What a favorite tells in addition. */
+@Serializable
+private class FavoriteJson(val albumId: String, val albumTitle: String)
+
+@Serializable
+private class DescribedJson(val photo: PhotoJson)
 
 /** What a photo of the recycle bin tells in addition. */
 @Serializable
@@ -368,6 +411,9 @@ private class RoleInput(val role: Role)
 
 @Serializable
 private class DateInput(val photoIds: List<String>, val date: String)
+
+@Serializable
+private class DescriptionInput(val caption: String, val tags: List<String>, val version: Int)
 
 @Serializable
 private class DigestsInput(val digests: List<String>)

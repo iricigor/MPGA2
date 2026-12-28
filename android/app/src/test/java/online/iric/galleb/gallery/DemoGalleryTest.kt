@@ -153,6 +153,35 @@ class DemoGalleryTest {
     }
 
     @Test
+    fun `keeps captions, tags and favorites through the recycle bin`() = runBlocking {
+        val album = demo.createAlbum(input("Split")).id
+        val photo = add(album, "photo.jpg")
+        assertEquals(Description(canEdit = true), photo.description)
+        val saved = demo.describePhoto(album, photo.id, Description(" Dawn ", listOf(" Old  town", "old town", "Sea"), 0)).description
+        assertEquals(Description("Dawn", listOf("Old town", "Sea"), 1, canEdit = true), saved)
+        try {
+            demo.describePhoto(album, photo.id, Description("Dusk", version = 0))
+            fail("Expected a conflict")
+        } catch (e: GalleryException) {
+            assertEquals(Problem.DescriptionChanged(saved!!), e.problem)
+        }
+        for (invalid in listOf(
+            Description("a".repeat(CAPTION_LIMIT + 1)), Description(tags = List(TAG_LIMIT + 1) { "$it" }),
+            Description(tags = listOf("a".repeat(TAG_LENGTH + 1))),
+        )) assertEquals(400, failure { demo.describePhoto(album, photo.id, invalid.copy(version = 1)) }.status)
+
+        demo.setFavorite(album, photo.id, true)
+        val favorite = Favorite(photo.copy(description = saved, isFavorite = true), album, "Split")
+        assertEquals(listOf(favorite), demo.favorites())
+        demo.deletePhoto(album, photo.id)
+        assertEquals(emptyList<Favorite>(), demo.favorites())
+        demo.restorePhoto(album, photo.id)
+        assertEquals(listOf(favorite), demo.favorites())
+        demo.setFavorite(album, photo.id, false)
+        assertEquals(emptyList<Favorite>(), demo.favorites())
+    }
+
+    @Test
     fun `finds identical photos of the same album only`() = runBlocking {
         val album = demo.createAlbum(input()).id
         val other = demo.createAlbum(input()).id

@@ -66,11 +66,15 @@ class MenuState {
     var jump by mutableStateOf<Jump?>(null)
 }
 
-enum class MenuPlace { Albums, Album, Storage, Profile }
+enum class MenuPlace { Albums, Favorites, Album, Storage, Profile }
 
-/** @property onStorage null for users who may not see the storage. */
+/**
+ * @property onFavorites null when the gallery service has no favorites.
+ * @property onStorage null for users who may not see the storage.
+ */
 class MenuActions(
     val onAlbums: () -> Unit,
+    val onFavorites: (() -> Unit)?,
     val onAlbum: (Album) -> Unit,
     val onJump: (key: String?) -> Unit,
     val onStorage: (() -> Unit)?,
@@ -101,6 +105,11 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
                 isSelected = place == MenuPlace.Albums,
                 count = own.size,
             )
+        }
+        actions.onFavorites?.let { onFavorites ->
+            item(key = "favorites") {
+                MenuItem(stringResource(R.string.favorites), onFavorites, icon = R.drawable.star, isSelected = place == MenuPlace.Favorites)
+            }
         }
         if (months.isNotEmpty()) {
             item(key = "timeline") { MenuHeading(stringResource(R.string.timeline)) }

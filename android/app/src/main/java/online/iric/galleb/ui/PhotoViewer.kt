@@ -48,8 +48,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +68,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalResources
@@ -99,49 +103,69 @@ import online.iric.galleb.ui.theme.palette
 /** How long the buttons stay on a photo in full screen after the last touch. */
 private const val IDLE_MILLIS = 2500L
 
-/** Lies on photos of any color, with white on it. */
-private val overlay = Color(0xA6141414)
-
 /**
- * One photo on the whole screen. Swiping goes to the photos before and after it.
+ * One photo on the whole screen. Swiping goes to the photos before and after it, and so does a slideshow by itself.
  *
+ * @param album the one that a photo belongs to.
  * @param index the photo to begin with.
  * @param onShow tells which photo the user has swiped to.
+ * @param onDescribe is null when the user may not change the caption and the tags.
  * @param onEditDate is null when the user may not change the date.
+ * @param favorite is null when the gallery service has no favorites.
  * @param message stands above the photo.
  * @param menu more to do with the photo.
  */
 @Composable
 fun PhotoViewer(
-    album: Album,
+    album: (Photo) -> Album,
     photos: List<Photo>,
     index: Int,
     images: ImageLoader,
+    views: ViewSettings,
     details: (photoId: String) -> Loader<PhotoDetails>,
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
+    onDescribe: (() -> Unit)?,
     onEditDate: (() -> Unit)?,
+    favorite: FavoriteMark?,
     privacy: String?,
+    startsSlideshow: Boolean,
     message: @Composable () -> Unit = {},
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
 ) {
-    val currentPhotos by rememberUpdatedState(photos)
+    val slideshow = rememberSaveable(saver = Slideshow.Saver) {
+        Slideshow(isOn = startsSlideshow && photos.size > 1, first = photos[index].id)
+    }
+    val seed = if (slideshow.isOn && views.slideshowShuffle) slideshow.seed else null
+    val pages = remember(photos, slideshow.first, seed) {
+        if (seed == null) photos else shuffled(photos, slideshow.first, seed)
+    }
+    val currentPhotos by rememberUpdatedState(pages)
     val currentOnShow by rememberUpdatedState(onShow)
-    val pager = remember { PagerState(index) { currentPhotos.size } }
+    val shownId = remember { Ref<String>().apply { value = photos[index].id } }
+    // In another order the same photo is on another page.
+    val pager = remember(seed) {
+        PagerState(pages.indexOfFirst { it.id == shownId.value }.coerceAtLeast(0)) { currentPhotos.size }
+    }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page -> currentPhotos.getOrNull(page)?.let(currentOnShow) }
     }
 
-    val position = pager.currentPage.coerceIn(photos.indices)
-    val photo = photos[position]
+    val position = pager.currentPage.coerceIn(pages.indices)
+    val photo = pages[position]
+    SideEffect { shownId.value = photo.id }
+    val loaded = remember { mutableStateMapOf<String, Boolean>() }
     var showsOriginal by rememberSaveable(photo.id) { mutableStateOf(false) }
     var informationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var isFullScreen by rememberSaveable { mutableStateOf(false) }
+    var isExpanded by rememberSaveable { mutableStateOf(false) }
+    val isFullScreen = isExpanded || slideshow.isOn
     var fingers by remember { mutableIntStateOf(0) }
     // Counted too, as a finger can come and go before anything notices.
     var touches by remember { mutableIntStateOf(0) }
-    val showsControls = showsControls(isFullScreen, isTouched = fingers > 0, touches)
-    BackHandler { if (isFullScreen) isFullScreen = false else onClose() }
+    val isPaused = slideshow.isOn && !slideshow.isPlaying
+    val showsControls = showsControls(canHide = isFullScreen && !isPaused, isTouched = fingers > 0, touches)
+    fun leaveFullScreen() = if (slideshow.isOn) slideshow.stop() else isExpanded = false
+    BackHandler { if (isFullScreen) leaveFullScreen() else onClose() }
     if (isFullScreen) HiddenSystemBars()
 
     val title = stringResource(R.string.viewer)
@@ -149,6 +173,7 @@ fun PhotoViewer(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .then(if (slideshow.isPlaying) Modifier.keepScreenOn() else Modifier)
             .semantics { paneTitle = title }
             .background(if (isFullScreen) Color.Black else palette.page)
             .windowInsetsPadding(if (isFullScreen) WindowInsets() else edges.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -172,48 +197,85 @@ fun PhotoViewer(
         fun goTo(page: Int) {
             zoom.reset()
             val isNext = abs(page - pager.targetPage) == 1
+            // Android itself leaves out the animation for people who turned animations off.
             scope.launch { if (isNext) pager.animateScrollToPage(page) else pager.scrollToPage(page) }
+        }
+        if (slideshow.isPlaying) {
+            SlideshowTimer(photo, loaded[photo.id] == true, isHeld = fingers > 0 || zoom.isActive, views.slideshowSeconds) {
+                when {
+                    position < pages.lastIndex -> goTo(position + 1)
+                    views.slideshowRepeat -> goTo(0)
+                    else -> slideshow.end(photo)
+                }
+            }
         }
 
         val main = @Composable { modifier: Modifier ->
             Column(modifier) {
-                Stage(
-                    photos, pager, zoom,
-                    isStill = fingers > 1,
-                    showsControls,
-                    onStep = { goTo((pager.targetPage + it).mod(photos.size)) },
-                    onExit = if (isFullScreen) ({ isFullScreen = false }) else null,
-                    Modifier.weight(1f),
-                ) { page ->
-                    val variant = if (page == position && showsOriginal) PhotoVariant.Original else PhotoVariant.Preview
-                    ZoomablePhoto(
-                        image = PhotoImage(album.id, photos[page].id, variant),
-                        name = photos[page].name,
-                        images = images,
-                        zoom = if (page == position) zoom else null,
-                    )
+                Box(Modifier.weight(1f)) {
+                    Stage(
+                        pages, pager, zoom,
+                        isStill = fingers > 1,
+                        showsControls,
+                        onStep = { goTo((pager.targetPage + it).mod(pages.size)) },
+                        onExit = if (isFullScreen) ::leaveFullScreen else null,
+                        exitLabel = stringResource(if (slideshow.isOn) R.string.exit_slideshow else R.string.exit_full_screen),
+                        Modifier.fillMaxSize(),
+                    ) { page ->
+                        val shown = pages[page]
+                        val variant = if (page == position && showsOriginal) PhotoVariant.Original else PhotoVariant.Preview
+                        ZoomablePhoto(
+                            image = PhotoImage(album(shown).id, shown.id, variant),
+                            name = shown.name,
+                            images = images,
+                            zoom = if (page == position) zoom else null,
+                            onLoaded = { loaded[shown.id] = it },
+                        )
+                    }
+                    if (slideshow.isOn) {
+                        SlideshowPanel(
+                            slideshow, photo, views, showsControls,
+                            onPlay = {
+                                if (slideshow.hasEnded(photo)) goTo(0)
+                                slideshow.play()
+                            },
+                            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(edges),
+                        )
+                    }
                 }
-                if (photos.size > 1 && !isFullScreen && !isLow && (isWide || !showsInformation)) {
-                    Filmstrip(album.id, photos, position, images, onSelect = ::goTo)
+                if (pages.size > 1 && !isFullScreen && !isLow && (isWide || !showsInformation)) {
+                    Filmstrip(album, pages, position, images, onSelect = ::goTo)
                 }
             }
         }
         val panel = @Composable { modifier: Modifier ->
-            InformationPanel(photo, album, details(photo.id), images, onEditDate, privacy, modifier)
+            InformationPanel(photo, album(photo), details(photo.id), images, onDescribe, onEditDate, privacy, modifier)
         }
         Column(Modifier.fillMaxSize()) {
             if (!isFullScreen) {
+                val place = album(photo)
+                val startSlideshow = if (pages.size > 1) ({ slideshow.start(photo) }) else null
+                // Otherwise little of the name would be left.
+                val hasRoom = this@BoxWithConstraints.maxWidth >= 480.dp
                 Bar(
                     photo.name,
                     joinFacts(
-                        stringResource(R.string.viewer_position, position + 1, photos.size),
-                        if (photo.id == album.details?.coverPhotoId) stringResource(R.string.album_cover) else album.title,
+                        stringResource(R.string.viewer_position, position + 1, pages.size),
+                        if (photo.id == place.details?.coverPhotoId) stringResource(R.string.album_cover) else place.title,
                     ),
+                    favorite,
                     showsInformation,
                     onInformation = { informationChoice = !showsInformation },
-                    onFullScreen = { isFullScreen = true },
+                    onSlideshow = startSlideshow.takeIf { hasRoom },
+                    onFullScreen = { isExpanded = true },
                     onClose,
                 ) { close ->
+                    if (startSlideshow != null && !hasRoom) {
+                        MenuAction(stringResource(R.string.slideshow)) {
+                            close()
+                            startSlideshow()
+                        }
+                    }
                     MenuAction(stringResource(if (showsOriginal) R.string.view_preview else R.string.view_original)) {
                         close()
                         showsOriginal = !showsOriginal
@@ -236,17 +298,17 @@ fun PhotoViewer(
     }
 }
 
-/** Whether to show the buttons on the photo. In full screen they leave it alone after a while. */
+/** Whether to show the buttons on the photo. They leave it alone after a while where they [can][canHide]. */
 @Composable
-private fun showsControls(isFullScreen: Boolean, isTouched: Boolean, touches: Int): Boolean {
+private fun showsControls(canHide: Boolean, isTouched: Boolean, touches: Int): Boolean {
     var isIdle by remember { mutableStateOf(false) }
     val usesKeys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     // Longer, or forever, for people who need more time or a screen reader.
     val patience = LocalAccessibilityManager.current
         ?.calculateRecommendedTimeoutMillis(IDLE_MILLIS, containsControls = true) ?: IDLE_MILLIS
-    LaunchedEffect(isFullScreen, isTouched, touches, usesKeys) {
+    LaunchedEffect(canHide, isTouched, touches, usesKeys) {
         isIdle = false
-        if (isFullScreen && !isTouched && !usesKeys) {
+        if (canHide && !isTouched && !usesKeys) {
             delay(patience)
             isIdle = true
         }
@@ -270,8 +332,10 @@ private fun HiddenSystemBars() {
 private fun Bar(
     name: String,
     facts: String,
+    favorite: FavoriteMark?,
     showsInformation: Boolean,
     onInformation: () -> Unit,
+    onSlideshow: (() -> Unit)?,
     onFullScreen: () -> Unit,
     onClose: () -> Unit,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
@@ -283,6 +347,13 @@ private fun Bar(
             Text(name, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis, maxLines = 1)
             Text(facts, color = palette.muted, fontSize = 14.4.sp, overflow = TextOverflow.Ellipsis, maxLines = 1)
         }
+        if (favorite != null) {
+            IconAction(
+                if (favorite.isOn) R.drawable.star_filled else R.drawable.star,
+                stringResource(if (favorite.isOn) R.string.remove_favorite else R.string.add_favorite),
+                { favorite.onChange(!favorite.isOn) },
+            )
+        }
         IconAction(
             R.drawable.info,
             stringResource(R.string.properties),
@@ -291,6 +362,7 @@ private fun Bar(
                 .semantics { selected = showsInformation }
                 .background(if (showsInformation) palette.subtle else Color.Transparent, CircleShape),
         )
+        if (onSlideshow != null) IconAction(R.drawable.slideshow, stringResource(R.string.slideshow), onSlideshow)
         IconAction(R.drawable.expand, stringResource(R.string.full_screen), onFullScreen)
         Box {
             IconAction(R.drawable.more, stringResource(R.string.viewer_more), { isMenuOpen = true })
@@ -308,6 +380,7 @@ fun MenuAction(text: String, enabled: Boolean = true, onClick: () -> Unit) =
  *
  * @param isStill whether the pages stay in place, because two fingers enlarge the photo.
  * @param onExit is null outside of full screen.
+ * @param exitLabel tells what [onExit] leaves.
  */
 @Composable
 private fun Stage(
@@ -318,6 +391,7 @@ private fun Stage(
     showsControls: Boolean,
     onStep: (Int) -> Unit,
     onExit: (() -> Unit)?,
+    exitLabel: String,
     modifier: Modifier,
     page: @Composable (Int) -> Unit,
 ) {
@@ -343,10 +417,10 @@ private fun Stage(
                         onExit,
                         Modifier.align(Alignment.TopEnd).padding(12.dp).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.textButtonColors(overlay, Color.White),
+                        colors = ButtonDefaults.textButtonColors(photoOverlay, Color.White),
                     ) {
                         AppSymbol(R.drawable.shrink, size = 20.dp)
-                        Text(stringResource(R.string.exit_full_screen), Modifier.padding(start = 8.dp))
+                        Text(exitLabel, Modifier.padding(start = 8.dp))
                     }
                 }
             }
@@ -359,7 +433,7 @@ private fun StepButton(@DrawableRes icon: Int, description: String, onClick: () 
     IconButton(
         onClick,
         modifier.padding(horizontal = 12.dp).size(48.dp),
-        colors = IconButtonDefaults.iconButtonColors(overlay, Color.White),
+        colors = IconButtonDefaults.iconButtonColors(photoOverlay, Color.White),
     ) { AppSymbol(icon, description) }
 }
 
@@ -367,7 +441,13 @@ private val FRAME = 56.dp
 
 /** The photos around the one that is shown, which stays in the middle. */
 @Composable
-private fun Filmstrip(albumId: String, photos: List<Photo>, position: Int, images: ImageLoader, onSelect: (Int) -> Unit) {
+private fun Filmstrip(
+    album: (Photo) -> Album,
+    photos: List<Photo>,
+    position: Int,
+    images: ImageLoader,
+    onSelect: (Int) -> Unit,
+) {
     val strip = rememberLazyListState(position)
     LaunchedEffect(position, photos) { strip.animateScrollToItem(position) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -381,7 +461,7 @@ private fun Filmstrip(albumId: String, photos: List<Photo>, position: Int, image
                 val isShown = index == position
                 val description = stringResource(R.string.viewer_position, index + 1, photos.size)
                 Thumbnail(
-                    PhotoImage(albumId, photo.id, PhotoVariant.Thumbnail),
+                    PhotoImage(album(photo).id, photo.id, PhotoVariant.Thumbnail),
                     images,
                     Modifier
                         .size(FRAME)
@@ -401,6 +481,7 @@ private fun InformationPanel(
     album: Album,
     loader: Loader<PhotoDetails>,
     images: ImageLoader,
+    onDescribe: (() -> Unit)?,
     onEditDate: (() -> Unit)?,
     privacy: String?,
     modifier: Modifier,
@@ -415,6 +496,7 @@ private fun InformationPanel(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            photo.description?.let { DescriptionSection(it, onDescribe) }
             Heading(stringResource(R.string.properties), 17.6.sp)
             val date = album.details?.let { photoDate(photo, it) }
             Column {

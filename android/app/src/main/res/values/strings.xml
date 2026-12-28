@@ -378,6 +378,50 @@
     <string name="uploader_self">You</string>
     <string name="uploader_unknown">Unknown</string>
 
+    <!-- Captions and tags -->
+    <string name="caption_and_tags">Caption and tags</string>
+    <string name="add_description">Add caption and tags</string>
+    <string name="edit_description">Edit caption and tags</string>
+    <string name="caption">Caption</string>
+    <string name="caption_advice">Everyone in the album can read it. Up to %1$d characters.</string>
+    <string name="tags">Tags</string>
+    <string name="tags_are">Tags: %1$s</string>
+    <string name="tags_advice">Separate tags with a comma or Enter. Up to %1$d.</string>
+    <string name="tag_too_long">Enter tags of up to %1$d characters.</string>
+    <string name="too_many_tags">Use at most %1$d tags.</string>
+    <string name="tag_suggestions">Tags already used in this album</string>
+    <string name="remove_tag">Remove tag</string>
+    <string name="description_changed">Someone else changed this photo in the meantime, so yours is not saved yet. Save again to replace their version.</string>
+    <string name="their_description">Their version</string>
+    <string name="their_description_empty">They removed the caption and tags.</string>
+    <string name="keep_theirs">Keep theirs</string>
+
+    <!-- Favorites -->
+    <string name="favorites">Favorites</string>
+    <string name="add_favorite">Add to your favorites</string>
+    <string name="remove_favorite">Remove from your favorites</string>
+    <string name="is_favorite">In your favorites</string>
+    <string name="favorites_problem">Your favorites were not changed. %1$s</string>
+    <plurals name="favorites_from">
+        <item quantity="one">%1$s from %2$d album</item>
+        <item quantity="other">%1$s from %2$d albums</item>
+    </plurals>
+    <string name="favorites_private">Only you can see this page</string>
+    <string name="favorites_empty">No favorites yet. Open a photo and choose the star to keep it here.</string>
+    <string name="show_in_album">Show in album</string>
+
+    <!-- Slideshow -->
+    <string name="slideshow">Slideshow</string>
+    <string name="exit_slideshow">Exit slideshow</string>
+    <string name="slideshow_play">Play</string>
+    <string name="slideshow_pause">Pause</string>
+    <string name="slideshow_seconds">%1$d s</string>
+    <string name="slideshow_seconds_per_photo">%1$d seconds per photo</string>
+    <string name="slideshow_shuffle">Shuffle</string>
+    <string name="slideshow_repeat">Repeat</string>
+    <string name="slideshow_captions">Captions</string>
+    <string name="slideshow_ended">That was the last photo.</string>
+
     <!-- Links -->
     <string name="copy_link">Copy link</string>
     <string name="share_link">Share link</string>

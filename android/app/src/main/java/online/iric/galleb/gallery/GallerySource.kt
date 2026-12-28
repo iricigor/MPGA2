@@ -39,6 +39,17 @@ interface GallerySource {
     suspend fun setPhotoDate(albumId: String, photoIds: List<String>, date: String)
 
     /**
+     * Saves the caption and the tags of a photo. Fails with [Problem.DescriptionChanged] when someone else did so after
+     * the version of the [description].
+     */
+    suspend fun describePhoto(albumId: String, photoId: String, description: Description): Photo
+
+    suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean)
+
+    /** The photos that the user marked in all albums that they can still open. */
+    suspend fun favorites(): List<Favorite>
+
+    /**
      * Adds a photo.
      *
      * @param batch identifies the photo together with [index], so that trying again does not add it twice.

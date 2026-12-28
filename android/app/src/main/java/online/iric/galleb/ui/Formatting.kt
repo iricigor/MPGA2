@@ -93,6 +93,7 @@ fun Problem.text(): String = when (this) {
     Problem.NoAccess -> stringResource(R.string.no_access_title)
     is Problem.SignedOut -> message ?: stringResource(R.string.problem_signed_out)
     is Problem.Failed -> message ?: stringResource(R.string.problem_failed, status)
+    is Problem.DescriptionChanged -> stringResource(R.string.description_changed)
     Problem.InvalidResponse -> stringResource(R.string.problem_invalid_response)
 }
 

@@ -75,9 +75,10 @@ class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) 
     }
 }
 
+/** @param album the one that a photo belongs to. */
 fun LazyGridScope.photos(
     lines: List<PhotoLine>,
-    album: Album,
+    album: (Photo) -> Album,
     images: ImageLoader,
     attempt: Int,
     views: ViewSettings,
@@ -101,7 +102,7 @@ fun LazyGridScope.photos(
                 Arrangement.spacedBy(PHOTO_GAP),
             ) {
                 line.photos.forEach { photo ->
-                    PhotoCell(photo, album.id, images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp))
+                    PhotoCell(photo, album(photo).id, images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp))
                 }
             }
         }
@@ -109,12 +110,12 @@ fun LazyGridScope.photos(
 }
 
 @Composable
-private fun MonthHeading(period: Period<Photo>, album: Album, selection: Selection) {
+private fun MonthHeading(period: Period<Photo>, album: (Photo) -> Album, selection: Selection) {
     val resources = LocalResources.current
     val label = resources.periodLabel(period.key)
     val hint = remember(period, album, resources) {
-        val details = album.details
-        if (period.key == null || details == null) "" else resources.estimateHint(period.items.map { photoDate(it, details) })
+        if (period.key == null) return@remember ""
+        resources.estimateHint(period.items.mapNotNull { photo -> album(photo).details?.let { photoDate(photo, it) } })
     }
     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -177,6 +178,7 @@ private fun PhotoCell(
                 }
             }
         }
+        if (photo.isFavorite == true) FavoriteBadge(Modifier.align(Alignment.TopEnd))
         UploaderBadge(photo, views, images, interactions, Modifier.align(Alignment.BottomStart))
     }
 }
