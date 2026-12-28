@@ -14,6 +14,7 @@ import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
+import { createDropUpload } from "./drop-upload";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
 import { createFacePanel } from "./face-panel";
@@ -34,9 +35,11 @@ import type { OverviewPage, OverviewPageOptions } from "./overview-page";
 import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
 import { createPhotoGrid } from "./photo-grid";
 import type { PhotoSelection, SelectionAction } from "./photo-grid";
+import { visibleThumbnail } from "./photo-motion";
 import { readMetadata } from "./photo-properties";
 import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
+import type { PhotoViewer } from "./photo-viewer";
 import { createRecognitionPages } from "./recognition/recognition-pages";
 import { binView } from "./recycle-bin";
 import { settingsView } from "./settings-view";
@@ -161,7 +164,10 @@ export function startGallery(
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
-  const uploads = createUploadHistory();
+  const uploads = createUploadHistory(store.persistent ? "Uploading" : "Adding");
+  /** The album on screen that takes dropped photos. */
+  let dropAlbumId = "";
+  let openedViewer: PhotoViewer | undefined;
   const thumbnails = createThumbnails();
   // The sidebar outlives each page, and so do its small covers.
   const sidebarThumbnails = createThumbnails();
@@ -271,6 +277,7 @@ export function startGallery(
     searchPage = undefined;
     overviewPage?.dispose();
     overviewPage = undefined;
+    dropAlbumId = "";
     // The settings page borrows the appearance button; it must survive the page.
     if (appearance && content.contains(appearance)) appearancePosition?.append(appearance);
     content.removeAttribute("aria-busy");
@@ -619,6 +626,16 @@ export function startGallery(
       dialog.close();
       dialog.remove();
     });
+  }
+
+  const thumbnailOf = (photoId: string) =>
+    visibleThumbnail(content.querySelector<HTMLImageElement>(`[data-photo-id="${CSS.escape(photoId)}"] img`));
+
+  function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
+    openDialog(viewer.dialog);
+    openedViewer = viewer;
+    if (slideshow) viewer.startSlideshow();
+    else viewer.appear(thumbnailOf(photoId));
   }
 
   function backButton(label: string, target: View): HTMLElement {
@@ -1210,8 +1227,15 @@ export function startGallery(
     const uploadNote = canEdit && store.persistent ? [el("p", { className: "muted upload-note" },
       "Add JPEG, PNG, WebP or HEIC photos up to 25 MB and 50 megapixels. Members can see the originals, including GPS details.")] : [];
     if (album.photos.length === 0) {
-      setContent(...header, el("div", { className: "empty-state" },
-        el("p", {}, canEdit ? "This album is empty. Add photos from your device." : "This album is empty."), ...uploadNote));
+      setContent(...header, ...(canEdit ? [
+        el("button", { type: "button", className: "drop-area", onclick: () => picker.click() },
+          icon("upload"),
+          el("strong", { className: "for-mouse" }, "Drop photos here or click to upload"),
+          el("strong", { className: "for-touch" }, "Tap to upload photos"),
+          el("span", {}, "This album is empty.")),
+        ...uploadNote,
+      ] : [el("div", { className: "empty-state" }, el("p", {}, "This album is empty."))]));
+      if (canEdit) dropAlbumId = album.id;
       return;
     }
     if (selection.albumId !== album.id) {
@@ -1246,6 +1270,7 @@ export function startGallery(
     });
     setContent(...header, grid.element, ...uploadNote);
     photoGrid = grid;
+    if (canEdit) dropAlbumId = album.id;
   }
 
   /** Shows the photos from the first one, unless there is nothing to move on to. */
@@ -1643,8 +1668,7 @@ export function startGallery(
       onCopyLink: async (id) => (await copyLink({ albumId: shown(id)?.albumId ?? "", photoId: id })).message,
       onClose: () => history.back(),
     });
-    openDialog(viewer.dialog);
-    if (slideshow) viewer.startSlideshow();
+    showViewer(viewer, photoId, slideshow);
   }
 
   /** Shows the photos of an album, or only those of somebody who is tagged there. */
@@ -1731,8 +1755,7 @@ export function startGallery(
       // Opening added a history entry, so closing goes back over it.
       onClose: () => history.back(),
     });
-    openDialog(viewer.dialog);
-    if (slideshow) viewer.startSlideshow();
+    showViewer(viewer, photoId, slideshow);
   }
 
   async function refreshUploads(id: string) {
@@ -1740,7 +1763,10 @@ export function startGallery(
     const current = navigation;
     try {
       await store.loadAlbum?.(id);
-      if (active && navigation === current) render();
+      if (!active || navigation !== current) return;
+      const hadFocus = document.activeElement?.classList.contains("drop-area");
+      render();
+      if (hadFocus) content.querySelector<HTMLElement>(".drop-area, .button.primary")?.focus();
     } catch (error) {
       if (!active || navigation !== current) return;
       if (error instanceof GalleryApiError && error.noAccess) {
@@ -1757,14 +1783,19 @@ export function startGallery(
   async function addPhotos(albumId: string, files: File[]): Promise<void> {
     const title = store.album(albumId)?.title;
     if (!files.length || title === undefined) return;
-    announce("Checking for duplicates…");
-    const digests: string[] = [];
-    // One at a time, because each file is held in memory.
-    for (const file of files) digests.push(await fileDigest(file));
-    // Without an answer, files that were chosen twice are still pointed out.
-    const known = await Promise.resolve(store.findPhotos(albumId, digests.filter(Boolean))).catch(() => []);
-    if (!active) return;
     announce("");
+    const prepared = uploads.prepare(files.length);
+    const digests: string[] = [];
+    let known: Awaited<ReturnType<typeof store.findPhotos>> = [];
+    try {
+      // One at a time, because each file is held in memory. A file that is too large is refused anyway.
+      for (const file of files) digests.push(store.persistent && file.size > 25 * 1024 * 1024 ? "" : await fileDigest(file));
+      // Without an answer, files that were chosen twice are still pointed out.
+      known = await Promise.resolve(store.findPhotos(albumId, digests.filter(Boolean))).catch(() => []);
+    } finally {
+      prepared();
+    }
+    if (!active) return;
     const matches = matchFiles(files.map(({ name }, index) => ({ name, digest: digests[index] })), known);
     if (!matches.some(Boolean)) return uploadPhotos(albumId, files, digests);
     openDialog(duplicateFilesDialog({
@@ -1807,7 +1838,7 @@ export function startGallery(
       await refresh();
       return;
     }
-    announce("Adding photos…");
+    const progress = uploads.track(files.length);
     const accepted: Omit<Photo, "id">[] = [];
     const rejected: string[] = [];
     for (const [index, file] of files.entries()) {
@@ -1816,6 +1847,7 @@ export function startGallery(
       const usable = file.type.startsWith("image/") && (await canDisplay(url));
       if (!active) {
         URL.revokeObjectURL(url);
+        progress.done();
         return;
       }
       if (usable) {
@@ -1833,7 +1865,9 @@ export function startGallery(
         photoUrls.delete(url);
         rejected.push(file.name);
       }
+      progress.finished(index);
     }
+    progress.done();
 
     if (!store.addPhotos) throw new Error("Missing demo photo store.");
     store.addPhotos(albumId, accepted);
@@ -2026,6 +2060,8 @@ export function startGallery(
         ? view.photoId
         : undefined;
     if (!closedPhotoId) {
+      openedViewer?.finishClose();
+      openedViewer = undefined;
       if (searchPage && next.name === "search" && !next.photoId && !("photoId" in view && view.photoId)) {
         view = next;
         searchPage.change(next.query);
@@ -2038,12 +2074,15 @@ export function startGallery(
     }
     // Only the viewer closed: keep the page as it was, including scrolling.
     view = next;
+    openedViewer?.beginClose();
     closeDialogs();
     // Unless a photo is no longer one of the favorites shown there.
     if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
     searchPage?.refresh();
     (content.querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`) ??
       content.querySelector<HTMLElement>("h1"))?.focus();
+    openedViewer?.finishClose(thumbnailOf(closedPhotoId));
+    openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
   }
 
@@ -2062,6 +2101,7 @@ export function startGallery(
     sidebarThumbnails.clear();
     shell.dispose();
     uploads.clear();
+    dropUpload.dispose();
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -2072,7 +2112,15 @@ export function startGallery(
   const logOut = (): void => leave(onLogout);
 
   const main = el("div", { className: "gallery-main" }, notice,
-    el("div", { className: "gallery-notices" }, status, ...download.elements, ...recognition.elements), content, ...uploads.elements);
+    el("div", { className: "gallery-notices" }, status, uploads.panel, ...download.elements, ...recognition.elements), content, ...uploads.elements);
+  const dropUpload = createDropUpload({
+    target: main,
+    albumTitle: () => container.querySelector("dialog[open]") ? undefined : store.album(dropAlbumId)?.title,
+    onDrop: (files, hasFolder) => {
+      void addPhotos(dropAlbumId, files);
+      if (hasFolder) announce("Folders cannot be added. Drop the photos inside them instead.", true);
+    },
+  });
   const shell = createShell(container, {
     main,
     foot: [profileButton, healthIndicator],

@@ -1,5 +1,6 @@
 import { el } from "./dom";
 import type { Album, UploadProgress, UploadState } from "./store";
+import { createUploadPanel } from "./upload-panel";
 
 interface Entry {
   readonly albumId: string;
@@ -14,8 +15,11 @@ const labels: readonly (readonly [UploadState, string])[] = [
   ["active", "in progress"],
 ];
 
-/** One entry per selected file, kept in memory for as long as the gallery stays open. */
-export function createUploadHistory() {
+/**
+ * One entry per selected file, kept in memory for as long as the gallery stays open. The panel follows
+ * only the files that were added or retried together.
+ */
+export function createUploadHistory(verb: "Uploading" | "Adding") {
   const entries = new Set<Entry>();
   const summary = el("summary");
   const list = el("ul", { className: "upload-list" });
@@ -26,23 +30,34 @@ export function createUploadHistory() {
   const announcer = el("p", { className: "visually-hidden" });
   announcer.setAttribute("role", "status");
 
+  const panel = createUploadPanel({
+    verb,
+    announce: (message) => { announcer.textContent = message; },
+    summary: () => summary.textContent ?? "",
+    onShowFiles: () => {
+      details.open = true;
+      footer.scrollIntoView({ block: "nearest" });
+      summary.focus();
+    },
+  });
+
   function update(): void {
     const text = labels.flatMap(([state, label]) => {
       const total = [...entries].filter((entry) => entry.state === state).length;
       return total ? [`${total} ${label}`] : [];
     }).join(" · ");
-    if (summary.textContent !== text) {
-      summary.textContent = text;
-      announcer.textContent = text && `Photo uploads: ${text}`;
-    }
+    summary.textContent = text;
+    if (!text) announcer.textContent = "";
     footer.hidden = entries.size === 0;
     if (footer.hidden) details.open = false;
+    panel.update();
   }
 
   function remove(unwanted: (entry: Entry) => boolean): void {
     for (const entry of entries) {
       if (!unwanted(entry)) continue;
       entries.delete(entry);
+      panel.remove([entry]);
       entry.row.remove();
     }
     update();
@@ -50,6 +65,25 @@ export function createUploadHistory() {
 
   return {
     elements: [footer, announcer],
+    panel: panel.element,
+    prepare: panel.prepare,
+
+    /** Counts files that need no entry of their own. The panel goes away when they are done. */
+    track(total: number): { finished: (index: number) => void; done: () => void } {
+      const items = Array.from({ length: total }, () => ({ state: "active" as UploadState }));
+      panel.add(items);
+      panel.update();
+      return {
+        finished: (index) => {
+          items[index].state = "succeeded";
+          if (items.some(({ state }) => state === "active")) panel.update();
+        },
+        done: () => {
+          panel.remove(items);
+          panel.update();
+        },
+      };
+    },
 
     /** Adds the selected files; onRetried runs after each manual retry finishes. */
     add(album: Album, files: readonly File[], onRetried: () => Promise<void>): UploadProgress {
@@ -63,10 +97,12 @@ export function createUploadHistory() {
         list.append(row);
         return { entry, message, name: file.name };
       });
+      panel.add(added.map(({ entry }) => entry), true);
       update();
 
       return (index, text, state, retry) => {
         const { entry, message, name } = added[index];
+        if (state === "active" && entry.state !== "active" && entries.has(entry)) panel.add([entry], true);
         entry.state = state;
         message.textContent = text;
         message.classList.toggle("upload-error", state === "failed");

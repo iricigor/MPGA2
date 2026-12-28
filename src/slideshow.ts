@@ -132,10 +132,17 @@ export function createSlideshow({ ids, currentId, go, onEnd, onChange }: Slidesh
     neighbour: (step: number) => order.neighbour(ids(), currentId(), step, true),
     photoShown(shown: HTMLImageElement): void {
       image = shown;
-      shown.addEventListener("load", () => {
+      if (shown.complete && shown.naturalWidth > 0) {
+        // It was loaded ahead. Reading the style first lets it fade in all the same.
+        void getComputedStyle(shown).opacity;
         shown.classList.add("is-loaded");
-        if (image === shown) wait();
-      });
+      } else {
+        shown.addEventListener("load", () => {
+          if (image !== shown) return;
+          shown.classList.add("is-loaded");
+          wait();
+        }, { once: true });
+      }
       wait();
     },
   };

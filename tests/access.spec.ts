@@ -426,6 +426,8 @@ test("in the demo, deleted photos can be restored and identical files are pointe
     await expect(dialog).toContainText(`"${name}" will be moved to the recycle bin of "Trip" and can be restored for 30 days.`);
     await dialog.getByRole("button", { name: "Delete photo" }).click();
     await page.locator("dialog.viewer").getByRole("button", { name: "Close" }).click();
+    // Closing goes back in the history, which finishes later.
+    await expect(page).not.toHaveURL(/\/photos\//);
     await expect(status).toHaveText(`"${name}" moved to the recycle bin.`);
   };
   await page.locator(".photos-view").getByAltText("B.png", { exact: true }).click();
@@ -674,7 +676,7 @@ test("editors choose the album cover in the photo viewer; readers only see it", 
   await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/preview$/);
   await expect(button).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".viewer-image")).toHaveCount(0);
+  await expect(page.locator("dialog.viewer")).toHaveCount(0);
   await page.goBack();
   await expect(card).toHaveAttribute("src", /second\/thumbnail$/);
 
