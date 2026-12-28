@@ -1,6 +1,7 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
+import type { Place } from "./addresses.ts";
 import { DescriptionConflict, ValidationError, roles } from "./store.ts";
-import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
@@ -18,10 +19,13 @@ export class GalleryApiError extends Error {
   readonly noAccess: boolean;
   /** Tells apart refusals with the same status, where the service does. */
   readonly code: string;
-  constructor(status: number, message: string, code = "") {
+  /** Where a moved photo is now, for members of that album. */
+  readonly movedTo?: Place;
+  constructor(status: number, message: string, code = "", movedTo?: Place) {
     super(message);
     this.status = status;
     this.code = code;
+    this.movedTo = movedTo;
     this.noAccess = status === 403 && code === "no_membership";
   }
 }
@@ -59,6 +63,24 @@ function personFrom(value: unknown): Uploader {
   if (!object(value)) invalid();
   return { id: string(value.id), name: string(value.name), isSelf: value.isSelf === true, imageUrl: picture(value.imageUrl) };
 }
+function albumNameFrom(value: unknown): { id: string; title: string } | null {
+  return object(value) ? { id: string(value.id), title: string(value.title) } : null;
+}
+function placeFrom(value: unknown): Place | undefined {
+  return object(value) && typeof value.albumId === "string" && typeof value.photoId === "string"
+    ? { albumId: value.albumId, photoId: value.photoId } : undefined;
+}
+function moveFrom(value: unknown): MoveResult {
+  if (!object(value)) invalid();
+  const id = string(value.id);
+  if (value.status === "moved") return { id, status: "moved" };
+  return value.status === "skipped" ? { id, status: "skipped", reason: value.reason === "forbidden" ? "forbidden" : "gone" }
+    : { id, status: "failed" };
+}
+/** Worth another attempt: the service was busy or out of reach. */
+const isTransient = (error: unknown): boolean => error instanceof GalleryApiError
+  ? error.status >= 500 || [408, 429].includes(error.status)
+  : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
 function activityFrom(value: unknown): ActivityEntry {
   if (!object(value) || Number.isNaN(Date.parse(string(value.at)))) invalid();
   const role = (item: unknown) => roleValue(item) ? item : undefined;
@@ -68,6 +90,7 @@ function activityFrom(value: unknown): ActivityEntry {
     photoIds: Array.isArray(value.photoIds) ? value.photoIds.map(string) : undefined,
     role: role(value.role), previousRole: role(value.previousRole), invited: value.invited === true,
     title: optional(value.title), previousTitle: optional(value.previousTitle), date: optional(value.date),
+    album: value.album === undefined ? undefined : albumNameFrom(value.album),
   };
 }
 function descriptionFrom(value: ObjectValue): Pick<Photo, "caption" | "tags" | "descriptionVersion" | "canDescribe"> {
@@ -154,7 +177,8 @@ export function createApiStore(
       if (object(value) && fields.some((field) => field === value.field)) {
         throw new ValidationError(value.field as Field, message);
       }
-      throw new GalleryApiError(response.status, message, object(value) ? optional(value.code) : undefined);
+      throw new GalleryApiError(response.status, message, object(value) ? optional(value.code) : undefined,
+        object(value) ? placeFrom(value.movedTo) : undefined);
     }
     return value;
   }
@@ -221,10 +245,7 @@ export function createApiStore(
               break;
             } catch (error) {
               if (session.signal.aborted) return;
-              const transient = error instanceof GalleryApiError
-                ? error.status >= 500 || [408, 429].includes(error.status)
-                : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
-              if (transient && attempt < 2) {
+              if (isTransient(error) && attempt < 2) {
                 await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
                 continue;
               }
@@ -254,7 +275,7 @@ export function createApiStore(
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
-      activityDays: pixels(value.activityDays),
+      activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -266,7 +287,7 @@ export function createApiStore(
     return {
       id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
-      width: pixels(value.width), height: pixels(value.height), digest: optional(value.digest), ...datesFrom(value),
+      width: pixels(value.width), height: pixels(value.height), size: pixels(value.size), digest: optional(value.digest), ...datesFrom(value),
       uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
       ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
       reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
@@ -551,6 +572,34 @@ export function createApiStore(
         }));
       }
       return found;
+    },
+    async movePhotos(id, photoIds, targetAlbumId) {
+      const move = () => request(`${path(id)}/move`, "POST", { photoIds, targetAlbumId }, undefined, 30_000);
+      // A repeated request only finishes what the first one left undone.
+      const result = await move().catch((error: unknown) => isTransient(error) && !session.signal.aborted ? move() : Promise.reject(error));
+      if (!object(result) || !Array.isArray(result.items)) invalid();
+      const items = result.items.map(moveFrom);
+      const left = new Set(items.filter(({ status }) => status !== "failed").map((item) => item.id));
+      for (const item of items) {
+        if (item.reason === "forbidden") left.delete(item.id);
+        if (item.status !== "moved") continue;
+        deletedPhotos.add(`${id}/${item.id}`);
+        forgetLinks(`${path(id)}/photos/${encodeURIComponent(item.id)}`);
+      }
+      favorites = favorites.filter((photo) => photo.albumId !== id || !left.has(photo.id));
+      const source = requireAlbum(id);
+      replace({ ...albumFrom(result.album), users: source.users, photos: source.photos.filter((photo) => !left.has(photo.id)) });
+      const target = albums.find((album) => album.id === targetAlbumId);
+      if (target) replace({ ...albumFrom(result.target), users: target.users, photos: target.photos });
+      return items;
+    },
+    async findMoved(id, photoId) {
+      try {
+        await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`);
+      } catch (error) {
+        if (error instanceof GalleryApiError && error.code === "photo_moved") return { place: error.movedTo };
+      }
+      return undefined;
     },
     async deleteAlbum(id): Promise<Deletion> {
       let result: unknown;

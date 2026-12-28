@@ -20,7 +20,7 @@ function ago(days: number, hours: number, minutes: number): string {
   return time.toISOString();
 }
 
-/** The in-memory gallery of the demo, with one album shared by fictional people. */
+/** The in-memory gallery of the demo, with albums shared by fictional people. */
 export function createDemoStore(signedInUser: Omit<User, "id">) {
   const store = createStore(signedInUser);
   const album = store.createAlbum({
@@ -82,9 +82,28 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { type: "album-renamed", at: ago(2, 21, 10), actor: nora, title: album.title, previousTitle: "Weekend" },
     { type: "member-added", at: ago(1, 20, 15), actor: self, person: mira, role: "Reader" },
   ]);
-  // Hashing is asynchronous, but takes less time than opening the album.
-  for (const sample of store.album(album.id)?.photos ?? []) {
+  addGarden();
+  // Hashing is asynchronous, but takes less time than opening an album.
+  for (const sample of store.albums().flatMap(({ photos }) => photos)) {
     if (sample.file) void fileDigest(sample.file).then((digest) => Object.assign(sample, { digest }));
   }
   return store;
+
+  /** A second album, so that photos can move from one to the other. */
+  function addGarden(): void {
+    const garden = store.createAlbum({
+      title: "Sample garden", description: "A small album with other members.", location: "Sampleton", date: "2025-06",
+    });
+    const { id } = store.addUser(garden.id, {
+      name: "Iva Sample", email: "iva@example.com", role: "Reader", pending: false, addedAt: ago(20, 10, 0),
+    });
+    store.addPhotos(garden.id, [
+      photo("Behind the house.svg", "2025-06-21", ago(20, 10, 30),
+        landscape("#d8ecc8", "#fff3c4", "#7fa36b", "#54783f", 1100, 800)),
+    ]);
+    store.setActivity(garden.id, [
+      { type: "member-added", at: ago(20, 10, 0), actor: self, person: { id, name: "Iva Sample", isSelf: false }, role: "Reader" },
+      { type: "photos-added", at: ago(20, 10, 30), actor: self, photoIds: store.album(garden.id)!.photos.map((item) => item.id) },
+    ]);
+  }
 }
