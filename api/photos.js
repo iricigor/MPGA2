@@ -133,12 +133,19 @@ function listRows(table, filter) {
 }
 const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'`;
 
+/** Everybody's favorites have keys of this form; see favorites.js. */
+const favorites = withPrefix("f!");
+
 /**
- * Removes a deleted photo's blobs, then keeps an ID-only tombstone so that a
- * replayed upload cannot restore it. Safe to repeat after a partial failure.
+ * Removes a deleted photo's blobs and favorites, then keeps an ID-only tombstone so that
+ * a replayed upload cannot restore it. Safe to repeat after a partial failure.
  */
 async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
   if (blobPrefix) await media.remove(blobPrefix);
+  for await (const favorite of listRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`)) {
+    // The person may be removing it at the same time.
+    await table.deleteEntity(partitionKey, favorite.rowKey).catch((error) => { if (!isStatus(error, 404)) throw error; });
+  }
   try {
     await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
   } catch (error) {
@@ -190,6 +197,8 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
     await remove(row);
   });
   await each(withPrefix(batchKey(marker.id, "")), remove);
+  // After the photos, because marking one needs its row.
+  await each(`${favorites} and albumId eq '${marker.id}'`, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
   if (complete) await remove(marker).catch((error) => { if (!isStatus(error, 404)) throw error; });

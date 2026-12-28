@@ -1,3 +1,4 @@
+import { createDescriptionPanel } from "./description-panel";
 import { el } from "./dom";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -7,7 +8,8 @@ import type { BestDate } from "./photo-dates";
 import { formatBytes, readMetadata } from "./photo-properties";
 import type { Property } from "./photo-properties";
 import { preference } from "./preferences";
-import type { Photo } from "./store";
+import { createSlideshow } from "./slideshow";
+import type { Description, Photo } from "./store";
 import { createThumbnails } from "./thumbnails";
 import { uploadDetails } from "./uploader";
 
@@ -15,18 +17,28 @@ interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
   photos: () => readonly Photo[];
   photoId: string;
-  albumTitle: () => string;
+  albumTitle: (photo: Photo) => string;
+  /** Names the row of small photos. */
+  collection?: string;
   dateOf: (photo: Photo) => BestDate | undefined;
   coverId: () => string | undefined;
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
   /** Asks for a date and calls `onSaved` once `photos` has it. Omitted when the user may not edit. */
   onEditDate?: (photo: Photo, onSaved: () => void) => void;
+  /** Saves the favorite mark, which `photos` then has. */
+  onFavorite: (photo: Photo, favorite: boolean) => Promise<void>;
+  /** Tags to suggest, most used first. */
+  knownTags?: () => readonly string[];
+  /** Saves the caption and tags. Omitted where they are only shown. */
+  onDescribe?: (photo: Photo, description: Description, version: number) => Promise<Photo>;
+  /** Leads to the photo in its album, from a list that crosses albums. */
+  onOpenAlbum?: (photo: Photo) => void;
   onShow: (photoId: string) => void;
   /** Copies the address of the photo and returns what to say about it. */
   onCopyLink: (photoId: string) => Promise<string>;
   /** Asks for confirmation and calls `onDeleted` once the photo has left `photos`. */
-  onDelete: (photo: Photo, onDeleted: () => void) => void;
+  onDelete?: (photo: Photo, onDeleted: () => void) => void;
   onClose: () => void;
   /** Shown under the photo information. */
   privacyNote?: string;
@@ -34,8 +46,8 @@ interface ViewerOptions {
 
 const idleDelay = 2500;
 
-/** Creates a dialog that fills the window with one photo at a time. */
-export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
+/** Creates a dialog that fills the window with one photo at a time. The slideshow needs it to be open. */
+export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogElement; startSlideshow: () => void } {
   let photoId = options.photoId;
   let latestRead = 0;
   const information = preference("photo-information", ["automatic", "open", "closed"], "automatic");
@@ -56,13 +68,15 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
 
   const { button: original, text: originalText } = tool("View original", "original", () => {});
   original.hidden = true;
+  const { button: favoriteButton } = tool("Favorite", "star", () => void setFavorite());
+  const { button: slideshowButton } = tool("Slideshow", "slideshow", () => startSlideshow());
   const { button: linkButton } = tool("Copy link", "link", () => void copyLink());
   const { button: informationButton } = tool("Info", "info", () => {
     information.value = panel.hidden ? "open" : "closed";
     showPanel(panel.hidden);
   });
   const { button: fullScreenButton } = tool("Full screen", "expand", () => void enterFullScreen());
-  const { button: closeButton } = tool("Close", "close", () => dialog.close());
+  const { button: closeButton } = tool("Close", "close", () => { if (mayLeave()) dialog.close(); });
   closeButton.autofocus = true;
 
   let savingCover = false;
@@ -83,6 +97,18 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       });
     },
   }, "Edit date");
+  const description = createDescriptionPanel({
+    current: () => current(),
+    knownTags: () => options.knownTags?.() ?? [],
+    save: options.onDescribe,
+  });
+  const albumButton = el("button", {
+    type: "button", className: "button", hidden: !options.onOpenAlbum,
+    onclick: () => {
+      const photo = current();
+      if (photo) options.onOpenAlbum?.(photo);
+    },
+  }, "Show in album");
   const upload = el("dl", { className: "viewer-upload" });
   const properties = el("div", { className: "viewer-properties" });
 
@@ -92,7 +118,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       const before = options.photos();
       const index = before.findIndex((photo) => photo.id === photoId);
       if (!before[index]) return;
-      options.onDelete(before[index], () => {
+      options.onDelete?.(before[index], () => {
         if (!dialog.open) return;
         if (photoId !== before[index].id) {
           show();
@@ -115,10 +141,11 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
 
   const panel = el("aside", { className: "viewer-panel" },
     el("h2", {}, "Photo information"),
+    description.element,
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
-    el("div", { className: "viewer-actions" }, coverStatus, coverButton, deleteButton),
+    el("div", { className: "viewer-actions" }, coverStatus, albumButton, coverButton, deleteButton),
     ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []));
   panel.setAttribute("aria-label", "Photo information");
 
@@ -137,12 +164,13 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   }
   const previous = stepButton("Previous photo", "previous", -1, "is-previous");
   const next = stepButton("Next photo", "next", 1, "is-next");
+  const exitText = el("span", {}, "Exit full screen");
   const exitButton = el("button", {
     type: "button", className: "viewer-button viewer-exit", onclick: () => leaveFullScreen(),
-  }, icon("shrink"), el("span", {}, "Exit full screen"));
+  }, icon("shrink"), exitText);
 
   const strip = el("ol", { className: "viewer-strip" });
-  strip.setAttribute("aria-label", "Photos in this album");
+  strip.setAttribute("aria-label", options.collection ?? "Photos in this album");
   let stripIds = "";
   const stripButtons = new Map<string, HTMLButtonElement>();
 
@@ -218,6 +246,63 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     if (dialog.open && photoId === copied) showNotice(message);
   }
 
+  let savingFavorite = false;
+  async function setFavorite(): Promise<void> {
+    const photo = current();
+    if (savingFavorite || !photo) return;
+    savingFavorite = true;
+    favoriteButton.setAttribute("aria-disabled", "true");
+    try {
+      await options.onFavorite(photo, !photo.favorite);
+    } catch (reason) {
+      showNotice(`Your favorites were not changed. ${reason instanceof Error ? reason.message : "Please retry."}`);
+    }
+    savingFavorite = false;
+    favoriteButton.removeAttribute("aria-disabled");
+    showFavorite();
+  }
+
+  function showFavorite(): void {
+    const favorite = current()?.favorite;
+    favoriteButton.hidden = favorite === undefined;
+    favoriteButton.setAttribute("aria-pressed", String(favorite === true));
+    favoriteButton.title = favorite ? "Remove from your favorites" : "Add to your favorites";
+  }
+
+  /** Keeps an unsaved caption on screen instead of losing it. */
+  function mayLeave(): boolean {
+    if (description.release()) return true;
+    showNotice("Save or cancel the caption and tags first.");
+    return false;
+  }
+
+  const showCaption = el("p", { className: "slideshow-caption" });
+  const slideshow = createSlideshow({
+    ids: () => options.photos().map(({ id }) => id),
+    currentId: () => photoId,
+    go: (id) => go(id),
+    onEnd: () => showNotice("That was the last photo."),
+    onChange: () => {
+      describeSlide();
+      wake();
+    },
+  });
+
+  function describeSlide(): void {
+    const text = slideshow.active && slideshow.showsCaptions ? current()?.caption : "";
+    showCaption.textContent = text ?? "";
+    slideshow.captionButton.hidden = current()?.caption === undefined;
+  }
+
+  function startSlideshow(): void {
+    if (options.photos().length < 2 || !mayLeave()) return;
+    frame.classList.add("is-slideshow");
+    exitText.textContent = "Exit slideshow";
+    slideshow.start();
+    void enterFullScreen();
+    slideshow.playButton.focus();
+  }
+
   /** Everything said about the photo, without loading the image again. */
   function describe(problem = ""): void {
     const photos = options.photos();
@@ -225,13 +310,15 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     const photo = photos[index];
     if (!photo) return;
     caption.replaceChildren(el("strong", {}, photo.name),
-      el("span", {}, problem || `Photo ${index + 1} of ${photos.length} · ${options.albumTitle()}`));
+      el("span", {}, problem || `Photo ${index + 1} of ${photos.length} · ${options.albumTitle(photo)}`));
     stageMessage.textContent = problem;
     const best = options.dateOf(photo);
     const time = best?.value.slice(11) ?? "";
     date.textContent = best ? formatDate(best.value) + (time && `, ${time}`) : "No date yet";
     dateSource.textContent = best ? dateSources[best.source] : "";
     upload.replaceChildren(...uploadDetails(photo));
+    showFavorite();
+    describeSlide();
   }
 
   function show(fullSize = false): void {
@@ -241,9 +328,10 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     image.replaceWith(nextImage);
     image = nextImage;
     describe();
+    description.showText();
     showNotice();
     original.hidden = !photo.media;
-    deleteButton.hidden = !photo.canDelete;
+    deleteButton.hidden = !photo.canDelete || !options.onDelete;
     if (photo.contentType === "image/heic" && photo.media) {
       const link = photo.media;
       setOriginal("Download original");
@@ -261,7 +349,8 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     }
     if (photo.media) void loadMedia(image, photo.media, fullSize ? "original" : "preview", describe);
     else image.src = photo.url;
-    previous.hidden = next.hidden = options.photos().length < 2;
+    slideshow.photoShown(image);
+    previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
     showCover();
     showStrip();
     void showProperties();
@@ -272,13 +361,18 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   }
 
   function go(id: string): void {
-    if (id === photoId) return;
+    if (id === photoId || !mayLeave()) return;
     photoId = id;
     show();
     options.onShow(photoId);
   }
 
   function move(step: number): void {
+    if (slideshow.active) {
+      const id = slideshow.neighbour(step);
+      if (id) go(id);
+      return;
+    }
     const photos = options.photos();
     const index = photos.findIndex((photo) => photo.id === photoId);
     const target = photos[(index + step + photos.length) % photos.length];
@@ -339,7 +433,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   function wake(): void {
     window.clearTimeout(idle);
     frame.classList.remove("is-idle");
-    if (immersive) idle = window.setTimeout(() => frame.classList.add("is-idle"), idleDelay);
+    if (immersive && (!slideshow.active || slideshow.playing)) idle = window.setTimeout(() => frame.classList.add("is-idle"), idleDelay);
   }
 
   async function enterFullScreen(): Promise<void> {
@@ -359,10 +453,14 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   function leaveFullScreen(): void {
     if (!immersive) return;
     immersive = false;
-    frame.classList.remove("is-immersive");
+    const button = slideshow.active ? slideshowButton : fullScreenButton;
+    slideshow.stop();
+    frame.classList.remove("is-immersive", "is-slideshow");
+    exitText.textContent = "Exit full screen";
+    describe();
     wake();
     if (document.fullscreenElement === frame) void document.exitFullscreen().catch(() => {});
-    fullScreenButton.focus();
+    button.focus();
     showStrip();
   }
 
@@ -384,10 +482,12 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       swipe = undefined;
       if (Math.abs(across) > 50 && Math.abs(across) > 1.5 * Math.abs(down)) move(across < 0 ? 1 : -1);
     },
-  }, image, stageMessage, notice, previous, next, exitButton);
+  }, image, exitButton, previous, next,
+  el("div", { className: "viewer-foot" }, stageMessage, notice, showCaption, slideshow.controls));
 
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
-    el("div", { className: "viewer-bar" }, caption, original, linkButton, informationButton, fullScreenButton, closeButton),
+    el("div", { className: "viewer-bar" }, caption, favoriteButton, original, linkButton, informationButton,
+      slideshowButton, fullScreenButton, closeButton),
     el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
   frame.addEventListener("focusin", wake);
 
@@ -397,19 +497,31 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
       className: "viewer",
       onclose: options.onClose,
       oncancel: (event) => {
-        if (!immersive) return;
-        event.preventDefault();
-        leaveFullScreen();
+        if (immersive) {
+          event.preventDefault();
+          leaveFullScreen();
+        } else if (description.editing) {
+          event.preventDefault();
+          description.close();
+        }
       },
       onkeydown: (event) => {
         wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === "Escape" && (immersive || description.editing)) {
+          event.preventDefault();
+          if (immersive) leaveFullScreen();
+          else description.close();
+          return;
+        }
+        const control = event.target instanceof Element ? event.target.closest("button, input, textarea, select") : null;
+        if (control && !(control instanceof HTMLButtonElement)) return;
         if (event.key === "ArrowLeft") move(-1);
         else if (event.key === "ArrowRight") move(1);
-        else if (event.key === "Escape" && immersive) {
+        else if (event.key === " " && slideshow.active && !control) {
           event.preventDefault();
-          leaveFullScreen();
+          slideshow.toggle();
         }
       },
     },
@@ -418,6 +530,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   dialog.setAttribute("aria-label", "Photo viewer");
   dialog.addEventListener("close", () => {
     document.removeEventListener("fullscreenchange", onFullScreenChange);
+    slideshow.stop();
     window.clearTimeout(idle);
     window.clearTimeout(noticeTimer);
     immersive = false;
@@ -425,5 +538,5 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
-  return dialog;
+  return { dialog, startSlideshow };
 }

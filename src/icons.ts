@@ -14,6 +14,13 @@ const paths = {
   download: "M12 4v11m0 0 4-4m-4 4-4-4M5 20h14",
   close: "M6 6l12 12M18 6 6 18",
   link: "M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1.3 1.3M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.3-1.3",
+  star: "m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z",
+  slideshow: "M4 5h16v12H4zM10 8.5v5l4-2.5zM8.5 20.5h7",
+  play: "M8 5v14l11-7z",
+  pause: "M8.5 5v14M15.5 5v14",
+  shuffle: "M4 7h3.5l8 10H20m-3-3 3 3-3 3M4 17h3.5l2-2.5m4-5 2-2.5H20m-3-3 3 3-3 3",
+  repeat: "M5 11V9a3 3 0 0 1 3-3h11m-3-3 3 3-3 3M19 13v2a3 3 0 0 1-3 3H5m3 3-3-3 3-3",
+  captions: "M4 5h16v14H4zM7.5 11h5M7.5 15h9",
 } as const;
 
 export type IconName = keyof typeof paths;

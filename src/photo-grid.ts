@@ -3,11 +3,11 @@ import { field, segmented } from "./forms";
 import { icon } from "./icons";
 import { loadMedia } from "./media";
 import { periodJump, showPeriod } from "./period-jump";
-import { byPeriod, dateSources, photoDate } from "./photo-dates";
-import type { DateSource } from "./photo-dates";
+import { byPeriod, dateSources } from "./photo-dates";
+import type { BestDate, DateSource } from "./photo-dates";
 import { photoRows } from "./photo-rows";
 import { preference } from "./preferences";
-import type { Album, MediaLink, Photo } from "./store";
+import type { MediaLink, Photo } from "./store";
 import { uploaderBadge } from "./uploader";
 
 const sizes = ["120", "160", "200", "240", "280", "320"] as const;
@@ -20,9 +20,10 @@ export interface PhotoSelection {
   promptDismissed: boolean;
 }
 
-/** The photos of one album by month, with display options and date correction. */
-export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onChangeDate, onPeriod }: {
-  album: Album;
+/** Photos by month, with display options and date correction. */
+export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOpen, onChangeDate, onPeriod }: {
+  photos: readonly Photo[];
+  dateOf: (photo: Photo) => BestDate | undefined;
   canEdit: boolean;
   selection: PhotoSelection;
   /** Loads a thumbnail once it comes near the visible area. */
@@ -34,13 +35,14 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
 }) {
   const size = preference("photo-size", sizes, "200");
   const shape = preference("photo-shape", ["fit", "fill"], "fit");
-  const periods = byPeriod(album.photos, (photo) => photoDate(photo, album));
+  const periods = byPeriod(photos, dateOf);
   const buttons = new Map<string, HTMLButtonElement>();
-  const known = new Set(album.photos.map(({ id }) => id));
+  const known = new Set(photos.map(({ id }) => id));
   for (const id of selection.ids) if (!known.has(id)) selection.ids.delete(id);
   if (!canEdit) selection.active = false;
 
   const groups = el("div", { className: "photo-groups" });
+  const stars = new Map<string, HTMLElement>();
   const ratios = new Map<string, number>();
   let layoutFrame = 0;
 
@@ -71,6 +73,9 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
 
   function photoItem(photo: Photo): HTMLElement {
     const mark = el("span", { className: "photo-check" }, icon("check"));
+    const star = el("span", { className: "photo-star", hidden: !photo.favorite }, icon("star"),
+      el("span", { className: "visually-hidden" }, "Favorite"));
+    stars.set(photo.id, star);
     const button = el("button", {
       type: "button", className: "photo-button",
       onclick: () => {
@@ -78,7 +83,7 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
         if (!selection.ids.delete(photo.id)) selection.ids.add(photo.id);
         showSelection();
       },
-    }, mark, ...uploaderBadge(photo));
+    }, mark, ...uploaderBadge(photo), star);
     button.dataset.photoId = photo.id;
     buttons.set(photo.id, button);
     const item = el("li", {}, button);
@@ -121,7 +126,7 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
   }
 
   function dateHint(photos: readonly Photo[]): string {
-    const sources = photos.map((photo) => photoDate(photo, album)?.source);
+    const sources = photos.map((photo) => dateOf(photo)?.source);
     const uncertain = sources.filter((source) => estimates.includes(source));
     const [first] = uncertain;
     if (!uncertain.length) return "";
@@ -174,7 +179,7 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
     type: "button", className: "button select-photos", onclick: () => select(!selection.active),
   }, "Select");
 
-  const uncertain = album.photos.filter((photo) => estimates.includes(photoDate(photo, album)?.source));
+  const uncertain = photos.filter((photo) => estimates.includes(dateOf(photo)?.source));
   const prompt = el("div", { className: "date-prompt" },
     el("p", {}, el("strong", {}, "When were these taken?"),
       ` ${uncertain.length === 1 ? "1 photo has" : `${uncertain.length} photos have`} no date from the camera, so the order is a best guess.`),
@@ -253,6 +258,11 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
       jumping = performance.now() + 1000;
       showPeriod(groups, key);
       onPeriod(key);
+    },
+    /** Follows a star that was set in the viewer above the grid. */
+    markFavorite(photoId: string, favorite: boolean): void {
+      const star = stars.get(photoId);
+      if (star) star.hidden = !favorite;
     },
     /** Ends selection after its date was saved; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),

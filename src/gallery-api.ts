@@ -1,5 +1,5 @@
-import { ValidationError, roles } from "./store.ts";
-import type { Album, BinnedPhoto, Deletion, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import { DescriptionConflict, ValidationError, roles } from "./store.ts";
+import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
@@ -8,16 +8,19 @@ type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const roleValue = (value: unknown): value is Role => roles.some((role) => role === value);
-const fields: Field[] = ["title", "date", "name", "email", "role"];
+const fields: Field[] = ["title", "date", "name", "email", "role", "caption", "tags"];
 
 export class GalleryApiError extends Error {
   readonly status: number;
   /** The user is signed in but belongs to no album, so the whole gallery is closed to them. */
   readonly noAccess: boolean;
-  constructor(status: number, message: string, noAccess = false) {
+  /** Tells apart refusals with the same status, where the service does. */
+  readonly code: string;
+  constructor(status: number, message: string, code = "") {
     super(message);
     this.status = status;
-    this.noAccess = noAccess;
+    this.code = code;
+    this.noAccess = status === 403 && code === "no_membership";
   }
 }
 
@@ -50,6 +53,12 @@ function uploaderFrom(value: unknown): Uploader | undefined {
     id, name, isSelf: value.isSelf === true, imageUrl: imageUrl?.startsWith("https://") ? imageUrl : undefined,
   } : undefined;
 }
+function descriptionFrom(value: ObjectValue): Pick<Photo, "caption" | "tags" | "descriptionVersion" | "canDescribe"> {
+  const { caption, tags, descriptionVersion, canDescribe } = value;
+  return typeof caption === "string" && Array.isArray(tags) && typeof descriptionVersion === "number" ? {
+    caption, tags: tags.filter((tag: unknown) => typeof tag === "string"), descriptionVersion, canDescribe: canDescribe === true,
+  } : {};
+}
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
   return {
@@ -67,6 +76,8 @@ export function createApiStore(
   let albums: Album[] = [];
   let canCreate = false;
   let canViewStorage = false;
+  let hasFavorites = false;
+  let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
   let queue = Promise.resolve();
   const links = new Map<string, { url: string; expires: number }>();
@@ -101,18 +112,18 @@ export function createApiStore(
       if (object(value) && fields.some((field) => field === value.field)) {
         throw new ValidationError(value.field as Field, message);
       }
-      throw new GalleryApiError(response.status, message,
-        response.status === 403 && object(value) && value.code === "no_membership");
+      throw new GalleryApiError(response.status, message, object(value) ? optional(value.code) : undefined);
     }
     return value;
   }
 
-  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean }> {
+  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean }> {
     const items: unknown[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
     let permission: boolean | undefined;
     let storage = false;
+    let favorites = false;
     do {
       const value = await request(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       if (!object(value) || !Array.isArray(value.items) ||
@@ -120,11 +131,12 @@ export function createApiStore(
       items.push(...value.items);
       if (typeof value.canCreate === "boolean") permission = value.canCreate;
       storage = value.canViewStorage === true;
+      favorites = value.favorites === true;
       cursor = value.cursor;
       if (cursor && seen.has(cursor)) invalid();
       if (cursor) seen.add(cursor);
     } while (cursor);
-    return { items, canCreate: permission, canViewStorage: storage };
+    return { items, canCreate: permission, canViewStorage: storage, favorites };
   }
 
   function media(albumId: string, photoId: string, resource: "photos" | "bin" = "photos"): MediaLink {
@@ -211,9 +223,23 @@ export function createApiStore(
       id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
       width: pixels(value.width), height: pixels(value.height), digest: optional(value.digest), ...datesFrom(value),
-      uploader: uploaderFrom(value.uploader),
+      uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
+      ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
       loadProperties: async () => propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(id)}`)),
     };
+  }
+
+  /** Takes over what changed in a photo, wherever it is shown. */
+  function changePhoto(albumId: string, photoId: string, change: Partial<Photo>): void {
+    albums = albums.map((album) => album.id !== albumId ? album
+      : { ...album, photos: album.photos.map((photo) => photo.id === photoId ? { ...photo, ...change } : photo) });
+    favorites = favorites.map((photo) => photo.albumId === albumId && photo.id === photoId ? { ...photo, ...change } : photo);
+  }
+
+  function favoriteFrom(value: unknown): FavoritePhoto {
+    if (!object(value)) invalid();
+    const albumId = string(value.albumId);
+    return { ...photoFrom(albumId, value), albumId, albumTitle: string(value.albumTitle) };
   }
 
   function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
@@ -296,6 +322,7 @@ export function createApiStore(
       albums = loaded;
       canCreate = result.canCreate;
       canViewStorage = result.canViewStorage;
+      hasFavorites = result.favorites;
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));
@@ -344,6 +371,33 @@ export function createApiStore(
         replace({ ...albumFrom(result.album), users, photos: photos.map((photo) => ({ ...photo, ...dates.get(photo.id) })) });
       }
     },
+    async describePhoto(id, photoId, { caption, tags }, version) {
+      const photoPath = `${path(id)}/photos/${encodeURIComponent(photoId)}`;
+      let result: unknown;
+      try {
+        result = await request(`${photoPath}/description`, "PUT", { caption, tags, version });
+      } catch (error) {
+        if (!(error instanceof GalleryApiError && error.code === "description_changed")) throw error;
+        const latest = photoFrom(id, await request(photoPath));
+        changePhoto(id, photoId, latest);
+        throw new DescriptionConflict(latest);
+      }
+      if (!object(result)) invalid();
+      const photo = photoFrom(id, result.photo);
+      const album = albums.find((candidate) => candidate.id === id);
+      if (album) replace({ ...albumFrom(result.album), photos: album.photos, users: album.users });
+      changePhoto(id, photoId, photo);
+      return photo;
+    },
+    async setFavorite(id, photoId, favorite) {
+      await request(`${path(id)}/photos/${encodeURIComponent(photoId)}/favorite`, favorite ? "PUT" : "DELETE");
+      changePhoto(id, photoId, { favorite });
+    },
+    favorites: () => favorites.filter(({ favorite }) => favorite),
+    hasFavorites: () => hasFavorites,
+    async loadFavorites() {
+      favorites = (await all("/favorites")).items.map(favoriteFrom);
+    },
     async loadCoverDates(ids) {
       const waiting = albums.filter((album) => ids.includes(album.id) && album.coverPhotoId && !album.coverDates);
       async function worker() {
@@ -367,6 +421,7 @@ export function createApiStore(
       if (!object(result) || typeof result.cleanupPending !== "boolean") invalid();
       const album = albumFrom(result.album);
       deletedPhotos.add(`${id}/${photoId}`);
+      favorites = favorites.filter((photo) => photo.id !== photoId);
       forgetLinks(photoPath);
       const previous = requireAlbum(id);
       replace({ ...album, photos: previous.photos.filter((photo) => photo.id !== photoId), users: previous.users });
@@ -424,7 +479,7 @@ export function createApiStore(
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); favorites = []; },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);

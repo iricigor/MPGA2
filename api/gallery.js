@@ -82,12 +82,14 @@ function memberDto(member, identity) {
 }
 
 function photoDto(photo, canDelete) {
+  const { descriptionOf } = require("./descriptions");
   return {
     id: photo.id, name: photo.name, contentType: photo.contentType, size: photo.size,
     width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
     canDelete, date: photo.date || "", fileDate: photo.fileDate || "",
     // Older photos have no recorded upload date, but nothing rewrote their rows after publication.
     uploadedAt: photo.uploadedAt || photo.timestamp || "", digest: photo.digest || "",
+    ...descriptionOf(photo),
   };
 }
 
@@ -278,8 +280,13 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       for await (const entry of table.listEntities({ queryOptions: { filter } })) members.push(entry);
       return members;
     } });
+    const favorites = await require("./favorites").favoritesAmong(albumId, photos, identity, table);
     const items = [];
-    for (const photo of photos) items.push({ ...photoDto(photo, await canDelete(photo)), uploader: uploader(photo) });
+    for (const photo of photos) {
+      const own = await canDelete(photo);
+      // Who may delete a photo may also describe it. A favorite is only ever the caller's own.
+      items.push({ ...photoDto(photo, own), uploader: uploader(photo), canDescribe: own, favorite: favorites.has(photo.id) });
+    }
     return items;
   }
 
@@ -300,12 +307,18 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     if (!albumId && resource === "storage") {
       if (!isGlobalAdmin(identity)) throw new ApiError(403, "Only the global administrator can view storage usage.");
       if (method === "GET") return require("./storage-usage").measureStorage({ table, media });
+    } else if (!albumId && resource === "favorites") {
+      if (method === "GET") {
+        return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });
+      }
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
         const items = [];
         for (const album of result.items) items.push(albumDto(album, await memberFor(album, identity)));
-        return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity) };
+        return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
+          // Tells clients that this service has favorites.
+          favorites: true };
       }
       if (method === "POST") {
         const eligible = await canCreate(identity);
@@ -338,6 +351,15 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         const { cleanupPending } = await require("./photos").deleteAlbum(request, identity, { table, media, access, guard, requireMatch });
         return cleanupPending ? { cleanupPending } : null;
       }
+    } else if (resource === "photos" && recordId && request.params.variant === "favorite" && ["PUT", "DELETE"].includes(method)) {
+      return require("./favorites").setFavorite(albumId, recordId, method === "PUT", identity, { table, access, findPhoto });
+    } else if (resource === "photos" && recordId && request.params.variant === "description" && method === "PUT") {
+      await access(albumId, identity, ["Admin", "Contributor"]);
+      const { descriptionInput, describe } = require("./descriptions");
+      const photo = await describe(albumId, recordId, descriptionInput(await body(request)), identity,
+        { table, access, guard, findPhoto, deletionRule });
+      const { album, member } = await access(albumId, identity);
+      return { photo: (await photoDtos(albumId, [photo], member, identity))[0], album: albumDto(album, member) };
     } else if (resource === "photos" && method === "DELETE" && recordId && !request.params.variant) {
       const { cleanupPending } = await require("./recycle-bin").moveToBin(request, identity,
         { table, access, guard, findPhoto, deletionRule });

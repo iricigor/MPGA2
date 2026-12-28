@@ -13,6 +13,8 @@ interface ShellState {
   /** Albums the user belongs to. */
   readonly albums: readonly Album[];
   readonly onAlbumsPage: boolean;
+  readonly hasFavorites: boolean;
+  readonly onFavoritesPage: boolean;
   readonly albumId: string;
   /** Months of the open album, or of all albums elsewhere, in the order they are shown. */
   readonly timeline: readonly TimelineEntry[];
@@ -22,20 +24,23 @@ interface ShellState {
  * The gallery sidebar. On narrow screens it becomes a top bar, and its navigation a drawer.
  * The wider layout can be collapsed to a rail, which this browser remembers.
  */
-export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onAlbum, onPeriod }: {
+export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onFavorites, onAlbum, onPeriod }: {
   main: HTMLElement;
   /** Always visible: the profile button and the health indicator. */
   foot: readonly HTMLElement[];
   storageButton: HTMLElement;
   cover: (album: Album) => HTMLElement;
   onAlbums: () => void;
+  onFavorites: () => void;
   onAlbum: (id: string) => void;
   onPeriod: (key: string) => void;
 }) {
   const narrow = window.matchMedia("(max-width: 720px)");
   const sidebarChoice = preference("sidebar", ["open", "collapsed"], "open");
   let drawerOpen = false;
-  let state: ShellState = { albums: [], onAlbumsPage: true, albumId: "", timeline: [] };
+  let state: ShellState = {
+    albums: [], onAlbumsPage: true, hasFavorites: false, onFavoritesPage: false, albumId: "", timeline: [],
+  };
   let period = "";
   const yearChoices = new Map<string, boolean>();
 
@@ -47,13 +52,16 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const allAlbums = el("button", {
     type: "button", className: "nav-item", onclick: () => choose(onAlbums),
   }, el("span", { className: "nav-label" }, "All albums"), total);
+  const favorites = el("button", {
+    type: "button", className: "nav-item", onclick: () => choose(onFavorites),
+  }, el("span", { className: "nav-label" }, "Favorites"), icon("star"));
   const timeline = el("section", { className: "nav-section" });
   const filter = el("input", { type: "search", placeholder: "Filter albums", oninput: () => renderAlbums() });
   filter.setAttribute("aria-label", "Filter albums in the menu");
   const list = el("ul");
   const noMatch = el("p", { className: "nav-empty", hidden: true }, "No match.");
   const albums = el("section", { className: "nav-section" }, el("h2", {}, "Your albums"), filter, list, noMatch);
-  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, allAlbums, timeline, albums, storageButton);
+  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, allAlbums, favorites, timeline, albums, storageButton);
   nav.setAttribute("aria-label", "Gallery");
 
   const footer = el("div", { className: "gallery-foot" }, ...foot);
@@ -179,8 +187,11 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
       menu.hidden = false;
       layout();
       total.textContent = String(next.albums.length);
-      if (next.onAlbumsPage) allAlbums.setAttribute("aria-current", "page");
-      else allAlbums.removeAttribute("aria-current");
+      favorites.hidden = !next.hasFavorites;
+      for (const [button, isOpen] of [[allAlbums, next.onAlbumsPage], [favorites, next.onFavoritesPage]] as const) {
+        if (isOpen) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      }
       albums.hidden = next.albums.length === 0;
       filter.hidden = next.albums.length < 6;
       renderAlbums();

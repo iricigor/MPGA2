@@ -21,11 +21,14 @@ app.http("health", {
 
 for (const [name, route, methods] of [
   ["storage", "{resource:regex(^storage$)}", ["GET"]],
+  ["favorites", "{resource:regex(^favorites$)}", ["GET"]],
   ["albums", "albums", ["GET", "POST"]],
   ["album", "albums/{albumId}", ["GET", "PATCH", "DELETE"]],
   ["cover", "albums/{albumId}/{resource:regex(^cover$)}", ["PUT"]],
   ["photos", "albums/{albumId}/{resource:regex(^photos$)}", ["GET", "POST", "PATCH"]],
   ["media", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant}", ["GET"]],
+  ["description", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant:regex(^description$)}", ["PUT"]],
+  ["favorite", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}/{variant:regex(^favorite$)}", ["PUT", "DELETE"]],
   ["photo", "albums/{albumId}/{resource:regex(^photos$)}/{recordId}", ["GET", "DELETE"]],
   ["bin", "albums/{albumId}/{resource:regex(^bin$)}", ["GET", "DELETE"]],
   ["binnedPhoto", "albums/{albumId}/{resource:regex(^bin$)}/{recordId}", ["DELETE"]],
