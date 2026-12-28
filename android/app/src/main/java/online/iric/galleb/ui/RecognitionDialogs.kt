@@ -1,6 +1,6 @@
 package online.iric.galleb.ui
 
-import android.content.Context
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,12 +64,12 @@ import online.iric.galleb.ui.theme.palette
 /** Explains recognition before an Admin turns it on for the album. */
 @Composable
 fun TurnOnDialog(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     SwitchDialog(
         stringResource(R.string.recognition_turn_on_question, album.title),
         model, R.string.recognition_confirm_on, onClose,
         onConfirm = {
-            model.mutations.run(onClose, message = context.getString(R.string.recognition_is_on)) {
+            model.mutations.run(onClose, message = resources.getString(R.string.recognition_is_on)) {
                 model.switchRecognition(true)
                 false
             }
@@ -85,15 +86,15 @@ fun TurnOnDialog(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
 
 @Composable
 fun TurnOffDialog(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     SwitchDialog(
         stringResource(R.string.recognition_turn_off_question),
         model, R.string.recognition_confirm_off, onClose,
         onConfirm = {
             model.mutations.run(
                 onClose,
-                message = context.getString(R.string.recognition_is_off),
-                pendingMessage = context.getString(R.string.recognition_is_off_pending),
+                message = resources.getString(R.string.recognition_is_off),
+                pendingMessage = resources.getString(R.string.recognition_is_off_pending),
             ) { model.switchRecognition(false).cleanupPending }
         },
     ) {
@@ -327,7 +328,7 @@ private fun FaceChoice(
 fun AnswerMessage(recognition: RecognitionController) {
     val context = LocalContext.current
     val answer = recognition.answer ?: return
-    val text = answer.text(context)
+    val text = answer.text(LocalResources.current)
     if (answer.skipped.isEmpty()) {
         LaunchedEffect(answer) {
             context.tell(text)
@@ -342,8 +343,8 @@ fun AnswerMessage(recognition: RecognitionController) {
     }
 }
 
-private fun FaceAnswer.text(context: Context): String {
-    fun faces(count: Int) = context.resources.getQuantityString(R.plurals.faces, count, count)
+private fun FaceAnswer.text(resources: Resources): String {
+    fun faces(count: Int) = resources.getQuantityString(R.plurals.faces, count, count)
     val sentences = skipped.map { (reason, count) ->
         val text = when (reason) {
             FaceRecognition.TAKEN -> R.string.recognition_skipped_taken
@@ -352,8 +353,8 @@ private fun FaceAnswer.text(context: Context): String {
             FaceRecognition.GONE -> R.string.recognition_skipped_gone
             else -> R.string.recognition_skipped
         }
-        context.getString(text, faces(count))
+        resources.getString(text, faces(count))
     }
-    val result = context.getString(if (isNamed) R.string.recognition_named else R.string.recognition_rejected, faces(done), name)
+    val result = resources.getString(if (isNamed) R.string.recognition_named else R.string.recognition_rejected, faces(done), name)
     return (listOfNotNull(result.takeIf { done > 0 }) + sentences).joinToString(" ")
 }

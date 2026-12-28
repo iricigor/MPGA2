@@ -1,6 +1,6 @@
 package online.iric.galleb.ui
 
-import android.content.Context
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,31 +55,30 @@ val ScanStep.heading: Int
 private val ScanResult.scanned get() = photos - unreadable - failed - gone
 
 /** The text below the [heading]. */
-fun ScanStep.text(context: Context): String {
-    val resources = context.resources
+fun ScanStep.text(resources: Resources): String {
     fun photos(count: Int) = resources.getQuantityString(R.plurals.photos, count, count)
     fun faces(count: Int) = resources.getQuantityString(R.plurals.faces, count, count)
     return when (this) {
-        ScanStep.Looking -> context.getString(R.string.scan_looking)
+        ScanStep.Looking -> resources.getString(R.string.scan_looking)
         is ScanStep.Asking -> resources.getQuantityString(R.plurals.scan_question, photos, photos)
         is ScanStep.Preparing ->
-            if (received in 1..<download) context.getString(R.string.scan_downloading, fileSize(received), fileSize(download))
-            else context.getString(R.string.scan_preparing)
-        is ScanStep.Scanning -> context.getString(R.string.scan_progress, result.photos, photos(total), faces(result.faces))
+            if (received in 1..<download) resources.getString(R.string.scan_downloading, fileSize(received), fileSize(download))
+            else resources.getString(R.string.scan_preparing)
+        is ScanStep.Scanning -> resources.getString(R.string.scan_progress, result.photos, photos(total), faces(result.faces))
         is ScanStep.Interrupted ->
-            if (problem == Problem.Offline) context.getString(R.string.scan_interrupted_offline)
-            else context.getString(R.string.scan_interrupted_text, problem.text(resources))
-        ScanStep.UpToDate -> context.getString(R.string.scan_nothing_new_text)
+            if (problem == Problem.Offline) resources.getString(R.string.scan_interrupted_offline)
+            else resources.getString(R.string.scan_interrupted_text, problem.text(resources))
+        ScanStep.UpToDate -> resources.getString(R.string.scan_nothing_new_text)
         is ScanStep.Finished -> listOfNotNull(
-            if (result.scanned > 0) context.getString(R.string.scan_result, faces(result.faces), photos(result.scanned)) else null,
+            if (result.scanned > 0) resources.getString(R.string.scan_result, faces(result.faces), photos(result.scanned)) else null,
             if (result.gone > 0) resources.getQuantityString(R.plurals.scan_gone, result.gone, result.gone) else null,
             if (result.unreadable > 0) resources.getQuantityString(R.plurals.scan_unreadable, result.unreadable, result.unreadable) else null,
             if (result.failed > 0) resources.getQuantityString(R.plurals.scan_failed, result.failed, result.failed) else null,
         ).joinToString(" ")
         is ScanStep.Refused -> problem.text(resources)
         is ScanStep.Failed -> listOfNotNull(
-            problem.text?.let(context::getString),
-            if (problem.isUnsuitable) context.getString(R.string.scan_by_hand) else null,
+            problem.text?.let(resources::getString),
+            if (problem.isUnsuitable) resources.getString(R.string.scan_by_hand) else null,
         ).joinToString(" ")
     }
 }
@@ -107,6 +107,7 @@ fun ScanStep.progress(): Pair<Int, Int> = when (this) {
 @Composable
 fun ScanCard(scan: FaceScan, scans: FaceScans, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val step = scan.step
     val (done, total) = step.progress()
     val shape = RoundedCornerShape(8.dp)
@@ -117,13 +118,13 @@ fun ScanCard(scan: FaceScan, scans: FaceScans, modifier: Modifier = Modifier) {
         Text(stringResource(step.heading, scan.album.title), Modifier.announced(), fontWeight = FontWeight.SemiBold)
         if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, Modifier.fillMaxWidth())
         else LinearProgressIndicator(Modifier.fillMaxWidth())
-        MutedText(step.text(context))
+        MutedText(step.text(resources))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (scan.isWaiting) ActionButton(stringResource(R.string.scan_continue), scans::resume, isPrimary = true)
             else if (step is ScanStep.Scanning) ActionButton(stringResource(R.string.scan_pause), scans::pause)
             QuietButton(stringResource(R.string.scan_cancel), {
                 scans.clear()
-                context.tell(context.getString(R.string.scan_cancelled))
+                context.tell(resources.getString(R.string.scan_cancelled))
             })
         }
     }
@@ -155,7 +156,7 @@ fun ScanDialogs(gallery: GalleryViewModel) {
         AlertDialog(
             onDismissRequest = scans::clear,
             title = { Text(stringResource(step.heading)) },
-            text = { Text(step.text(context), Modifier.verticalScroll(rememberScrollState())) },
+            text = { Text(step.text(LocalResources.current), Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(scans::clear) { Text(stringResource(R.string.close)) } },
         )
     }

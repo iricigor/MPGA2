@@ -19,8 +19,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import online.iric.galleb.gallery.MapTiles
 import online.iric.galleb.gallery.galleryHttpClient
-import online.iric.galleb.recognition.DeviceFaces
-import online.iric.galleb.recognition.RecognitionFiles
+import online.iric.galleb.recognition.FaceReading
 import online.iric.galleb.ui.ViewSettings
 
 /** Runs the app without Clerk and without a network. */
@@ -53,21 +52,22 @@ class TestApplication : GallebApplication() {
      * Has to happen before the test opens the app.
      *
      * @param onThisDay "On this day" moves the albums of the demo down, on a small screen even out of sight.
+     * @param faces finds the faces in photos.
      */
-    fun connect(signIn: FakeSignIn, gallery: FakeGallery, onThisDay: Boolean = false) {
+    fun connect(signIn: FakeSignIn, gallery: FakeGallery, onThisDay: Boolean = false, faces: FaceReading = FakeFaceReading()) {
         getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit()
             .putString("on-this-day", "$onThisDay").commit()
         mapRequests.clear()
-        services = fakeServices(signIn, gallery)
+        services = fakeServices(signIn, gallery, faces)
     }
 
-    private fun fakeServices(signIn: FakeSignIn, gallery: FakeGallery) = Services(
+    private fun fakeServices(signIn: FakeSignIn, gallery: FakeGallery, faces: FaceReading = FakeFaceReading()) = Services(
         authentication = signIn,
         origin = "https://gallery.example".toHttpUrl(),
         http = galleryHttpClient().newBuilder().addInterceptor(gallery).build(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         mapImages = lazy { MapTiles(fakeMapService()).imageLoader(this) },
-        faces = DeviceFaces(RecognitionFiles(cacheDir.resolve("recognition"))),
+        faces = faces,
         films = ::film,
     )
 

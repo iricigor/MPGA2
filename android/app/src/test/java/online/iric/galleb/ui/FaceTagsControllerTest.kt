@@ -15,6 +15,7 @@ import online.iric.galleb.gallery.PersonName
 import online.iric.galleb.gallery.PhotoFaces
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.TagChange
+import online.iric.galleb.recognition.FaceKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -30,7 +31,10 @@ class FaceTagsControllerTest {
     private var changes = 0
     private var edits = 0
 
-    private fun CoroutineScope.controller() = FaceTagsController(this, api, "album") { changes++ }
+    private val seen = mutableListOf<List<String>>()
+
+    private fun CoroutineScope.controller() =
+        FaceTagsController(this, api, "album", onTags = { _, _, tags -> seen += tags.map { it.person.name } }) { changes++ }
 
     @Test
     fun `adds, changes and removes a tag`() = runTest {
@@ -220,6 +224,33 @@ class FaceTagsControllerTest {
         faces.save()
         advanceUntilIdle()
         assertEquals(listOf("Nora", "Ida"), faces.tags?.map { it.person.name })
+    }
+
+    @Test
+    fun `a face that recognition found becomes a tag with one tap`() = runTest {
+        val faces = controller()
+        val found = OpenFace(FaceKey("p1", "f"), area, editVersion = 0, person = api.people[0])
+        assertFalse("The tags are not known yet", faces.select(found))
+        faces.show("p1", canTag = true)
+        advanceUntilIdle()
+        assertTrue(faces.select(found))
+        assertEquals(FaceDraft(null, "Nora", area, found), faces.draft)
+        // It is only a guess, so the user can leave without an answer.
+        assertTrue(faces.release())
+        faces.load()
+        advanceUntilIdle()
+        assertEquals(found, faces.draft?.found)
+        faces.rename("Luka")
+        assertFalse(faces.release())
+        faces.save()
+        advanceUntilIdle()
+        assertEquals(listOf("Luka" to area), faces.tags?.map { it.person.name to it.area })
+        assertEquals(listOf("Luka"), seen.last())
+
+        // Somebody edits the photo, which moves the face.
+        faces.select(found)
+        faces.show("p1", canTag = true, editVersion = 1)
+        assertEquals(FaceDraft(null, "Nora", null), faces.draft)
     }
 
     private class FakeFaces : PhotoFaces {

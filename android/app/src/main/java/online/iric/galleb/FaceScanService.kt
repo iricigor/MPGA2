@@ -92,7 +92,7 @@ class FaceScanService : Service() {
         val scan = scans.state.value
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         val step = scan?.step
-        if (step is ScanStep.End && !scans.isWatched) show(RESULT, result(getString(step.heading), step.text(this)))
+        if (step is ScanStep.End && !scans.isWatched) show(RESULT, result(getString(step.heading), step.text(resources)))
         stopSelf(lastStart)
     }
 
@@ -121,7 +121,7 @@ class FaceScanService : Service() {
         val (done, total) = scan.step.progress()
         return notification()
             .setContentTitle(getString(scan.step.heading, scan.album.title))
-            .setContentText(scan.step.text(this))
+            .setContentText(scan.step.text(resources))
             .setProgress(total, done, total == 0)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)

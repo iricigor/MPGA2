@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -103,6 +104,7 @@ private fun ScanBar(
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val state by gallery.scans.state.collectAsStateWithLifecycle()
     val scan = state?.takeIf { it.isRunning && it.source === gallery.api }
     val problem = recognition.loadProblem
@@ -116,7 +118,7 @@ private fun ScanBar(
             ActionButton(
                 stringResource(R.string.scan_start),
                 onClick = {
-                    if (!gallery.scans.start(gallery.api, album, photos)) context.tell(context.getString(R.string.scan_busy))
+                    if (!gallery.scans.start(gallery.api, album, photos)) context.tell(resources.getString(R.string.scan_busy))
                 },
                 isPrimary = true,
             )
