@@ -124,11 +124,19 @@ fun SearchScreen(
             .sortedWith(compareBy(Collator.getInstance()) { it.album.title })
     }
     val query = state.query
-    val choices by search.choices(query.albumId).state.collectAsStateWithLifecycle()
-    val names = FilterNames(resources, own) { id ->
-        choices.data?.choices?.uploaders?.find { it.id == id }
-            ?: state.photos.firstNotNullOfOrNull { found -> found.photo.uploader?.takeIf { it.id == id } }
-    }
+    val loader = search.choices(query.albumId)
+    val choices by loader.state.collectAsStateWithLifecycle()
+    // Android may have kept only the ID of a person, and the label needs the name.
+    val needsChoices = isFiltering || query.personId.isNotEmpty()
+    LaunchedEffect(loader, needsChoices) { if (needsChoices) loader.refresh() }
+    val names = FilterNames(
+        resources, own,
+        uploader = { id ->
+            choices.data?.choices?.uploaders?.find { it.id == id }
+                ?: state.photos.firstNotNullOfOrNull { found -> found.photo.uploader?.takeIf { it.id == id } }
+        },
+        person = { id -> choices.data?.choices?.people?.find { it.id == id } ?: search.person(id) },
+    )
     // The page waits for its photos only once. Results that go later must not take the focus from the search field.
     var isRestored by remember { mutableStateOf(false) }
     LaunchedEffect(photos.isNotEmpty() || !state.isRunning) { if (photos.isNotEmpty() || !state.isRunning) isRestored = true }
@@ -162,7 +170,9 @@ fun SearchScreen(
                     if (isFiltering) collapse(action = toggle) else expand(action = toggle)
                 },
             )
-            if (isFiltering) FilterPanel(query, own, names, search, favorites.isAvailable)
+            if (isFiltering) {
+                FilterPanel(query, own, names, search, favorites.isAvailable, canFindPeople = own.any { it.details.faces != null })
+            }
             FilterLabels(query, names, search)
             val total = own.filter { query.albumId.isEmpty() || it.album.id == query.albumId }.sumOf { it.details.photoCount }
             SearchProgress(state, total)

@@ -6,6 +6,8 @@ import type { PhotoDates } from "./photo-dates.ts";
 import { createMemorySearch } from "./photo-search.ts";
 import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
+import { createFaces, faceOptions } from "./faces.ts";
+import type { FaceOptions, PhotoFaces } from "./faces.ts";
 import { createResponses, responseOptions } from "./responses.ts";
 import type { PhotoResponses, ResponseOptions } from "./responses.ts";
 
@@ -140,6 +142,8 @@ export interface Album extends AlbumDetails {
   readonly binDays?: number;
   /** Absent when the service does not know reactions and comments. */
   readonly responses?: ResponseOptions;
+  /** Absent when the service does not know people in photos. */
+  readonly faces?: FaceOptions;
   /** How long activity is kept; absent when the service does not record any. */
   readonly activityDays?: number;
   /** How many photos can be moved to another album at once; absent when the service cannot move photos. */
@@ -188,6 +192,7 @@ export interface GalleryStore extends PhotoSearch {
   readonly currentUser: User;
   readonly persistent?: boolean;
   readonly responses: PhotoResponses;
+  readonly faces: PhotoFaces;
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
@@ -312,8 +317,16 @@ export function createStore(signedInUser: Omit<User, "id">) {
     changePhoto(albumId, photoId, () => changes);
   });
 
+  const { faces, peopleIn, addFaceSamples, forgetFaces } = createFaces(requireAlbum);
+
+  function forgetPhotos(photos: readonly Photo[]): void {
+    const ids = photos.map(({ id }) => id);
+    forget(ids);
+    forgetFaces(ids);
+  }
+
   function forgetBinned(leaving: (photo: (typeof binned)[number]) => boolean): void {
-    forget(binned.filter(leaving).map(({ id }) => id));
+    forgetPhotos(binned.filter(leaving));
     binned = binned.filter((photo) => !leaving(photo));
   }
 
@@ -333,8 +346,10 @@ export function createStore(signedInUser: Omit<User, "id">) {
   return {
     currentUser,
     responses,
+    faces,
+    addFaceSamples,
     addSamples,
-    ...createMemorySearch(() => albums),
+    ...createMemorySearch(() => albums, peopleIn),
 
     albums: (): readonly Album[] => albums.map(withDetails),
 
@@ -351,6 +366,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         createdAt: new Date().toISOString(),
         binDays,
         responses: responseOptions,
+        faces: faceOptions,
         activityDays,
         movePhotos: movedAtOnce,
       };
@@ -441,7 +457,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         return { ...photo, id, favorite: false, reactionCount: undefined, commentCount: undefined };
       });
       if (leaving.length) {
-        forget(leaving.map(({ id }) => id));
+        forgetPhotos(leaving);
         changeAlbum(albumId, {
           photos: source.photos.filter(({ id }) => !chosen.has(id)),
           ...(chosen.has(source.coverPhotoId ?? "") && { coverPhotoId: undefined }),
@@ -466,7 +482,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deleteAlbum(albumId: string): Deletion {
-      forget(requireAlbum(albumId).photos.map(({ id }) => id));
+      forgetPhotos(requireAlbum(albumId).photos);
       albums = albums.filter(({ id }) => id !== albumId);
       forgetBinned((photo) => photo.albumId === albumId);
       log.remove(albumId);

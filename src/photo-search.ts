@@ -1,5 +1,5 @@
 import { choicesOf, joinChoices, matchingPhotos, noResults, searchParams } from "./search.ts";
-import type { SearchChoices, SearchQuery, SearchResults } from "./search.ts";
+import type { AlbumPerson, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
 /** The part of a gallery store that finds photos in all albums of the signed-in person. */
@@ -15,7 +15,7 @@ export interface PhotoSearch {
 }
 
 /** Searches the albums of a store that holds everything in memory. */
-export function createMemorySearch(albums: () => readonly Album[]): PhotoSearch {
+export function createMemorySearch(albums: () => readonly Album[], peopleIn?: PeopleIn): PhotoSearch {
   let latest: { query: SearchQuery; ids: ReadonlySet<string>; checked: number } | undefined;
   const chosen = (id: string) => albums().filter((album) => !id || album.id === id);
 
@@ -34,10 +34,10 @@ export function createMemorySearch(albums: () => readonly Album[]): PhotoSearch 
       const searched = chosen(query.album);
       latest = {
         query, checked: searched.reduce((sum, { photos }) => sum + photos.length, 0),
-        ids: new Set(searched.flatMap((album) => matchingPhotos(query, album)).map(({ id }) => id)),
+        ids: new Set(searched.flatMap((album) => matchingPhotos(query, album, peopleIn)).map(({ id }) => id)),
       };
     },
-    searchChoices: (albumId) => [choicesOf(chosen(albumId).flatMap(({ photos }) => photos))],
+    searchChoices: (albumId) => [choicesOf(chosen(albumId), peopleIn)],
   };
 }
 
@@ -57,6 +57,16 @@ interface Search {
 const invalid = (): never => { throw new Error("The gallery API returned an invalid response."); };
 const texts = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item: unknown) => typeof item === "string") : invalid();
+
+function taggedPeople(value: unknown): AlbumPerson[] {
+  // A gallery service that does not know people yet leaves them out.
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return invalid();
+  return value.flatMap((item: Partial<Record<keyof AlbumPerson, unknown>> | null) => {
+    const { id, name, albumId } = item ?? {};
+    return typeof id === "string" && typeof name === "string" && typeof albumId === "string" ? [{ id, name, albumId }] : [];
+  });
+}
 
 /** Lets the gallery service search, which answers in steps so that no request takes long. */
 export function createApiSearch({ request, photoFrom, personFrom }: Service) {
@@ -111,6 +121,7 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
         known = joinChoices(known, {
           tags: texts(value.tags), cameras: texts(value.cameras),
           uploaders: value.uploaders.flatMap((person: unknown) => personFrom(person) ?? []),
+          people: taggedPeople(value.people),
         });
         yield known;
         cursor = value.cursor;

@@ -57,6 +57,28 @@ class SearchTest {
     }
 
     @Test
+    fun `a person is searched for in one album, also when another album has the same name`() = runBlocking {
+        suspend fun people(albumId: String = "") = demo.searchChoices(albumId).choices.people
+        val weekend = albumId("Sample weekend")
+        val autumn = albumId("Autumn in Šarac")
+        assertEquals(listOf("Grandma Ida", "Luka", "Nora", "Nora"), people().map { it.name })
+        val other = people(autumn).single()
+        assertEquals("Nora" to autumn, other.name to other.albumId)
+        val nora = people(weekend).first { it.name == "Nora" }
+        assertEquals(listOf("Morning hills", "Pine ridge", "Evening walk"), found(SearchQuery(personId = nora.id)))
+        assertEquals(listOf("Morning hills"), found(SearchQuery("sunrise", personId = nora.id, tag = "Hills")))
+        assertEquals(emptyList<String>(), found(SearchQuery(personId = nora.id, albumId = autumn)))
+        assertEquals(listOf("Chestnut woods"), found(SearchQuery(personId = other.id)))
+        // Names are only found with the filter.
+        assertEquals(emptyList<String>(), found(SearchQuery("Ida")))
+
+        val ida = people().first { it.name == "Grandma Ida" }
+        demo.deletePhoto(weekend, demo.searchPhotos(SearchQuery(personId = ida.id)).photos.single().photo.id)
+        assertEquals(emptyList<String>(), found(SearchQuery(personId = ida.id)))
+        assertEquals(listOf("Luka", "Nora"), people(weekend).map { it.name })
+    }
+
+    @Test
     fun `offers what the photos have, for one album or for all`() = runBlocking {
         val all = demo.searchChoices("").choices
         assertEquals(listOf("Fog", "Hills", "Lake", "Pines", "Road", "Sunrise", "Swimming", "Woods"), all.tags)

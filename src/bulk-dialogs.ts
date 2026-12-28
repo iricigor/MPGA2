@@ -236,7 +236,7 @@ export function createBulkActions({ store, openDialog, announce, onFinished, del
         body: [
           field("Move to", select), duplicates, visible,
           el("p", {}, "Dates, captions, tags and who added the photos move with them. " +
-            "Reactions, comments and favorites do not, and are removed."),
+            "Reactions, comments, favorites and the names of people in the photos do not, and are removed."),
           ...othersNote(others, "move"),
         ],
         plan() {

@@ -39,6 +39,7 @@ class GalleryApi(
         private set
 
     override val responses: PhotoResponses = Responses()
+    override val faces: PhotoFaces = Faces()
 
     suspend fun albums(): List<Album> = albumListing().items
 
@@ -226,7 +227,7 @@ class GalleryApi(
         val target = url("search").newBuilder().addQueryParameter("zone", ZoneId.systemDefault().id)
         listOf(
             "q" to query.text, "album" to query.albumId, "from" to query.from, "to" to query.to, "uploader" to query.uploaderId,
-            "tag" to query.tag, "camera" to query.camera,
+            "person" to query.personId, "tag" to query.tag, "camera" to query.camera,
             "location" to if (query.hasLocation) "1" else "", "favorite" to if (query.isFavorite) "1" else "",
             "cursor" to cursor.orEmpty(),
         ).forEach { (name, value) -> if (value.isNotEmpty()) target.addQueryParameter(name, value) }
@@ -352,6 +353,45 @@ class GalleryApi(
         override suspend fun deleteComment(albumId: String, photoId: String, commentId: String) =
             change(url("albums", albumId, "comments", photoId, commentId), "DELETE") { }
     }
+
+    private inner class Faces : PhotoFaces {
+        override suspend fun people(albumId: String): List<Person> =
+            get(url("albums", albumId, "faces")) { json.decodeFromString<Page<Person>>(it).items }
+
+        override suspend fun person(albumId: String, personId: String): Person =
+            get(url("albums", albumId, "faces", personId)) { json.decodeFromString<Person>(it) }
+
+        override suspend fun rename(albumId: String, personId: String, name: String): Person =
+            change(url("albums", albumId, "faces", personId), "PATCH", jsonBody(PersonInput(name))) {
+                json.decodeFromString<PersonJson>(it).person
+            }
+
+        override suspend fun merge(albumId: String, personId: String, into: String): Person =
+            change(url("albums", albumId, "faces", personId, "merge"), "POST", jsonBody(MergeInput(into))) {
+                json.decodeFromString<PersonJson>(it).person
+            }
+
+        override suspend fun remove(albumId: String, personId: String): Deletion =
+            change(url("albums", albumId, "faces", personId), "DELETE") { json.decodeFromString<Deletion>(it) }
+
+        override suspend fun tags(albumId: String, photoId: String): List<FaceTag> =
+            get(url("albums", albumId, "face-tags", photoId)) { json.decodeFromString<Page<FaceTag>>(it).items }
+
+        override suspend fun addTag(
+            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String,
+        ): TagChange =
+            change(url("albums", albumId, "face-tags", photoId), "POST", jsonBody(TagInput(name, area, requestId)), read = ::tagChange)
+
+        override suspend fun changeTag(
+            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?,
+        ): TagChange =
+            change(url("albums", albumId, "face-tags", photoId, tagId), "PATCH", jsonBody(TagChangeInput(name, area)), read = ::tagChange)
+
+        override suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange =
+            change(url("albums", albumId, "face-tags", photoId, tagId), "DELETE", read = ::tagChange)
+
+        private fun tagChange(body: String): TagChange = json.decodeFromString<TagsJson>(body).run { TagChange(items, album.toAlbum()) }
+    }
 }
 
 @Serializable
@@ -383,6 +423,7 @@ private class AlbumJson(
     val responses: ResponseRules? = null,
     val activityDays: Int = 0,
     val newActivity: Boolean = false,
+    val faces: FaceRules? = null,
     val movePhotos: Int = 0,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
@@ -400,6 +441,7 @@ private class AlbumJson(
         responses = responses,
         activityDays = activityDays,
         newActivity = newActivity,
+        faces = faces,
         movePhotos = movePhotos,
     )
 }
@@ -445,9 +487,12 @@ private class FavoriteJson(val albumId: String, val albumTitle: String)
 
 @Serializable
 private class ChoicesJson(
-    val tags: List<String>, val cameras: List<String>, val uploaders: List<Uploader>, val cursor: String? = null,
+    val tags: List<String>, val cameras: List<String>, val uploaders: List<Uploader>,
+    // A gallery service that does not know people yet leaves them out.
+    val people: List<AlbumPerson> = emptyList(),
+    val cursor: String? = null,
 ) {
-    fun toStep() = ChoicesStep(SearchChoices(tags, cameras, uploaders), cursor?.ifEmpty { null })
+    fun toStep() = ChoicesStep(SearchChoices(tags, cameras, uploaders, people), cursor?.ifEmpty { null })
 }
 
 @Serializable
@@ -537,6 +582,25 @@ private class NewCommentInput(val text: String, val requestId: String)
 
 @Serializable
 private class CommentInput(val text: String)
+
+@Serializable
+private class PersonJson(val person: Person)
+
+@Serializable
+private class TagsJson(val items: List<FaceTag>, val album: AlbumJson)
+
+@Serializable
+private class PersonInput(val name: String)
+
+@Serializable
+private class MergeInput(val into: String)
+
+@Serializable
+private class TagInput(val name: String, val area: FaceArea? = null, val requestId: String)
+
+/** What is null is left out, and stays as it is. */
+@Serializable
+private class TagChangeInput(val name: String? = null, val area: FaceArea? = null)
 
 private val JSON = "application/json".toMediaType()
 

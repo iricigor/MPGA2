@@ -19,6 +19,7 @@ private const val MAX_CAMERA = 1024
  * @property from the first day as yyyy-mm-dd.
  * @property to the last day.
  * @property uploaderId is an [Uploader.id].
+ * @property personId is the [AlbumPerson.id] of somebody in the photos.
  */
 @Serializable
 data class SearchQuery(
@@ -27,6 +28,7 @@ data class SearchQuery(
     val from: String = "",
     val to: String = "",
     val uploaderId: String = "",
+    val personId: String = "",
     val tag: String = "",
     val camera: String = "",
     val hasLocation: Boolean = false,
@@ -60,7 +62,9 @@ data class SearchQuery(
 }
 
 /** A photo with everything that a search looks at. */
-class SearchablePhoto(val photo: Photo, val camera: String = "", val hasLocation: Boolean = false)
+class SearchablePhoto(
+    val photo: Photo, val camera: String = "", val hasLocation: Boolean = false, val people: List<PersonName> = emptyList(),
+)
 
 /**
  * The filters in the order in which the app shows them. The gallery service has the same ones.
@@ -90,6 +94,11 @@ enum class SearchFilter(
         { it.uploaderId.isNotEmpty() },
         { it.copy(uploaderId = "") },
         { query, _ -> { it.photo.uploader?.id == query.uploaderId } },
+    ),
+    Person(
+        { it.personId.isNotEmpty() },
+        { it.copy(personId = "") },
+        { query, _ -> { found -> found.people.any { it.id == query.personId } } },
     ),
     Tag(
         { it.tag.isNotEmpty() },
@@ -147,11 +156,16 @@ fun fold(value: String): String = buildString(value.length) {
  */
 class SearchStep(val photos: List<Favorite>, val checked: Int, val cursor: String?)
 
+/** Somebody in the photos of one album. The same name in another album is somebody else. */
+@Serializable
+data class AlbumPerson(val id: String, val name: String, val albumId: String)
+
 /** What the user can choose in the filters. */
 data class SearchChoices(
     val tags: List<String> = emptyList(),
     val cameras: List<String> = emptyList(),
     val uploaders: List<Uploader> = emptyList(),
+    val people: List<AlbumPerson> = emptyList(),
 ) {
     /** Both together, sorted and without repetitions. */
     operator fun plus(other: SearchChoices): SearchChoices {
@@ -160,6 +174,7 @@ data class SearchChoices(
             (tags + other.tags).distinctBy(::fold).sortedWith(order),
             (cameras + other.cameras).distinctBy(::fold).sortedWith(order),
             (uploaders + other.uploaders).distinctBy(Uploader::id).sortedWith(compareBy(order, Uploader::name)),
+            (people + other.people).distinctBy(AlbumPerson::id).sortedWith(compareBy(order, AlbumPerson::name)),
         )
     }
 }

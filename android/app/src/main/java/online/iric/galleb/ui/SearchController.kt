@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import online.iric.galleb.gallery.AlbumPerson
 import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
@@ -168,6 +169,18 @@ class SearchController(private val scope: CoroutineScope, private val api: Galle
             isKnown = true
             KnownChoices(found, isComplete = true)
         }
+    }
+
+    /** Somebody whom an album had among its [choices], also while those of another album are still loading. */
+    fun person(id: String): AlbumPerson? = choices.values.firstNotNullOfOrNull { loader ->
+        loader.state.value.data?.choices?.people?.find { it.id == id }
+    }
+
+    /** People belong to one album, so nobody of the album before can be in the photos of another one. */
+    fun chooseAlbum(albumId: String) = change { query ->
+        val person = person(query.personId)
+        val isElsewhere = albumId.isNotEmpty() && person != null && person.albumId != albumId
+        query.copy(albumId = albumId, personId = if (isElsewhere) "" else query.personId)
     }
 
     private fun start(query: SearchQuery) {

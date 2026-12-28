@@ -36,6 +36,15 @@ async function gallery(t: TestContext) {
       tags: JSON.stringify(tags), properties: JSON.stringify(properties), uploadedAt: "2026-05-01T12:00:00Z", ...fields,
     });
   };
+  /** Somebody in the given photos of one album. */
+  const addPerson = async (albumId: string, personId: string, name: string, ...photoIds: string[]) => {
+    await add(`n!${albumId}!${personId}`, { kind: "person", albumId, id: personId, name, createdAt: "2026-05-01T12:00:00Z" });
+    for (const photoId of photoIds) {
+      await add(`t!${albumId}!${photoId}!tag-${personId}`, {
+        kind: "face", albumId, photoId, id: `tag-${personId}`, personId, source: "manual", state: "confirmed", createdAt: "2026-05-01T12:00:00Z",
+      });
+    }
+  };
   const respond = (identity: Identity, query: Record<string, string>) => createGalleryApi({
     table, authenticate: async () => identity,
   })({
@@ -61,7 +70,7 @@ async function gallery(t: TestContext) {
     return { items, checked };
   };
   const names = async (identity: Identity, query: Record<string, string>) => (await all(identity, query)).items.map(({ name }) => name);
-  return { table, add, addAlbum, addMember, addPhoto, respond, step, all, names };
+  return { table, add, addAlbum, addMember, addPhoto, addPerson, respond, step, all, names };
 }
 
 test("each search filter works alone and together with others", { timeout: 60_000 }, async (t) => {
@@ -130,7 +139,7 @@ test("each search filter works alone and together with others", { timeout: 60_00
 });
 
 test("a search shows nothing of albums the person is not in, and nobody else's favorites", { timeout: 60_000 }, async (t) => {
-  const { table, add, addAlbum, addMember, addPhoto, all, step, respond } = await gallery(t);
+  const { table, add, addAlbum, addMember, addPhoto, addPerson, all, step, respond } = await gallery(t);
   await addAlbum("ours", { title: "Ours", date: "2020-01-01", photoCount: 1 }, ada, bob);
   await addAlbum("secret", { title: "Secret", date: "2021-01-01", photoCount: 2 }, bob);
   await addAlbum("other", { title: "Other", date: "2022-01-01", photoCount: 0 }, outsider);
@@ -139,10 +148,11 @@ test("a search shows nothing of albums the person is not in, and nobody else's f
   await addPhoto("secret", id(1), { name: "one.jpg", ...secret });
   await addPhoto("secret", id(2), { name: "two.jpg", ...secret });
   await add(`f!${createHash("sha256").update(`favorites!${bob.subject}`).digest("hex")}!ours!${id(1)}`, { kind: "favorite", albumId: "ours", photoId: id(1) });
+  await addPerson("secret", "hidden-nora", "Nora", id(1));
 
   const nothing = { items: [], checked: 0, cursor: null };
   for (const query of [{ q: "secret" }, { q: "jpg", album: "secret" }, { album: "secret" }, { tag: "Hidden" }, { camera: "Spy cam" },
-    { location: "1" }, { uploader: uploaderId(bob.subject) }, { favorite: "1" }] as Record<string, string>[]) {
+    { location: "1" }, { uploader: uploaderId(bob.subject) }, { favorite: "1" }, { person: "hidden-nora" }] as Record<string, string>[]) {
     assert.deepEqual((await all(outsider, query)).items, [], JSON.stringify(query));
     assert.deepEqual((await all(ada, query)).items, [], JSON.stringify(query));
     assert.ok((await all(ada, query)).checked <= 1, "photos of other albums must not be counted");
@@ -151,8 +161,10 @@ test("a search shows nothing of albums the person is not in, and nobody else's f
   assert.deepEqual(await step(ada, { album: "secret" }), nothing);
   assert.deepEqual(await step(ada, { album: "missing" }), nothing);
   assert.deepEqual((await step(ada, { choices: "1" })).cameras, []);
-  assert.deepEqual(await step(ada, { choices: "1", album: "secret" }), { tags: [], cameras: [], uploaders: [], checked: 0, cursor: null });
+  assert.deepEqual((await step(ada, { choices: "1" })).people, []);
+  assert.deepEqual(await step(ada, { choices: "1", album: "secret" }), { tags: [], cameras: [], uploaders: [], people: [], checked: 0, cursor: null });
   assert.equal((await all(bob, {})).items.length, 3);
+  assert.equal((await all(bob, { person: "hidden-nora" })).items.length, 1);
 
   // A continuation token can be rewritten by anybody, so it must not lead anywhere else.
   const query = { limit: "1" };
@@ -174,6 +186,39 @@ test("a search shows nothing of albums the person is not in, and nobody else's f
   assert.deepEqual((await step(bob, { ...query, cursor })).items, []);
   await addMember("secret", ada);
   assert.equal((await all(ada, { q: "secret" })).items.length, 2);
+});
+
+test("a search finds the people of each album separately, also after a merge and while photos are in the bin", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, addPerson, names, step } = await gallery(t);
+  await addAlbum("sea", { date: "2024-07-01" }, ada);
+  await addAlbum("city", { date: "2025-02-01" }, ada);
+  for (const [index, name] of ["one.jpg", "two.jpg", "three.jpg"].entries()) await addPhoto("sea", id(index), { name, tags: index ? [] : ["Boats"] });
+  await addPhoto("sea", id(3), { name: "binned.jpg", state: "binned" });
+  await addPhoto("city", id(0), { name: "tram.jpg" });
+  await addPerson("sea", "nora-1", "Nora", id(0), id(1), id(3));
+  await addPerson("sea", "eleonora", "Eleonora", id(2));
+  await addPerson("sea", "gone", "Only in the bin", id(3));
+  await addPerson("city", "nora-2", "Nora", id(0));
+
+  assert.deepEqual(await names(ada, { person: "nora-1" }), ["one.jpg", "two.jpg"]);
+  assert.deepEqual(await names(ada, { person: "nora-2" }), ["tram.jpg"]);
+  assert.deepEqual(await names(ada, { person: "nora-1", album: "city" }), []);
+  assert.deepEqual(await names(ada, { person: "nora-1", tag: "boats" }), ["one.jpg"]);
+  assert.deepEqual(await names(ada, { person: "gone" }), []);
+  assert.deepEqual(await names(ada, { person: "nobody" }), []);
+  // The names are only for the filter, so the text does not find them.
+  assert.deepEqual(await names(ada, { q: "nora" }), []);
+  assert.deepEqual((await step(ada, { choices: "1" })).people, [
+    { id: "nora-1", name: "Nora", albumId: "sea" }, { id: "eleonora", name: "Eleonora", albumId: "sea" }, { id: "nora-2", name: "Nora", albumId: "city" },
+  ]);
+  assert.deepEqual((await step(ada, { choices: "1", album: "city" })).people.map(({ id }: { id: string }) => id), ["nora-2"]);
+
+  await table.updateEntity({ partitionKey, rowKey: "n!sea!eleonora", kind: "person", albumId: "sea", id: "eleonora", mergedInto: "nora-1" }, "Replace");
+  for (const person of ["nora-1", "eleonora"]) assert.deepEqual(await names(ada, { person }), ["one.jpg", "two.jpg", "three.jpg"]);
+  assert.equal((await step(ada, { choices: "1", album: "sea" })).people.length, 1);
+  await table.updateEntity({ partitionKey, rowKey: "n!sea!nora-1", kind: "person", albumId: "sea", id: "nora-1", state: "deleting" }, "Replace");
+  assert.deepEqual(await names(ada, { person: "nora-1" }), []);
+  assert.deepEqual((await step(ada, { choices: "1", album: "sea" })).people, []);
 });
 
 test("only photos that are on show are found", { timeout: 60_000 }, async (t) => {
@@ -228,7 +273,7 @@ test("a search over thousands of photos answers in bounded steps and misses none
 test("a search refuses filters it cannot understand", { timeout: 60_000 }, async (t) => {
   const { addAlbum, respond } = await gallery(t);
   await addAlbum("a", {}, ada);
-  for (const query of [{ q: "x".repeat(201) }, { from: "2024-02-31" }, { to: "soon" }, { uploader: "ada@example.com" }, { album: "a!b" },
+  for (const query of [{ q: "x".repeat(201) }, { from: "2024-02-31" }, { to: "soon" }, { uploader: "ada@example.com" }, { person: "a!b" }, { album: "a!b" },
     { favorite: "yes" }, { location: "0" }, { limit: "51" }, { tag: "x".repeat(51) }, { cursor: "nonsense" }] as Record<string, string>[]) {
     assert.equal((await respond(ada, query)).status, 400, JSON.stringify(query));
   }

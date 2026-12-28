@@ -76,7 +76,7 @@ class BulkActionsTest {
         openAlbum()
         choose("Way home.jpg", "Lakeside.jpg")
         compose.onNodeWithContentDescription("Move").performClick()
-        waitFor(hasText("Reactions, comments and favorites do not, and are removed.", substring = true))
+        waitFor(hasText("Reactions, comments, favorites and the names of people in the photos do not, and are removed.", substring = true))
         compose.onNodeWithText("Choose an album").performScrollTo().performClick()
         val target = hasText("Autumn in Šarac") and hasAnyAncestor(isPopup())
         waitFor(target)

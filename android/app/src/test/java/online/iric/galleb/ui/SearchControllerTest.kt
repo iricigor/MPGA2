@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import online.iric.galleb.gallery.AlbumPerson
 import online.iric.galleb.gallery.ChoicesStep
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Favorite
@@ -40,7 +41,8 @@ class SearchControllerTest {
 
         override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
             problem?.let { throw GalleryException(it) }
-            return ChoicesStep(SearchChoices(tags = listOf(if (cursor == null) "Sea" else "Lake")), "1".takeIf { cursor == null })
+            val people = listOf(AlbumPerson("p1", "Ida", "a"))
+            return ChoicesStep(SearchChoices(tags = listOf(if (cursor == null) "Sea" else "Lake"), people = people), "1".takeIf { cursor == null })
         }
     }
 
@@ -209,5 +211,20 @@ class SearchControllerTest {
         advanceUntilIdle()
         assertEquals(listOf("Lake", "Sea"), choices.state.value.data?.choices?.tags)
         assertEquals(Problem.Offline, choices.state.value.problem)
+    }
+
+    @Test
+    fun `another album takes the filter for a person of the album before away`() = runTest {
+        val search = SearchController(this, api)
+        search.show(SearchQuery("lake", personId = "p1"), isNew = true)
+        search.choices("").refresh()
+        advanceUntilIdle()
+        search.chooseAlbum("a")
+        assertEquals(SearchQuery("lake", "a", personId = "p1"), search.state.value.query)
+        search.chooseAlbum("")
+        assertEquals(SearchQuery("lake", personId = "p1"), search.state.value.query)
+        search.chooseAlbum("b")
+        assertEquals(SearchQuery("lake", "b"), search.state.value.query)
+        advanceUntilIdle()
     }
 }

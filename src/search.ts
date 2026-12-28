@@ -1,4 +1,5 @@
 import { formatDate, photoDate } from "./photo-dates.ts";
+import type { PersonName } from "./faces.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
 /** What can be asked for, under the names used by the address of the page and by the gallery service. */
@@ -8,6 +9,7 @@ const fields = {
   from: (value: string) => dayOrNothing(value),
   to: (value: string) => dayOrNothing(value),
   uploader: (value: string) => /^[\w-]{1,100}$/.test(value) ? value : "",
+  person: (value: string) => /^[\w-]{1,100}$/.test(value) ? value : "",
   tag: (value: string) => value.slice(0, 50),
   camera: (value: string) => value.slice(0, 1024),
   location: (value: string) => value === "1" ? value : "",
@@ -51,11 +53,17 @@ export function searchAddress(query: SearchQuery): string {
 
 export const isEmptyQuery = (query: SearchQuery): boolean => names.every((name) => !query[name]);
 
+/** Somebody in the photos of one album. The same name in another album is somebody else. */
+export interface AlbumPerson extends PersonName {
+  readonly albumId: string;
+}
+
 /** What the filters can be set to. */
 export interface SearchChoices {
   readonly tags: readonly string[];
   readonly cameras: readonly string[];
   readonly uploaders: readonly Uploader[];
+  readonly people: readonly AlbumPerson[];
 }
 
 export interface SearchResults {
@@ -78,13 +86,17 @@ const wordsOf = (text: string): string[] => fold(text).split(/\s+/).filter(Boole
 export interface SearchNames {
   readonly album: (id: string) => string | undefined;
   readonly uploader: (id: string) => string | undefined;
+  readonly person: (id: string) => string | undefined;
 }
+
+/** Tells who is in a photo. */
+export type PeopleIn = (photoId: string) => readonly PersonName[];
 
 interface Filter {
   readonly fields: readonly SearchField[];
   readonly label: (query: SearchQuery, names: SearchNames) => string;
   /** The test for the photos of one album. The album itself is chosen before its photos are looked at. */
-  readonly test: (query: SearchQuery, album: Album) => (photo: Photo) => boolean;
+  readonly test: (query: SearchQuery, album: Album, peopleIn: PeopleIn) => (photo: Photo) => boolean;
 }
 
 /** The filters in the order of their labels. The search text is not one of them. */
@@ -108,6 +120,14 @@ const filters: readonly Filter[] = [
     fields: ["uploader"],
     label: ({ uploader }, { uploader: name }) => `Added by ${name(uploader) ?? "one person"}`,
     test: ({ uploader }) => (photo) => photo.uploader?.id === uploader,
+  },
+  {
+    fields: ["person"],
+    label: ({ person }, { person: nameOf }) => {
+      const name = nameOf(person);
+      return name === undefined ? "One person" : `Person: ${name}`;
+    },
+    test: ({ person }, _, peopleIn) => ({ id }) => peopleIn(id).some((candidate) => candidate.id === person),
   },
   {
     fields: ["tag"],
@@ -135,10 +155,10 @@ export const activeFilters = (query: SearchQuery, names: SearchNames): { label: 
 export const withoutFilters = (query: SearchQuery): SearchQuery => searchQuery({ q: query.q });
 
 /** Finds the photos of one album that pass everything in the query. */
-export function matchingPhotos(query: SearchQuery, album: Album): Photo[] {
+export function matchingPhotos(query: SearchQuery, album: Album, peopleIn: PeopleIn = () => []): Photo[] {
   const words = wordsOf(query.q);
   const title = fold(album.title);
-  const tests = usedFilters(query).map(({ test }) => test(query, album));
+  const tests = usedFilters(query).map(({ test }) => test(query, album, peopleIn));
   return album.photos.filter((photo) => {
     const content = fold([photo.name, photo.caption ?? "", photo.camera ?? "", ...photo.tags ?? []].join("\n"));
     return words.every((word) => title.includes(word) || content.includes(word)) && tests.every((test) => test(photo));
@@ -167,7 +187,11 @@ export const joinChoices = (...parts: readonly SearchChoices[]): SearchChoices =
   tags: unique(parts.flatMap(({ tags }) => tags), fold, same),
   cameras: unique(parts.flatMap(({ cameras }) => cameras), fold, same),
   uploaders: unique(parts.flatMap(({ uploaders }) => uploaders), ({ id }) => id, ({ name }) => name),
+  people: unique(parts.flatMap(({ people }) => people), ({ id }) => id, ({ name }) => name),
 });
 
-export const choicesOf = (photos: readonly Photo[]): SearchChoices => joinChoices(...photos.map(({ tags = [], camera, uploader }) =>
-  ({ tags, cameras: camera ? [camera] : [], uploaders: uploader ? [uploader] : [] })));
+export const choicesOf = (albums: readonly Album[], peopleIn: PeopleIn = () => []): SearchChoices =>
+  joinChoices(...albums.flatMap(({ id: albumId, photos }) => photos.map(({ id, tags = [], camera, uploader }) => ({
+    tags, cameras: camera ? [camera] : [], uploaders: uploader ? [uploader] : [],
+    people: peopleIn(id).map((person) => ({ ...person, albumId })),
+  }))));

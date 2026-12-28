@@ -148,7 +148,7 @@ test("in the demo, photos are chosen, tagged, moved and deleted with the keyboar
   await photo(page, 1).press("Space");
   await photo(page, 2).press("Shift+Space");
   await action(page, "Move").press("Enter");
-  await expect(dialog(page)).toContainText("Reactions, comments and favorites do not, and are removed.");
+  await expect(dialog(page)).toContainText("Reactions, comments, favorites and the names of people in the photos do not, and are removed.");
   await dialog(page).getByRole("button", { name: "Move 2 photos" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText("Choose an album.");
   await dialog(page).getByLabel("Move to").selectOption({ label: "Autumn in Šarac" });

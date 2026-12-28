@@ -2,10 +2,10 @@ import { el } from "./dom.ts";
 import { loadMedia } from "./media.ts";
 import type { MediaLink, Photo } from "./store.ts";
 
-type Load = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+export type LoadThumbnail = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
 
 /** A small picture in a list that names the photo itself. */
-export function listThumbnail(photo: Photo, load: Load): HTMLElement {
+export function listThumbnail(photo: Photo, load: LoadThumbnail): HTMLElement {
   const image = el("img", { alt: "" });
   const frame = el("span", { className: "list-thumbnail" }, image);
   if (photo.media) load(image, photo.media, () => image.remove());

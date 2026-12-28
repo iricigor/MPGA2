@@ -150,6 +150,35 @@ test("moving keeps the original, its details, order and uploader, and leaves not
   assert.equal((await files("b/")).length, 12, "a binned photo keeps its files");
 });
 
+test("the names of people stay behind, also when the move is interrupted", { timeout: 60_000 }, async (t) => {
+  const { table, media, send, upload, move, photos, rows } = await twoAlbums(t);
+  const [first, second, stays] = [await upload(ada, "a"), await upload(ada, "a"), await upload(ada, "a")];
+  const tag = async (recordId: string, name: string) => assert.equal((await send(ada, "POST", "a", "face-tags",
+    { recordId, body: { name, area: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 }, requestId: crypto.randomUUID() } })).status, 201);
+  await tag(first.id, "Nora");
+  await tag(first.id, "Luka");
+  await tag(second.id, "Nora");
+  await tag(stays.id, "Nora");
+  const people = async (albumId: string) => (await send(ada, "GET", albumId, "faces")).jsonBody.items
+    .map(({ name, photoCount }: any) => `${name} ${photoCount}`);
+
+  assert.equal((await move(ada, [first.id])).jsonBody.cleanupPending, false);
+  assert.deepEqual([await people("a"), await people("b")], [["Nora 2"], []]);
+  const [arrived] = await photos("b");
+  assert.deepEqual((await send(ada, "GET", "b", "face-tags", { recordId: arrived.id })).jsonBody.items, []);
+
+  const remove = table.deleteEntity.bind(table);
+  table.deleteEntity = async (partition: string, rowKey: string, options: unknown) => {
+    if (rowKey.startsWith("t!")) throw new Error("Storage offline");
+    return remove(partition, rowKey, options);
+  };
+  assert.equal((await move(ada, [second.id])).jsonBody.cleanupPending, true);
+  table.deleteEntity = remove;
+  assert.deepEqual([await people("a"), await people("b")], [["Nora 1"], []], "a tag that is left is not counted");
+  await sweep(table, media, later());
+  assert.deepEqual((await rows(({ rowKey }) => /^[nt]!/.test(rowKey))).map(({ name, photoId }) => name ?? photoId), ["Nora", stays.id]);
+});
+
 test("every move checks both albums", { timeout: 60_000 }, async (t) => {
   const { addMember, send, upload, move, photos, rows, files } = await twoAlbums(t);
   const adas = await upload(ada, "a");

@@ -52,6 +52,13 @@ class DemoGallery(
 
     override val responses = DemoResponses(self, requirePhoto = ::stored)
 
+    override val faces = DemoFaces(
+        album = { find(it).toAlbum() },
+        photoIds = { id -> find(id).photos.map { it.photo.id }.toSet() },
+        requirePhoto = ::stored,
+        newId = ::newId,
+    )
+
     /** @property number tells the position in the album, also after the photo was deleted and restored. */
     private class StoredPhoto(
         private val described: Photo, val number: Int, val properties: List<Pair<String, String>>, private val file: Lazy<StoredFile>,
@@ -132,6 +139,13 @@ class DemoGallery(
         responses.addSamples(photo.id, reactions, comments)
     }
 
+    /** Tags fictional people in a photo of a sample. */
+    fun addSampleFaces(photoName: String, people: List<Pair<String, FaceArea?>>) {
+        val album = albums.first { album -> album.photos.any { it.photo.name == photoName } }
+        val photo = album.photos.first { it.photo.name == photoName }.photo
+        for ((name, area) in people) faces.addSample(album.id, photo.id, name, area)
+    }
+
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
         val checked = input.checked()
         val previous = find(album.id).input
@@ -149,7 +163,7 @@ class DemoGallery(
     }
 
     override suspend fun deleteAlbum(album: Album): Deletion {
-        albums.find { it.id == album.id }?.run { responses.forget((photos + bin.map { it.stored }).map { it.photo.id }) }
+        albums.find { it.id == album.id }?.run { forget((photos + bin.map { it.stored }).map { it.photo.id }) }
         albums = albums.filter { it.id != album.id }
         log.remove(album.id)
         return Deletion()
@@ -253,11 +267,15 @@ class DemoGallery(
     }
 
     override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
-        val photos = searched(albumId).flatMap { it.photos }.map { it.toSearch() }
+        val searched = searched(albumId)
+        val photos = searched.flatMap { it.photos }.map { it.toSearch() }
         val choices = SearchChoices() + SearchChoices(
             photos.flatMap { it.photo.description?.tags.orEmpty() },
             photos.map { it.camera }.filter { it.isNotEmpty() },
             photos.mapNotNull { it.photo.uploader },
+            searched.flatMap { album ->
+                album.photos.flatMap { faces.peopleIn(it.photo.id) }.map { AlbumPerson(it.id, it.name, album.id) }
+            },
         )
         return ChoicesStep(choices, cursor = null)
     }
@@ -268,6 +286,7 @@ class DemoGallery(
         photo,
         camera = properties.find { it.first == CAMERA }?.second.orEmpty(),
         hasLocation = properties.any { it.first == LOCATION },
+        people = faces.peopleIn(photo.id),
     )
 
     override suspend fun addPhoto(
@@ -328,7 +347,7 @@ class DemoGallery(
                 )
             }
             arrived.forEach { (id, photo) -> moved[id] = PhotoPlace(targetId, photo.photo.id) }
-            responses.forget(arrived.keys.toList())
+            forget(arrived.keys.toList())
             record(albumId, ActivityType.PhotosMovedOut) {
                 it.copy(count = arrived.size, otherAlbum = AlbumName(targetId, target.input.title))
             }
@@ -351,10 +370,16 @@ class DemoGallery(
         record(albumId, ActivityType.PhotosRestored) { it.copy(photoIds = listOf(photoId)) }
     }
 
+    /** Deletes what is kept apart from the photos. */
+    private fun forget(photoIds: List<String>) {
+        responses.forget(photoIds)
+        faces.forget(photoIds)
+    }
+
     override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
         binned(albumId, photoId)
         change(albumId) { album -> album.copy(bin = album.bin.without(photoId)) }
-        responses.forget(listOf(photoId))
+        forget(listOf(photoId))
         return Deletion()
     }
 
@@ -362,7 +387,7 @@ class DemoGallery(
         val latest = Instant.parse(until)
         val (kept, deleted) = find(albumId).bin.partition { it.deletedAt > latest }
         change(albumId) { album -> album.copy(bin = kept) }
-        responses.forget(deleted.map { it.stored.photo.id })
+        forget(deleted.map { it.stored.photo.id })
         return Deletion()
     }
 
@@ -435,6 +460,7 @@ class DemoGallery(
                 createdAt = createdAt,
                 binDays = BIN_DAYS,
                 responses = DemoResponses.RULES,
+                faces = DemoFaces.RULES,
                 activityDays = ACTIVITY_DAYS,
                 newActivity = log.isNew(id),
                 movePhotos = MOVE_PHOTOS,

@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,6 +78,7 @@ fun AlbumScreen(
     LifecycleStartEffect(album) {
         album.page.refresh()
         if (tab == AlbumTab.Activity) album.activity.refresh()
+        if (tab == AlbumTab.Faces) album.people.refresh()
         onStopOrDispose { }
     }
     // Without any album left the whole gallery is closed, which only the list of albums finds out.
@@ -101,15 +103,32 @@ fun AlbumScreen(
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
     // Only until it was shown, because a photo that the user then deletes was not a wrong link.
     var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
+    var personId by rememberSaveable { mutableStateOf<String?>(null) }
+    val personPlace = key(personId) { rememberPhotoPlace() }
     LaunchedEffect(menu.jump) {
         val jump = menu.jump ?: return@LaunchedEffect
         menu.jump = null
         linkedId = null
         tab = AlbumTab.Photos
         tool = null
+        personId = null
         place.showMonth(jump.key)
     }
-    val index = photos.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    val personPhotos = album.personPhotos
+    val viewed = remember(photos, personPhotos) {
+        if (personPhotos == null) photos else photos.filter { it.id in personPhotos.ids }
+    }
+    val index = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    LaunchedEffect(index < 0) { if (index < 0) album.faceTags.close() }
+    val shownPerson = personId.takeIf { page?.album?.details?.faces != null }
+    fun showPerson(id: String) {
+        viewedId = null
+        linkedId = null
+        album.personPhotos = null
+        album.mutations.clear()
+        tab = AlbumTab.Faces
+        personId = id
+    }
     val openTool = tool.takeIf { page?.album?.details?.role?.canEdit == true }
     if (page == null && (load.problem as? Problem.Failed)?.status == 404) {
         MissingAlbum(header, gallery.isDemo, album.page::refresh, onBack)
@@ -120,21 +139,38 @@ fun AlbumScreen(
             gallery.api, header, page.album, linkedId.orEmpty(), album.page::refresh,
             onPhoto, onBack, onAlbum = { linkedId = null },
         )
+    } else if (page != null && isLoaded && index < 0 && shownPerson != null) {
+        PersonScreen(
+            album, gallery, page.album, photos, shownPerson, personPlace, header,
+            onOpen = { photo, person, asSlideshow ->
+                album.personPhotos = person
+                startsSlideshow = asSlideshow
+                viewedId = photo.id
+            },
+            onPerson = { personId = it },
+            onBack = {
+                personId = null
+                album.people.refresh()
+            },
+        )
     } else if (page == null || index < 0) {
-        val hasActivity = page?.album?.details?.activityDays != 0
         AlbumPage(
             album, gallery, load, periods, place, header,
-            tab = if (tab == AlbumTab.Activity && !hasActivity) AlbumTab.Photos else tab,
+            tab = if (page?.album?.details?.has(tab) == false) AlbumTab.Photos else tab,
             onTab = {
                 tab = it
                 if (it == AlbumTab.Activity) album.activity.refresh()
+                if (it == AlbumTab.Faces) album.people.refresh()
             },
             onOpen = {
+                album.personPhotos = null
                 startsSlideshow = false
                 viewedId = it.id
             },
+            onPerson = ::showPerson,
             onSearch = onSearch.takeIf { search.isAvailable },
             onSlideshow = {
+                album.personPhotos = null
                 startsSlideshow = true
                 viewedId = photos.first().id
             },
@@ -146,25 +182,37 @@ fun AlbumScreen(
         )
     } else {
         AlbumPhoto(
-            album, gallery, page.album, photos, index, startsSlideshow,
+            album, gallery, page.album, viewed, index, startsSlideshow,
             onShow = {
                 viewedId = it.id
                 linkedId = null
             },
             onClose = {
-                if (tab == AlbumTab.Photos) place.showPhoto(photos[index].id)
+                if (personPhotos != null) personPlace.showPhoto(viewed[index].id)
+                else if (tab == AlbumTab.Photos) place.showPhoto(viewed[index].id)
                 viewedId = null
                 linkedId = null
+                album.personPhotos = null
             },
+            personName = personPhotos?.name,
+            onPerson = ::showPerson,
         )
     }
 }
 
 enum class AlbumTab(@StringRes val label: Int) {
     Photos(R.string.tab_photos),
+    Faces(R.string.tab_faces),
     People(R.string.tab_people),
     Activity(R.string.tab_activity),
     Details(R.string.tab_details),
+}
+
+/** An older gallery service does not know all of them. */
+private fun AlbumDetails.has(tab: AlbumTab) = when (tab) {
+    AlbumTab.Faces -> faces != null
+    AlbumTab.Activity -> activityDays > 0
+    else -> true
 }
 
 /** The photos by month, the oldest first. */
@@ -184,6 +232,7 @@ private fun AlbumPage(
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
+    onPerson: (personId: String) -> Unit,
     onSearch: (() -> Unit)?,
     onSlideshow: () -> Unit,
     onTool: (AlbumTool) -> Unit,
@@ -196,6 +245,7 @@ private fun AlbumPage(
     val views = gallery.views
     val canEdit = details?.role?.canEdit == true
     val activity by model.activity.state.collectAsStateWithLifecycle()
+    val people by model.people.state.collectAsStateWithLifecycle()
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
@@ -213,6 +263,7 @@ private fun AlbumPage(
     GalleryPage(
         onRefresh = {
             if (tab == AlbumTab.Activity) model.activity.refresh()
+            if (tab == AlbumTab.Faces) model.people.refresh()
             model.page.refresh()
         },
         state = place.grid,
@@ -261,6 +312,7 @@ private fun AlbumPage(
                     }
                     when (tab) {
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
+                        AlbumTab.Faces -> FacesTop(people, canEdit, onRetry = { model.people.refresh() }, header.onSignOut)
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
                         AlbumTab.Activity -> ActivityTop(model, gallery, album)
                         AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
@@ -274,7 +326,9 @@ private fun AlbumPage(
             photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
         if (tab == AlbumTab.Photos) place.Follow(lines)
+        val rows = remember(people.data, width) { personRows(people.data.orEmpty(), width) }
         val content: LazyGridScope.() -> Unit = {
+            if (album != null && tab == AlbumTab.Faces) personCards(rows, album.id, gallery.images, people.attempt, onPerson)
             if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen)
             val known = activity.data
             if (album != null && tab == AlbumTab.Activity && known != null) {
@@ -329,7 +383,7 @@ fun AlbumPage.dateLabel(): String {
 
 @Composable
 private fun Tabs(tab: AlbumTab, details: AlbumDetails, onTab: (AlbumTab) -> Unit) {
-    val shown = AlbumTab.entries.filter { it != AlbumTab.Activity || details.activityDays > 0 }
+    val shown = AlbumTab.entries.filter { details.has(it) }
     val style = MaterialTheme.typography.titleSmall
     val measurer = rememberTextMeasurer()
     val labels = shown.map { measurer.measure(stringResource(it.label), style, maxLines = 1).size.width }

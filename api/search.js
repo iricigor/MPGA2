@@ -1,5 +1,6 @@
 const { ApiError, batchKey, memberKey, orderedPhotoId, photoPrefix } = require("./gallery");
 const { descriptionOf } = require("./descriptions");
+const { peopleByPhoto } = require("./faces");
 const { ownerPrefix } = require("./favorites");
 const { listRows, withPrefix } = require("./photos");
 const { uploaderId } = require("./uploaders");
@@ -111,6 +112,14 @@ const filters = [
     open: (id, { uploadedBy }) => async ({ photo }) => {
       const subject = await uploadedBy(photo);
       return Boolean(subject) && uploaderId(subject) === id;
+    },
+  },
+  {
+    // Somebody tagged in photos. People belong to one album, so this finds nothing in the others.
+    read: (params) => identifier(params, "person", /^[a-zA-Z0-9_-]{1,100}$/),
+    async open(id, { album, table }) {
+      const photos = await peopleByPhoto(table, album.id, id);
+      return photos.size ? ({ photo }) => photos.has(photo.id) : undefined;
     },
   },
   {
@@ -253,11 +262,12 @@ async function walk(albums, position, { table, enter, visit }) {
   return { checked, next: undefined };
 }
 
-/** What the filters can be set to: the tags, cameras and uploaders of the person's photos. */
+/** What the filters can be set to: the tags, cameras, people and uploaders of the person's photos. */
 async function choices(albums, position, { table, identity, memberFor, describePeople }) {
   const tags = new Map();
   const cameras = new Map();
   const uploads = new Map();
+  const tagged = new Map();
   const note = (known, value) => { if (value && !known.has(fold(value))) known.set(fold(value), value); };
   const { checked, next } = await walk(albums, position, {
     table,
@@ -265,12 +275,13 @@ async function choices(albums, position, { table, identity, memberFor, describeP
       if (!await memberFor(album, identity)) return 0;
       const uploaders = { uploadedBy: uploaderFinder(table, album.id), photos: new Map() };
       uploads.set(album.id, uploaders);
-      return uploaders;
+      return { ...uploaders, albumId: album.id, faces: await peopleByPhoto(table, album.id) };
     },
-    async visit(photo, { uploadedBy, photos }) {
+    async visit(photo, { uploadedBy, photos, albumId, faces }) {
       const facts = factsOf(photo);
       for (const tag of facts.tags) note(tags, tag);
       note(cameras, facts.camera);
+      for (const { id, name } of faces.get(photo.id) ?? []) tagged.set(id, { id, name, albumId });
       const subject = await uploadedBy(photo);
       if (subject && !photos.has(subject)) photos.set(subject, photo);
     },
@@ -282,7 +293,12 @@ async function choices(albums, position, { table, identity, memberFor, describeP
     const describe = await describePeople(albumId, unnamed, identity, uploadedBy);
     for (const person of unnamed.map(describe)) if (person) people.set(person.id, person);
   }
-  return { result: { tags: [...tags.values()], cameras: [...cameras.values()], uploaders: [...people.values()], checked }, next };
+  return {
+    result: {
+      tags: [...tags.values()], cameras: [...cameras.values()], uploaders: [...people.values()], people: [...tagged.values()], checked,
+    },
+    next,
+  };
 }
 
 /** One step of a search. `checked` is how many of the person's photos it covered. */

@@ -2,6 +2,7 @@ const { ApiError, binDays, photoPrefix } = require("./gallery");
 const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum } = require("./photos");
 const { publicName } = require("./uploaders");
 const { record } = require("./activity");
+const { removeUnused } = require("./faces");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -51,14 +52,8 @@ async function restore(albumId, photoId, identity, { table, access, guard, findP
   return findPhoto(albumId, photoId);
 }
 
-async function finish(table, media, row) {
-  try {
-    await finishPhoto(table, media, row);
-    return false;
-  } catch {
-    return true; // The hourly cleanup tries again.
-  }
-}
+/** Returns whether something is left, which the hourly cleanup tries again. */
+const isPending = (cleanup) => cleanup.then(() => false, () => true);
 
 async function deletePermanently(albumId, photoId, identity, { table, media, access, guard, findPhoto, deletionRule }) {
   const row = await retryConflict(async () => {
@@ -72,7 +67,10 @@ async function deletePermanently(albumId, photoId, identity, { table, media, acc
     await table.submitTransaction([guard(album), deletingRow(photo)]);
     return findPhoto(albumId, photoId);
   });
-  return { cleanupPending: row?.state === "deleting" && await finish(table, media, row) };
+  if (row?.state !== "deleting") return { cleanupPending: false };
+  const people = new Set();
+  const cleanupPending = await isPending(finishPhoto(table, media, row, people));
+  return { cleanupPending: await isPending(removeUnused(table, albumId, people)) || cleanupPending };
 }
 
 /**
@@ -101,15 +99,17 @@ async function emptyBin(request, albumId, identity, { table, media, access, guar
     });
   }
   let cleanupPending = false;
+  const people = new Set();
   const rows = listRows(table, `${photos} and state eq 'deleting'`);
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (;;) {
       const { done, value } = await rows.next();
       if (done) return;
       if (Date.now() > deadline) { cleanupPending = true; return; }
-      if (await finish(table, media, value)) cleanupPending = true;
+      if (await isPending(finishPhoto(table, media, value, people))) cleanupPending = true;
     }
   }));
+  if (await isPending(removeUnused(table, albumId, people))) cleanupPending = true;
   return { cleanupPending, remaining: false };
 }
 
