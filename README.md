@@ -64,8 +64,8 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity, invitations, reactions, comments, captions, favorites
-and the slideshow in the same browser, also without Clerk.
+access" page, links, album activity, invitations, reactions, comments, captions, favorites,
+the slideshow and the search in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -131,8 +131,18 @@ not edit your account or change any role.
   collapses with the menu button. On narrow screens it is a menu that opens over
   the page.
 - **Albums** has three views: **List**, **Grid** and **Timeline**, which groups albums
-  by month. Search and sorting apply to all of them. Albums that others have not
+  by month. Sorting applies to all of them. Albums that others have not
   shared with you are listed below by title only.
+- **Search** looks for photos in all your albums, or in one. It opens from the sidebar, the
+  album list, and **Search this album** in an album. Every word you type must be in the
+  album title or in the photo's file name, caption, tags or camera model. Letter case and
+  accents make no difference, so "sarac" finds "Šarac". **Filters** narrow the results by
+  date, album, uploader, tag, camera, **Has a location** and **My favorites**, alone or
+  together, and each one is a label that you can remove. Albums whose own text matches are
+  listed above the photos. The page shows results while it is still searching and how many
+  photos it has looked at. After 100 photos it waits for **Show more results**. Photos open
+  in the normal viewer and stay within the results. Photos in a recycle bin are not found,
+  comments are not searched, and albums of other people are never mentioned.
 - **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
@@ -218,6 +228,7 @@ date** removes them. Files uploaded before file dates were kept have none.
 | An album | `/albums/{albumId}` |
 | A photo in its album | `/albums/{albumId}/photos/{photoId}` |
 | Your own favorites | `/favorites` |
+| A search | `/search?q={words}`, with `album`, `from`, `to`, `uploader`, `tag`, `camera`, `location=1` and `favorite=1` |
 
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
 **Copy link** in an album and in the photo viewer copies the address.
@@ -232,7 +243,7 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
 - **Demo:** albums and photos have addresses while the demo is open. They are never used
   again, so opening one later explains that demo content is temporary.
 
-The [Android app](#android-app) opens the same links. `public/.well-known/assetlinks.json`
+The [Android app](#android-app) opens the links to albums and photos. `public/.well-known/assetlinks.json`
 tells Android that the published app may do so; it holds the SHA-256 fingerprint of the
 release certificate and must change if that certificate ever does.
 
@@ -267,7 +278,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with one album of drawn pictures, uploaded by several fictional people, with sample captions, tags, activity, reactions and comments, one favorite and one pending invitation.
+- It opens with two albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, activity, reactions and comments, one favorite and one pending invitation. Search works across both.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -509,6 +520,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/photos/{photoId}/description` | PUT `{caption,tags,version}` |
 | `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
 | `/api/favorites` | GET your own favorites in all albums, paginated |
+| `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
@@ -617,6 +629,28 @@ the photo or album is deleted, so favorites return with the membership. Marking 
 writes its row in the same transaction, unchanged, so that a photo being deleted cannot
 leave a favorite behind. Permanent deletion of a photo or album removes the favorites of
 everybody, and the hourly timer finishes interrupted cleanup.
+
+`/api/search` takes `q`, `album`, `from`, `to`, `uploader` (the public `id`), `tag`, `camera`,
+`location=1`, `favorite=1` and `zone`, the time zone for dates that come from a timestamp. All
+of them must match. It returns `{items,checked,cursor}`: photos with `albumId` and
+`albumTitle`, how many photos this step looked at, and where the next step continues, or
+`null` at the end. A step can be empty and still have a cursor, so clients keep asking with
+the same parameters. The first page of albums returns `search: true`; clients that do not
+receive it filter albums only.
+
+- **Access:** each step reads the person's memberships again and opens only those albums. An
+  album of someone else gives the same answer as one that does not exist. A cursor holds a
+  position and no rights, and works only with the query it came from.
+- **Cost:** Table Storage has no text index, so a search reads the photo rows of the person's
+  albums, about one row per photo. Rows in the recycle bin and the small rows left by deleted
+  photos are read and skipped. In addition each step reads one row per album of that person,
+  and all membership rows of the gallery when it looks for memberships under an earlier email
+  address. **My favorites** also reads that person's favorites, and skips albums without any.
+  The total grows in proportion to the photos in the person's own albums, not to the whole
+  gallery. A search for `album` reads only that album.
+- **Limits:** a step ends after about 2,000 rows, 4 seconds or 50 results, whichever is first.
+  A search for something rare in 10,000 photos takes about five steps.
+- Searching writes nothing, and the API does not log the words.
 
 Every member of an album can react to its ready photos and comment on them; for photos in
 the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
@@ -765,7 +799,7 @@ For local API development, install Node.js 22 and
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
 Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
-origin and proxies only `/api/health`, `/api/albums` and `/api/favorites` routes to
+origin and proxies only `/api/health`, `/api/albums`, `/api/favorites` and `/api/search` routes to
 `http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
@@ -812,7 +846,8 @@ on the website; the invitation message can also be sent with Android's share she
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
 there too and open in a dialog for editing. The star is in the photo viewer and **Favorites**
-in the menu. The slideshow has the same controls as on the website; on a narrow phone, start
+in the menu. **Search** is in the menu, the album list and each album, with the same filters
+as on the website. The slideshow has the same controls as on the website; on a narrow phone, start
 it from the album or the **More** menu of the photo. It keeps the screen on while it plays,
 waits while you touch or enlarge a photo or use another app, and changes photos without
 animation when animations are off in Android's settings. Back leaves it.
