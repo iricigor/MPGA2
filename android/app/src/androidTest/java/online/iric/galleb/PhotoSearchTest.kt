@@ -92,11 +92,12 @@ class PhotoSearchTest {
         compose.onNodeWithText("Show in album").performClick()
         waitForPhoto(20, 30)
         goBack()
-        waitFor(hasText("Search this album"))
+        compose.waitUntilDoesNotExist(hasText("Photo 20 of 30", substring = true), TIMEOUT)
         goBack()
         waitForPhoto(2, 11)
         goBack()
-        waitFor(hasText(FOUND))
+        waitFor(hasContentDescription("IMG_20.jpg"))
+        scrollTo(hasText(FOUND))
     }
 
     @Test
