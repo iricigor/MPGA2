@@ -4,7 +4,7 @@ import { createEditSection } from "./edit-section";
 import type { FacePanel } from "./face-panel";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
-import { loadMedia } from "./media";
+import { loadMedia, loadUrl } from "./media";
 import { dateSources, formatDate } from "./photo-dates";
 import type { BestDate } from "./photo-dates";
 import { createDeparture, createPhotoMotion, isLoaded } from "./photo-motion";
@@ -87,6 +87,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   const caption = el("p", { className: "viewer-caption" });
   caption.setAttribute("aria-live", "polite");
   let image = el("img", { className: "viewer-image" });
+  const loading = el("div", { className: "viewer-loading" }, icon("picture"));
   // Full screen hides the caption, so problems are repeated on the stage there.
   const stageMessage = el("p", { className: "viewer-message" });
   stageMessage.setAttribute("aria-hidden", "true");
@@ -396,6 +397,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     if (!photo) return;
     const failed = (problem: string) => {
       motion.settle();
+      loading.hidden = true;
       describe(problem);
     };
     const { image: nextImage, isLoading } = fullSize ? { image: el("img"), isLoading: false } : previews.take(photo, failed);
@@ -431,9 +433,14 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     if (isLoading) {
       // The preview was requested while the photo before it was shown.
     } else if (photo.media) void loadMedia(image, photo.media, variant, failed);
-    else image.src = (fullSize && photo.unedited?.url) || photo.url;
+    else loadUrl(image, (fullSize && photo.unedited?.url) || photo.url, failed);
+    loading.hidden = isLoaded(image);
     if (isLoaded(image)) loadAhead();
-    else image.addEventListener("load", () => { if (image === nextImage && dialog.open) loadAhead(); }, { once: true });
+    else image.addEventListener("load", () => {
+      if (image !== nextImage) return;
+      loading.hidden = true;
+      if (dialog.open) loadAhead();
+    }, { once: true });
     slideshow.photoShown(image);
     previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
     options.faces?.placeOver(image, previous.hidden, fullSize && isEdited);
@@ -587,7 +594,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
       swipe = undefined;
       if (Math.abs(across) > 50 && Math.abs(across) > 1.5 * Math.abs(down)) move(across < 0 ? 1 : -1);
     },
-  }, image, ...(options.faces ? [options.faces.layer] : []), exitButton, previous, next,
+  }, loading, image, ...(options.faces ? [options.faces.layer] : []), exitButton, previous, next,
   el("div", { className: "viewer-foot" }, stageMessage, notice, showCaption, slideshow.controls));
 
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
