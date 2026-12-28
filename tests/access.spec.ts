@@ -665,7 +665,7 @@ test("editors choose the album cover in the photo viewer; readers only see it", 
   await expect(page.locator(".viewer-image")).toHaveAttribute("src", /first\/preview$/);
   await expect(button).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".viewer-image")).toHaveCount(0);
+  await expect(page.locator("dialog.viewer")).toHaveCount(0);
   await page.goBack();
   await expect(card).toHaveAttribute("src", /second\/thumbnail$/);
 

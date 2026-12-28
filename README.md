@@ -165,7 +165,9 @@ not edit your account or change any role.
   Inside an album the sidebar timeline shows the months of that album.
 - **The photo viewer** has a filmstrip and a photo information panel. **Full screen**
   leaves only the photo; the buttons return when you move the mouse, touch or press
-  a key. Where a browser cannot fill the screen, the photo fills the window.
+  a key. Where a browser cannot fill the screen, the photo fills the window. On the website
+  a photo grows out of its thumbnail, shrinks back into it, and slides to the next one;
+  with reduced motion it only changes.
 - **Who uploaded a photo** is shown on the photo in an album, as a small picture or
   initials with the name, and always in the photo information panel together with the
   upload time. **Show who uploaded a photo** on **Your profile** offers **On hover or
@@ -253,6 +255,9 @@ not edit your account or change any role.
   in its place with its details. **Delete permanently** needs a confirmation, as does
   **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
   includes its bin.
+- **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
+  click the empty area of an album without photos. Folders cannot be dropped. A progress bar
+  shows how many photos are done and how many failed.
 - **Duplicates:** files that are exact copies of a photo in the album, or of another
   chosen file, are pointed out before they are uploaded. You can skip them, upload them
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
@@ -386,7 +391,7 @@ roles still come from memberships, and an album Admin does not get this view.
 After logging in, you can:
 
 - Create albums and edit their title, description, location and date.
-- Add photos from your device, view them large, and move between them with the arrows or arrow keys.
+- Add photos from your device, also by dragging them onto an album, view them large, and move between them with the arrows or arrow keys.
 - See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
 - Edit photos and return to the original.
 - Manage the users and roles of each album.
@@ -425,7 +430,9 @@ for avoiding custom native libvips builds on Linux and Windows. Review bundled
 LGPL notices when updating or distributing the decoder; open-source licensing
 does not establish HEVC patent clearance.
 
-Upload results appear in a collapsed footer below the gallery, with live totals
+A bar above the page shows the progress of the current upload; photos added meanwhile
+count towards it. It disappears after a success and stays after a failure until it is
+dismissed. Upload results appear in a collapsed footer below the gallery, with live totals
 such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
 and Retry button. Each selected file counts once, however often it is retried.
 Totals cover all albums in the current tab and are never saved: reloading,

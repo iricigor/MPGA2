@@ -7,6 +7,8 @@ import type { IconName } from "./icons";
 import { loadMedia } from "./media";
 import { dateSources, formatDate } from "./photo-dates";
 import type { BestDate } from "./photo-dates";
+import { createDeparture, createPhotoMotion, isLoaded } from "./photo-motion";
+import { createPreviews } from "./photo-previews";
 import { formatBytes, readMetadata } from "./photo-properties";
 import type { Property } from "./photo-properties";
 import { preference } from "./preferences";
@@ -56,12 +58,31 @@ interface ViewerOptions {
 
 const idleDelay = 2500;
 
+function sizeOf(photo: Photo | undefined) {
+  const width = photo?.shownWidth ?? photo?.width;
+  const height = photo?.shownHeight ?? photo?.height;
+  return width && height ? { width, height } : undefined;
+}
+
+export interface PhotoViewer {
+  dialog: HTMLDialogElement;
+  startSlideshow: () => void;
+  /** Lets the open viewer grow out of a thumbnail, or fade in without one. */
+  appear: (thumbnail?: HTMLImageElement) => void;
+  /** Keeps the photo in sight while the viewer closes, until `finishClose` brings it to its thumbnail. */
+  beginClose: () => void;
+  finishClose: (thumbnail?: HTMLImageElement) => void;
+}
+
 /** Creates a dialog that fills the window with one photo at a time. The slideshow needs it to be open. */
-export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogElement; startSlideshow: () => void } {
+export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   let photoId = options.photoId;
   let latestRead = 0;
   const information = preference("photo-information", ["automatic", "open", "closed"], "automatic");
   const thumbnails = createThumbnails();
+  const motion = createPhotoMotion();
+  const previews = createPreviews();
+  let finishClose: PhotoViewer["finishClose"] | undefined;
 
   const caption = el("p", { className: "viewer-caption" });
   caption.setAttribute("aria-live", "polite");
@@ -91,7 +112,11 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     showPanel(panel.hidden);
   });
   const { button: fullScreenButton } = tool("Full screen", "expand", () => void enterFullScreen());
-  const { button: closeButton } = tool("Close", "close", () => { if (mayLeave()) dialog.close(); });
+  const { button: closeButton } = tool("Close", "close", () => {
+    if (!mayLeave()) return;
+    beginClose();
+    dialog.close();
+  });
   closeButton.autofocus = true;
 
   let savingCover = false;
@@ -326,9 +351,11 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
 
   function startSlideshow(): void {
     if (options.photos().length < 2 || !mayLeave()) return;
+    motion.settle();
     frame.classList.add("is-slideshow");
     exitText.textContent = "Exit slideshow";
     slideshow.start();
+    if (isLoaded(image)) loadAhead();
     void enterFullScreen();
     slideshow.playButton.focus();
   }
@@ -351,11 +378,29 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     describeSlide();
   }
 
-  function show(fullSize = false): void {
+  /** Loads the photos on both sides, once the current one no longer needs the connection. */
+  function loadAhead(): void {
+    const photo = current();
+    const photos = options.photos();
+    if (!photo) return;
+    const index = photos.indexOf(photo);
+    const neighbours = [1, -1].flatMap((step) => slideshow.active
+      ? photos.find(({ id }) => id === slideshow.neighbour(step)) ?? []
+      : photos[(index + step + photos.length) % photos.length] ?? []);
+    previews.prepare(photo, neighbours);
+  }
+
+  /** Shows the current photo. With a direction, it moves in from that side. */
+  function show(fullSize = false, direction = 0): void {
     const photo = current();
     if (!photo) return;
-    const nextImage = el("img", { className: "viewer-image", alt: photo.name, draggable: false });
-    image.replaceWith(nextImage);
+    const failed = (problem: string) => {
+      motion.settle();
+      describe(problem);
+    };
+    const { image: nextImage, isLoading } = fullSize ? { image: el("img"), isLoading: false } : previews.take(photo, failed);
+    Object.assign(nextImage, { className: "viewer-image", alt: photo.name, draggable: false, decoding: "sync" });
+    motion.change(image, nextImage, slideshow.active ? 0 : direction);
     image = nextImage;
     describe();
     description.showText();
@@ -383,8 +428,12 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     }
     // Not every browser can show a HEIC file, but there is always a preview of it.
     const variant = !fullSize ? "preview" : isEdited && isHeic ? "unedited" : "original";
-    if (photo.media) void loadMedia(image, photo.media, variant, describe);
+    if (isLoading) {
+      // The preview was requested while the photo before it was shown.
+    } else if (photo.media) void loadMedia(image, photo.media, variant, failed);
     else image.src = (fullSize && photo.unedited?.url) || photo.url;
+    if (isLoaded(image)) loadAhead();
+    else image.addEventListener("load", () => { if (image === nextImage && dialog.open) loadAhead(); }, { once: true });
     slideshow.photoShown(image);
     previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
     options.faces?.placeOver(image, previous.hidden, fullSize && isEdited);
@@ -404,10 +453,12 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     originalText.textContent = original.title = label;
   }
 
-  function go(id: string): void {
+  function go(id: string, direction?: number): void {
     if (id === photoId || !mayLeave()) return;
+    const indexOf = (wanted: string) => options.photos().findIndex((photo) => photo.id === wanted);
+    const side = direction ?? indexOf(id) - indexOf(photoId);
     photoId = id;
-    show();
+    show(false, side);
     options.onShow(photoId);
   }
 
@@ -420,7 +471,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     const photos = options.photos();
     const index = photos.findIndex((photo) => photo.id === photoId);
     const target = photos[(index + step + photos.length) % photos.length];
-    if (target) go(target.id);
+    if (target) go(target.id, step);
   }
 
   async function showProperties(): Promise<void> {
@@ -553,12 +604,20 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     return true;
   }
 
+  function beginClose(): void {
+    if (finishClose || immersive || !dialog.open || !dialog.parentElement) return;
+    finishClose = createDeparture(dialog.parentElement, stage, image);
+  }
+
   const dialog = el(
     "dialog",
     {
       className: "viewer",
       onclose: options.onClose,
-      oncancel: (event) => { if (escape()) event.preventDefault(); },
+      oncancel: (event) => {
+        if (escape()) event.preventDefault();
+        else if (event.target === dialog) beginClose();
+      },
       onkeydown: (event) => {
         wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
@@ -590,11 +649,18 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     window.clearTimeout(noticeTimer);
     immersive = false;
     thumbnails.clear();
+    previews.clear();
     options.responses?.show(undefined);
     options.faces?.show(undefined);
   });
   options.faces?.attach({ stage, mayLeave, move, refresh: () => show() });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
-  return { dialog, startSlideshow };
+  return {
+    dialog,
+    startSlideshow,
+    appear: (thumbnail) => motion.appear({ dialog, frame, stage, image, thumbnail, size: sizeOf(current()) }),
+    beginClose,
+    finishClose: (thumbnail) => finishClose?.(thumbnail),
+  };
 }
