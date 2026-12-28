@@ -1,11 +1,12 @@
 package online.iric.galleb.gallery
 
+import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SearchTest {
-    private val demo = sampleGallery("Demo Admin", "demo.admin@example.com")
+    private val demo = sampleGallery("Demo Admin", "demo.admin@example.com", today = LocalDate.parse("2026-12-10"))
 
     private fun found(query: SearchQuery) = runBlocking { demo.searchPhotos(query).photos.map { it.photo.name.removeSuffix(".jpg") } }
 
@@ -36,6 +37,9 @@ class SearchTest {
         val people = demo.searchChoices("").choices.uploaders
         val nora = people.first { it.name.startsWith("Nora") }.id
         val self = people.first { it.isSelf }.id
+        val trips = listOf(
+            "Bridge at noon", "River bend", "Sandstone towers", "Harbor lights", "White cliffs", "Midnight sun", "First snow",
+        )
         assertEquals(listOf("Road to Šarac", "Vineyards", "Lake in the fog", "Chestnut woods").sorted(), found(SearchQuery(albumId = albumId("Autumn in Šarac"))).sorted())
         assertEquals(listOf("Morning hills", "Pine ridge"), found(SearchQuery(from = "2026-08-14", to = "2026-08-14")))
         assertEquals(listOf("Lake in the fog", "Vineyards"), found(SearchQuery(from = "2025-10-12", to = "2025-12-31")))
@@ -43,10 +47,10 @@ class SearchTest {
         assertEquals(listOf("Old postcard"), found(SearchQuery(from = "1998-07-20", to = "1998-07-21")))
         assertEquals(listOf("Old postcard"), found(SearchQuery(to = "2000-01-01")))
         assertEquals(listOf("Morning hills", "Pine ridge", "Road to Šarac", "Chestnut woods"), found(SearchQuery(uploaderId = nora)))
-        assertEquals(listOf("Way home", "Vineyards"), found(SearchQuery(uploaderId = self)))
+        assertEquals(listOf("Way home", "Vineyards") + trips + "Found in a box", found(SearchQuery(uploaderId = self)))
         assertEquals(listOf("Lakeside", "Lake in the fog"), found(SearchQuery(tag = "lake")))
         assertEquals(listOf("Lake in the fog"), found(SearchQuery(camera = "Samplecam Pocket")))
-        assertEquals(listOf("Road to Šarac", "Chestnut woods"), found(SearchQuery(hasLocation = true)))
+        assertEquals(listOf("Road to Šarac", "Chestnut woods") + trips, found(SearchQuery(hasLocation = true)))
         assertEquals(listOf("Lakeside"), found(SearchQuery(isFavorite = true)))
         assertEquals(
             listOf("Road to Šarac"),
@@ -81,7 +85,7 @@ class SearchTest {
     @Test
     fun `offers what the photos have, for one album or for all`() = runBlocking {
         val all = demo.searchChoices("").choices
-        assertEquals(listOf("Fog", "Hills", "Lake", "Pines", "Road", "Sunrise", "Swimming", "Woods"), all.tags)
+        assertEquals(listOf("City", "Coast", "Fog", "Hills", "Lake", "Pines", "Road", "Sunrise", "Swimming", "Woods"), all.tags)
         assertEquals(listOf("Samplecam One", "Samplecam Pocket"), all.cameras)
         assertEquals(3, all.uploaders.size)
         val weekend = demo.searchChoices(albumId("Sample weekend")).choices

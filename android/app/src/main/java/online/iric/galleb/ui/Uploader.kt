@@ -127,7 +127,7 @@ fun UploaderSettings(views: ViewSettings) {
 }
 
 @Composable
-private fun SettingRow(label: String, modifier: Modifier, isEnabled: Boolean = true, control: @Composable () -> Unit) {
+internal fun SettingRow(label: String, modifier: Modifier, isEnabled: Boolean = true, control: @Composable () -> Unit) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
         Arrangement.spacedBy(12.dp),

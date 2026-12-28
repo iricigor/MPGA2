@@ -14,7 +14,7 @@ import online.iric.galleb.gallery.BestDate
 import online.iric.galleb.gallery.DateSource
 import online.iric.galleb.gallery.isUncertain
 
-private val Resources.locale: Locale get() = configuration.locales[0]
+internal val Resources.locale: Locale get() = configuration.locales[0]
 
 /** @param value yyyy, yyyy-mm or yyyy-mm-dd, which is written as precisely as that. */
 fun Resources.formatDate(value: String): String = when (value.length) {

@@ -11,8 +11,9 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.min
 
-/** The demo with two albums already in it, which fictional people share. They have the same content as on the website. */
-fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply {
+/** The demo with three albums already in it, which fictional people share. They have the same content as on the website. */
+/** @param today some photos were taken on this day in earlier years. */
+fun sampleGallery(name: String, email: String, today: LocalDate = LocalDate.now()) = DemoGallery(name, email).apply {
     val added = ago(8, 17, 20)
     val noraAdded = ago(6, 9, 12)
     val lukaAdded = ago(4, 18, 40)
@@ -97,6 +98,7 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
     }
     addSampleFaces("Pine ridge.jpg", listOf(Look.Nora.title to null))
     addAutumnAlbum(nora, luka)
+    addTripsAlbum(nora, today)
 }
 
 /** A second album, so that there is something to search through, and a place to move photos to. */
@@ -139,6 +141,59 @@ private fun DemoGallery.addAutumnAlbum(nora: Member, luka: Member) {
     addSampleFaces("Chestnut woods.jpg", listOf(Look.Nora.title to null))
 }
 
+/** A third album, for the map, the calendar and "On this day". */
+private fun DemoGallery.addTripsAlbum(nora: Member, today: LocalDate) {
+    val added = ago(12, 17, 35)
+    val sameDay = todayInEarlierYears(8, today)
+    val photos = listOf(
+        Landscape(
+            1200, 800, sky = 0xFFBFE0F0, sun = 0xFFFFF6CF, hills = 0xFF8FA3A8, ground = 0xFF5F8FA8,
+            listOf(Figure(Look.Nora, 0.45, 0.6, 0.09)),
+        )
+            .photo(
+                "Bridge at noon.jpg", "", added, self, tags = listOf("City"),
+                captured = "${sameDay[2]} 12:03", location = "50.08650, 14.41140",
+            ),
+        Landscape(1200, 800, sky = 0xFFF6D7A7, sun = 0xFFFFF1C4, hills = 0xFF90806A, ground = 0xFF4F7D92)
+            .photo(
+                "River bend.jpg", "", added, self, tags = listOf("City"),
+                captured = "${sameDay[2]} 16:40", location = "50.08300, 14.41300",
+            ),
+        Landscape(800, 1100, sky = 0xFFCFE3EA, sun = 0xFFFFFBE6, hills = 0xFFC49A62, ground = 0xFF48663F)
+            .photo(
+                "Sandstone towers.jpg", "", added, self, "Three hundred steps to the top.",
+                captured = "${sameDay[4]} 10:15", location = "50.88400, 14.28200",
+            ),
+        Landscape(1200, 700, sky = 0xFF2C3358, sun = 0xFFF3E3A2, hills = 0xFF23284A, ground = 0xFF1A3A56)
+            .photo("Harbor lights.jpg", "", added, self, captured = "${sameDay[7]} 21:30", location = "45.65000, 13.76600"),
+        Landscape(1200, 800, sky = 0xFF9FD4EF, sun = 0xFFFFF9DD, hills = 0xFFE6D9BD, ground = 0xFF2F8FAE)
+            .photo(
+                "White cliffs.jpg", "", added, self, tags = listOf("Coast"),
+                captured = "2019-06-21 11:20", location = "37.08700, -8.66900",
+            ),
+        Landscape(1200, 800, sky = 0xFFF2B9A0, sun = 0xFFFFDF8A, hills = 0xFF5B6684, ground = 0xFF34566B)
+            .photo(
+                "Midnight sun.jpg", "", added, self, tags = listOf("Coast"),
+                captured = "2019-07-02 23:58", location = "68.20900, 13.57800",
+            ),
+        Landscape(1000, 800, sky = 0xFFE3EBF2, sun = 0xFFFFFFFF, hills = 0xFFB9C6D3, ground = 0xFFF4F7FA)
+            .photo("First snow.jpg", "2019-12", added, self, location = "49.17900, 20.08800"),
+        Landscape(1100, 800, sky = 0xFFE9DFC8, sun = 0xFFF6EFDC, hills = 0xFFB3A27F, ground = 0xFF8A7B5C)
+            .photo("Found in a box.jpg", "2004", added, self),
+    )
+    addSample(
+        AlbumInput("Trips over the years", "Drawn pictures from places that do exist.", "", ""),
+        others = listOf(nora.copy(role = Role.Reader, addedAt = ago(12, 18, 0))),
+        photos,
+        activity = listOf(ActivityEntry(ActivityType.PhotosAdded, self, added, photoIds = photos.map { it.photo.id })),
+        isSeen = true,
+    )
+}
+
+/** This day of the year in the [count] latest earlier years that have it, which matters on 29 February. */
+internal fun todayInEarlierYears(count: Int, today: LocalDate): List<LocalDate> =
+    generateSequence(1L) { it + 1 }.map(today::minusYears).filter { it.dayOfMonth == today.dayOfMonth }.take(count).toList()
+
 /** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */
 private fun ago(days: Long, hour: Int, minute: Int): String =
     LocalDate.now().minusDays(days).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toString()
@@ -167,7 +222,7 @@ private class Landscape(
         val photo = Photo(
             UUID.randomUUID().toString(), name, canDelete = true, contentType = "image/jpeg",
             date = date, captured = captured.asCaptured(), uploadedAt = uploadedAt, width = width, height = height, uploader = uploader,
-            description = Description(caption, tags, canEdit = true), isFavorite = isFavorite,
+            description = Description(caption, tags, canEdit = true), isFavorite = isFavorite, location = Coordinates.parse(location),
         )
         return SamplePhoto(photo, properties) {
             val bytes = draw()

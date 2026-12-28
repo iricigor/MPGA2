@@ -3,14 +3,23 @@ package online.iric.galleb
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Parcel
 import androidx.test.runner.AndroidJUnitRunner
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import online.iric.galleb.gallery.MapTiles
 import online.iric.galleb.gallery.galleryHttpClient
+import online.iric.galleb.ui.ViewSettings
 
 /** Runs the app without Clerk and without a network. */
 class TestRunner : AndroidJUnitRunner() {
@@ -33,10 +42,20 @@ class TestRunner : AndroidJUnitRunner() {
 }
 
 class TestApplication : GallebApplication() {
+    /** The addresses of the map tiles that the app asked for. */
+    val mapRequests = CopyOnWriteArrayList<String>()
+
     override fun createServices() = fakeServices(FakeSignIn(), FakeGallery())
 
-    /** Has to happen before the test opens the app. */
-    fun connect(signIn: FakeSignIn, gallery: FakeGallery) {
+    /**
+     * Has to happen before the test opens the app.
+     *
+     * @param onThisDay "On this day" moves the albums of the demo down, on a small screen even out of sight.
+     */
+    fun connect(signIn: FakeSignIn, gallery: FakeGallery, onThisDay: Boolean = false) {
+        getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit()
+            .putString("on-this-day", "$onThisDay").commit()
+        mapRequests.clear()
         services = fakeServices(signIn, gallery)
     }
 
@@ -45,5 +64,17 @@ class TestApplication : GallebApplication() {
         origin = "https://gallery.example".toHttpUrl(),
         http = galleryHttpClient().newBuilder().addInterceptor(gallery).build(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        mapImages = lazy { MapTiles(fakeMapService()).imageLoader(this) },
     )
+
+    /** Answers every request for a tile with the same picture. */
+    private fun fakeMapService(): OkHttpClient {
+        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFAACCDD.toInt()) }
+        val tile = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        return OkHttpClient.Builder().addInterceptor { chain ->
+            mapRequests += chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(tile.toResponseBody()).build()
+        }.build()
+    }
 }

@@ -66,6 +66,8 @@ data class Photo(
     val commentCount: Int = 0,
     /** The size of the file in bytes, or zero when it is not known. */
     val size: Long = 0,
+    /** Where the camera took it. Null when nobody recorded it. */
+    val location: Coordinates? = null,
 )
 
 /**
