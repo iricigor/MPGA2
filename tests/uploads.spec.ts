@@ -84,6 +84,17 @@ const drag = (page: Page, selector: string, type: "dragover" | "drop", names: st
     return { isHandled: event.defaultPrevented };
   }, { type, names });
 
+/** Pastes files or text into an element, and says whether the page took them. */
+const paste = (page: Page, selector: string, pasted: [name: string, type: string][], text = "") =>
+  page.locator(selector).first().evaluate((element, { pasted, text }) => {
+    const clipboardData = new DataTransfer();
+    for (const [name, type] of pasted) clipboardData.items.add(new File([name], name, { type }));
+    if (text) clipboardData.setData("text/plain", text);
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+    element.dispatchEvent(event);
+    return { isHandled: event.defaultPrevented };
+  }, { pasted, text });
+
 const files = (...names: string[]) => names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from(name) }));
 const area = (page: Page) => page.locator("button.drop-area");
 const panel = (page: Page) => page.getByRole("region", { name: "Upload progress" });
@@ -161,6 +172,61 @@ test("photos can be dropped on an empty and on a filled album, and nowhere else"
   await drag(page, ".gallery-content h1", "drop", ["Missed.jpg"]);
   await expect(panel(page)).toBeHidden();
   expect(service.names).toHaveLength(3);
+});
+
+test("Ctrl+V adds a copied picture to the open album under a readable name", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const service = await signIn(page);
+  await page.goto(`${origin}/albums/one`);
+  await expect(area(page)).toBeVisible();
+  await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(8, 8);
+    canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": await canvas.convertToBlob() })]);
+  });
+  const upload = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/photos?"));
+  await page.keyboard.press("ControlOrMeta+V");
+  // Without a capture date the photo gets the file date, which is when it was pasted.
+  const modified = new URL((await upload).url()).searchParams.get("modified");
+  expect(Math.abs(Date.now() - Date.parse(modified!))).toBeLessThan(60_000);
+  await expect(page.locator("[data-photo-id]")).toHaveCount(1);
+  await expect(panel(page)).toContainText("1 photo uploaded");
+  expect(service.names).toEqual([expect.stringMatching(/^Pasted photo \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.png$/)]);
+
+  // Holding the keys down must not add it again and again.
+  service.holdCheck = true;
+  await page.keyboard.down("ControlOrMeta");
+  for (let press = 0; press < 3; press++) await page.keyboard.down("V");
+  await page.keyboard.up("V");
+  await page.keyboard.up("ControlOrMeta");
+  await expect(panel(page)).toContainText("Preparing 1 photo…");
+});
+
+test("only photos are pasted, only where they may be added, and never from a field", async ({ page }) => {
+  const service = await signIn(page);
+  await page.goto(`${origin}/albums/one`);
+  await expect(area(page)).toBeVisible();
+  await paste(page, "body", [["Lake.jpg", "image/jpeg"], ["Hill.png", "image/png"]]);
+  await expect(page.getByAltText("Hill.png")).toBeVisible();
+  expect(service.names.sort()).toEqual(["Hill.png", "Lake.jpg"]);
+
+  expect(await paste(page, "body", [], "Just text")).toEqual({ isHandled: false });
+  await paste(page, "body", [["Moving.gif", "image/gif"]]);
+  await expect(page.getByText("the clipboard has no photo in a supported format")).toBeVisible();
+  await page.evaluate(() => document.querySelector(".gallery-content")!.append(document.createElement("textarea")));
+  expect(await paste(page, ".gallery-content textarea", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
+
+  await page.getByAltText("Lake.jpg").click();
+  await expect(page.locator("dialog.viewer")).toBeVisible();
+  expect(await paste(page, "dialog.viewer", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
+  await page.goto(`${origin}/albums/two`);
+  await expect(page.getByText("This album is empty.")).toBeVisible();
+  expect(await paste(page, "body", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
+  await page.goto(origin);
+  await expect(page.getByRole("heading", { name: "Albums", exact: true })).toBeVisible();
+  expect(await paste(page, "body", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
+  await expect(panel(page)).toBeHidden();
+  expect(service.names).toHaveLength(2);
 });
 
 test("the progress shows preparing, uploading, failures and success, and counts each upload anew", async ({ page }) => {
