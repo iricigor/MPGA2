@@ -92,6 +92,23 @@ class DemoFacesTest {
     }
 
     @Test
+    fun `a photo that moves to another album leaves its people behind`() = runBlocking {
+        val (a, b) = photos(2)
+        tag(a, "Nora", area)
+        tag(b, "Nora")
+        tag(a, "Luka")
+        val other = demo.createAlbum(AlbumInput("Rome", "", "", "")).id
+        demo.movePhotos(album, listOf(a), other)
+        assertEquals(listOf("Nora" to 1), people())
+        assertEquals(emptyList<Person>(), faces.people(other))
+        val arrived = demo.photos(other).single().id
+        assertEquals(emptyList<FaceTag>(), faces.tags(other, arrived))
+        // Coming back does not bring the names back.
+        demo.movePhotos(other, listOf(arrived), album)
+        assertEquals(listOf("Nora" to 1), people())
+    }
+
+    @Test
     fun `the demo starts with fictional people, some of them not tagged yet`() = runBlocking {
         val demo = sampleGallery("Demo Admin", "demo.admin@example.com")
         val album = demo.albumListing().items.first { it.title == "Sample weekend" }

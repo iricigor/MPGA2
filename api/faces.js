@@ -130,15 +130,18 @@ async function peopleByPhoto(table, albumId, personId) {
 const removeRow = (table, row) => table.deleteEntity(partitionKey, row.rowKey, { etag: row.etag });
 
 /** People exist only through their tags. The ETag protects a person who is tagged at this moment. */
-async function removeUnused(table, albumId, personId) {
+async function removeUnused(table, albumId, personIds) {
+  if (!personIds.size) return;
   const people = await readPeople(table, albumId);
-  const person = people.resolve(personId);
-  // Read after the person: whoever adds a tag writes the tag first and the person's row after it.
-  if (!person || (await readTags(table, albumId)).some((tag) => tag.personId && people.resolve(tag.personId)?.id === person.id)) return;
-  try {
-    await removeRow(table, person);
-    for (const alias of people.aliases(person.id)) await removeRow(table, alias).catch(ignore(404, 412));
-  } catch (error) { ignore(404, 412)(error); }
+  // Read after the people: whoever adds a tag writes the tag first and the person's row after it.
+  const used = new Set((await readTags(table, albumId)).map(({ personId }) => people.resolve(personId)?.id));
+  for (const person of new Set([...personIds].map(people.resolve))) {
+    if (!person || used.has(person.id)) continue;
+    try {
+      await removeRow(table, person);
+      for (const alias of people.aliases(person.id)) await removeRow(table, alias).catch(ignore(404, 412));
+    } catch (error) { ignore(404, 412)(error); }
+  }
 }
 
 /** Removes the tags of a person who is marked as deleted, then the person. Returns false if time ran out. */
@@ -371,7 +374,7 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
         previous.add(row.personId);
         await assign(album, people, name, (personId) => change({ personId }));
       });
-      for (const id of previous) await removeUnused(table, albumId, id);
+      await removeUnused(table, albumId, previous);
       return { ...await tagList(), album: await currentAlbum() };
     }
 
@@ -384,7 +387,7 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
         // Mentions without an area are hidden behind this tag and would appear once it is gone.
         const hidden = rows.filter((other) => person && !areaOf(other) && people.resolve(other.personId)?.id === person.id);
         for (const { rowKey } of new Set([...hidden, row])) await table.deleteEntity(partitionKey, rowKey).catch(ignore(404));
-        await removeUnused(table, albumId, row.personId);
+        await removeUnused(table, albumId, new Set([row.personId]));
       }
       return { ...await tagList(), album: await currentAlbum() };
     }
@@ -417,4 +420,4 @@ async function sweepFaces(table, now, attempt) {
   }
 }
 
-module.exports = { faceOptions, faceRoute, peopleByPhoto, sweepFaces };
+module.exports = { faceOptions, faceRoute, peopleByPhoto, removeUnused, sweepFaces };

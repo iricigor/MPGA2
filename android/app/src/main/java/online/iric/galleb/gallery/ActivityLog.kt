@@ -27,7 +27,10 @@ internal class ActivityLog(private val self: Uploader) {
         val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
         val at = if (last == null) now else maxOf(now, last.moment.plusMillis(1))
         if (last != null && last.isMoveLike(entry) && Duration.between(last.moment, at) <= TOGETHER) {
-            val merged = last.copy(at = at.toString(), photoIds = entry.photoIds + last.photoIds)
+            val merged = last.copy(
+                at = at.toString(), photoIds = entry.photoIds + last.photoIds, count = last.count + entry.count,
+                otherAlbum = entry.otherAlbum,
+            )
             albums[albumId] = listOf(merged) + entries.drop(1)
             return merged
         }
@@ -80,10 +83,17 @@ internal class ActivityLog(private val self: Uploader) {
         albums -= albumId
         seen -= albumId
         uploads.keys.removeAll { it.first == albumId }
+        albums.replaceAll { _, entries -> entries.map { if (it.otherAlbum?.id == albumId) it.copy(otherAlbum = null) else it } }
     }
 
     private val ActivityEntry.moment: Instant get() = Instant.parse(at)
 
-    private fun ActivityEntry.isMoveLike(next: ActivityEntry) = type == next.type && actor.isSelf &&
-        (type == ActivityType.PhotosBinned || type == ActivityType.PhotosRestored)
+    private fun ActivityEntry.isMoveLike(next: ActivityEntry) = type == next.type && actor.isSelf && type in MOVE_LIKE &&
+        otherAlbum?.id == next.otherAlbum?.id
+
+    private companion object {
+        val MOVE_LIKE = setOf(
+            ActivityType.PhotosBinned, ActivityType.PhotosRestored, ActivityType.PhotosMovedOut, ActivityType.PhotosMovedIn,
+        )
+    }
 }

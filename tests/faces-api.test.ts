@@ -287,6 +287,12 @@ test("tags follow their photo into the recycle bin and end with it", { timeout: 
   await sweep(table, media, Date.now() + 2 * 3600_000);
   assert.deepEqual((await rows()).map((row: any) => row.name ?? row.photoId), ["Nora", third]);
 
+  // Nobody is listed any more once their last photo is gone for good.
+  await tag(bob, bobs, "Ida");
+  await send(ada, "DELETE", "photos", { recordId: bobs });
+  assert.equal((await send(ada, "DELETE", "bin", { recordId: bobs })).jsonBody.cleanupPending, false);
+  assert.deepEqual((await rows()).map((row: any) => row.name ?? row.photoId), ["Nora", third]);
+
   await send(ada, "DELETE", "photos", { recordId: third });
   await sweep(table, media, Date.now() + 31 * 86_400_000);
   assert.deepEqual(await rows(), []);

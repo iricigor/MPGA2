@@ -92,6 +92,14 @@ interface GallerySource {
     /** Moves the photo to the recycle bin of the album. */
     suspend fun deletePhoto(albumId: String, photoId: String): Deletion
 
+    /**
+     * Moves photos to another album, where they get new IDs. Asking for the same again is safe, also when some of the
+     * photos have moved already.
+     *
+     * @param photoIds at most as many as [AlbumDetails.movePhotos].
+     */
+    suspend fun movePhotos(albumId: String, photoIds: List<String>, targetId: String): Map<String, PhotoOutcome>
+
     /** The deleted photos that the user may restore, the latest first. */
     suspend fun recycleBin(albumId: String): List<BinnedPhoto>
 

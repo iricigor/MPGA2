@@ -93,6 +93,21 @@ test("people leave with their last photo", async () => {
   assert.deepEqual(await people(), []);
 });
 
+test("a photo that moves to another album leaves its people behind", async () => {
+  const { store, id, tag, people, photos: [a, b] } = album("a.png", "b.png");
+  await tag(a, "Nora", area);
+  await tag(b, "Nora");
+  await tag(a, "Luka");
+  const other = store.createAlbum({ title: "Other", description: "", location: "", date: "" }).id;
+  await store.movePhotos(id, [a], other);
+  assert.deepEqual(await people(), [["Nora", 1]]);
+  assert.deepEqual(await store.faces.people(other), []);
+  const [arrived] = store.album(other)!.photos;
+  assert.deepEqual(await store.faces.tags(other, arrived.id), []);
+  await store.movePhotos(other, [arrived.id], id);
+  assert.deepEqual(await people(), [["Nora", 1]], "coming back does not bring the names back");
+});
+
 test("the demo starts with fictional people, some of them not tagged yet", async () => {
   const store = createDemoStore(ada);
   const [{ id, photos, faces }] = store.albums();

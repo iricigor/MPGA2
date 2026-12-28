@@ -17,6 +17,9 @@ export function uniqueTags(tags: readonly string[]): string[] {
   return [...known.values()];
 }
 
+export const hasTag = ({ tags }: Pick<Photo, "tags">, tag: string): boolean =>
+  tags?.some((other) => tagKey(other) === tagKey(tag)) ?? false;
+
 /** The tags used on these photos, most used first. */
 export function tagsOf(photos: readonly Photo[]): string[] {
   const uses = new Map<string, { tag: string; total: number }>();
@@ -34,6 +37,15 @@ export function tagsOf(photos: readonly Photo[]): string[] {
 export function addTags(chosen: readonly string[], typed: string, known: readonly string[]): string[] {
   const spelling = new Map(known.map((tag) => [tagKey(tag), tag]));
   return uniqueTags([...chosen, ...typed.split(",").map(tidyTag).filter(Boolean).map((tag) => spelling.get(tagKey(tag)) ?? tag)]);
+}
+
+/** The tags of one photo after a change to many; undefined when they would be too many. */
+export function changeTags(tags: readonly string[], { add, remove }: {
+  readonly add: readonly string[]; readonly remove: readonly string[];
+}): string[] | undefined {
+  const unwanted = new Set(remove.map(tagKey));
+  const result = uniqueTags([...tags.filter((tag) => !unwanted.has(tagKey(tag))), ...add]);
+  return result.length > tagLimit ? undefined : result;
 }
 
 /** Tags of the album that fit what is being typed and are not chosen yet, best first. */

@@ -65,7 +65,7 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
 access" page, links, album activity, invitations, reactions, comments, captions, favorites,
-tagged people, the slideshow and the search in the same browser, also without Clerk.
+tagged people, the slideshow, the search and bulk actions in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -193,6 +193,21 @@ not edit your account or change any role.
   and delete your own; Admins can delete any. Photos in an album show small totals when
   there are any. Opening the panel or returning to a photo loads what others have added.
 
+- **Select** in an album chooses several photos: click them, hold Shift to take everything
+  up to another photo, or use **Select all**. On Android, touch and hold a photo and drag
+  over others. Then download, move, delete or tag them, or change their date. A result that
+  is not complete says how many photos were left out and why, and what failed can be retried.
+- **Download** puts the selected photos, or everything with **Download album**, into one ZIP
+  file with the unchanged originals. Every member can do this, also for a single photo. The
+  file is written on your device while the photos arrive. A browser that cannot write files
+  directly keeps the ZIP in memory first; above 500 MB, or 250 MB on a phone, Galleb says so
+  and offers it in parts. If photos cannot be read, the ZIP has the others, and the missing
+  ones can be downloaded as another ZIP.
+- **Move** takes photos to another album. You need the right to delete them here and to add
+  photos there. Everyone in the other album then sees them, and people who are only in this
+  one no longer do. The file, dates, caption, tags, uploader and upload time stay with the
+  photo; its reactions, comments, favorites and the names of people in it are removed.
+  Photos that the other album already has are left out unless you decide otherwise.
 - **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
   Admins and Contributors open it from **Details**. Admins see all deleted photos,
   Contributors only their own, and Readers have no bin. **Restore** puts a photo back
@@ -205,7 +220,8 @@ not edit your account or change any role.
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
 - **Activity** lists what happened in the album in the last 90 days, newest first, for all
-  its members: photos added, moved to the recycle bin or restored; people added, joined,
+  its members: photos added, moved to the recycle bin or to another album, or restored;
+  people added, joined,
   removed or given another role; and the album renamed or given another date. A whole
   upload is one entry with up to four thumbnails, which open the photos. A dot next to an
   album and its **Activity** means that others did something since you last looked there;
@@ -254,6 +270,8 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
   are remembered.
 - **Deleted or missing:** a message says so, with a way back to the album or the albums.
   A photo in the [recycle bin](#browsing-albums-and-photos) counts as deleted for everyone.
+- **Moved:** an old link to a photo leads members of both albums to its new place. Others
+  learn only that it is no longer in this album.
 - **Demo:** albums and photos have addresses while the demo is open. They are never used
   again, so opening one later explains that demo content is temporary.
 
@@ -387,6 +405,9 @@ on its gallery table only and Storage Blob Data Owner on its own host account.
 It also needs Storage Blob Data Contributor on the private `photos` container
 and Storage Blob Delegator on the gallery account for user delegation SAS.
 Cloud credentials stay server-side; no account keys or preconfigured SAS are needed.
+A CORS rule on the Blob service of the gallery account lets the website read originals
+through their signed links, which the ZIP download needs. It allows GET and HEAD from the
+website's own addresses only and grants no access by itself: the container stays private.
 
 In GitHub Settings -> Environments, create `development` and `production`,
 restrict deployments to `main`, and protect production with approval where
@@ -542,6 +563,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
 | `/api/albums/{albumId}/bin/{photoId}/{variant}` | GET `{url,expiresOn}`, as for other photos |
 | `/api/albums/{albumId}/duplicates` | POST `{digests}` to find identical photos (Admin or Contributor) |
+| `/api/albums/{albumId}/move` | POST `{photoIds,targetAlbumId}` to move photos to another album |
 | `/api/albums/{albumId}/reactions/{photoId}` | GET who reacted; PUT `{reaction}`; DELETE your own |
 | `/api/albums/{albumId}/comments/{photoId}` | GET paginated comments, oldest first; POST `{text,requestId}` |
 | `/api/albums/{albumId}/comments/{photoId}/{commentId}` | PATCH `{text}` (author); DELETE (author or Admin) |
@@ -630,6 +652,22 @@ Photos return `digest`, the SHA-256 of the original, which clients use to group
 identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
 only to people who may restore it. Digests that match nothing are not stored.
+
+POST `/move` takes 1 to 20 different `photoIds`; albums announce that number as
+`movePhotos`, and clients hide the action without it. The API checks both albums on every
+request: `canDelete` for each photo here, and the Admin or Contributor role there. It
+returns `{items,cleanupPending,album,target}` with one item per photo: `moved` with its
+`newId`, `skipped` because it is `forbidden` or `gone`, or `failed`, to be sent again.
+The three files are first copied within the Storage account to new, hidden rows in the
+target album. One transaction then publishes these rows, turns the originals into
+`state=deleting` and updates both albums, so each photo is in exactly one album at any
+time. Files are removed only afterwards, and only those of the original, whose path is
+its own. An interrupted request leaves hidden copies or files that the hourly timer
+removes. The old row keeps `movedTo` and `movedId`, so repeating the request returns the
+same `newId` instead of moving twice, and an old link gets 404 with `code: "photo_moved"`
+and, for members of both albums, `movedTo`. A photo's ID leads to its upload batch, so the
+move creates one batch per uploader in the target album; they keep their rights there.
+Activity names the other album only to people who are members of it.
 
 Photos return `caption`, `tags`, `descriptionVersion` and `canDescribe`, which follows the
 same rule as `canDelete`. PUT on `/description` replaces caption and tags together and
@@ -724,7 +762,9 @@ and the hourly timer removes those.
 Tags stay in place while a photo is in the bin, but are not returned or counted. A person
 whose photos are all in the bin is listed for Admins only, with 0 photos, so that the name can
 still be removed. Permanent deletion of a photo or album removes the tags with the files, and
-people nobody is tagged as any more; the hourly timer finishes interrupted cleanup.
+people nobody is tagged as any more; the hourly timer finishes interrupted cleanup. Moving a
+photo to another album does the same here, and the photo arrives there without tags, because
+names belong to one album.
 
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
@@ -786,7 +826,9 @@ links over loopback HTTP. Set `AzureWebJobsStorage=UseDevelopmentStorage=true`,
 configure the ignored API settings, seed the operator's initial album, then
 run the API and Vite as described below. The in-memory emulator discards its
 data when stopped; omit that option and choose an explicit local data directory
-if cross-restart persistence is needed.
+if cross-restart persistence is needed. Downloading photos as a ZIP file needs a CORS rule
+in the emulator, as in Azure:
+`az storage cors add --services b --methods GET HEAD --origins http://localhost:3000 --connection-string UseDevelopmentStorage=true`.
 
 `node --test tests/table-api.test.ts tests/responses-api.test.ts tests/gallery-api.test.ts`
 starts an isolated set of in-memory Azurite services on available local ports, uses real Table
@@ -905,6 +947,13 @@ the same filters as on the website. The slideshow has the same controls as on th
 it from the album or the **More** menu of the photo. It keeps the screen on while it plays,
 waits while you touch or enlarge a photo or use another app, and changes photos without
 animation when animations are off in Android's settings. Back leaves it.
+[Selected photos](#browsing-albums-and-photos) can be downloaded, moved, deleted and tagged
+as on the website; **Edit tags** and **Change date** are in the menu of the selection bar.
+A download asks where to save the ZIP file and then goes on in the background, with its
+progress in a notification that can also cancel it. The app asks for permission to show
+notifications before the first download and works without it. Android allows six hours a
+day for such work; after that the ZIP is completed with the photos it has. Signing out
+cancels a download and removes its file.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.

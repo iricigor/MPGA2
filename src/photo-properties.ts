@@ -8,9 +8,9 @@ export function formatBytes(bytes: number): string {
     return `${bytes} B`;
   }
   const kilobytes = bytes / 1024;
-  return kilobytes < 1024
-    ? `${kilobytes.toFixed(0)} KB`
-    : `${(kilobytes / 1024).toFixed(1)} MB`;
+  if (kilobytes < 1024) return `${kilobytes.toFixed(0)} KB`;
+  const megabytes = kilobytes / 1024;
+  return megabytes < 1000 ? `${megabytes.toFixed(1)} MB` : `${(megabytes / 1024).toFixed(1)} GB`;
 }
 
 /** Reads metadata embedded in the file. The file never leaves the browser. */

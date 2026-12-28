@@ -92,6 +92,11 @@ class GalleryApi(
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion =
         change(url("albums", albumId, "photos", photoId), "DELETE") { json.decodeFromString<Deletion>(it) }
 
+    override suspend fun movePhotos(albumId: String, photoIds: List<String>, targetId: String): Map<String, PhotoOutcome> =
+        change(url("albums", albumId, "move"), "POST", jsonBody(MoveInput(photoIds, targetId))) { body ->
+            json.decodeFromString<Page<MovedJson>>(body).items.associate { it.id to it.toOutcome() }
+        }
+
     override suspend fun recycleBin(albumId: String): List<BinnedPhoto> =
         list(url("albums", albumId, "bin")) { body ->
             // Read twice, because a binned photo is a photo with a few more fields.
@@ -312,7 +317,7 @@ class GalleryApi(
         return when {
             reply.status == 401 -> Problem.SignedOut(error?.error)
             reply.status == 403 && error?.code == "no_membership" -> Problem.NoAccess
-            else -> Problem.Failed(reply.status, error?.error, error?.code)
+            else -> Problem.Failed(reply.status, error?.error, error?.code, error?.movedTo)
         }
     }
 
@@ -419,6 +424,7 @@ private class AlbumJson(
     val activityDays: Int = 0,
     val newActivity: Boolean = false,
     val faces: FaceRules? = null,
+    val movePhotos: Int = 0,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -436,6 +442,7 @@ private class AlbumJson(
         activityDays = activityDays,
         newActivity = newActivity,
         faces = faces,
+        movePhotos = movePhotos,
     )
 }
 
@@ -460,6 +467,7 @@ private class PhotoJson(
     val favorite: Boolean? = null,
     val reactionCount: Int = 0,
     val commentCount: Int = 0,
+    val size: Long = 0,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
@@ -469,6 +477,7 @@ private class PhotoJson(
         isFavorite = favorite,
         reactionCount = reactionCount,
         commentCount = commentCount,
+        size = size,
     )
 }
 
@@ -509,6 +518,15 @@ private class KnownJson(val digest: String, val id: String, val name: String, va
 }
 
 @Serializable
+private class MovedJson(val id: String, val status: String, val reason: String? = null) {
+    fun toOutcome(): PhotoOutcome = when (status) {
+        "moved" -> PhotoOutcome.Done
+        "skipped" -> PhotoOutcome.Skipped(if (reason == "gone") SkipReason.Gone else SkipReason.Forbidden)
+        else -> PhotoOutcome.Failed
+    }
+}
+
+@Serializable
 private class PhotoDetailsJson(
     val name: String,
     val contentType: String,
@@ -536,7 +554,10 @@ private class PhotoLinkJson(val url: String, val expiresOn: String) {
 }
 
 @Serializable
-private class ErrorJson(val error: String? = null, val code: String? = null)
+private class ErrorJson(val error: String? = null, val code: String? = null, val movedTo: PhotoPlace? = null)
+
+@Serializable
+private class MoveInput(val photoIds: List<String>, val targetAlbumId: String)
 
 @Serializable
 private class CoverInput(val photoId: String)

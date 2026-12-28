@@ -1,6 +1,7 @@
 import { activityDays, createActivityLog } from "./activity.ts";
 import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
+import type { Place } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { createMemorySearch } from "./photo-search.ts";
 import type { PhotoSearch } from "./photo-search.ts";
@@ -46,6 +47,8 @@ export interface Photo extends PhotoDates {
   /** As stored, before any rotation the file asks for. */
   readonly width?: number;
   readonly height?: number;
+  /** Bytes of the original file. */
+  readonly size?: number;
   /** SHA-256 of the original file; empty for photos stored before it was recorded. */
   readonly digest?: string;
   /** Absent when nobody recorded it, as for the oldest photos. */
@@ -103,6 +106,15 @@ export interface KnownPhoto {
   readonly inBin: boolean;
 }
 
+/** What became of a photo that somebody wanted to move to another album. */
+export interface MoveResult {
+  readonly id: string;
+  /** A failed move changed nothing and can be tried again. */
+  readonly status: "moved" | "skipped" | "failed";
+  /** Why a photo was skipped: this person may not move it, or it is no longer in the album. */
+  readonly reason?: "forbidden" | "gone";
+}
+
 export type MediaLink = (variant: "thumbnail" | "preview" | "original", refresh?: boolean) => Promise<string>;
 export type UploadState = "active" | "succeeded" | "failed";
 export type UploadProgress = (index: number, message: string, state: UploadState, retry?: () => Promise<void>) => void;
@@ -134,6 +146,8 @@ export interface Album extends AlbumDetails {
   readonly faces?: FaceOptions;
   /** How long activity is kept; absent when the service does not record any. */
   readonly activityDays?: number;
+  /** How many photos can be moved to another album at once; absent when the service cannot move photos. */
+  readonly movePhotos?: number;
   /** Others did something since this person last looked at the activity. */
   readonly newActivity?: boolean;
   readonly etag?: string;
@@ -214,6 +228,10 @@ export interface GalleryStore extends PhotoSearch {
   emptyBin(albumId: string): Deletion | Promise<Deletion>;
   /** Looks for these SHA-256 digests in this album and in the part of its bin this person sees. */
   findPhotos(albumId: string, digests: readonly string[]): readonly KnownPhoto[] | Promise<readonly KnownPhoto[]>;
+  /** Moves at most `album.movePhotos` photos to another album. Safe to repeat when the answer was lost. */
+  movePhotos(albumId: string, photoIds: readonly string[], targetAlbumId: string): readonly MoveResult[] | Promise<readonly MoveResult[]>;
+  /** Whether a missing photo was moved, and where to, if this person may know that. */
+  findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined>;
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
@@ -229,6 +247,7 @@ export interface GalleryStore extends PhotoSearch {
 }
 
 const binDays = 30;
+const movedAtOnce = 20;
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -266,6 +285,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
   let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
   /** The order in which photos were added, so that a restored one returns to its place. */
   const positions = new Map<string, number>();
+  /** The new places of photos that left the album in which they had these IDs. */
+  const moved = new Map<string, Place>();
   const uploader: Uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
   const log = createActivityLog(uploader);
 
@@ -347,6 +368,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         responses: responseOptions,
         faces: faceOptions,
         activityDays,
+        movePhotos: movedAtOnce,
       };
       albums = [...albums, album];
       return album;
@@ -421,6 +443,42 @@ export function createStore(signedInUser: Omit<User, "id">) {
       const candidates = [...requireAlbum(albumId).photos.map((photo) => known(photo, false)),
         ...binned.filter((photo) => photo.albumId === albumId).map((photo) => known(photo, true))];
       return digests.flatMap((digest) => candidates.find((photo) => digest && photo.digest === digest) ?? []);
+    },
+
+    movePhotos(albumId: string, photoIds: readonly string[], targetAlbumId: string): readonly MoveResult[] {
+      const source = requireAlbum(albumId);
+      const target = requireAlbum(targetAlbumId);
+      const chosen = new Set(photoIds);
+      const leaving = source.photos.filter(({ id }) => chosen.has(id));
+      const arriving = leaving.map((photo): Photo => {
+        const id = createDemoId();
+        positions.set(id, positions.size);
+        moved.set(photo.id, { albumId: targetAlbumId, photoId: id });
+        return { ...photo, id, favorite: false, reactionCount: undefined, commentCount: undefined };
+      });
+      if (leaving.length) {
+        forgetPhotos(leaving);
+        changeAlbum(albumId, {
+          photos: source.photos.filter(({ id }) => !chosen.has(id)),
+          ...(chosen.has(source.coverPhotoId ?? "") && { coverPhotoId: undefined }),
+        });
+        changeAlbum(targetAlbumId, { photos: [...target.photos, ...arriving] });
+        log.add(albumId, { type: "photos-moved-out", moved: leaving.length, album: { id: target.id, title: target.title } });
+        log.add(targetAlbumId, {
+          type: "photos-moved-in", photoIds: arriving.map(({ id }) => id), album: { id: source.id, title: source.title },
+        });
+      }
+      return photoIds.map((id): MoveResult => leaving.some((photo) => photo.id === id)
+        ? { id, status: "moved" } : { id, status: "skipped", reason: "gone" });
+    },
+
+    async findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined> {
+      let place: Place | undefined = { albumId, photoId };
+      let last: Place | undefined;
+      while (place?.photoId && (place = moved.get(place.photoId))) last = place;
+      if (!last) return undefined;
+      const { albumId: id, photoId: newId } = last;
+      return albums.some((album) => album.id === id && album.photos.some((photo) => photo.id === newId)) ? { place: last } : {};
     },
 
     deleteAlbum(albumId: string): Deletion {
@@ -508,8 +566,14 @@ export function createStore(signedInUser: Omit<User, "id">) {
       changeAlbum(albumId, { users: users.filter((candidate) => candidate !== user) });
     },
 
-    activity: (albumId: string): AlbumActivity =>
-      log.read(albumId, requireAlbum(albumId).photos, binned.filter((photo) => photo.albumId === albumId)),
+    activity(albumId: string): AlbumActivity {
+      const { entries, hasOlder } = log.read(albumId, requireAlbum(albumId).photos, binned.filter((photo) => photo.albumId === albumId));
+      const named = (other: { readonly id: string }) => {
+        const album = albums.find(({ id }) => id === other.id);
+        return album ? { id: album.id, title: album.title } : null;
+      };
+      return { entries: entries.map((entry) => entry.album ? { ...entry, album: named(entry.album) } : entry), hasOlder };
+    },
 
     markActivitySeen: (albumId: string): void => log.see(albumId),
 

@@ -136,13 +136,14 @@ const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'
 /** Everybody's favorites have keys of this form; see favorites.js. */
 const favorites = withPrefix("f!");
 
-async function removeRows(table, filter) {
+async function removeRows(table, filter, onRemoved = () => {}) {
   const rows = listRows(table, filter);
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (;;) {
       const { done, value } = await rows.next();
       if (done) return;
       await table.deleteEntity(partitionKey, value.rowKey).catch((error) => { if (!isStatus(error, 404)) throw error; });
+      onRemoved(value);
     }
   }));
 }
@@ -150,16 +151,19 @@ async function removeRows(table, filter) {
 /**
  * Removes a deleted photo's blobs, reactions, comments, face tags and favorites, then keeps an ID-only
  * tombstone so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
+ * `people` receives who was tagged in the photo, for removeUnused in faces.js; the hourly cleanup does without.
  */
-async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
+async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, movedTo, movedId, etag }, people = new Set()) {
   if (blobPrefix) await media.remove(blobPrefix);
   await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
-  await removeRows(table, withPrefix(faceTagPrefix(albumId, id)));
+  await removeRows(table, withPrefix(faceTagPrefix(albumId, id)), ({ personId }) => people.add(personId));
   await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
   await require("./activity").forgetPhoto(table, albumId, id);
   try {
-    await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
+    await table.updateEntity({
+      partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted", ...(movedTo ? { movedTo, movedId } : {}),
+    }, "Replace", { etag });
   } catch (error) {
     // Another attempt finished first, or the whole album was cleaned up.
     if (!isStatus(error, 404, 412)) throw error;
@@ -179,6 +183,20 @@ function addToAlbum(album, id) {
     album.coverPosition = position;
   }
   album.photoCount++;
+}
+
+/** Counts photos that leave the album. If the cover is among them, the first remaining photo becomes the automatic cover. */
+async function removeFromAlbum(table, album, ids) {
+  album.photoCount = Math.max(0, album.photoCount - ids.length);
+  if (!ids.includes(album.coverPhotoId)) return;
+  let cover = "";
+  for await (const candidate of listRows(table, `${withPrefix(photoPrefix(album.id))} and state eq 'ready'`)) {
+    if (ids.includes(candidate.id)) continue;
+    cover = candidate.id;
+    break;
+  }
+  album.coverPhotoId = cover;
+  album.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
 }
 
 /**
@@ -332,6 +350,7 @@ async function upload(request, identity, { table, media, get, access, guard }) {
   const existing = await get(rowKey);
   if (existing) {
     if (existing.state === "binned") throw new ApiError(410, "This photo is in the recycle bin. Restore it there, or add the file again.");
+    if (existing.movedTo) throw new ApiError(410, "This photo was moved to another album. Add the file again to have it here as well.");
     if (["deleting", "deleted"].includes(existing.state)) throw new ApiError(410, "This photo was deleted. Add the file again to restore it.");
     if (existing.digest !== digest || existing.name !== filename) throw new ApiError(409, "File changed for this upload ID.");
     if (existing.state === "ready") return { id };
@@ -395,5 +414,5 @@ async function setDate(albumId, photoIds, date, identity, { table, access, guard
 
 module.exports = {
   processPhoto, upload, setCover, setDate, deleteAlbum, sweep,
-  allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum,
+  allowed, deletingRow, discard, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum,
 };

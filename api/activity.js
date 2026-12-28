@@ -25,8 +25,13 @@ const togetherMs = 10 * 60_000;
  *
  * `more` belongs to an entry recorded earlier, and `marks` are changes that only make sense with the entries.
  */
-async function record({ table, guard }, album, changes, { member, identity }, entries, { more = false, marks = [] } = {}) {
-  if (!entries.length && !more) return table.submitTransaction([guard(album), ...changes]);
+function record(tools, album, changes, { member, identity }, entries, { more = false, marks = [] } = {}) {
+  if (!entries.length && !more) return tools.table.submitTransaction([tools.guard(album), ...changes]);
+  return recordAll(tools, [withEntries(album, { member, identity }, entries)], changes, marks);
+}
+
+/** The album as it is once the entries are stored, and their rows. */
+function withEntries(album, { member, identity }, entries) {
   const by = identity.subject;
   // Always later than earlier entries, even when the clocks of two servers differ.
   const first = Math.max(Date.now(), (Date.parse(album.activityAt) || 0) + 1);
@@ -41,14 +46,27 @@ async function record({ table, guard }, album, changes, { member, identity }, en
     activityAt: rows.at(-1)?.[1].at ?? new Date(first).toISOString(), activityBy: by,
     activityByOthersAt: (album.activityBy === by ? album.activityByOthersAt : album.activityAt) || "",
   };
+  return { album, latest, rows };
+}
+
+/** Stores the changes together with the entries of every album they concern; see `withEntries`. */
+async function recordAll({ table, guard }, parts, changes, marks = []) {
   try {
-    await table.submitTransaction([guard({ ...album, ...latest }), ...changes, ...marks, ...rows]);
+    await table.submitTransaction([...parts.map(({ album, latest }) => guard({ ...album, ...latest })), ...changes, ...marks,
+      ...parts.flatMap(({ rows }) => rows)]);
   } catch (error) {
     if ([404, 409, 412].includes(error.statusCode)) throw error;
     // The action matters more than its entry. If it was stored after all, the album has a new ETag.
-    await table.submitTransaction([guard(album), ...changes]);
+    await table.submitTransaction([...parts.map(({ album }) => guard(album)), ...changes]);
   }
 }
+
+/**
+ * The entries for photos that moved from one album to another. Each album remembers only the ID of
+ * the other one, so that its title is shown to nobody but the members of both.
+ */
+const movedOut = (count, targetId) => ({ type: "photos-moved-out", moved: count, other: targetId });
+const movedIn = (photoId, sourceId) => ({ type: "photos-moved-in", upload: uploadOf(photoId), other: sourceId });
 
 /** What a person entry keeps about a member, who may leave the album later. */
 const memberFields = (member) => ({
@@ -106,7 +124,7 @@ async function uploadedPhotos(table, albumId, upload) {
 }
 
 /** Turns rows into entries for this reader, with people and photos as they are now. */
-async function describe(rows, albumId, identity, { table, people, findPhoto }) {
+async function describe(rows, albumId, identity, { table, people, findPhoto, liveAlbum, memberFor }) {
   const members = [];
   for await (const member of listRows(table, `${withPrefix("m!")} and albumId eq '${albumId}'`)) members.push(member);
   const bySubject = new Map(members.filter(({ subject }) => subject).map((member) => [member.subject, member]));
@@ -126,12 +144,22 @@ async function describe(rows, albumId, identity, { table, people, findPhoto }) {
     };
   }
 
+  const others = new Map();
+  for (const id of new Set(rows.map(({ other }) => other).filter(Boolean))) {
+    const album = await liveAlbum(id);
+    if (album && await memberFor(album, identity)) others.set(id, { id, title: album.title });
+  }
+
   const described = await Promise.all(rows.map(async (row) => {
     const { id, type, at } = row;
     const entry = { id, type, at, actor: person(row.by, row.byName) };
     if (type === "photos-added") {
       const uploaded = await uploadedPhotos(table, albumId, row.upload);
       return uploaded.count ? { ...entry, ...uploaded } : undefined;
+    }
+    if (type === "photos-moved-in" || type === "photos-moved-out") {
+      const moved = row.upload ? await uploadedPhotos(table, albumId, row.upload) : { count: row.moved, photoIds: [] };
+      return moved.count ? { ...entry, ...moved, album: others.get(row.other) ?? null } : undefined;
     }
     if (type === "photos-binned" || type === "photos-restored") {
       const photo = await findPhoto(albumId, row.photoId);
@@ -151,13 +179,14 @@ async function describe(rows, albumId, identity, { table, people, findPhoto }) {
   let together;
   described.forEach((entry, index) => {
     if (!entry) return;
-    const { by, at, photoId } = rows[index];
-    if (photoId && together?.type === entry.type && together.by === by && Date.parse(together.at) - Date.parse(at) <= togetherMs) {
+    const { by, at, photoId, other } = rows[index];
+    if (together?.type === entry.type && together.by === by && together.other === other &&
+        Date.parse(together.at) - Date.parse(at) <= togetherMs) {
       const latest = entries.at(-1);
-      latest.count++;
+      latest.count += entry.count;
       latest.photoIds = [...new Set([...latest.photoIds, ...entry.photoIds])].slice(0, shownPhotos);
     } else entries.push(entry);
-    together = photoId ? { type: entry.type, by, at } : undefined;
+    together = photoId || other ? { type: entry.type, by, at, other } : undefined;
   });
   return entries;
 }
@@ -232,6 +261,6 @@ async function sweepActivity(table, now, attempt) {
 }
 
 module.exports = {
-  activityRoute, albumFilters, detailEntries, forgetPhoto, forgetSeen, lastSeen, memberFields, record, recordPhoto,
-  sweepActivity, withNews,
+  activityRoute, albumFilters, detailEntries, forgetPhoto, forgetSeen, lastSeen, memberFields, movedIn, movedOut, record,
+  recordAll, recordPhoto, sweepActivity, withEntries, withNews,
 };

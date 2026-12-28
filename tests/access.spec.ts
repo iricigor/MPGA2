@@ -829,7 +829,8 @@ test("editors date the photos without a camera date together; readers are not as
   await openAlbum(page, "Trip").click();
   await expect(page.getByAltText("Lake.jpg")).toBeVisible();
   await expect(page.locator(".date-prompt")).toBeHidden();
-  await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await expect(page.locator(".selection-actions").getByRole("button")).toHaveText(["Download"]);
 });
 
 test("full screen leaves only the photo, and Escape steps back one level at a time", async ({ page }) => {

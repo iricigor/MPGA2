@@ -19,6 +19,9 @@ private const val BIN_DAYS = 30
 /** The gallery service keeps the activity for as many days. */
 private const val ACTIVITY_DAYS = 90
 
+/** The gallery service moves as many photos at once. */
+private const val MOVE_PHOTOS = 20
+
 class StoredFile(val details: PhotoDetails, val bytes: ByteArray)
 
 /**
@@ -68,9 +71,9 @@ class DemoGallery(
         val usedBytes get() = if (file.isInitialized()) bytes.size.toLong() else 0
 
         /** A sample that nobody has looked at yet is not drawn for its digest. It has no copies, so any other text will do. */
-        val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number")
+        val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number", size = usedBytes)
 
-        fun changed(change: (Photo) -> Photo) = StoredPhoto(change(described), number, properties, file)
+        fun changed(number: Int = this.number, change: (Photo) -> Photo) = StoredPhoto(change(described), number, properties, file)
     }
 
     private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
@@ -95,6 +98,9 @@ class DemoGallery(
     @Volatile
     private var albums = emptyList<StoredAlbum>()
     private var addedPhotos = 0
+
+    /** Where photos went that moved to another album, by the ID they had before. */
+    private val moved = mutableMapOf<String, PhotoPlace>()
     private val log = ActivityLog(self)
 
     override val canCreateAlbums = true
@@ -324,6 +330,36 @@ class DemoGallery(
         return Deletion()
     }
 
+    override suspend fun movePhotos(albumId: String, photoIds: List<String>, targetId: String): Map<String, PhotoOutcome> {
+        if (albumId == targetId) reject("Choose another album.")
+        val source = find(albumId)
+        val target = find(targetId)
+        val chosen = source.photos.filter { it.photo.id in photoIds }
+        val arrived = chosen.associate { photo ->
+            photo.photo.id to photo.changed(number = ++addedPhotos) { it.copy(id = newId(), isFavorite = false) }
+        }
+        if (arrived.isNotEmpty()) {
+            change(targetId) { it.copy(photos = it.photos + arrived.values) }
+            change(albumId) { album ->
+                album.copy(
+                    photos = album.photos.filter { it.photo.id !in arrived },
+                    coverPhotoId = album.coverPhotoId.takeIf { it !in arrived },
+                )
+            }
+            arrived.forEach { (id, photo) -> moved[id] = PhotoPlace(targetId, photo.photo.id) }
+            forget(arrived.keys.toList())
+            record(albumId, ActivityType.PhotosMovedOut) {
+                it.copy(count = arrived.size, otherAlbum = AlbumName(targetId, target.input.title))
+            }
+            record(targetId, ActivityType.PhotosMovedIn) { entry ->
+                entry.copy(photoIds = arrived.values.map { it.photo.id }, otherAlbum = AlbumName(albumId, source.input.title))
+            }
+        }
+        return photoIds.associateWith {
+            if (moved[it]?.albumId == targetId) PhotoOutcome.Done else PhotoOutcome.Skipped(SkipReason.Gone)
+        }
+    }
+
     override suspend fun recycleBin(albumId: String): List<BinnedPhoto> = find(albumId).bin.map { it.toBinned() }
 
     override suspend fun restorePhoto(albumId: String, photoId: String) {
@@ -375,8 +411,14 @@ class DemoGallery(
         albums.find { it.id == albumId } ?: throw GalleryException(Problem.Failed(404, "This album no longer exists."))
 
     private fun stored(albumId: String, photoId: String): StoredPhoto =
-        find(albumId).photos.find { it.photo.id == photoId }
-            ?: throw GalleryException(Problem.Failed(404, "This photo no longer exists."))
+        find(albumId).photos.find { it.photo.id == photoId } ?: throw GalleryException(missing(photoId))
+
+    private fun missing(photoId: String): Problem {
+        val place = generateSequence(moved[photoId]) { moved[it.photoId] }.lastOrNull()
+        val isThere = place != null && albums.any { album -> album.id == place.albumId && album.photos.any { it.photo.id == place.photoId } }
+        return if (isThere) Problem.Failed(404, "This photo was moved to another album.", PHOTO_MOVED, place)
+        else Problem.Failed(404, "This photo no longer exists.")
+    }
 
     private fun binned(albumId: String, photoId: String): StoredPhoto =
         find(albumId).bin.find { it.stored.photo.id == photoId }?.stored
@@ -400,7 +442,7 @@ class DemoGallery(
     }
 
     private fun changePhotos(albumId: String, photoIds: List<String>, change: (Photo) -> Photo) = change(albumId) { album ->
-        album.copy(photos = album.photos.map { if (it.photo.id in photoIds) it.changed(change) else it })
+        album.copy(photos = album.photos.map { if (it.photo.id in photoIds) it.changed(change = change) else it })
     }
 
     private fun StoredAlbum.toAlbum(): Album {
@@ -421,6 +463,7 @@ class DemoGallery(
                 faces = DemoFaces.RULES,
                 activityDays = ACTIVITY_DAYS,
                 newActivity = log.isNew(id),
+                movePhotos = MOVE_PHOTOS,
             ),
         )
     }

@@ -33,6 +33,8 @@ data class AlbumDetails(
     val newActivity: Boolean = false,
     /** Null when the gallery service does not know people in photos yet. */
     val faces: FaceRules? = null,
+    /** How many photos can move to another album at once. Zero when the gallery service cannot move photos yet. */
+    val movePhotos: Int = 0,
 )
 
 /** The dates are empty when there are none. See [photoDate] for the one to show. */
@@ -62,6 +64,8 @@ data class Photo(
     val isFavorite: Boolean? = null,
     val reactionCount: Int = 0,
     val commentCount: Int = 0,
+    /** The size of the file in bytes, or zero when it is not known. */
+    val size: Long = 0,
 )
 
 /**

@@ -1,7 +1,8 @@
-const { ApiError, binDays, photoPrefix, orderedPhotoId } = require("./gallery");
-const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum } = require("./photos");
+const { ApiError, binDays, photoPrefix } = require("./gallery");
+const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum } = require("./photos");
 const { publicName } = require("./uploaders");
 const { record } = require("./activity");
+const { removeUnused } = require("./faces");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -23,19 +24,9 @@ async function moveToBin(request, identity, { table, access, guard, findPhoto, d
     }
     // Clients repeat this request after a lost response, which must never delete a binned photo for good.
     if (photo.state !== "ready") return { cleanupPending: photo.state === "deleting" };
-    const changes = { photoCount: Math.max(0, album.photoCount - 1) };
-    if (album.coverPhotoId === photo.id) {
-      let cover = "";
-      for await (const candidate of listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`)) {
-        if (candidate.id === photo.id) continue;
-        cover = candidate.id;
-        break;
-      }
-      changes.coverPhotoId = cover;
-      changes.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
-    }
     // The count changes only together with leaving "ready", so a retry cannot decrement twice.
-    await record({ table, guard }, { ...album, ...changes }, [["update", {
+    await removeFromAlbum(table, album, [photo.id]);
+    await record({ table, guard }, album, [["update", {
       ...photo, state: "binned", deletedAt: new Date().toISOString(),
       deletedBy: publicName(member.name) || publicName(identity.name),
       // This write replaces the row timestamp, so keep the upload date it stood for.
@@ -61,14 +52,8 @@ async function restore(albumId, photoId, identity, { table, access, guard, findP
   return findPhoto(albumId, photoId);
 }
 
-async function finish(table, media, row) {
-  try {
-    await finishPhoto(table, media, row);
-    return false;
-  } catch {
-    return true; // The hourly cleanup tries again.
-  }
-}
+/** Returns whether something is left, which the hourly cleanup tries again. */
+const isPending = (cleanup) => cleanup.then(() => false, () => true);
 
 async function deletePermanently(albumId, photoId, identity, { table, media, access, guard, findPhoto, deletionRule }) {
   const row = await retryConflict(async () => {
@@ -82,7 +67,10 @@ async function deletePermanently(albumId, photoId, identity, { table, media, acc
     await table.submitTransaction([guard(album), deletingRow(photo)]);
     return findPhoto(albumId, photoId);
   });
-  return { cleanupPending: row?.state === "deleting" && await finish(table, media, row) };
+  if (row?.state !== "deleting") return { cleanupPending: false };
+  const people = new Set();
+  const cleanupPending = await isPending(finishPhoto(table, media, row, people));
+  return { cleanupPending: await isPending(removeUnused(table, albumId, people)) || cleanupPending };
 }
 
 /**
@@ -111,15 +99,17 @@ async function emptyBin(request, albumId, identity, { table, media, access, guar
     });
   }
   let cleanupPending = false;
+  const people = new Set();
   const rows = listRows(table, `${photos} and state eq 'deleting'`);
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (;;) {
       const { done, value } = await rows.next();
       if (done) return;
       if (Date.now() > deadline) { cleanupPending = true; return; }
-      if (await finish(table, media, value)) cleanupPending = true;
+      if (await isPending(finishPhoto(table, media, value, people))) cleanupPending = true;
     }
   }));
+  if (await isPending(removeUnused(table, albumId, people))) cleanupPending = true;
   return { cleanupPending, remaining: false };
 }
 

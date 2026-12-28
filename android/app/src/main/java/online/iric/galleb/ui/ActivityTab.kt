@@ -151,6 +151,12 @@ private fun ActivityEntry.text(): String {
         ActivityType.PhotosAdded -> stringResource(R.string.activity_photos_added, who, photos)
         ActivityType.PhotosBinned -> stringResource(R.string.activity_photos_binned, who, photos)
         ActivityType.PhotosRestored -> stringResource(R.string.activity_photos_restored, who, photos)
+        ActivityType.PhotosMovedOut ->
+            if (otherAlbum == null) stringResource(R.string.activity_photos_moved_out_unknown, who, photos)
+            else stringResource(R.string.activity_photos_moved_out, who, photos, otherAlbum.title)
+        ActivityType.PhotosMovedIn ->
+            if (otherAlbum == null) stringResource(R.string.activity_photos_moved_in_unknown, who, photos)
+            else stringResource(R.string.activity_photos_moved_in, who, photos, otherAlbum.title)
         ActivityType.MemberAdded -> stringResource(R.string.activity_member_added, who, whom, newRole)
         ActivityType.MemberJoined -> stringResource(R.string.activity_member_joined, who)
         ActivityType.MemberRemoved ->

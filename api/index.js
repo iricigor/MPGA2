@@ -42,6 +42,7 @@ for (const [name, route, methods] of [
   ["mergeFaces", "albums/{albumId}/{resource:regex(^faces$)}/{recordId}/{variant:regex(^merge$)}", ["POST"]],
   ["faceTags", "albums/{albumId}/{resource:regex(^face-tags$)}/{recordId}", ["GET", "POST"]],
   ["faceTag", "albums/{albumId}/{resource:regex(^face-tags$)}/{recordId}/{variant}", ["PATCH", "DELETE"]],
+  ["move", "albums/{albumId}/{resource:regex(^move$)}", ["POST"]],
   ["duplicates", "albums/{albumId}/{resource:regex(^duplicates$)}", ["POST"]],
   ["activity", "albums/{albumId}/{resource:regex(^activity$)}", ["GET", "PUT"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],

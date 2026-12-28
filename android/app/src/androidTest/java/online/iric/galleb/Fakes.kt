@@ -22,6 +22,7 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Authentication
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SignInResult
+import online.iric.galleb.gallery.GalleryLink
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -104,6 +105,10 @@ class FakeGallery(
     @Volatile
     var identicalPhotos = emptySet<Int>()
 
+    /** Where photos that left the album "weekend" are now, by their old ID. Null is for an album that nobody may name. */
+    @Volatile
+    var movedPhotos = emptyMap<String, GalleryLink?>()
+
     /** Nobody was recorded for the other photos. */
     private val uploaders = mapOf(
         1 to """{"id":"u2","name":"Ana Kova","imageUrl":"","isSelf":false}""",
@@ -165,7 +170,10 @@ class FakeGallery(
                 }
             }
 
-            4 -> """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
+            4 -> if (album == "weekend" && photo in movedPhotos) {
+                val target = movedPhotos[photo]?.let { ""","movedTo":{"albumId":"${it.albumId}","photoId":"${it.photoId}"}""" }
+                return Answer(404, """{"error":"This photo was moved.","code":"photo_moved"${target.orEmpty()}}""")
+            } else """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
                 "date":"${photoDates[photo].orEmpty()}",
                 "properties":[["Camera","Pixel 9"],["GPS position","43.508133, 16.440193"]]}"""
             else -> {
