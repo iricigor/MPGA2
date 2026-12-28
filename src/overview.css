@@ -115,7 +115,7 @@
   color: var(--text);
   background: var(--surface);
   border-color: var(--border);
-  font: 600 1.25rem/44px system-ui, sans-serif;
+  font: 600 1.25rem/44px var(--font-ui);
 }
 
 .map-canvas.leaflet-container .leaflet-control-zoom a:is(:hover, :focus) {

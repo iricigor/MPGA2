@@ -128,15 +128,15 @@ test("appearance remains available across demo navigation and logout", async ({ 
   await openSettings(page);
   await expect(page.locator(".gallery-content #appearance")).toHaveAccessibleName("Switch to light theme");
   const profile = page.locator(".settings-group").first();
-  await expect(profile).toHaveCSS("background-color", "rgb(23, 25, 29)");
+  await expect(profile).toHaveCSS("background-color", "oklch(0.275 0.046 262)");
   await appearance.click();
-  await expect(profile).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(profile).toHaveCSS("background-color", "oklch(0.99 0.006 250)");
   await page.getByRole("button", { name: /Open your profile/ }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.locator(".policy-links #appearance")).toHaveAccessibleName("Switch to dark theme");
 });
 
-test("the production build keeps the gallery colors in both themes", async ({ page }, testInfo) => {
+test("the production build keeps the gallery colors in both themes and brings its own fonts", async ({ page }, testInfo) => {
   // The build can rewrite colors that the development server passes through.
   Object.assign(process.env, {
     VITE_CLERK_ENVIRONMENT: "development",
@@ -149,19 +149,25 @@ test("the production build keeps the gallery colors in both themes", async ({ pa
   try {
     const url = site.resolvedUrls!.local[0];
     await page.route("**/*", (route) => route.request().url().startsWith(url) ? route.continue() : route.abort());
-    for (const [colorScheme, surface, accent, onAccent] of [
-      ["light", "rgb(255, 255, 255)", "rgb(11, 92, 173)", "rgb(255, 255, 255)"],
-      ["dark", "rgb(23, 25, 29)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
+    const fonts = () => page.evaluate(async () => {
+      await document.fonts.ready;
+      return [...new Set([...document.fonts].filter(({ status }) => status === "loaded").map(({ family }) => family.replaceAll('"', "")))].sort();
+    });
+    for (const [colorScheme, sidebar, accent, onAccent] of [
+      ["light", "oklch(0.935 0.026 250)", "rgb(11, 92, 173)", "rgb(255, 255, 255)"],
+      ["dark", "oklch(0.25 0.043 262)", "rgb(125, 184, 245)", "rgb(14, 28, 43)"],
     ] as const) {
       await page.emulateMedia({ colorScheme });
       await page.goto(url);
       await page.evaluate(() => localStorage.clear());
       await page.reload();
+      expect(await fonts()).toEqual([]);
       await page.locator("#demo-login").click();
-      await expect(page.locator(".gallery-sidebar")).toHaveCSS("background-color", surface);
+      await expect(page.locator(".gallery-sidebar")).toHaveCSS("background-color", sidebar);
       const create = page.getByRole("button", { name: "Create album" });
       await expect(create).toHaveCSS("background-color", accent);
       await expect(create).toHaveCSS("color", onAccent);
+      await expect.poll(fonts).toEqual(["Manrope Variable", "Playfair Display Variable"]);
     }
   } finally {
     await site.close();

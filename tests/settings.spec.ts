@@ -75,9 +75,11 @@ for (const width of [360, 1280]) {
     await expect(page.locator(".greeting")).toHaveText("Hello");
     await expect(page.getByRole("button", { name: "Create album" })).toHaveCSS("background-color", "rgb(111, 207, 200)");
 
+    const background = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
     await page.locator("#demo-login").click();
+    await expect(page.locator("body")).toHaveCSS("background-color", background);
     await open("Settings");
     await expect(page.getByRole("radio", { name: "Teal" })).toBeChecked();
     await expect(page.getByRole("radio", { name: "yyyy-mm-dd" })).toBeChecked();
@@ -87,6 +89,56 @@ for (const width of [360, 1280]) {
     await expect(page.locator(".greeting")).toHaveCount(0);
   });
 }
+
+test("every accent gives its own readable palette in both themes", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await demo(page);
+  await nav(page, "Settings").click();
+  // What the browser paints, so that mixed and OKLCH colors count as people see them.
+  const paint = () => page.evaluate(() => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+    const probe = document.querySelector("#gallery")!.appendChild(document.createElement("i"));
+    const names = ["page", "sidebar", "surface", "subtle", "hover", "active", "selected", "text", "heading", "muted", "error",
+      "accent", "accent-hover", "on-accent", "control-border"];
+    const colors = names.map((name) => {
+      probe.style.color = `var(--${name})`;
+      context.fillStyle = getComputedStyle(probe).color;
+      context.fillRect(0, 0, 1, 1);
+      return [name, [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]] as const;
+    });
+    probe.remove();
+    return Object.fromEntries(colors);
+  });
+  const luminance = (color: number[]) => color.map((value) => value / 255)
+    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (a: number[], b: number[]) => {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const plain = ["page", "sidebar", "surface", "subtle"];
+  const surfaces = [...plain, "hover", "active", "selected"];
+  const pairs: [string, string[], number][] = [
+    ["text", surfaces, 4.5], ["muted", surfaces, 4.5], ["accent", surfaces, 4.5], ["accent-hover", plain, 4.5],
+    ["heading", plain, 4.5], ["error", plain, 4.5], ["on-accent", ["accent", "accent-hover"], 4.5], ["control-border", plain, 3],
+  ];
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.locator("#appearance").click();
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", theme);
+    const backgrounds = new Set<string>();
+    for (const accent of ["Blue", "Teal", "Green", "Amber", "Rose", "Violet"]) {
+      await page.getByRole("radio", { name: accent }).check({ force: true });
+      const colors = await paint();
+      for (const [front, backs, minimum] of pairs) {
+        for (const back of backs) {
+          expect(contrast(colors[front], colors[back]), `${front} on ${back}, ${accent} ${theme}`).toBeGreaterThanOrEqual(minimum);
+        }
+      }
+      for (const name of ["page", "sidebar"]) backgrounds.add(`${name} ${colors[name]}`);
+    }
+    expect(backgrounds.size, `different backgrounds in ${theme}`).toBe(12);
+  }
+});
 
 test("settings and profile both lead back to the album they were opened from", async ({ page }) => {
   await demo(page);

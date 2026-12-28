@@ -23,6 +23,8 @@
   },
   "dependencies": {
     "@clerk/clerk-js": "^6.25.13",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@fontsource-variable/playfair-display": "^6.0.1",
     "exifreader": "^4.58.0",
     "leaflet": "^1.9.4",
     "onnxruntime-web": "1.31.1"
