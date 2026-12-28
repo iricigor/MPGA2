@@ -96,16 +96,14 @@ async function movePhotos(albumId, input, identity, tools) {
       failure = undefined;
       await publish(copied).catch((error) => { failure = error; });
     }
-    if (failure) {
-      // The photos may have moved although the answer of the storage service was lost.
-      await each(copied, async ({ id }) => {
-        const photo = await findPhoto(albumId, id).catch(() => undefined);
-        if (photo?.movedTo === targetAlbumId) await settled(photo, id, mayMove);
-      });
-    }
+    // The answer of the storage service may have been lost, or somebody else was faster and the files are gone.
+    await each(waiting.filter(({ id }) => !results.has(id)), async ({ id }) => {
+      const photo = await findPhoto(albumId, id).catch(() => undefined);
+      if (photo && photo.state !== "ready") await settled(photo, id, mayMove);
+    });
     const failed = waiting.filter(({ id, newId }) => results.get(id)?.newId !== newId);
     await discardCopies(failed);
-    if (failure && ![...results.values()].some(({ status }) => status === "moved")) throw failure;
+    if (failure && !results.size) throw failure;
     for (const { id } of failed) if (!results.has(id)) results.set(id, { id, status: "failed", reason: "retry" });
   }
 
