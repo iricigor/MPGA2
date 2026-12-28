@@ -42,7 +42,12 @@ This document describes the product as a whole. It does not track what has been 
 - **Identity binding:** album memberships bind to a verified Clerk identity.
 - **Global administrator:** one operator-configured user, identified by verified
   email, can view storage usage for the whole application: exact photo file sizes
-  per album and an estimate for Table records. This grants no album role, and
+  per album, an estimate for Table records, and optional estimated monthly costs in total
+  and per album. A browser-saved profile setting defaults to None (costs hidden), or
+  selects USD ($), EUR (€) or CZK (Kč); costs show only the short symbol.
+  Rates in the selected currency are obtained online with a clearly marked saved estimate as
+  fallback. The page explains Azure's published capacity guidance rather than
+  showing a percentage against an unknown account limit. This grants no album role, and
   album Admins do not have it.
 
 ## User workflow and interface

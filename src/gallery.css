@@ -2499,6 +2499,10 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   font-weight: 650;
 }
 
+.storage-table td:last-child {
+  white-space: nowrap;
+}
+
 .storage-table .back-link {
   margin-left: 0;
   padding: 8px 0;

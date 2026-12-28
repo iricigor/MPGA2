@@ -177,7 +177,7 @@ function nextCursor(scope, token) {
 }
 
 /** One environment-specific table/partition keeps permission checks and writes atomic. */
-function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map() }) {
+function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing }) {
   const globalAdmin = globalAdminEmail?.trim().toLowerCase();
   /** Set by the operator, never by an album role. Identity emails are verified; without a setting nobody qualifies. */
   const isGlobalAdmin = (identity) => Boolean(globalAdmin) && identity.emails.includes(globalAdmin);
@@ -353,7 +353,12 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     const method = request.method;
     if (!albumId && resource === "storage") {
       if (!isGlobalAdmin(identity)) throw new ApiError(403, "Only the global administrator can view storage usage.");
-      if (method === "GET") return require("./storage-usage").measureStorage({ table, media });
+      if (method === "GET") {
+        const currency = new URL(request.url).searchParams.get("currency") ?? "none";
+        if (!["none", "USD", "EUR", "CZK"].includes(currency)) throw new ApiError(400, "Choose a supported storage currency.");
+        const usage = await require("./storage-usage").measureStorage({ table, media });
+        return { ...usage, ...(currency !== "none" && storagePricing && { pricing: await storagePricing(currency) }) };
+      }
     } else if (!albumId && resource === "favorites") {
       if (method === "GET") {
         return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });

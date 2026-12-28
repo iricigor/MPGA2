@@ -1,7 +1,7 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import type { Place } from "./addresses.ts";
 import { DescriptionConflict, EditConflict, ValidationError, roles } from "./store.ts";
-import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, StorageCurrency, StoragePricing, UploadProgress, Uploader, User } from "./store.ts";
 import { editFrom } from "./photo-edit.ts";
 import { coordinatesFrom, createApiOverview } from "./overview.ts";
 import { createApiSearch } from "./photo-search.ts";
@@ -136,6 +136,25 @@ function mediaUsage(value: unknown): MediaUsage {
   return {
     original: bytes(value.original), preview: bytes(value.preview),
     thumbnail: bytes(value.thumbnail), total: bytes(value.total),
+  };
+}
+
+function storagePricing(value: unknown): StoragePricing {
+  if (!object(value) || !Array.isArray(value.blobTiers) || !value.blobTiers.length ||
+      (value.currency !== "USD" && value.currency !== "EUR" && value.currency !== "CZK") ||
+      (value.source !== "live" && value.source !== "estimate")) invalid();
+  const rate = (n: unknown): number => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : invalid();
+  const blobTiers = value.blobTiers.map((tier: unknown) => {
+    if (!object(tier)) invalid();
+    return { fromGiB: bytes(tier.fromGiB), perGiBMonth: rate(tier.perGiBMonth) };
+  });
+  if (blobTiers[0].fromGiB !== 0 ||
+      blobTiers.some((tier, i) => i > 0 && tier.fromGiB <= blobTiers[i - 1].fromGiB) ||
+      !Number.isFinite(Date.parse(string(value.checkedAt)))) invalid();
+  return {
+    currency: value.currency, region: string(value.region), source: value.source, checkedAt: string(value.checkedAt),
+    ...(value.warning !== undefined && { warning: string(value.warning) }),
+    blobTiers, tablePerGiBMonth: rate(value.tablePerGiBMonth),
   };
 }
 
@@ -457,12 +476,14 @@ export function createApiStore(
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,
     canViewStorage: () => canViewStorage,
-    async storageUsage() {
+    async storageUsage(currency: StorageCurrency | "none" = "none") {
       // Every stored file is listed for each measurement, so this may outlast an ordinary request.
-      const value = await request("/storage", "GET", undefined, undefined, 120_000);
+      const value = await request(`/storage?currency=${currency}`, "GET", undefined, undefined, 120_000);
       if (!object(value) || !Array.isArray(value.albums)) invalid();
       const measuredAt = new Date(string(value.measuredAt));
       if (Number.isNaN(measuredAt.getTime())) invalid();
+      const pricing = currency !== "none" && value.pricing !== undefined ? storagePricing(value.pricing) : undefined;
+      if (pricing && pricing.currency !== currency) invalid();
       return {
         measuredAt,
         albums: value.albums.map((album: unknown) => {
@@ -472,6 +493,7 @@ export function createApiStore(
         unassigned: mediaUsage(value.unassigned),
         blobs: mediaUsage(value.blobs),
         tableEstimate: bytes(value.tableEstimate),
+        ...(pricing && { pricing }),
       };
     },
     async load() {

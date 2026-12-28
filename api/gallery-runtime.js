@@ -3,6 +3,7 @@ const { galleryMedia } = require("./media");
 const { createClerkClient, verifyToken } = require("@clerk/backend");
 const { createGalleryApi, ApiError } = require("./gallery");
 const { createPeople } = require("./uploaders");
+const { createStoragePricing } = require("./storage-pricing");
 const { createPublicKey } = require("node:crypto");
 
 function clerkConfiguration(env) {
@@ -75,6 +76,7 @@ async function gallery(request, context) {
         globalAdminEmail: env.GALLERY_GLOBAL_ADMIN_EMAIL,
         authenticate: createAuthentication(env, parties, clerk),
         people: createPeople(clerk),
+        storagePricing: createStoragePricing(env),
       });
     } catch {
       context.error("Gallery API server configuration is missing or invalid.");

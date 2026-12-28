@@ -4,6 +4,7 @@
     "FUNCTIONS_WORKER_RUNTIME": "node",
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "GALLERY_ENVIRONMENT": "local",
+    "GALLERY_STORAGE_REGION": "westeurope",
     "GALLERY_GLOBAL_ADMIN_EMAIL": "",
     "CLERK_SECRET_KEY": "",
     "CLERK_JWT_KEY": "",

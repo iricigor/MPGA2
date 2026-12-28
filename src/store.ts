@@ -210,6 +210,18 @@ export interface MediaUsage {
   readonly total: number;
 }
 
+export type StorageCurrency = "USD" | "EUR" | "CZK";
+
+export interface StoragePricing {
+  readonly currency: StorageCurrency;
+  readonly region: string;
+  readonly source: "live" | "estimate";
+  readonly checkedAt: string;
+  readonly warning?: string;
+  readonly blobTiers: readonly { readonly fromGiB: number; readonly perGiBMonth: number }[];
+  readonly tablePerGiBMonth: number;
+}
+
 /** One application-wide measurement; every size is in bytes. */
 export interface StorageUsage {
   readonly measuredAt: Date;
@@ -218,6 +230,8 @@ export interface StorageUsage {
   readonly unassigned: MediaUsage;
   readonly blobs: MediaUsage;
   readonly tableEstimate: number;
+  /** Absent with older services. Costs are estimates, not the account's bill. */
+  readonly pricing?: StoragePricing;
 }
 
 export type Store = ReturnType<typeof createStore>;
@@ -232,7 +246,7 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
   canViewStorage?(): boolean;
-  storageUsage?(): Promise<StorageUsage>;
+  storageUsage?(currency?: StorageCurrency | "none"): Promise<StorageUsage>;
   load?(): Promise<void>;
   loadAlbum?(id: string): Promise<void>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;

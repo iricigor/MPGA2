@@ -184,6 +184,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'GALLERY_IDENTITY_CLIENT_ID', value: identity.properties.clientId }
         { name: 'GALLERY_ENVIRONMENT', value: mode }
         { name: 'GALLERY_STORAGE_ACCOUNT', value: dataAccount.name }
+        { name: 'GALLERY_STORAGE_REGION', value: location }
         { name: 'GALLERY_POLICY_APPROVED', value: policyApproved ? 'true' : 'false' }
         { name: 'CLERK_SECRET_KEY', value: clerkSecret }
         { name: 'CLERK_WEBHOOK_SIGNING_SECRET', value: clerkWebhookSigningSecret }
