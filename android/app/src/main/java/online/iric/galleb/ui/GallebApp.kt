@@ -51,6 +51,7 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
+import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
@@ -97,12 +98,12 @@ fun GallebApp(services: Services) {
                 }
                 when {
                     demo != null -> key(demo) {
-                        Gallery(demo, demoAccount, provider = null, link, forget, signIn::signOut)
+                        Gallery(demo, services.downloads, demoAccount, provider = null, link, forget, signIn::signOut)
                     }
                     status is AuthStatus.SignedIn && session.progress != SessionState.Progress.SigningOut ->
                         key(status.account.id) {
                             Gallery(
-                                services.api, status.account, session.provider, link, forget, signIn::signOut,
+                                services.api, services.downloads, status.account, session.provider, link, forget, signIn::signOut,
                                 onDemo = {
                                     services.link.value = null
                                     signIn.signOutAndOpenDemo()
@@ -155,6 +156,7 @@ private fun LoadingAuthentication(onDemo: () -> Unit) {
 @Composable
 private fun Gallery(
     source: GallerySource,
+    downloads: AlbumDownloads,
     account: Account,
     provider: Provider?,
     link: GalleryLink?,
@@ -164,12 +166,13 @@ private fun Gallery(
 ) {
     CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner()) {
         val context = LocalContext.current.applicationContext
-        val gallery = viewModel { GalleryViewModel(source, context) }
+        val gallery = viewModel { GalleryViewModel(source, context, downloads) }
         val albums by gallery.albums.state.collectAsStateWithLifecycle()
         LaunchedEffect(albums.problem) {
             if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) {
                 gallery.uploads.clear()
                 gallery.uploadCheck.cancel()
+                downloads.clear()
             }
         }
         if (albums.problem == Problem.NoAccess) {
@@ -177,6 +180,7 @@ private fun Gallery(
         } else {
             Pages(gallery, account, provider, link?.takeIf { it.isDemo == gallery.isDemo }, onLinkDone, onSignOut)
             DuplicateDialog(gallery.uploadCheck)
+            DownloadDialog(gallery)
         }
         if (link != null && link.isDemo != gallery.isDemo) {
             LinkElsewhereDialog(link, onForget = { onLinkDone(link) }, onLeaveDemo = onSignOut)
@@ -287,6 +291,7 @@ private fun Pages(
                 val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
                 AlbumScreen(
                     album, gallery, header, menu, photo,
+                    onPhoto = { navigation.navigate(AlbumRoute(it.albumId, it.photoId)) { popUpTo(AlbumsRoute) } },
                     onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
                 )
             }
