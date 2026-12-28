@@ -127,7 +127,8 @@ fun ActionButton(
     modifier: Modifier = Modifier,
     isPrimary: Boolean = false,
     enabled: Boolean = true,
-) = BorderedButton(text, onClick, modifier, isPrimary, sidePadding = 18.dp, FontWeight.SemiBold, enabled)
+    @DrawableRes icon: Int? = null,
+) = BorderedButton(text, onClick, modifier, isPrimary, sidePadding = 18.dp, FontWeight.SemiBold, enabled, icon)
 
 /** The lighter button of the photo viewer. */
 @Composable
@@ -143,6 +144,7 @@ private fun BorderedButton(
     sidePadding: Dp,
     weight: FontWeight,
     enabled: Boolean = true,
+    @DrawableRes icon: Int? = null,
 ) {
     OutlinedButton(
         onClick = onClick,
@@ -156,6 +158,10 @@ private fun BorderedButton(
         border = BorderStroke(1.dp, if (isPrimary) palette.accent else palette.controlBorder),
         contentPadding = PaddingValues(horizontal = sidePadding, vertical = 8.dp),
     ) {
+        if (icon != null) {
+            AppSymbol(icon, size = 20.dp)
+            Spacer(Modifier.width(8.dp))
+        }
         Text(text, fontWeight = weight, textAlign = TextAlign.Center)
     }
 }

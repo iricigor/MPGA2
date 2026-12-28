@@ -187,9 +187,10 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
       const item = items.get(person.id);
       if (!item || !shown.has(row.photoId)) continue;
       item.photoIds.add(row.photoId);
+      const { editVersion } = shown.get(row.photoId);
       const area = converted.has(row.photoId) ? converted.get(row.photoId).shown(stored) : stored;
       const size = area ? area.width * area.height : 0;
-      if (size > item.size) Object.assign(item, { size, face: { photoId: row.photoId, area } });
+      if (size > item.size) Object.assign(item, { size, face: { photoId: row.photoId, area, ...(editVersion && { editVersion }) } });
     }
     return [...items.values()]
       // Someone whose photos are all in the recycle bin is of interest only to those who can remove the name.

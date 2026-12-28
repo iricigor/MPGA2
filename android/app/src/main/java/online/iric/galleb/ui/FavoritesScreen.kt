@@ -191,6 +191,7 @@ internal fun PhotoAcrossAlbums(
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
             startsSlideshow = startsSlideshow,
             message = { FavoriteProblem(state.problem) },
+            edited = { shown -> EditSection(gallery, places.getValue(shown.id), shown, onRevert = null) },
         ) { close ->
             MenuAction(stringResource(R.string.show_in_album)) {
                 close()

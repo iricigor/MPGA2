@@ -84,6 +84,28 @@ class FacesApiTest {
     }
 
     @Test
+    fun `an area belongs to a version of the photo, and a face can be cut off`() = runBlocking {
+        reply("""{"items":[{"id":"t","person":{"id":"n","name":"Nora"},"area":null,"hidden":true}]}""")
+        repeat(4) { reply("""{"items":[],"album":{$album}}""") }
+        reply("""{"items":[{"id":"n","name":"Nora","photoCount":2,"face":{"photoId":"p","area":$areaBody,"editVersion":3}}]}""")
+        assertEquals(listOf(FaceTag("t", PersonName("n", "Nora"), hidden = true)), api.faces.tags("a", "p"))
+        api.faces.addTag("a", "p", "Nora", area, "r1", editVersion = 3)
+        api.faces.addTag("a", "p", "Luka", null, "r2", editVersion = 3)
+        api.faces.changeTag("a", "p", "t", null, area, editVersion = 3)
+        api.faces.changeTag("a", "p", "t", "Ida", null, editVersion = 3)
+        assertEquals(
+            listOf(
+                """POST /api/albums/a/face-tags/p {"name":"Nora","area":$areaBody,"requestId":"r1","editVersion":3}""",
+                """POST /api/albums/a/face-tags/p {"name":"Luka","requestId":"r2"}""",
+                """PATCH /api/albums/a/face-tags/p/t {"area":$areaBody,"editVersion":3}""",
+                """PATCH /api/albums/a/face-tags/p/t {"name":"Ida"}""",
+            ),
+            requests(5).drop(1),
+        )
+        assertEquals(FacePhoto("p", area, editVersion = 3), api.faces.people("a").single().face)
+    }
+
+    @Test
     fun `tells why a name was refused, and does not accept an area outside the photo`() = runBlocking {
         val message = "“Luka” is already a person in this album. Merge the two people instead."
         reply("""{"error":"$message","field":"name","code":"name_taken"}""", 409)

@@ -9,6 +9,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.PHOTO_EDITED
 import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.PersonName
 import online.iric.galleb.gallery.PhotoFaces
@@ -25,7 +26,9 @@ import org.junit.Test
 class FaceTagsControllerTest {
     private val area = FaceArea(0.1, 0.1, 0.2, 0.2)
     private val api = FakeFaces()
+    private val larger = FaceArea(0.4, 0.4, 0.3, 0.3)
     private var changes = 0
+    private var edits = 0
 
     private fun CoroutineScope.controller() = FaceTagsController(this, api, "album") { changes++ }
 
@@ -190,24 +193,62 @@ class FaceTagsControllerTest {
         assertEquals("Ida", faces.tags?.single()?.person?.name)
     }
 
+    @Test
+    fun `an edit by somebody else takes the box away, but not the name`() = runTest {
+        val faces = FaceTagsController(this, api, "album", onEdited = { edits++ }) { changes++ }
+        api.version = 1
+        api.tags["p1"] = listOf(FaceTag("t1", api.people[0], area))
+        faces.show("p1", canTag = true, editVersion = 1)
+        advanceUntilIdle()
+        faces.start()
+        faces.place(larger)
+        faces.rename("Ida")
+
+        api.version = 2
+        faces.save()
+        advanceUntilIdle()
+        assertEquals(1 to 0, edits to changes)
+        assertEquals(FaceDraft(null, "Ida", larger), faces.draft)
+        // The viewer has loaded the edited photo, on which Nora is elsewhere.
+        api.tags["p1"] = listOf(FaceTag("t1", api.people[0], larger))
+        faces.show("p1", canTag = true, editVersion = 2)
+        assertNull(faces.tags)
+        assertEquals(FaceDraft(null, "Ida", null), faces.draft)
+        advanceUntilIdle()
+        assertEquals(larger, faces.tags?.single()?.area)
+        faces.place(area)
+        faces.save()
+        advanceUntilIdle()
+        assertEquals(listOf("Nora", "Ida"), faces.tags?.map { it.person.name })
+    }
+
     private class FakeFaces : PhotoFaces {
         val people = mutableListOf(PersonName("n", "Nora"), PersonName("l", "Luka"))
         val tags = mutableMapOf<String, List<FaceTag>>()
         val requests = mutableListOf<String>()
         val edits = mutableListOf<Pair<String?, FaceArea?>>()
         var losesAnswer = false
+
+        /** How often the photo was edited. */
+        var version: Int? = null
         var answer = CompletableDeferred(Unit)
 
         override suspend fun people(albumId: String) = people.map { Person(it.id, it.name, photoCount = 1) }
 
         override suspend fun tags(albumId: String, photoId: String) = tags[photoId].orEmpty()
 
-        override suspend fun addTag(albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String): TagChange {
+        override suspend fun addTag(
+            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
+        ): TagChange {
             requests += requestId
+            requireVersion(editVersion)
             return change(photoId) { old -> if (old.any { it.id == requestId }) old else old + FaceTag(requestId, named(name), area) }
         }
 
-        override suspend fun changeTag(albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?): TagChange {
+        override suspend fun changeTag(
+            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
+        ): TagChange {
+            requireVersion(editVersion)
             if (tags[photoId].orEmpty().none { it.id == tagId }) throw GalleryException(Problem.Failed(404, "This tag was removed."))
             edits += name to area
             return change(photoId) { old ->
@@ -217,6 +258,10 @@ class FaceTagsControllerTest {
 
         override suspend fun removeTag(albumId: String, photoId: String, tagId: String) =
             change(photoId) { old -> old.filter { it.id != tagId } }
+
+        private fun requireVersion(seen: Int?) {
+            if (seen != version) throw GalleryException(Problem.Failed(412, "Someone else edited this photo.", PHOTO_EDITED))
+        }
 
         private fun named(name: String) = people.find { it.name.equals(name, ignoreCase = true) }
             ?: PersonName(name, name).also { people += it }

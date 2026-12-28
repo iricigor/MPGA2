@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -43,6 +44,11 @@ fun AlbumPhoto(
     var isDescribing by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isDating by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isDeleting by rememberSaveable(photo.id) { mutableStateOf(false) }
+    var isEditing by rememberSaveable(photo.id) { mutableStateOf(false) }
+    var isReverting by rememberSaveable(photo.id) { mutableStateOf(false) }
+    val canRework = album.details?.editPhotos == true && photo.description?.canEdit == true
+    // Keeps the open panel while the editor takes the place of the viewer.
+    val viewer = rememberSaveableStateHolder()
     val mutations = model.mutations
     val state by mutations.state.collectAsStateWithLifecycle()
     LaunchedEffect(mutations) { mutations.clear() }
@@ -50,52 +56,71 @@ fun AlbumPhoto(
     LaunchedEffect(gallery) { gallery.favorites.forgetProblem() }
 
     DarkSurroundings {
-        PhotoViewer(
-            { album }, photos, index,
-            images = gallery.images,
-            views = gallery.views,
-            details = model::details,
-            onShow, onClose,
-            onDescribe = if (photo.description?.canEdit == true) ({ isDescribing = true }) else null,
-            onEditDate = if (canEdit) ({ isDating = true }) else null,
-            favorite = favorites.isFavorite(photo)?.let { isFavorite ->
-                FavoriteMark(isFavorite) { chosen ->
-                    gallery.favorites.mark(album.id, photo, chosen, onDone = { model.showFavorite(photo.id, chosen) })
-                }
-            },
-            privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
-            startsSlideshow = startsSlideshow,
-            personName = personName,
-            faces = album.details?.faces?.let { ViewerFaces(model.faceTags, it.nameLength, onPerson) },
-            message = {
-                FavoriteProblem(favorites.problem)
-                val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
-                val problem = state.problem
-                when {
-                    isDescribing || isDating || isDeleting -> Unit
-                    problem != null -> MessageBox(problem.text(), palette.error, margin)
-                    state.completed && state.cleanupPending -> MessageBox(stringResource(R.string.cleanup_pending), palette.warning, margin)
-                }
-            },
-            responses = album.details?.responses?.let { rules ->
-                { shown -> ResponseSection(model.responses(shown.id), rules, gallery.images) }
-            },
-        ) { close ->
-            LinkMenuActions(GalleryLink(album.id, photo.id), close)
-            if (canEdit && photo.id != album.details.coverPhotoId) {
-                MenuAction(stringResource(R.string.set_cover), enabled = !state.busy) {
-                    close()
-                    mutations.run(onSuccess = { gallery.albums.reload() }) {
-                        gallery.api.setCover(album.id, photo.id)
-                        false
+        if (isEditing) {
+            PhotoEditor(
+                model, gallery, album, photo,
+                onClose = {
+                    isEditing = false
+                    mutations.clear()
+                },
+            )
+            return@DarkSurroundings
+        }
+        viewer.SaveableStateProvider("viewer") {
+            PhotoViewer(
+                { album }, photos, index,
+                images = gallery.images,
+                views = gallery.views,
+                details = model::details,
+                onShow, onClose,
+                onDescribe = if (photo.description?.canEdit == true) ({ isDescribing = true }) else null,
+                onEditDate = if (canEdit) ({ isDating = true }) else null,
+                favorite = favorites.isFavorite(photo)?.let { isFavorite ->
+                    FavoriteMark(isFavorite) { chosen ->
+                        gallery.favorites.mark(album.id, photo, chosen, onDone = { model.showFavorite(photo.id, chosen) })
+                    }
+                },
+                privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
+                startsSlideshow = startsSlideshow,
+                personName = personName,
+                faces = album.details?.faces?.let { ViewerFaces(model.faceTags, it.nameLength, onPerson) },
+                message = {
+                    FavoriteProblem(favorites.problem)
+                    val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
+                    val problem = state.problem
+                    when {
+                        isDescribing || isDating || isDeleting || isReverting -> Unit
+                        problem != null -> MessageBox(problem.text(), palette.error, margin)
+                        state.completed && state.cleanupPending -> MessageBox(stringResource(R.string.cleanup_pending), palette.warning, margin)
+                    }
+                },
+                responses = album.details?.responses?.let { rules ->
+                    { shown -> ResponseSection(model.responses(shown.id), rules, gallery.images) }
+                },
+                edited = { shown -> EditSection(gallery, album, shown, onRevert = if (canRework) ({ isReverting = true }) else null) },
+            ) { close ->
+                LinkMenuActions(GalleryLink(album.id, photo.id), close)
+                if (canRework) {
+                    MenuAction(stringResource(R.string.edit_photo), enabled = !state.busy) {
+                        close()
+                        isEditing = true
                     }
                 }
-            }
-            if (photo.canDelete) {
-                MenuAction(stringResource(R.string.delete_photo), enabled = !state.busy) {
-                    close()
-                    mutations.clear()
-                    isDeleting = true
+                if (canEdit && photo.id != album.details.coverPhotoId) {
+                    MenuAction(stringResource(R.string.set_cover), enabled = !state.busy) {
+                        close()
+                        mutations.run(onSuccess = { gallery.albums.reload() }) {
+                            gallery.api.setCover(album.id, photo.id)
+                            false
+                        }
+                    }
+                }
+                if (photo.canDelete) {
+                    MenuAction(stringResource(R.string.delete_photo), enabled = !state.busy) {
+                        close()
+                        mutations.clear()
+                        isDeleting = true
+                    }
                 }
             }
         }
@@ -113,6 +138,15 @@ fun AlbumPhoto(
                 model, gallery, album, listOf(photo),
                 onClose = {
                     isDating = false
+                    mutations.clear()
+                },
+            )
+        }
+        if (isReverting) {
+            RevertDialog(
+                model, gallery, photo,
+                onClose = {
+                    isReverting = false
                     mutations.clear()
                 },
             )

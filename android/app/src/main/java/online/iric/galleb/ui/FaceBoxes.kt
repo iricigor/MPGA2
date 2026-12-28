@@ -147,10 +147,7 @@ private fun DraftBox(controller: FaceTagsController, draft: FaceDraft, area: Fac
             }
             .drawBehind {
                 outline(accent, (if (isFocused) LineWidth * 2 else LineWidth).toPx())
-                listOf(Offset.Zero, Offset(size.width, 0f), Offset(0f, size.height), Offset(size.width, size.height)).forEach {
-                    drawCircle(Color.White, 8.dp.toPx(), it)
-                    drawCircle(accent, 6.dp.toPx(), it)
-                }
+                dots(accent)
             },
     )
     if (draft.name.isNotBlank()) FaceLabel(draft.name, box, frame.stage)
@@ -186,7 +183,7 @@ private fun FaceLabel(name: String, box: Rect, stage: Size) {
 }
 
 /** Takes the place of [box], also where that lies partly outside of the parent. */
-private fun Modifier.at(box: Rect) = layout { measurable, _ ->
+internal fun Modifier.at(box: Rect) = layout { measurable, _ ->
     val content = measurable.measure(
         Constraints.fixed(box.width.roundToInt().coerceAtLeast(1), box.height.roundToInt().coerceAtLeast(1)),
     )
@@ -194,10 +191,18 @@ private fun Modifier.at(box: Rect) = layout { measurable, _ ->
 }
 
 /** A line that is visible on every photo. */
-private fun DrawScope.outline(color: Color, width: Float) {
+internal fun DrawScope.outline(color: Color, width: Float) {
     val corner = CornerRadius(4.dp.toPx())
     drawRoundRect(Color.Black.copy(alpha = 0.6f), cornerRadius = corner, style = Stroke(width + 2.dp.toPx()))
     drawRoundRect(color, cornerRadius = corner, style = Stroke(width))
+}
+
+/** The corners, which a finger can drag. */
+internal fun DrawScope.dots(color: Color) {
+    listOf(Offset.Zero, Offset(size.width, 0f), Offset(0f, size.height), Offset(size.width, size.height)).forEach {
+        drawCircle(Color.White, 8.dp.toPx(), it)
+        drawCircle(color, 6.dp.toPx(), it)
+    }
 }
 
 private fun useKey(controller: FaceTagsController, frame: PhotoFrame, event: KeyEvent): Boolean {
@@ -250,7 +255,7 @@ private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsControl
         if (!isMoving) {
             if (finger.isConsumed) return
             if (by.getDistance() < viewConfiguration.touchSlop) continue
-            if (grip == Grip.Nothing && before.tag?.area != null) {
+            if (grip == Grip.Nothing && before.tag?.let { it.area != null || it.hidden } == true) {
                 // Somebody else. The tag that was open is left when that loses nothing.
                 if (!controller.release()) return
                 controller.cancel()

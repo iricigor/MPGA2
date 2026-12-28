@@ -144,8 +144,7 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
                 count = album.details?.photoCount,
                 isNew = album.details?.newActivity == true,
             ) {
-                val cover = album.details?.coverPhotoId?.let { PhotoImage(album.id, it, PhotoVariant.Thumbnail) }
-                Thumbnail(cover, images, Modifier.size(32.dp).clip(RoundedCornerShape(4.dp)))
+                Thumbnail(album.details?.coverImage(album.id), images, Modifier.size(32.dp).clip(RoundedCornerShape(4.dp)))
             }
         }
         item(key = "line") { HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.border) }

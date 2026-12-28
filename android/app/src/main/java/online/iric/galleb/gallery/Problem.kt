@@ -24,18 +24,22 @@ sealed interface Problem {
     /** Someone else changed the caption or the tags in the meantime. */
     data class DescriptionChanged(val latest: Description) : Problem
 
+    /** Someone else edited or reverted the photo in the meantime. */
+    data class PhotoEdited(val latest: Photo) : Problem
+
     data object InvalidResponse : Problem
 
     /** Whether albums and photos shown before the problem may stay visible. */
     val isTemporary: Boolean
         get() = when (this) {
             Offline, InvalidResponse -> true
-            NoAccess, is SignedOut, is DescriptionChanged -> false
+            NoAccess, is SignedOut, is DescriptionChanged, is PhotoEdited -> false
             is Failed -> status == 408 || status == 429 || status >= 500
         }
 }
 
 internal const val PHOTO_MOVED = "photo_moved"
+internal const val PHOTO_EDITED = "photo_edited"
 
 @Serializable
 data class PhotoPlace(val albumId: String, val photoId: String)

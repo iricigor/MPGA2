@@ -268,6 +268,8 @@ test("faces stay where they are in the photo and are shown where they are in the
   await edit(bob, id, 0, { ...cropped, crop: { x: 0, y: 0, width: 1, height: 0.5 } });
   assert.deepEqual(await tags(), [["Nora", { x: 0.6, y: 0.2, width: 0.2, height: 0.2 }]]);
   assert.deepEqual(await faces(), [["Nora", 1, { x: 0.6, y: 0.2, width: 0.2, height: 0.2 }]]);
+  const [person] = (await send(carol, "GET", "a", "faces")).jsonBody.items;
+  assert.equal(person.face.editVersion, 1, "clients load the version of the picture that the area belongs to");
   assert.deepEqual(await stored(), [face]);
 
   // Faces that are marked on the edited picture are stored for the unedited one.

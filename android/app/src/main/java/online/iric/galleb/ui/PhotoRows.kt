@@ -44,7 +44,11 @@ fun photoRows(ratios: List<Float>, width: Float, wanted: Float, gap: Float): Lis
 
 /** The shape of the photo in a row. Extreme panoramas are cropped, and a photo of unknown size gets a common shape. */
 val Photo.ratio: Float
-    get() = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.5f, 3f) else 4f / 3
+    get() = when {
+        shownWidth > 0 && shownHeight > 0 -> (shownWidth.toFloat() / shownHeight).coerceIn(0.5f, 3f)
+        width > 0 && height > 0 -> (width.toFloat() / height).coerceIn(0.5f, 3f)
+        else -> 4f / 3
+    }
 
 /** A line of the photos of an album. */
 sealed interface PhotoLine {

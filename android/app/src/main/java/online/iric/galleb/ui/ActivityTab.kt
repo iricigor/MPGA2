@@ -109,7 +109,7 @@ private fun ActivityRow(album: Album, entry: ActivityEntry, photos: List<Photo>,
 private fun SmallPhoto(album: Album, photo: Photo, images: ImageLoader, onOpen: () -> Unit) {
     val open = stringResource(R.string.activity_open_photo, photo.name)
     Thumbnail(
-        PhotoImage(album.id, photo.id, PhotoVariant.Thumbnail),
+        photo.image(album.id, PhotoVariant.Thumbnail),
         images,
         Modifier
             .size(56.dp)

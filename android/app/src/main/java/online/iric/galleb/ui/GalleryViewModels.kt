@@ -22,6 +22,7 @@ import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
+import online.iric.galleb.gallery.PhotoEdit
 import online.iric.galleb.gallery.photoImageLoader
 import online.iric.galleb.gallery.UploadCheck
 import online.iric.galleb.gallery.UploadQueue
@@ -30,6 +31,7 @@ import online.iric.galleb.gallery.UploadQueue
 class GalleryViewModel(val api: GallerySource, context: Context, val downloads: AlbumDownloads) : ViewModel() {
     val isDemo = api is DemoGallery
     val images = photoImageLoader(context, api.photoReader())
+    val saver = PhotoSaver(viewModelScope, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val favorites = FavoritesController(viewModelScope, api)
     val search = SearchController(viewModelScope, api)
@@ -133,7 +135,7 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
     /** Set while the viewer shows the photos of one person. */
     var personPhotos by mutableStateOf<PersonPhotos?>(null)
     private var openPerson: Pair<String, Loader<Person>>? = null
-    val faceTags = FaceTagsController(viewModelScope, api.faces, albumId) { changed ->
+    val faceTags = FaceTagsController(viewModelScope, api.faces, albumId, onEdited = { page.reload() }) { changed ->
         page.update { it.copy(album = changed) }
         reloadPeople()
     }
@@ -193,6 +195,9 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
     suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
 
     suspend fun describe(photoId: String, description: Description) = api.describePhoto(albumId, photoId, description)
+
+    /** Changes how members see a photo, or goes back to the original when [edit] is null. */
+    suspend fun edit(photoId: String, edit: PhotoEdit?, version: Int) = api.editPhoto(albumId, photoId, edit, version)
 
     /** Shows a favorite that the gallery service already keeps. */
     fun showFavorite(photoId: String, isFavorite: Boolean) = changePhoto(photoId) { it.copy(isFavorite = isFavorite) }

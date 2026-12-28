@@ -164,6 +164,7 @@ fun FaceEditor(faces: ViewerFaces, onStep: ((Int) -> Unit)?) {
 
 private val FaceDraft.hint
     get() = when {
+        tag?.hidden == true && area == null -> R.string.face_hint_hidden
         tag != null -> if (area != null) R.string.face_hint_change else R.string.face_hint_mention
         else -> if (area != null) R.string.face_hint_box else R.string.face_hint_new
     }
@@ -235,7 +236,7 @@ private fun NameField(faces: ViewerFaces, draft: FaceDraft, onAfter: () -> Unit)
                     enabled = !isBusy,
                 )
             }
-            if (draft.area == null && controller.isPhotoShown) {
+            if (draft.area == null && draft.tag?.hidden != true && controller.isPhotoShown) {
                 QuietButton(
                     stringResource(R.string.face_box_add),
                     onClick = {
@@ -286,7 +287,15 @@ private fun TaggedPeople(controller: FaceTagsController, tags: List<FaceTag>, dr
                             controller.wantsFocus = if (tag.area != null && controller.isPhotoShown) FacePart.Box else FacePart.Name
                         }
                     },
-                    label = { Text(if (tag.area == null) stringResource(R.string.face_box_none, tag.person.name) else tag.person.name) },
+                    label = {
+                        Text(
+                            when {
+                                tag.area != null -> tag.person.name
+                                tag.hidden -> stringResource(R.string.face_box_hidden, tag.person.name)
+                                else -> stringResource(R.string.face_box_none, tag.person.name)
+                            },
+                        )
+                    },
                     enabled = !controller.isSaving,
                 )
             }

@@ -31,6 +31,7 @@ import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FacePhoto
 import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
+import online.iric.galleb.gallery.versionOf
 import online.iric.galleb.ui.theme.palette
 
 /** A smaller face would be blurred in the thumbnail of its photo. */
@@ -57,7 +58,7 @@ fun FaceImage(albumId: String, face: FacePhoto?, images: ImageLoader, attempt: I
         if (face == null || area == null) return@remember null
         val variant = if (max(area.width, area.height) < SMALL_FACE) PhotoVariant.Preview else PhotoVariant.Thumbnail
         ImageRequest.Builder(context)
-            .data(PhotoImage(albumId, face.photoId, variant))
+            .data(PhotoImage(albumId, face.photoId, variant, version = versionOf(face.editVersion)))
             .size(Size(PREVIEW_SIDE, PREVIEW_SIDE))
             // Never enlarges the thumbnail first.
             .precision(Precision.INEXACT)

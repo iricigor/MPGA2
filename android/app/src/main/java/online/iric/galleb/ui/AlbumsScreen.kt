@@ -287,11 +287,8 @@ private fun AlbumTitle(own: OwnAlbum, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Cover(own: OwnAlbum, images: ImageLoader, attempt: Int, modifier: Modifier, isSmall: Boolean = false) {
-    val photoId = own.details.coverPhotoId
+    val image = own.details.coverImage(own.album.id)
     Box(modifier.clip(RoundedCornerShape(8.dp)).background(palette.subtle), contentAlignment = Alignment.Center) {
-        if (photoId != null) {
-            val image = PhotoImage(own.album.id, photoId, PhotoVariant.Thumbnail)
-            CroppedPhoto(image, description = null, images, attempt, isSmall)
-        }
+        if (image != null) CroppedPhoto(image, description = null, images, attempt, isSmall)
     }
 }
