@@ -36,6 +36,7 @@ import { createOnThisDay } from "./on-this-day";
 import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
 import type { CalendarQuery, MapQuery } from "./overview";
 import type { OverviewPage, OverviewPageOptions } from "./overview-page";
+import { createPasteUpload } from "./paste-upload";
 import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
 import { createPhotoGrid } from "./photo-grid";
 import type { PhotoSelection, SelectionAction } from "./photo-grid";
@@ -176,7 +177,8 @@ export function startGallery(
     onFailure: (message) => { if (active) announce(message, true); },
   });
   const uploads = createUploadHistory(store.persistent ? "Uploading" : "Adding");
-  /** The album on screen that takes dropped photos. */
+  const acceptedPhotos = store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*";
+  /** The album on screen that takes dropped and pasted photos. */
   let dropAlbumId = "";
   let openedViewer: PhotoViewer | undefined;
   const thumbnails = createThumbnails();
@@ -1239,7 +1241,7 @@ export function startGallery(
     const canEdit = mayEdit(album);
     const picker = el("input", {
       type: "file",
-      accept: store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*",
+      accept: acceptedPhotos,
       multiple: true,
       hidden: true,
       onchange: () => {
@@ -2316,6 +2318,7 @@ export function startGallery(
     shell.dispose();
     uploads.clear();
     dropUpload.dispose();
+    pasteUpload.dispose();
     window.removeEventListener("popstate", onPopState);
     history.replaceState(null, "");
     photoUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -2327,13 +2330,23 @@ export function startGallery(
 
   const main = el("div", { className: "gallery-main" }, notice,
     el("div", { className: "gallery-notices" }, status, uploads.panel, ...download.elements, ...recognition.elements), content, ...uploads.elements);
+  const openAlbumTitle = () => container.querySelector("dialog[open]") ? undefined : store.album(dropAlbumId)?.title;
   const dropUpload = createDropUpload({
     target: main,
-    albumTitle: () => container.querySelector("dialog[open]") ? undefined : store.album(dropAlbumId)?.title,
+    albumTitle: openAlbumTitle,
     onDrop: (files, hasFolder) => {
       void addPhotos(dropAlbumId, files);
       if (hasFolder) announce("Folders cannot be added. Drop the photos inside them instead.", true);
     },
+  });
+  const pasteUpload = createPasteUpload({
+    isOpen: () => openAlbumTitle() !== undefined,
+    accept: acceptedPhotos,
+    onPaste: (files, hasFolder) => {
+      void addPhotos(dropAlbumId, files);
+      if (hasFolder) announce("Folders cannot be added. Copy the photos inside them instead.", true);
+    },
+    onUnsupported: () => announce("Nothing was added, because the clipboard has no photo in a supported format.", true),
   });
   const shell = createShell(container, {
     main,

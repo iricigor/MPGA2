@@ -1,4 +1,4 @@
-import { el } from "./dom";
+import { el } from "./dom.ts";
 
 interface DropOptions {
   /** Where files may be dropped. */
@@ -6,6 +6,13 @@ interface DropOptions {
   /** The title of the album that would get the photos, or nothing where none can be added. */
   albumTitle: () => string | undefined;
   onDrop: (files: File[], hasFolder: boolean) => void;
+}
+
+/** The files that were dropped or pasted. Folders have no content that can be read here. */
+export function filesFrom(transfer: DataTransfer): { files: File[]; hasFolder: boolean } {
+  const items = [...transfer.items].filter(({ kind }) => kind === "file");
+  const isFolder = (item: DataTransferItem) => Boolean(item.webkitGetAsEntry()?.isDirectory);
+  return { files: items.flatMap((item) => isFolder(item) ? [] : item.getAsFile() ?? []), hasFolder: items.some(isFolder) };
 }
 
 /**
@@ -44,9 +51,8 @@ export function createDropUpload({ target, albumTitle, onDrop }: DropOptions): {
     event.preventDefault();
     mark(undefined);
     if (titleAt(event) === undefined) return;
-    const items = [...event.dataTransfer.items].filter(({ kind }) => kind === "file");
-    const isFolder = (item: DataTransferItem) => Boolean(item.webkitGetAsEntry()?.isDirectory);
-    onDrop(items.flatMap((item) => isFolder(item) ? [] : item.getAsFile() ?? []), items.some(isFolder));
+    const { files, hasFolder } = filesFrom(event.dataTransfer);
+    onDrop(files, hasFolder);
   }
 
   const listeners = new AbortController();
