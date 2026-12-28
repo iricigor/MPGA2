@@ -1,5 +1,5 @@
 import { el } from "../dom";
-import type { NewName, Offer, PersonName } from "../faces";
+import type { NewName, Offer, Resembled } from "../faces";
 import { faceImage, formDialog, nameInput } from "../faces-view";
 import type { Album, Photo } from "../store";
 import type { LoadThumbnail } from "../thumbnails";
@@ -17,8 +17,9 @@ export function consentDialog(album: Album, turnOn: () => Promise<void>): HTMLDi
       el("p", {}, "Galleb can find the faces in this album and suggest which of them show the same person. It never names anybody by itself."),
       el("dl", { className: "recognition-facts" },
         ...point("Where it happens", "Only on the device of the person who starts a scan. Photos are never sent to a recognition service."),
-        ...point("What is stored", "For every face, its place in the photo and 128 numbers calculated from it. They stay in this album and are never compared with other albums or linked to accounts."),
+        ...point("What is stored", "For every face, its place in the photo and 128 numbers calculated from it. They stay in this album and are never linked to accounts."),
         ...point("Who can use it", "Admins and Contributors of this album. Their devices receive the numbers to compare faces, but never show them. Everybody else sees only the names that somebody confirmed."),
+        ...point("Other albums", "The device of an Admin or Contributor also compares these faces with their other albums that use face recognition, and asks whether two people are the same. Members of the other albums get nothing from this album."),
         ...point("How to remove it", "Turn it off in the album details. That deletes all face data and suggestions, and keeps the confirmed names. Deleting a photo, a person or the album deletes the face data that belongs to it.")),
       el("p", { className: "muted" }, "Face data is personal. Make sure that the people in the photos agree."),
     ],
@@ -42,7 +43,7 @@ export function turnOffDialog(album: Album, turnOff: () => Promise<void>): HTMLD
 export function reviewDialog({ faces, suggested, known, offers, nameLength, photos, load, name, reject }: {
   faces: readonly FoundFace[];
   /** Whom the faces resemble. */
-  suggested?: PersonName;
+  suggested?: Resembled;
   /** Names of the album, most used first. */
   known: readonly string[];
   /** People of other albums who can be connected with somebody here. */
@@ -94,7 +95,7 @@ export function reviewDialog({ faces, suggested, known, offers, nameLength, phot
     el("div", { className: "face-choices-head" }, total, all),
     el("div", { className: "face-choice-grid" }, ...boxes.map(({ item }) => item)));
 
-  const { input, nodes, read } = nameInput({ known, offers, nameLength, suggested: suggested?.name });
+  const { input, nodes, read } = nameInput({ known, offers, nameLength, suggested: suggested?.name, from: suggested?.from });
 
   const selected = (): readonly FoundFace[] => {
     if (!chosen.size) throw new Error("Select at least one face.");
@@ -104,7 +105,9 @@ export function reviewDialog({ faces, suggested, known, offers, nameLength, phot
     title: suggested ? `Is this ${suggested.name}?` : "Who is this?",
     label: suggested ? "Confirm" : "Save", inputs: { name: input },
     content: [
-      ...(suggested ? [el("p", {}, "This is only a guess from similar faces. Change the name if it is somebody else.")] : []),
+      ...(suggested ? [el("p", {}, suggested.from
+        ? `This is only a guess from similar faces in “${suggested.from.albumTitle}”. If you confirm, ${suggested.name} is connected with that album. Change the name if it is somebody else.`
+        : "This is only a guess from similar faces. Change the name if it is somebody else.")] : []),
       choice, ...nodes,
     ],
     action: async () => {

@@ -97,6 +97,12 @@ export interface NewName {
   readonly join?: PersonPlace;
 }
 
+/** Whom a face resembles, according to recognition. */
+export interface Resembled extends PersonName {
+  /** Set for somebody of another album. Confirming also connects the two. */
+  readonly from?: PersonPlace & { readonly albumTitle: string };
+}
+
 /** A person in one photo, with or without a marked face. */
 export interface FaceTag {
   readonly id: string;
