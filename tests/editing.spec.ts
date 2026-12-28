@@ -280,6 +280,30 @@ test("going back in the browser while saving still shows the result, or why ther
   await expect.poll(() => shapeOf(cover)).toBe(150);
 });
 
+test("the calendar shows the edited version, and the original after a revert", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openDemo(page);
+  const close = () => page.getByRole("button", { name: "Close", exact: true }).click();
+  const showsInCalendar = async (shape: number) => {
+    await page.getByRole("main").getByRole("button", { name: "Calendar", exact: true }).click();
+    await expect.poll(() => shapeOf(page.getByRole("button", { name: "August 16, 2026, 1 photo" }).locator("img"))).toBe(shape);
+    await page.goBack();
+    await expect(tile(page, "Way home.svg")).toBeVisible();
+  };
+  await showsInCalendar(171);
+  await openEditor(page, "Way home.svg");
+  await button(page, "Rotate right").click();
+  await save(page);
+  await close();
+  await showsInCalendar(58);
+  await page.getByRole("button", { name: "Way home.svg" }).click();
+  await edited(page).getByRole("button", { name: "Revert to original" }).click();
+  await page.getByRole("dialog", { name: "Revert to original?" }).getByRole("button", { name: "Revert to original" }).click();
+  await expect(edited(page)).toBeHidden();
+  await close();
+  await showsInCalendar(171);
+});
+
 test("the edited version and the untouched original can both be downloaded", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openDemo(page);
