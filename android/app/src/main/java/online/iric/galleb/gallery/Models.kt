@@ -74,6 +74,8 @@ data class Photo(
     val commentCount: Int = 0,
     /** The size of the file in bytes, or zero when it is not known. */
     val size: Long = 0,
+    /** Where the camera took it. Null when nobody recorded it. */
+    val location: Coordinates? = null,
     /** The steps from the original to the picture that members see. Null when nobody edited the photo. */
     val edit: PhotoEdit? = null,
     /** Grows with every edit and revert, so that no outdated picture is shown. Null when the gallery service cannot edit. */

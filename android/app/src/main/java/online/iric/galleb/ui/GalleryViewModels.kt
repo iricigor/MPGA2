@@ -35,12 +35,14 @@ class GalleryViewModel(val api: GallerySource, context: Context, val downloads: 
     val storage = StorageController(viewModelScope, api::storage)
     val favorites = FavoritesController(viewModelScope, api)
     val search = SearchController(viewModelScope, api)
+    val overview = OverviewController(viewModelScope, api)
     val albums = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
             storage.permit(listing.canViewStorage)
             favorites.permit(listing.hasFavorites)
             search.permit(listing.hasSearch)
+            overview.permit(listing.hasOverview)
             listing.items
         } catch (e: GalleryException) {
             if (!e.problem.isTemporary) storage.permit(false)
@@ -54,7 +56,10 @@ class GalleryViewModel(val api: GallerySource, context: Context, val downloads: 
         load.copy(data = load.data?.map { it.withCover(found) })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, albums.state.value)
     val views = ViewSettings(context)
-    val mutations = Mutations(viewModelScope) { albums.reload().join() }
+    val mutations = Mutations(viewModelScope) {
+        overview.onChanged()
+        albums.reload().join()
+    }
     private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
     val uploads = UploadQueue(
         viewModelScope,
@@ -81,6 +86,7 @@ class GalleryViewModel(val api: GallerySource, context: Context, val downloads: 
 
     /** Loads the album again if it is on the screen, and the list of albums. */
     suspend fun onPhotosChanged(albumId: String) {
+        overview.onChanged()
         albumRefreshers[albumId]?.invoke()
         albums.reload().join()
     }
@@ -101,8 +107,16 @@ data class AlbumPage(val album: Album, val photos: List<Photo>?)
 /** The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags. */
 class PersonPhotos(val name: String, val ids: Set<String>)
 
-/** @param known what the list of albums already told about this album. */
-class AlbumViewModel(private val api: GallerySource, private val albumId: String, known: Album?) : ViewModel() {
+/**
+ * @param known what the list of albums already told about this album.
+ * @param onChanged called after every change of the album, its photos or its people.
+ */
+class AlbumViewModel(
+    private val api: GallerySource,
+    private val albumId: String,
+    known: Album?,
+    onChanged: () -> Unit = {},
+) : ViewModel() {
     val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
         val album = api.album(albumId)
         if (album.details == null) {
@@ -140,6 +154,7 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         reloadPeople()
     }
     val mutations = Mutations(viewModelScope) {
+        onChanged()
         reload()
         if (members.state.value.data != null) members.reload().join()
         if (bin.state.value.data != null) bin.reload().join()

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
+import java.time.LocalDate
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.Period
@@ -53,6 +54,7 @@ fun AlbumsScreen(
     menu: MenuState,
     onOpen: (Album) -> Unit,
     onSearch: () -> Unit,
+    onDay: (date: String) -> Unit,
 ) {
     val albums by gallery.listing.collectAsStateWithLifecycle()
     val search by gallery.search.state.collectAsStateWithLifecycle()
@@ -80,7 +82,10 @@ fun AlbumsScreen(
     }
     val canCreate = albums.data != null && gallery.api.canCreateAlbums
     GalleryPage(
-        onRefresh = gallery.albums::refresh,
+        onRefresh = {
+            if (gallery.views.showsOnThisDay) gallery.overview.recall(LocalDate.now(), isAsked = true)
+            gallery.albums.refresh()
+        },
         columns = if (view == AlbumsView.List) GridCells.Fixed(1) else GridCells.Adaptive(150.dp),
         columnGap = 16.dp,
         state = grid,
@@ -97,6 +102,7 @@ fun AlbumsScreen(
             MutationMessage(gallery.mutations)
             UploadHistory(gallery)
             albums.problem?.let { ProblemMessage(it, onRetry = { gallery.albums.refresh() }, header.onSignOut) }
+            OnThisDay(gallery, onDay)
             when {
                 albums.data == null -> if (albums.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
                 albums.data?.isEmpty() == true -> EmptyState(

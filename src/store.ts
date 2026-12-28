@@ -5,6 +5,8 @@ import type { Place } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { sameEdit } from "./photo-edit.ts";
 import type { EditedPicture, PhotoEdit, Size } from "./photo-edit.ts";
+import { createMemoryOverview } from "./overview.ts";
+import type { Coordinates, PhotoOverview } from "./overview.ts";
 import { createMemorySearch } from "./photo-search.ts";
 import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
@@ -76,7 +78,8 @@ export interface Photo extends PhotoDates {
   readonly commentCount?: number;
   /** What the demo searches; a gallery service searches its own records. */
   readonly camera?: string;
-  readonly hasLocation?: boolean;
+  /** Where the photo was taken, according to its file. */
+  readonly location?: Coordinates;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -214,7 +217,7 @@ export interface StorageUsage {
 
 export type Store = ReturnType<typeof createStore>;
 
-export interface GalleryStore extends PhotoSearch {
+export interface GalleryStore extends PhotoSearch, PhotoOverview {
   readonly currentUser: User;
   readonly persistent?: boolean;
   readonly responses: PhotoResponses;
@@ -385,6 +388,7 @@ export function createStore(
     addFaceSamples,
     addSamples,
     ...createMemorySearch(() => albums, peopleIn),
+    ...createMemoryOverview(() => albums),
 
     albums: (): readonly Album[] => albums.map(withDetails),
 

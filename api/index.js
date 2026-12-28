@@ -23,6 +23,7 @@ for (const [name, route, methods] of [
   ["storage", "{resource:regex(^storage$)}", ["GET"]],
   ["favorites", "{resource:regex(^favorites$)}", ["GET"]],
   ["search", "{resource:regex(^search$)}", ["GET"]],
+  ["overview", "{resource:regex(^overview$)}", ["GET", "POST"]],
   ["albums", "albums", ["GET", "POST"]],
   ["album", "albums/{albumId}", ["GET", "PATCH", "DELETE"]],
   ["cover", "albums/{albumId}/{resource:regex(^cover$)}", ["PUT"]],

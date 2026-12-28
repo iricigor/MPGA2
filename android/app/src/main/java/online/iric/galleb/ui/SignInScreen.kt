@@ -249,7 +249,7 @@ private fun WebLinks(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun WebLink(text: String, address: String) {
+internal fun WebLink(text: String, address: String) {
     val browser = LocalUriHandler.current
     val context = LocalContext.current
     val noApp = stringResource(R.string.no_link_app)

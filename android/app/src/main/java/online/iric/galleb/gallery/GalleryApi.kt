@@ -41,6 +41,7 @@ class GalleryApi(
 
     override val responses: PhotoResponses = Responses()
     override val faces: PhotoFaces = Faces()
+    override val overview: PhotoOverview = Overview()
 
     suspend fun albums(): List<Album> = albumListing().items
 
@@ -50,17 +51,19 @@ class GalleryApi(
         var canViewStorage = false
         var hasFavorites = false
         var hasSearch = false
+        var hasOverview = false
         val items = list(url("albums")) {
             val page = json.decodeFromString<Page<AlbumJson>>(it)
             canCreate = canCreate || page.canCreate == true
             hasFavorites = hasFavorites || page.favorites == true
             hasSearch = hasSearch || page.search == true
+            hasOverview = hasOverview || page.overview == true
             val storage = page.canViewStorage as? JsonPrimitive
             canViewStorage = storage != null && !storage.isString && storage.booleanOrNull == true
             page.map(AlbumJson::toAlbum)
         }.distinctBy(Album::id)
         canCreateAlbums = canCreate
-        return AlbumListing(items, canCreate, canViewStorage, hasFavorites, hasSearch)
+        return AlbumListing(items, canCreate, canViewStorage, hasFavorites, hasSearch, hasOverview)
     }
 
     override suspend fun storage(): StorageUsage =
@@ -407,6 +410,31 @@ class GalleryApi(
 
         private fun tagChange(body: String): TagChange = json.decodeFromString<TagsJson>(body).run { TagChange(items, album.toAlbum()) }
     }
+
+    private inner class Overview : PhotoOverview {
+        override suspend fun step(cursor: String?): OverviewStep = step("zone", ZoneId.systemDefault().id, cursor)
+
+        override suspend fun onThisDay(today: LocalDate): List<OverviewPhoto> {
+            val photos = mutableListOf<OverviewPhoto>()
+            var cursor: String? = null
+            do {
+                val step = step("onThisDay", today.toString(), cursor)
+                if (step.cursor != null && step.cursor == cursor) throw GalleryException(Problem.InvalidResponse)
+                photos += step.photos
+                cursor = step.cursor
+            } while (cursor != null)
+            return photos.distinctBy(OverviewPhoto::id)
+        }
+
+        override suspend fun open(photos: List<OverviewPhoto>): List<Favorite> =
+            change(url("overview"), "POST", jsonBody(OpenInput(photos.map { PhotoPlace(it.albumId, it.id) })), read = ::photosOfAlbums).items
+
+        private suspend fun step(name: String, value: String, cursor: String?): OverviewStep {
+            val target = url("overview").newBuilder().addQueryParameter(name, value)
+            if (cursor != null) target.addQueryParameter("cursor", cursor)
+            return get(target.build()) { json.decodeFromString<OverviewJson>(it).toStep() }
+        }
+    }
 }
 
 @Serializable
@@ -417,6 +445,7 @@ private class Page<T>(
     val canViewStorage: JsonElement? = null,
     val favorites: Boolean? = null,
     val search: Boolean? = null,
+    val overview: Boolean? = null,
     val checked: Int? = null,
 ) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
@@ -501,6 +530,7 @@ private class PhotoJson(
         reactionCount = reactionCount,
         commentCount = commentCount,
         size = size,
+        location = Coordinates.parse(properties.find { it.firstOrNull() == LOCATION }?.getOrNull(1)),
         edit = edit?.let(::readEdit),
         editVersion = editVersion,
         shownWidth = shownWidth,
@@ -520,6 +550,25 @@ private val KNOWN_STEPS = Json { ignoreUnknownKeys = true }
 /** What a photo tells in addition in a list from several albums. */
 @Serializable
 private class FavoriteJson(val albumId: String, val albumTitle: String)
+
+@Serializable
+private class OverviewJson(val albums: List<OverviewAlbumJson>, val cursor: String? = null) {
+    fun toStep() = OverviewStep(albums.flatMap(OverviewAlbumJson::toPhotos), cursor?.ifEmpty { null })
+}
+
+@Serializable
+private class OverviewAlbumJson(val id: String, val title: String, val photos: List<OverviewPhotoJson>) {
+    fun toPhotos() = photos.map { photo ->
+        val place = photo.location?.takeIf { it.size == 2 }?.let { (latitude, longitude) -> Coordinates.of(latitude, longitude) }
+        OverviewPhoto(photo.id, id, title, photo.date, place, photo.editVersion)
+    }
+}
+
+@Serializable
+private class OverviewPhotoJson(val id: String, val date: String, val location: List<Double>? = null, val editVersion: Int = 0)
+
+@Serializable
+private class OpenInput(val photos: List<PhotoPlace>)
 
 @Serializable
 private class ChoicesJson(

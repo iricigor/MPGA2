@@ -1,3 +1,4 @@
+import { calendarAddress, calendarPath, mapAddress, mapPath, parseCalendar, parseMap } from "./overview.ts";
 import { parseSearch, searchAddress, searchPath } from "./search.ts";
 
 export { searchPath };
@@ -26,6 +27,8 @@ const knownAddress = (address: string): string | undefined => {
   const [path, search = ""] = address.split("?", 2);
   if (path === favoritesAddress) return path;
   if (path === searchPath) return searchAddress(parseSearch(search));
+  if (path === mapPath) return mapAddress(parseMap(search));
+  if (path === calendarPath) return calendarAddress(parseCalendar(search));
   const place = placeAt(path);
   return place && addressOf(place);
 };

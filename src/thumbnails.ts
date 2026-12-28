@@ -5,7 +5,7 @@ import type { MediaLink, Photo } from "./store.ts";
 export type LoadThumbnail = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
 
 /** A small picture in a list that names the photo itself. */
-export function listThumbnail(photo: Photo, load: LoadThumbnail): HTMLElement {
+export function listThumbnail(photo: Pick<Photo, "media" | "url">, load: LoadThumbnail): HTMLElement {
   const image = el("img", { alt: "" });
   const frame = el("span", { className: "list-thumbnail" }, image);
   if (photo.media) load(image, photo.media, () => image.remove());

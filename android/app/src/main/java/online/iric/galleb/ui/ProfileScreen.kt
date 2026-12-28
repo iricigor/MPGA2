@@ -66,6 +66,7 @@ fun ProfileScreen(gallery: GalleryViewModel, header: Header, usedProvider: Provi
                 AlbumRoles(gallery, header.onSignOut)
             }
             UploaderSettings(gallery.views)
+            OnThisDaySetting(gallery)
             ActionButton(stringResource(R.string.log_out), header.onSignOut, Modifier.padding(top = 20.dp))
             UpdateSection()
         },

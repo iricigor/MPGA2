@@ -61,6 +61,10 @@ class DemoGallery(
         newId = ::newId,
     )
 
+    override val overview = DemoOverview {
+        albums.map { album -> album.toAlbum() to album.photos.map { responses.counted(it.photo) } }
+    }
+
     /**
      * @property number tells the position in the album, also after the photo was deleted and restored.
      * @property edited the picture that members see when the photo is edited.
@@ -126,6 +130,7 @@ class DemoGallery(
 
     override suspend fun albumListing() = AlbumListing(
         albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false, hasFavorites = true, hasSearch = true,
+        hasOverview = true,
     )
 
     override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
@@ -346,6 +351,7 @@ class DemoGallery(
             uploader = self,
             description = Description(canEdit = true),
             isFavorite = false,
+            location = Coordinates.parse(details.properties.find { it.first == LOCATION }?.second),
         )
         val stored = StoredPhoto(photo, ++addedPhotos, details.properties, lazyOf(StoredFile(details, file.bytes)))
         change(albumId) { it.copy(photos = it.photos + stored) }

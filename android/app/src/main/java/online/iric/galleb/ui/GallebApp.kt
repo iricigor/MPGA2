@@ -76,6 +76,17 @@ internal data object FavoritesRoute
 @Serializable
 internal data class SearchRoute(val album: String? = null)
 
+/** @property album the one to show, or null for all of them. */
+@Serializable
+internal data class MapRoute(val album: String? = null)
+
+/**
+ * @property album the one to show, or null for all of them.
+ * @property date the day whose photos to open.
+ */
+@Serializable
+internal data class CalendarRoute(val album: String? = null, val date: String? = null)
+
 @Serializable
 internal data object ProfileRoute
 
@@ -88,7 +99,7 @@ fun GallebApp(services: Services) {
     val link by services.link.collectAsStateWithLifecycle()
     val context = LocalContext.current.applicationContext
     val appearance = remember(context) { AppearanceSettings(context) }
-    CompositionLocalProvider(LocalAppearance provides appearance) {
+    CompositionLocalProvider(LocalAppearance provides appearance, LocalMapImages provides services.mapImages) {
         GallebTheme(appearance.selected) {
             Box(Modifier.fillMaxSize().pageBackground()) {
                 val status = session.status
@@ -227,6 +238,7 @@ private fun Pages(
                     val storage by gallery.storage.state.collectAsStateWithLifecycle()
                     val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
                     val search by gallery.search.state.collectAsStateWithLifecycle()
+                    val hasOverview by gallery.overview.isAvailable.collectAsStateWithLifecycle()
                     val listing by gallery.listing.collectAsStateWithLifecycle()
                     val entry by navigation.currentBackStackEntryAsState()
                     fun closing(action: () -> Unit) = {
@@ -253,6 +265,18 @@ private fun Pages(
                                     launchSingleTop = true
                                 }
                             }.takeIf { favorites.isAvailable },
+                            onMap = closing {
+                                navigation.navigate(MapRoute()) {
+                                    popUpTo(AlbumsRoute)
+                                    launchSingleTop = true
+                                }
+                            }.takeIf { hasOverview },
+                            onCalendar = closing {
+                                navigation.navigate(CalendarRoute()) {
+                                    popUpTo(AlbumsRoute)
+                                    launchSingleTop = true
+                                }
+                            }.takeIf { hasOverview },
                             onAlbum = { album ->
                                 closing {
                                     navigation.navigate(AlbumRoute(album.id)) {
@@ -296,15 +320,21 @@ private fun Pages(
                         if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) navigation.navigate(AlbumRoute(album.id))
                     },
                     onSearch = { navigation.navigate(SearchRoute()) { launchSingleTop = true } },
+                    onDay = { navigation.navigate(CalendarRoute(date = it)) { launchSingleTop = true } },
                 )
             }
             composable<AlbumRoute> { entry ->
                 val (id, photo) = entry.toRoute<AlbumRoute>()
-                val album = viewModel { AlbumViewModel(gallery.api, id, gallery.albums.state.value.data?.find { it.id == id }) }
+                val album = viewModel {
+                    val known = gallery.albums.state.value.data?.find { it.id == id }
+                    AlbumViewModel(gallery.api, id, known, gallery.overview::onChanged)
+                }
                 AlbumScreen(
                     album, gallery, header, menu, photo,
                     onPhoto = { navigation.navigate(AlbumRoute(it.albumId, it.photoId)) { popUpTo(AlbumsRoute) } },
                     onSearch = { navigation.navigate(SearchRoute(id)) { launchSingleTop = true } },
+                    onMap = { navigation.navigate(MapRoute(id)) { launchSingleTop = true } },
+                    onCalendar = { navigation.navigate(CalendarRoute(id)) { launchSingleTop = true } },
                     onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
                 )
             }
@@ -323,6 +353,27 @@ private fun Pages(
                     header,
                     onAlbum = { albumId, photoId -> navigation.navigate(AlbumRoute(albumId, photoId)) },
                     onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
+                )
+            }
+            composable<MapRoute> { entry ->
+                val albumId = entry.toRoute<MapRoute>().album
+                MapScreen(
+                    viewModel { OverviewViewModel(gallery, albumId) },
+                    gallery,
+                    header,
+                    onAlbum = { id, photoId -> navigation.navigate(AlbumRoute(id, photoId)) },
+                    onBack = { navigation.popBackStack() },
+                )
+            }
+            composable<CalendarRoute> { entry ->
+                val (albumId, date) = entry.toRoute<CalendarRoute>()
+                CalendarScreen(
+                    viewModel { OverviewViewModel(gallery, albumId) },
+                    gallery,
+                    header,
+                    date,
+                    onAlbum = { id, photoId -> navigation.navigate(AlbumRoute(id, photoId)) },
+                    onBack = { navigation.popBackStack() },
                 )
             }
             composable<ProfileRoute> {
@@ -347,6 +398,8 @@ private fun NavDestination.place(): MenuPlace? = when {
     hasRoute<AlbumsRoute>() -> MenuPlace.Albums
     hasRoute<SearchRoute>() -> MenuPlace.Search
     hasRoute<FavoritesRoute>() -> MenuPlace.Favorites
+    hasRoute<MapRoute>() -> MenuPlace.Map
+    hasRoute<CalendarRoute>() -> MenuPlace.Calendar
     hasRoute<AlbumRoute>() -> MenuPlace.Album
     hasRoute<StorageRoute>() -> MenuPlace.Storage
     hasRoute<ProfileRoute>() -> MenuPlace.Profile

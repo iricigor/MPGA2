@@ -481,6 +481,65 @@
     <string name="favorites_empty">No favorites yet. Open a photo and choose the star to keep it here.</string>
     <string name="show_in_album">Show in album</string>
 
+    <!-- Map, calendar and On this day -->
+    <string name="map">Map</string>
+    <string name="calendar">Calendar</string>
+    <string name="back_to_page">← %1$s</string>
+    <string name="overview_album">Album</string>
+    <string name="overview_reading">Looking through the photos…</string>
+    <string name="overview_reading_so_far">Looking through the photos… %1$s so far</string>
+    <string name="overview_problem">Not all photos could be read.</string>
+    <string name="date_range">%1$s – %2$s</string>
+    <string name="albums_and_more">%1$s, %2$s and %3$d more albums</string>
+    <string name="opened_loading">Loading photos…</string>
+    <string name="opened_more">Show more photos</string>
+    <string name="opened_problem">The photos could not be loaded.</string>
+    <string name="opened_gone">These photos are no longer here.</string>
+    <string name="map_label">Map of the photos. The same places are in the list below.</string>
+    <string name="map_marker">%1$s near %2$s</string>
+    <string name="map_near">Near %1$s</string>
+    <string name="map_opened">Photos of a place</string>
+    <string name="map_unplaced">Photos without a location</string>
+    <plurals name="map_places">
+        <item quantity="one">%1$s with a location in %2$d place</item>
+        <item quantity="other">%1$s with a location in %2$d places</item>
+    </plurals>
+    <plurals name="map_without_location">
+        <item quantity="one">%1$d photo has no location.</item>
+        <item quantity="other">%1$d photos have no location.</item>
+    </plurals>
+    <string name="map_show_unplaced">Show them</string>
+    <string name="map_list">Places</string>
+    <string name="map_empty">None of these photos has a location. A camera or phone saves one in the photo when this is switched on, and Galleb shows what is there.</string>
+    <string name="map_question">Show these places on a map?</string>
+    <string name="map_question_service">The map comes from OpenStreetMap. This app loads it from their servers, which see your IP address and which part of the world you look at. Galleb does not send them your photos, their names or exact locations.</string>
+    <string name="map_question_choice">Your choice is saved on this phone only. The list of places works without the map.</string>
+    <string name="map_show">Show the map</string>
+    <string name="map_stop">Stop using the map</string>
+    <string name="map_report">Report a map issue</string>
+    <string name="map_credits">© OpenStreetMap contributors</string>
+    <string name="map_problem">Parts of the map could not be loaded. The list below has the same places.</string>
+    <string name="map_zoom_in">Zoom in</string>
+    <string name="map_zoom_out">Zoom out</string>
+    <string name="calendar_earlier">Earlier: %1$s</string>
+    <string name="calendar_later">Later: %1$s</string>
+    <string name="calendar_first">Nothing earlier</string>
+    <string name="calendar_last">Nothing later</string>
+    <string name="calendar_go_to">Go to month</string>
+    <string name="calendar_today">Today, %1$s</string>
+    <string name="calendar_day">%1$s, %2$s</string>
+    <string name="calendar_no_day">%1$s, day not known</string>
+    <string name="calendar_no_month">%1$s, month not known</string>
+    <string name="calendar_empty">There are no photos yet.</string>
+    <string name="on_this_day">On this day</string>
+    <string name="on_this_day_hide">Hide</string>
+    <string name="on_this_day_setting">Show photos from the same day in earlier years on the start page</string>
+    <string name="on_this_day_note">Saved on this phone only.</string>
+    <plurals name="years_ago">
+        <item quantity="one">%1$d year ago</item>
+        <item quantity="other">%1$d years ago</item>
+    </plurals>
+
     <!-- Search -->
     <string name="search">Search</string>
     <string name="search_album">Search this album</string>

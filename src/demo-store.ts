@@ -2,6 +2,7 @@ import { drawPerson, faceOf } from "./demo-people.ts";
 import type { Figure } from "./demo-people.ts";
 import { fileDigest } from "./duplicates.ts";
 import { renderInBrowser } from "./edit-canvas.ts";
+import { coordinatesFrom, localToday } from "./overview.ts";
 import { createStore } from "./store.ts";
 import type { Uploader, User } from "./store.ts";
 
@@ -25,7 +26,14 @@ function ago(days: number, hours: number, minutes: number): string {
   return time.toISOString();
 }
 
-/** The in-memory gallery of the demo, with two albums shared by fictional people. */
+/** Today's date in earlier years, latest first. 29 February is only in some of them. */
+function todayInEarlierYears(count: number): string[] {
+  const [year, day] = [Number(localToday().slice(0, 4)), localToday().slice(4)];
+  return Array.from({ length: count * 8 }, (_, before) => `${year - 1 - before}${day}`)
+    .filter((date) => new Date(`${date}T12:00:00Z`).toISOString().startsWith(date)).slice(0, count);
+}
+
+/** The in-memory gallery of the demo, with three albums shared by fictional people. */
 export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = renderInBrowser) {
   const store = createStore(signedInUser, renderEdit);
   const album = store.createAlbum({
@@ -109,14 +117,14 @@ export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = ren
     });
   }
   const autumnUploads = { nora: ago(19, 20, 25), luka: ago(18, 9, 40) };
-  /** Photos of a fictional camera, with the details that a real file would have. */
+  /** Photos with the details that a real file would have, some of them from a fictional camera. */
   const taken = (name: string, captured: string, camera: string, place: string, uploadedAt: string, svg: string) => {
     const { date: _, ...added } = photo(name, "", uploadedAt, svg);
     const details: [string, string][] = [
       ["File name", name], ["Type", added.file.type], ["Size", `${(added.file.size / 1024).toFixed(1)} KB`],
-      ["Date taken", captured], ["Camera", camera], ...(place ? [["Location", place] as [string, string]] : []),
+      ...[["Date taken", captured], ["Camera", camera], ["Location", place]].filter(([, value]) => value) as [string, string][],
     ];
-    return { ...added, captured, camera, hasLocation: place !== "", loadProperties: async () => details };
+    return { ...added, ...(captured && { captured }), ...(camera && { camera }), location: coordinatesFrom(place), loadProperties: async () => details };
   };
   store.addPhotos(autumn.id, [
     { ...taken("Road to Šarac.svg", "2025-10-11 09:24", "Samplecam One", "10.00000, -30.00000", autumnUploads.nora,
@@ -139,6 +147,37 @@ export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = ren
     { type: "photos-added", at: ago(18, 21, 15), actor: self, photoIds: autumnPhotos.slice(3) },
   ]);
   store.markActivitySeen(autumn.id);
+
+  // A third album for the map, the calendar and "On this day", whatever day the demo is opened on.
+  const trips = store.createAlbum({
+    title: "Trips over the years", description: "Drawn pictures from places that do exist.", location: "", date: "",
+  });
+  store.addUser(trips.id, { name: nora.name, email: "nora@example.com", role: "Reader", pending: false, addedAt: ago(12, 18, 0) });
+  const tripsAdded = ago(12, 17, 35);
+  const sameDay = todayInEarlierYears(8);
+  store.addPhotos(trips.id, [
+    { ...taken("Bridge at noon.svg", `${sameDay[2]} 12:03`, "", "50.08650, 14.41140", tripsAdded,
+      landscape("#bfe0f0", "#fff6cf", "#8fa3a8", "#5f8fa8", 1200, 800, [["Nora", 0.45, 0.6, 0.09]])), tags: ["City"] },
+    { ...taken("River bend.svg", `${sameDay[2]} 16:40`, "", "50.08300, 14.41300", tripsAdded,
+      landscape("#f6d7a7", "#fff1c4", "#90806a", "#4f7d92", 1200, 800)), tags: ["City"] },
+    { ...taken("Sandstone towers.svg", `${sameDay[4]} 10:15`, "", "50.88400, 14.28200", tripsAdded,
+      landscape("#cfe3ea", "#fffbe6", "#c49a62", "#48663f", 800, 1100)), caption: "Three hundred steps to the top." },
+    { ...taken("Harbor lights.svg", `${sameDay[7]} 21:30`, "", "45.65000, 13.76600", tripsAdded,
+      landscape("#2c3358", "#f3e3a2", "#23284a", "#1a3a56", 1200, 700)) },
+    { ...taken("White cliffs.svg", "2019-06-21 11:20", "", "37.08700, -8.66900", tripsAdded,
+      landscape("#9fd4ef", "#fff9dd", "#e6d9bd", "#2f8fae", 1200, 800)), tags: ["Coast"] },
+    { ...taken("Midnight sun.svg", "2019-07-02 23:58", "", "68.20900, 13.57800", tripsAdded,
+      landscape("#f2b9a0", "#ffdf8a", "#5b6684", "#34566b", 1200, 800)), tags: ["Coast"] },
+    // Not everybody knows the exact day of an old photo.
+    { ...taken("First snow.svg", "", "", "49.17900, 20.08800", tripsAdded,
+      landscape("#e3ebf2", "#ffffff", "#b9c6d3", "#f4f7fa", 1000, 800)), date: "2019-12" },
+    photo("Found in a box.svg", "2004", tripsAdded,
+      landscape("#e9dfc8", "#f6efdc", "#b3a27f", "#8a7b5c", 1100, 800)),
+  ]);
+  store.setActivity(trips.id, [
+    { type: "photos-added", at: tripsAdded, actor: self, photoIds: store.album(trips.id)!.photos.map(({ id }) => id) },
+  ]);
+  store.markActivitySeen(trips.id);
 
   // Hashing is asynchronous, but takes less time than opening an album.
   for (const sample of store.albums().flatMap(({ photos }) => photos)) {

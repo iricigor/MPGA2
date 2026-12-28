@@ -66,17 +66,20 @@ class MenuState {
     var jump by mutableStateOf<Jump?>(null)
 }
 
-enum class MenuPlace { Search, Albums, Favorites, Album, Storage, Profile }
+enum class MenuPlace { Search, Albums, Favorites, Map, Calendar, Album, Storage, Profile }
 
 /**
  * @property onSearch null when the gallery service cannot search. The menu then has a field that filters its albums.
  * @property onFavorites null when the gallery service has no favorites.
+ * @property onMap null when the gallery service cannot tell the dates and places of all photos, as for [onCalendar].
  * @property onStorage null for users who may not see the storage.
  */
 class MenuActions(
     val onSearch: (() -> Unit)?,
     val onAlbums: () -> Unit,
     val onFavorites: (() -> Unit)?,
+    val onMap: (() -> Unit)?,
+    val onCalendar: (() -> Unit)?,
     val onAlbum: (Album) -> Unit,
     val onJump: (key: String?) -> Unit,
     val onStorage: (() -> Unit)?,
@@ -116,6 +119,16 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
         actions.onFavorites?.let { onFavorites ->
             item(key = "favorites") {
                 MenuItem(stringResource(R.string.favorites), onFavorites, icon = R.drawable.star, isSelected = place == MenuPlace.Favorites)
+            }
+        }
+        actions.onMap?.let { onMap ->
+            item(key = "map") {
+                MenuItem(stringResource(R.string.map), onMap, icon = R.drawable.map, isSelected = place == MenuPlace.Map)
+            }
+        }
+        actions.onCalendar?.let { onCalendar ->
+            item(key = "calendar") {
+                MenuItem(stringResource(R.string.calendar), onCalendar, icon = R.drawable.calendar, isSelected = place == MenuPlace.Calendar)
             }
         }
         if (months.isNotEmpty()) {

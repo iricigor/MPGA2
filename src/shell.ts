@@ -18,6 +18,10 @@ interface ShellState {
   readonly onSearchPage: boolean;
   readonly hasFavorites: boolean;
   readonly onFavoritesPage: boolean;
+  /** The map and the calendar. */
+  readonly hasOverview: boolean;
+  readonly onMapPage: boolean;
+  readonly onCalendarPage: boolean;
   readonly albumId: string;
   /** Months of the open album, or of all albums elsewhere, in the order they are shown. */
   readonly timeline: readonly TimelineEntry[];
@@ -27,7 +31,7 @@ interface ShellState {
  * The gallery sidebar. On narrow screens it becomes a top bar, and its navigation a drawer.
  * The wider layout can be collapsed to a rail, which this browser remembers.
  */
-export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onSearch, onFavorites, onAlbum, onPeriod }: {
+export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onSearch, onFavorites, onMap, onCalendar, onAlbum, onPeriod }: {
   main: HTMLElement;
   /** Always visible: the profile button and the health indicator. */
   foot: readonly HTMLElement[];
@@ -36,6 +40,8 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   onAlbums: () => void;
   onSearch: () => void;
   onFavorites: () => void;
+  onMap: () => void;
+  onCalendar: () => void;
   onAlbum: (id: string) => void;
   onPeriod: (key: string) => void;
 }) {
@@ -43,7 +49,8 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const sidebarChoice = preference("sidebar", ["open", "collapsed"], "open");
   let drawerOpen = false;
   let state: ShellState = {
-    albums: [], onAlbumsPage: true, hasSearch: false, onSearchPage: false, hasFavorites: false, onFavoritesPage: false, albumId: "", timeline: [],
+    albums: [], onAlbumsPage: true, hasSearch: false, onSearchPage: false, hasFavorites: false, onFavoritesPage: false,
+    hasOverview: false, onMapPage: false, onCalendarPage: false, albumId: "", timeline: [],
   };
   let period = "";
   const yearChoices = new Map<string, boolean>();
@@ -62,13 +69,20 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const favorites = el("button", {
     type: "button", className: "nav-item", onclick: () => choose(onFavorites),
   }, el("span", { className: "nav-label" }, "Favorites"), icon("star"));
+  const map = el("button", {
+    type: "button", className: "nav-item", hidden: true, onclick: () => choose(onMap),
+  }, el("span", { className: "nav-label" }, "Map"), icon("map"));
+  const calendar = el("button", {
+    type: "button", className: "nav-item", hidden: true, onclick: () => choose(onCalendar),
+  }, el("span", { className: "nav-label" }, "Calendar"), icon("calendar"));
   const timeline = el("section", { className: "nav-section" });
   const filter = el("input", { type: "search", placeholder: "Filter albums", oninput: () => renderAlbums() });
   filter.setAttribute("aria-label", "Filter albums in the menu");
   const list = el("ul");
   const noMatch = el("p", { className: "nav-empty", hidden: true }, "No match.");
   const albums = el("section", { className: "nav-section" }, el("h2", {}, "Your albums"), filter, list, noMatch);
-  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, search, allAlbums, favorites, timeline, albums, storageButton);
+  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, search, allAlbums, favorites, map, calendar, timeline, albums,
+    storageButton);
   nav.setAttribute("aria-label", "Gallery");
 
   const footer = el("div", { className: "gallery-foot" }, ...foot);
@@ -196,8 +210,10 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
       total.textContent = String(next.albums.length);
       search.hidden = !next.hasSearch;
       favorites.hidden = !next.hasFavorites;
+      map.hidden = calendar.hidden = !next.hasOverview;
       for (const [button, isOpen] of [
         [search, next.onSearchPage], [allAlbums, next.onAlbumsPage], [favorites, next.onFavoritesPage],
+        [map, next.onMapPage], [calendar, next.onCalendarPage],
       ] as const) {
         if (isOpen) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");

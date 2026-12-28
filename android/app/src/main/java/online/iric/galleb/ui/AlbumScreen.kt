@@ -64,9 +64,12 @@ fun AlbumScreen(
     linkedPhoto: String?,
     onPhoto: (LinkedPhoto) -> Unit,
     onSearch: () -> Unit,
+    onMap: () -> Unit,
+    onCalendar: () -> Unit,
     onBack: () -> Unit,
 ) {
     val search by gallery.search.state.collectAsStateWithLifecycle()
+    val hasOverview by gallery.overview.isAvailable.collectAsStateWithLifecycle()
     val load by album.page.state.collectAsStateWithLifecycle()
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
@@ -169,6 +172,8 @@ fun AlbumScreen(
             },
             onPerson = ::showPerson,
             onSearch = onSearch.takeIf { search.isAvailable },
+            onMap = onMap.takeIf { hasOverview },
+            onCalendar = onCalendar.takeIf { hasOverview },
             onSlideshow = {
                 album.personPhotos = null
                 startsSlideshow = true
@@ -234,6 +239,8 @@ private fun AlbumPage(
     onOpen: (Photo) -> Unit,
     onPerson: (personId: String) -> Unit,
     onSearch: (() -> Unit)?,
+    onMap: (() -> Unit)?,
+    onCalendar: (() -> Unit)?,
     onSlideshow: () -> Unit,
     onTool: (AlbumTool) -> Unit,
     onBack: () -> Unit,
@@ -292,6 +299,8 @@ private fun AlbumPage(
                     page,
                     onSlideshow = onSlideshow.takeIf { photos.size > 1 },
                     onSearch = onSearch.takeIf { photos.size > 1 },
+                    onMap = onMap.takeIf { photos.isNotEmpty() },
+                    onCalendar = onCalendar.takeIf { photos.isNotEmpty() },
                     onDownload = { downloadAlbum(true) }.takeIf { photos.isNotEmpty() },
                 )
             }
@@ -355,7 +364,14 @@ private fun AlbumPage(
 }
 
 @Composable
-private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: (() -> Unit)?, onDownload: (() -> Unit)?) {
+private fun Introduction(
+    page: AlbumPage,
+    onSlideshow: (() -> Unit)?,
+    onSearch: (() -> Unit)?,
+    onMap: (() -> Unit)?,
+    onCalendar: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+) {
     PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
@@ -369,6 +385,8 @@ private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: 
     LinkButtons(GalleryLink(page.album.id)) {
         if (onSlideshow != null) LinkButton(stringResource(R.string.slideshow), onSlideshow)
         if (onSearch != null) LinkButton(stringResource(R.string.search_album), onSearch)
+        if (onMap != null) LinkButton(stringResource(R.string.map), onMap)
+        if (onCalendar != null) LinkButton(stringResource(R.string.calendar), onCalendar)
         if (onDownload != null) LinkButton(stringResource(R.string.download_album), onDownload)
     }
 }

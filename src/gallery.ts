@@ -1,11 +1,13 @@
 import "./gallery.css";
 import "./faces.css";
 import "./photo-editor.css";
+import "./overview.css";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
 import { createBulkActions } from "./bulk-dialogs";
+import { createCalendarPage } from "./calendar-view";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
@@ -19,6 +21,11 @@ import { facesView, mergeDialog, photoTotal, removalEffect, renameDialog } from 
 import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { icon } from "./icons";
+import { createMapPage } from "./map-view";
+import { createOnThisDay, onThisDaySettings } from "./on-this-day";
+import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
+import type { CalendarQuery, MapQuery } from "./overview";
+import type { OverviewPage, OverviewPageOptions } from "./overview-page";
 import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
 import { createPhotoGrid } from "./photo-grid";
 import type { PhotoSelection, SelectionAction } from "./photo-grid";
@@ -49,6 +56,9 @@ type GalleryView =
   | { name: "face"; albumId: string; personId: string; photoId?: string }
   | { name: "favorites"; photoId?: string }
   | { name: "search"; query: SearchQuery; photoId?: string }
+  // Without an album they are about all of them.
+  | { name: "map"; photoId?: string } & MapQuery
+  | { name: "calendar"; photoId?: string } & CalendarQuery
   | { name: "storage" };
 
 type View = GalleryView | { name: "profile"; returnTo: GalleryView };
@@ -58,10 +68,12 @@ function albumIdOf(view: View): string {
   return "albumId" in view ? view.albumId : "";
 }
 
-/** Albums, their photos, the favorites and searches have addresses; everything else is at the start page. */
+/** Albums, their photos, the favorites, searches, the map and the calendar have addresses; everything else is at the start page. */
 function addressOfView(view: View): string {
   if (view.name === "search") return searchAddress(view.query);
   if (view.name === "favorites") return favoritesAddress;
+  if (view.name === "map") return mapAddress(view);
+  if (view.name === "calendar") return calendarAddress(view);
   const albumId = albumIdOf(view);
   return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }) : "/";
 }
@@ -73,6 +85,12 @@ function viewHere(): View {
     return {
       name: "search", query: parseSearch(window.location.search), photoId: known?.name === "search" ? known.photoId : undefined,
     };
+  }
+  if (window.location.pathname === mapPath) {
+    return { name: "map", ...parseMap(window.location.search), photoId: known?.name === "map" ? known.photoId : undefined };
+  }
+  if (window.location.pathname === calendarPath) {
+    return { name: "calendar", ...parseCalendar(window.location.search), photoId: known?.name === "calendar" ? known.photoId : undefined };
   }
   if (known?.name && addressOfView(known) === window.location.pathname) return known;
   if (window.location.pathname === favoritesAddress) return { name: "favorites" };
@@ -139,6 +157,8 @@ export function startGallery(
   let albumsPage: ReturnType<typeof createAlbumsView> | undefined;
   let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
   let searchPage: ReturnType<typeof createSearchView> | undefined;
+  /** The map or the calendar. */
+  let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
   const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
@@ -225,12 +245,19 @@ export function startGallery(
     // It notes where the person was, so it needs the page as it is.
     searchPage?.dispose();
     searchPage = undefined;
+    overviewPage?.dispose();
+    overviewPage = undefined;
     // The account page borrows the appearance button; it must survive the page.
     if (appearance && content.contains(appearance)) appearancePosition?.append(appearance);
     content.removeAttribute("aria-busy");
     content.replaceChildren(...nodes);
     thumbnails.prune();
   }
+
+  const isOverview = (candidate: View) => candidate.name === "map" || candidate.name === "calendar";
+  /** Whether the list of albums is all that a page needs before it can be shown. */
+  const needsAlbumsOnly = (candidate: View) =>
+    ["albums", "profile", "search"].includes(candidate.name) || (isOverview(candidate) && !albumIdOf(candidate));
 
   /** Going back to a search leads to the results as they were; everything else is always current. */
   async function show(next: View, isReturn = false): Promise<void> {
@@ -247,7 +274,7 @@ export function startGallery(
       else setContent(el("p", { className: "loading" }, measuring ? "Measuring storage…" : "Loading gallery…"));
       announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
-        if (next.name === "albums" || next.name === "profile" || next.name === "search") await store.load?.();
+        if (needsAlbumsOnly(next)) await store.load?.();
         else if (next.name === "storage") {
           const measured = await store.storageUsage?.();
           if (current === navigation) usage = measured;
@@ -320,7 +347,7 @@ export function startGallery(
       }
     }
     if (next.name === "favorites" && next.photoId) openFavorite(next.photoId);
-    if (next.name === "albums" || next.name === "profile" || next.name === "search") void loadCoverDates();
+    if (needsAlbumsOnly(next)) void loadCoverDates();
     if (next.name === "activity" && album?.activityDays) void markActivitySeen(next.albumId);
   }
 
@@ -383,6 +410,7 @@ export function startGallery(
 
   const hasFavorites = () => store.hasFavorites?.() ?? true;
   const hasSearch = () => store.hasSearch?.() ?? true;
+  const hasOverview = () => store.hasOverview?.() ?? true;
   const memberAlbums = () => store.albums().filter(({ role }) => role !== null);
 
   /** The server answers an album load with 403 or 404 once the album is closed to this user. */
@@ -436,6 +464,8 @@ export function startGallery(
       showFavorites();
     } else if (view.name === "search") {
       showSearch(view);
+    } else if (isOverview(view) && !albumIdOf(view)) {
+      showOverview();
     } else if (!album && albumIdOf(view)) {
       setContent(
         backButton("All albums", { name: "albums" }),
@@ -470,6 +500,8 @@ export function startGallery(
               type: "button", className: `button${target ? "" : " primary"}`, onclick: () => navigate({ name: "album", id: album.id }),
             }, target ? `Open "${album.title}"` : "Open the album"))),
       );
+    } else if (isOverview(view)) {
+      showOverview(album);
     } else if (view.name === "users") {
       setContent(...albumHeader(album, "users"), ...usersView(album));
     } else if (view.name === "activity" && album.activityDays) {
@@ -513,12 +545,16 @@ export function startGallery(
       onSearchPage: view.name === "search",
       hasFavorites: hasFavorites(),
       onFavoritesPage: view.name === "favorites",
+      hasOverview: hasOverview(),
+      onMapPage: view.name === "map" && !view.albumId,
+      onCalendarPage: view.name === "calendar" && !view.albumId,
       albumId: member?.id ?? "",
-      timeline: periods.map(({ key, items }) => ({ key, total: items.length })),
+      timeline: overviewPage?.timeline() ?? periods.map(({ key, items }) => ({ key, total: items.length })),
     });
   }
 
   function openPeriod(key: string): void {
+    if (overviewPage?.jump(key)) return;
     const id = albumIdOf(view);
     if (id ? view.name === "face" || view.name === "album" && !photoMissing : ["albums", "favorites", "search"].includes(view.name)) {
       (photoGrid ?? searchPage ?? albumsPage)?.jump(key);
@@ -605,6 +641,7 @@ export function startGallery(
       ...(appearance ? [el("section", { className: "account-section account-appearance" },
         el("div", {}, el("h2", {}, "Appearance"), el("p", { className: "muted" }, "Saved in this browser only.")),
         appearance)] : []),
+      ...(hasOverview() ? [onThisDaySettings()] : []),
       uploaderSettings(),
       el("section", { className: "account-section" },
         el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
@@ -623,15 +660,26 @@ export function startGallery(
       onOpen: (id) => navigate({ name: "album", id }),
       onCreate: create,
     });
+    const memories = createOnThisDay({
+      onThisDay: (today) => hasOverview() ? store.onThisDay(today) : Promise.resolve([]),
+      load: thumbnails.add,
+      onOpen: (date) => navigate({ name: "calendar", albumId: "", month: date.slice(0, 7), date }),
+      onHide: () => {
+        content.querySelector<HTMLElement>("h1")?.focus();
+        announce("Hidden in this browser. You can show it again on your profile page.");
+      },
+    });
     setContent(
       pageHeader("Albums", el("div", { className: "page-actions" },
         ...(hasSearch() ? [el("button", {
           type: "button", className: "button", onclick: () => navigate({ name: "search", query: searchQuery() }),
         }, "Search")] : []),
         el("button", { type: "button", className: "button primary", onclick: create, disabled: !canCreate }, "Create album"))),
+      memories.element,
       ...page.nodes,
     );
     albumsPage = page;
+    void memories.begin();
   }
 
   /** The server resolves its own default cover; the demo falls back to the first photo. */
@@ -1088,7 +1136,15 @@ export function startGallery(
       type: "button", className: "button",
       onclick: () => navigate({ name: "search", query: searchQuery({ album: album.id }) }),
     }, "Search this album")] : [];
-    const header = albumHeader(album, "album", ...search, ...slideshowButton(periods, open), ...(shown.length ? [
+    const overview = hasOverview() && album.photos.length ? [
+      el("button", {
+        type: "button", className: "button", onclick: () => navigate({ name: "map", albumId: album.id, group: "" }),
+      }, "Map"),
+      el("button", {
+        type: "button", className: "button", onclick: () => navigate({ name: "calendar", albumId: album.id, month: "", date: "" }),
+      }, "Calendar"),
+    ] : [];
+    const header = albumHeader(album, "album", ...search, ...overview, ...slideshowButton(periods, open), ...(shown.length ? [
       el("button", {
         type: "button", className: "button", onclick: () => void download.start(album.title, "", shown),
       }, "Download album"),
@@ -1344,6 +1400,58 @@ export function startGallery(
     page.begin();
   }
 
+  /** The map or the calendar, of one album or of all of them. */
+  function showOverview(album?: Album): void {
+    if (!hasOverview()) {
+      setContent(pageHeader(view.name === "map" ? "Map" : "Calendar"),
+        el("p", { className: "empty-state" }, "This gallery service cannot show this page yet. Please try again later."));
+      return;
+    }
+    const options = <Query extends MapQuery | CalendarQuery>(query: Query, viewOf: (query: Query) => View): OverviewPageOptions<Query> => ({
+      query,
+      album: album && { title: album.title, onLeave: () => navigate({ name: "album", id: album.id }) },
+      read: () => album ? [overviewOf(album)] : store.overview(),
+      openPhotos: async (places) => album ? photosIn([store.album(album.id) ?? album], places) : store.openPhotos(places),
+      dateOf: favoriteDate,
+      load: thumbnails.add,
+      prune: thumbnails.prune,
+      photoId: "photoId" in view ? view.photoId : undefined,
+      onQuery: (changed, replace) => {
+        view = viewOf(changed);
+        if (replace) history.replaceState(view, "", addressOfView(view));
+        else history.pushState(view, "", addressOfView(view));
+      },
+      onOpen: (photoId, slideshow = false) => {
+        if (view.name !== "map" && view.name !== "calendar") return;
+        if (view.photoId !== photoId) {
+          view = { ...view, photoId };
+          history.pushState(view, "", addressOfView(view));
+        }
+        overviewPage?.follow(photoId);
+        openAcrossAlbums(photoId, slideshow, {
+          collection: content.querySelector("h1")?.textContent ?? "",
+          found: () => overviewPage?.photos() ?? [],
+          viewOf: (id) => {
+            overviewPage?.follow(id);
+            return { ...view, photoId: id } as View;
+          },
+        });
+      },
+      onPeriod: (key) => shell.setPeriod(key),
+      onChange: updateShell,
+    });
+    if (view.name === "map") {
+      const page = createMapPage(options<MapQuery>(view, ({ albumId, group }) => ({ name: "map", albumId, group })));
+      setContent(...page.nodes);
+      overviewPage = { ...page, change: (next) => { if (next.name === "map") page.change(next); } };
+    } else if (view.name === "calendar") {
+      const page = createCalendarPage(options<CalendarQuery>(view, ({ albumId, month, date }) => ({ name: "calendar", albumId, month, date })));
+      setContent(...page.nodes);
+      overviewPage = { ...page, change: (next) => { if (next.name === "calendar") page.change(next); } };
+    }
+    overviewPage?.begin();
+  }
+
   /** Asks for one date for all given photos. */
   function changeDates(albumId: string, photoIds: readonly string[], onSaved?: () => void): void {
     const album = store.album(albumId);
@@ -1458,6 +1566,7 @@ export function startGallery(
         await store.setFavorite(photo.albumId, id, favorite);
         photos = photos.map((candidate) => candidate.id === id ? { ...candidate, favorite } : candidate);
         searchPage?.markFavorite(id, favorite);
+        overviewPage?.markFavorite(id, favorite);
       },
       onOpenAlbum: ({ id }) => {
         const photo = shown(id);
@@ -1653,7 +1762,7 @@ export function startGallery(
           name: file.name, url, file, digest: digests[index],
           captured: metadata.find(([label]) => label === "Date taken")?.[1],
           camera: metadata.find(([label]) => label === "Camera")?.[1],
-          hasLocation: metadata.some(([label]) => label === "Location"),
+          location: coordinatesFrom(metadata.find(([label]) => label === "Location")?.[1]),
           fileDate: new Date(file.lastModified).toISOString(),
           uploadedAt: new Date().toISOString(),
         });
@@ -1835,7 +1944,7 @@ export function startGallery(
     const samePage = view.name === "album" ? next.name === behind && albumIdOf(next) === view.id
       : view.name === "face" ? next.name === "face" && next.personId === view.personId
       : view.name === "favorites" ? next.name === "favorites"
-      : view.name === "search" && addressOfView(next) === addressOfView(view);
+      : (view.name === "search" || isOverview(view)) && addressOfView(next) === addressOfView(view);
     const closedPhotoId =
       container.querySelector("dialog.viewer") !== null && samePage && "photoId" in view && !("photoId" in next && next.photoId)
         ? view.photoId
@@ -1844,6 +1953,10 @@ export function startGallery(
       if (searchPage && next.name === "search" && !next.photoId && !("photoId" in view && view.photoId)) {
         view = next;
         searchPage.change(next.query);
+      } else if (overviewPage && next.name === view.name && isOverview(next) && albumIdOf(next) === albumIdOf(view) &&
+        !("photoId" in next && next.photoId) && !container.querySelector("dialog")) {
+        view = next;
+        overviewPage.change(next);
       } else void show(next, true);
       return;
     }
@@ -1891,6 +2004,8 @@ export function startGallery(
     onAlbums: () => navigate({ name: "albums" }),
     onSearch: () => navigate({ name: "search", query: searchQuery() }),
     onFavorites: () => navigate({ name: "favorites" }),
+    onMap: () => navigate({ name: "map", albumId: "", group: "" }),
+    onCalendar: () => navigate({ name: "calendar", albumId: "", month: "", date: "" }),
     onAlbum: (id) => navigate({ name: "album", id }),
     onPeriod: openPeriod,
   });
@@ -1899,7 +2014,7 @@ export function startGallery(
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
   const opened = viewHere();
-  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search") view = opened;
+  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || isOverview(opened)) view = opened;
   if (view.name === "album" && view.photoId && !history.state) {
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };

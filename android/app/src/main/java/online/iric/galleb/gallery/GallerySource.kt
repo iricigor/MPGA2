@@ -9,6 +9,7 @@ interface GallerySource {
 
     val responses: PhotoResponses
     val faces: PhotoFaces
+    val overview: PhotoOverview
 
     suspend fun albumListing(): AlbumListing
 
