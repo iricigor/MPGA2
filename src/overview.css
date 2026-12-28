@@ -1,0 +1,436 @@
+/* Map, calendar and "On this day" */
+
+.overview-status,
+.without-place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.overview-status {
+  margin: 16px 0;
+}
+
+.overview-status:not(:has(> :not(:empty, [hidden]))) {
+  display: none;
+}
+
+.overview-status .is-error {
+  color: var(--error);
+}
+
+.opened-photos {
+  margin-top: 20px;
+}
+
+.opened-photos > .button {
+  margin-top: 24px;
+}
+
+.count-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  min-width: 22px;
+  padding: 1px 6px;
+  color: #ffffff;
+  background: rgb(0 0 0 / 72%);
+  border-radius: 11px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+
+/* Map */
+
+.map-area {
+  margin-top: 16px;
+}
+
+.map-question {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  justify-items: start;
+}
+
+.map-question a {
+  color: var(--accent);
+}
+
+/* The map brings its own style sheet later, so its parts are named twice. */
+.map-canvas,
+.map-canvas.leaflet-container {
+  isolation: isolate;
+  width: 100%;
+  height: clamp(320px, 60vh, 560px);
+  color: var(--text);
+  background: var(--subtle);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.map-canvas:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.map-problem,
+.map-foot {
+  margin-top: 8px;
+}
+
+.map-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.map-canvas.leaflet-container .leaflet-control-attribution {
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 6px 0 0;
+  font-size: 0.75rem;
+}
+
+.map-canvas.leaflet-container .leaflet-control-attribution a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.map-canvas.leaflet-container .leaflet-control-zoom {
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+
+.map-canvas.leaflet-container .leaflet-control-zoom a {
+  width: 44px;
+  height: 44px;
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+  font: 600 1.25rem/44px system-ui, sans-serif;
+}
+
+.map-canvas.leaflet-container .leaflet-control-zoom a:is(:hover, :focus) {
+  background: var(--hover);
+}
+
+.map-canvas.leaflet-container .leaflet-control-zoom a.leaflet-disabled {
+  color: var(--muted);
+  background: var(--subtle);
+}
+
+.map-canvas .leaflet-control-zoom a:focus-visible,
+.map-canvas .map-marker:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.map-canvas .map-marker {
+  background: var(--surface);
+  border: 2px solid var(--surface);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 50%);
+}
+
+.map-picture,
+.map-picture .list-thumbnail {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.map-canvas .map-marker .list-thumbnail img {
+  width: 100%;
+  max-width: none !important;
+  height: 100%;
+}
+
+.map-picture .count-badge {
+  right: -8px;
+  bottom: -8px;
+}
+
+/* The map is drawn for light pages. Turned around, it suits dark ones, with water still blue. */
+:root[data-appearance="dark"] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance]) .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+  }
+}
+
+.without-place {
+  margin-top: 16px;
+}
+
+.places {
+  max-width: 1000px;
+  margin-top: 24px;
+}
+
+#gallery .place-list {
+  margin: 8px 0 16px;
+}
+
+.place-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.place-row,
+.calendar-others button,
+.memory {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 8px;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.place-row, .calendar-others button, .memory):hover {
+  background: var(--hover);
+}
+
+:is(.place-row, .calendar-others button, .memory) > span:not(.list-thumbnail, .count-badge) {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.place-name,
+.memory-year {
+  font-weight: 600;
+}
+
+/* Calendar */
+
+.calendar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  max-width: 840px;
+  margin: 16px 0;
+}
+
+.calendar-controls h2 {
+  min-width: 9.5em;
+  text-align: center;
+}
+
+.calendar-controls .field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.calendar-controls .field label {
+  white-space: nowrap;
+}
+
+.calendar-step {
+  display: grid;
+  width: 44px;
+  padding: 0;
+  place-items: center;
+}
+
+.calendar-step[aria-disabled="true"] {
+  color: var(--muted);
+  background: var(--subtle);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.calendar {
+  width: 100%;
+  max-width: 840px;
+  border-spacing: 4px;
+  table-layout: fixed;
+}
+
+.calendar th {
+  padding: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.calendar td {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: 6px;
+}
+
+/* Table cells ignore an aspect ratio. */
+.calendar td::before {
+  display: block;
+  padding-top: 100%;
+  content: "";
+}
+
+.calendar td:empty {
+  background: none;
+}
+
+.calendar td button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  background: var(--subtle);
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#gallery .calendar td button:focus-visible {
+  outline-offset: -3px;
+}
+
+.calendar td .list-thumbnail {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.calendar td button:hover .list-thumbnail {
+  opacity: 0.85;
+}
+
+.calendar-day {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 24px;
+  padding: 1px 6px;
+  border-radius: 11px;
+  font-size: 0.875rem;
+  line-height: 20px;
+  text-align: center;
+}
+
+.calendar button .calendar-day {
+  color: #ffffff;
+  background: rgb(0 0 0 / 72%);
+  font-weight: 600;
+}
+
+.calendar td[aria-current="date"] .calendar-day {
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 700;
+}
+
+#gallery .calendar-others {
+  max-width: 840px;
+  margin-top: 16px;
+}
+
+/* On this day */
+
+.on-this-day {
+  margin-bottom: 28px;
+}
+
+#gallery .memories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.memory {
+  position: relative;
+  height: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.memory .count-badge {
+  right: auto;
+  bottom: 14px;
+  left: 50px;
+}
+
+@media (max-width: 720px) {
+  .map-canvas,
+  .map-canvas.leaflet-container {
+    height: clamp(280px, 55vh, 460px);
+  }
+
+  .calendar {
+    border-spacing: 2px;
+  }
+
+  .calendar-controls h2 {
+    flex: 1;
+  }
+
+  .calendar-controls .field {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .calendar-day {
+    top: 2px;
+    left: 2px;
+    min-width: 20px;
+    padding: 0 4px;
+    font-size: 0.75rem;
+  }
+
+  .calendar .count-badge {
+    right: 2px;
+    bottom: 2px;
+    min-width: 18px;
+    padding: 0 4px;
+    font-size: 0.6875rem;
+    line-height: 16px;
+  }
+}
+
+@media (forced-colors: active) {
+  .count-badge,
+  .calendar button .calendar-day {
+    color: CanvasText;
+    background: Canvas;
+  }
+
+  .calendar td,
+  .map-canvas .map-marker {
+    border: 1px solid CanvasText;
+  }
+
+  .calendar td[aria-current="date"] .calendar-day {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+}

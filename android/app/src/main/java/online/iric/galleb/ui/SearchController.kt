@@ -25,7 +25,7 @@ import online.iric.galleb.gallery.SearchStep
 private const val PHOTOS_AT_ONCE = 100
 
 /** The search goes on when the photo viewer is so close to the last result. */
-private const val PHOTOS_AHEAD = 5
+internal const val PHOTOS_AHEAD = 5
 
 private const val TYPING_PAUSE = 300L
 
@@ -238,14 +238,15 @@ class SearchController(private val scope: CoroutineScope, private val api: Galle
         }.also { running = it }
     }
 
-    /** @param step gets the cursor to go on from, and returns the next one or null to stop. */
-    private suspend fun inSteps(from: String?, step: suspend (String?) -> String?) {
-        var cursor = from
-        do {
-            val next = step(cursor)
-            // It would go on forever.
-            if (next != null && next == cursor) throw GalleryException(Problem.InvalidResponse)
-            cursor = next
-        } while (cursor != null)
-    }
+}
+
+/** @param step gets the cursor to go on from, and returns the next one or null to stop. */
+internal suspend fun inSteps(from: String?, step: suspend (String?) -> String?) {
+    var cursor = from
+    do {
+        val next = step(cursor)
+        // It would go on forever.
+        if (next != null && next == cursor) throw GalleryException(Problem.InvalidResponse)
+        cursor = next
+    } while (cursor != null)
 }

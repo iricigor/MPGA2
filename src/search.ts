@@ -139,7 +139,7 @@ const filters: readonly Filter[] = [
     label: ({ camera }) => `Camera: ${camera}`,
     test: ({ camera }) => (photo) => fold(photo.camera ?? "") === fold(camera),
   },
-  { fields: ["location"], label: () => "Has a location", test: () => ({ hasLocation }) => hasLocation === true },
+  { fields: ["location"], label: () => "Has a location", test: () => ({ location }) => location !== undefined },
   { fields: ["favorite"], label: () => "My favorites", test: () => ({ favorite }) => favorite === true },
 ];
 

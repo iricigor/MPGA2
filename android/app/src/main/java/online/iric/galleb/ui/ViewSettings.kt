@@ -37,6 +37,10 @@ class ViewSettings(context: Context) {
     var slideshowRepeat by Choice(preferences, "slideshow-repeat", listOf(false, true), false)
     var slideshowCaptions by Choice(preferences, "slideshow-captions", listOf(false, true), true)
 
+    /** Whether the user agreed to load the map from its service. */
+    var showsMap by Choice(preferences, "map", listOf(false, true), false)
+    var showsOnThisDay by Choice(preferences, "on-this-day", listOf(false, true), true)
+
     companion object {
         const val PREFERENCES = "views"
         val PHOTO_SIZES = (120..320 step 40).toList()

@@ -16,6 +16,8 @@ const commentPrefix = (albumId, photoId) => `c!${albumId}!${photoId}!`;
 /** People who are tagged in the photos of an album, and where they are tagged; see faces.js. */
 const personPrefix = (albumId) => `n!${albumId}!`;
 const faceTagPrefix = (albumId, photoId) => `t!${albumId}!${photoId}!`;
+/** What is known about the dates and places of an album's photos; see overview.js. */
+const overviewPrefix = (albumId) => `l!${albumId}!`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
@@ -352,6 +354,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
       }
+    } else if (!albumId && resource === "overview") {
+      const { overview, listedPhotos } = require("./overview");
+      if (method === "GET") return overview(request, identity, { table, liveAlbum, memberFor });
+      if (method === "POST") return listedPhotos(await body(request), identity, { liveAlbum, memberFor, findPhoto, photoDtos });
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
@@ -366,7 +372,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
           // Tells clients that this service has favorites.
           favorites: true,
           // Tells clients that they can search the photos of their albums.
-          search: true };
+          search: true,
+          // Tells clients that they can ask for the dates and places of the photos in all their albums.
+          overview: true };
       }
       if (method === "POST") {
         const eligible = await canCreate(identity);
@@ -530,4 +538,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId };

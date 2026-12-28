@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
  */
 data class AlbumListing(
     val items: List<Album>, val canCreate: Boolean, val canViewStorage: Boolean,
-    val hasFavorites: Boolean = false, val hasSearch: Boolean = false,
+    val hasFavorites: Boolean = false, val hasSearch: Boolean = false, val hasOverview: Boolean = false,
 )
 
 @Serializable

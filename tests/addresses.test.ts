@@ -25,7 +25,7 @@ test("nothing else is an address inside the gallery", () => {
   ]) assert.equal(placeAt(path), undefined, path);
 });
 
-test("sign-in returns once to the album, photo or favorites, and only to those", () => {
+test("sign-in returns once to a page inside the gallery, and only to those", () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -42,6 +42,10 @@ test("sign-in returns once to the album, photo or favorites, and only to those",
   assert.equal(takeDestination(), "/favorites");
   keepDestination("/search?q=%C5%A0arac&tag=Lake&next=https://evil.example/");
   assert.equal(takeDestination(), "/search?q=%C5%A0arac&tag=Lake");
+  keepDestination("/map?photos=10-a&next=https://evil.example/");
+  assert.equal(takeDestination(), "/map?photos=10-a");
+  keepDestination("/calendar?month=2025-06&date=2025-06-31");
+  assert.equal(takeDestination(), "/calendar?month=2025-06");
 
   keepDestination(`/albums/${album}`);
   keepDestination("/");
