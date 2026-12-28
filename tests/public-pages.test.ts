@@ -121,9 +121,11 @@ test("public policy routes serve standalone documents without authentication", (
   );
 });
 
-test("album and photo addresses open the app, and unknown addresses still do not", () => {
-  const route = config.routes.find((candidate: { route: string }) => candidate.route === "/albums/*");
-  assert.deepEqual(route, { route: "/albums/*", rewrite: "/index.html" });
+test("addresses inside the gallery open the app, and unknown addresses still do not", () => {
+  for (const address of ["/albums/*", "/map", "/calendar"]) {
+    const route = config.routes.find((candidate: { route: string }) => candidate.route === address);
+    assert.deepEqual(route, { route: address, rewrite: "/index.html" });
+  }
   assert.equal(config.navigationFallback, undefined);
   // The page is served from deeper addresses too.
   assert.doesNotMatch(homepage, /\b(?:src|href)="(?!\/|https:)/);

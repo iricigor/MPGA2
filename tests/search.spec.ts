@@ -254,6 +254,8 @@ test("the demo searches its own albums from the keyboard, without the gallery se
   page.on("request", (request) => {
     if (/\/api\/(albums|favorites|search)/.test(request.url())) requests.push(request.url());
   });
+  // Some demo photos are from today in earlier years, so their dates move on.
+  await page.clock.setFixedTime(new Date("2026-12-28T12:00:00"));
   await page.goto(origin);
   await page.locator("#demo-login").click();
   await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).press("Enter");
@@ -281,7 +283,8 @@ test("the demo searches its own albums from the keyboard, without the gallery se
     ["Morning hills", "Pine ridge", "Evening walk"]);
   await alone(() => page.getByLabel("Taken until").fill("2000-01-01"), ["Old postcard"]);
   await alone(() => page.getByLabel("Taken from").fill("2026-08-15"), ["Evening walk", "Lakeside", "Way home"]);
-  await alone(() => page.getByLabel("Has a location").check(), ["Road to Šarac", "Chestnut woods"]);
+  await alone(() => page.getByLabel("Has a location").check(), ["Road to Šarac", "Chestnut woods", "Bridge at noon",
+    "River bend", "Sandstone towers", "Harbor lights", "White cliffs", "Midnight sun", "First snow"]);
   await alone(() => page.getByLabel("My favorites").check(), ["Lakeside"]);
   await alone(() => page.getByRole("combobox", { name: "Album" }).selectOption("Autumn in Šarac"),
     ["Road to Šarac", "Chestnut woods", fog, "Vineyards"]);

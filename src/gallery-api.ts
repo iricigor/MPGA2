@@ -2,6 +2,7 @@ import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import type { Place } from "./addresses.ts";
 import { DescriptionConflict, ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import { coordinatesFrom, createApiOverview } from "./overview.ts";
 import { createApiSearch } from "./photo-search.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
@@ -44,9 +45,12 @@ function bytes(value: unknown): number {
 /** Newer fields are absent from older services, which must not close the gallery. */
 const optional = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
 const pixels = (value: unknown): number | undefined => typeof value === "number" && value > 0 ? value : undefined;
+function propertyOf(value: ObjectValue, label: string): unknown {
+  return Array.isArray(value.properties)
+    ? value.properties.find((row: unknown) => Array.isArray(row) && row[0] === label)?.[1] : undefined;
+}
 function datesFrom(value: ObjectValue): PhotoDates {
-  const taken: unknown = Array.isArray(value.properties)
-    ? value.properties.find((row: unknown) => Array.isArray(row) && row[0] === "Date taken")?.[1] : undefined;
+  const taken = propertyOf(value, "Date taken");
   return {
     date: optional(value.date), fileDate: optional(value.fileDate), uploadedAt: optional(value.uploadedAt),
     captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
@@ -144,6 +148,7 @@ export function createApiStore(
   let canViewStorage = false;
   let hasFavorites = false;
   let hasSearch = false;
+  let hasOverview = false;
   let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
   let queue = Promise.resolve();
@@ -168,6 +173,9 @@ export function createApiStore(
       method, headers, body: file ?? JSON.stringify(input),
       cache: "no-store", credentials: "omit", redirect: "error",
       signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : timeout)]),
+    }).finally(() => {
+      // The start page must not go on showing what this may have changed.
+      if (method !== "GET" && path !== "/overview") overview.forget();
     });
     if (response.status === 204 && method === "DELETE") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
@@ -186,7 +194,7 @@ export function createApiStore(
     return value;
   }
 
-  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean; search: boolean }> {
+  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean; search: boolean; overview: boolean }> {
     const items: unknown[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
@@ -194,6 +202,7 @@ export function createApiStore(
     let storage = false;
     let favorites = false;
     let search = false;
+    let overview = false;
     do {
       const value = await request(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       if (!object(value) || !Array.isArray(value.items) ||
@@ -203,11 +212,12 @@ export function createApiStore(
       storage = value.canViewStorage === true;
       favorites = value.favorites === true;
       search = value.search === true;
+      overview = value.overview === true;
       cursor = value.cursor;
       if (cursor && seen.has(cursor)) invalid();
       if (cursor) seen.add(cursor);
     } while (cursor);
-    return { items, canCreate: permission, canViewStorage: storage, favorites, search };
+    return { items, canCreate: permission, canViewStorage: storage, favorites, search, overview };
   }
 
   function media(albumId: string, photoId: string, resource: "photos" | "bin" = "photos"): MediaLink {
@@ -293,6 +303,7 @@ export function createApiStore(
       id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
       width: pixels(value.width), height: pixels(value.height), size: pixels(value.size), digest: optional(value.digest), ...datesFrom(value),
+      location: coordinatesFrom(propertyOf(value, "Location")),
       uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
       ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
       reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
@@ -315,6 +326,7 @@ export function createApiStore(
   }
 
   const search = createApiSearch({ request, photoFrom: favoriteFrom, personFrom: uploaderFrom });
+  const overview = createApiOverview({ request, photoFrom: favoriteFrom, media });
 
   function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
     if (!object(value)) invalid();
@@ -445,6 +457,7 @@ export function createApiStore(
       canViewStorage = result.canViewStorage;
       hasFavorites = result.favorites;
       hasSearch = result.search;
+      hasOverview = result.overview;
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));
@@ -522,6 +535,10 @@ export function createApiStore(
     found: search.found,
     search: search.search,
     searchChoices: search.searchChoices,
+    hasOverview: () => hasOverview,
+    overview: overview.overview,
+    onThisDay: overview.onThisDay,
+    openPhotos: overview.openPhotos,
     async loadFavorites() {
       favorites = (await all("/favorites")).items.map(favoriteFrom);
     },
@@ -638,7 +655,7 @@ export function createApiStore(
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); favorites = []; },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); overview.forget(); favorites = []; },
     activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
     async loadActivity(id, older = false) {
       const known = older ? activities.get(id) : undefined;
