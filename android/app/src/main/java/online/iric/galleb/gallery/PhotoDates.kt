@@ -8,6 +8,10 @@ import java.time.ZoneId
 /** The label of the capture date in the properties of a photo. */
 const val DATE_TAKEN = "Date taken"
 
+/** The labels of the camera and of the coordinates there. */
+const val CAMERA = "Camera"
+const val LOCATION = "Location"
+
 /** Where a date comes from, from the most to the least certain. */
 enum class DateSource {
     Assigned, Captured, Album, File, Uploaded, Created;

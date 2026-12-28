@@ -60,7 +60,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
   };
   type AccountListener = (resources: { user: { id: string } | null | undefined }) => void;
   const listeners = new Set<AccountListener>();
-  const location = { pathname: path };
+  const location = { pathname: path, search: "" };
   const saved = new Map([["clerk_selected_provider", provider]]);
   const sessionStorage = {
     getItem: (key: string) => saved.get(key) ?? null,

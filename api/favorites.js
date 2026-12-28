@@ -56,4 +56,4 @@ async function listFavorites(request, identity, { liveAlbum, memberFor, findPhot
   return { items: result, cursor };
 }
 
-module.exports = { favoritesAmong, setFavorite, listFavorites };
+module.exports = { favoritesAmong, ownerPrefix, setFavorite, listFavorites };

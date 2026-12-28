@@ -50,7 +50,7 @@ private fun describe(exif: ExifInterface): List<Pair<String, String>> {
     val altitude = exif.getAltitude(Double.NaN)
     return listOf(
         "Date taken" to date?.takeIf { it[1] != "0000" }?.let { "${it[1]}-${it[2]}-${it[3]} ${it[4]}" },
-        "Camera" to if (model.startsWith(make, ignoreCase = true)) model else "$make $model".trim(),
+        CAMERA to if (model.startsWith(make, ignoreCase = true)) model else "$make $model".trim(),
         "Lens" to text(ExifInterface.TAG_LENS_MODEL),
         "Exposure" to number(ExifInterface.TAG_EXPOSURE_TIME)?.let {
             if (it < 1) "1/${(1 / it).roundToInt()} s" else "${decimal(it)} s"
@@ -58,7 +58,7 @@ private fun describe(exif: ExifInterface): List<Pair<String, String>> {
         "Aperture" to number(ExifInterface.TAG_F_NUMBER)?.let { "f/${decimal(it)}" },
         "ISO" to text(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY).takeIf { it != "0" },
         "Focal length" to number(ExifInterface.TAG_FOCAL_LENGTH)?.let { "${decimal(it)} mm" },
-        "Location" to position?.let { String.format(Locale.ROOT, "%.5f, %.5f", it[0], it[1]) },
+        LOCATION to position?.let { String.format(Locale.ROOT, "%.5f, %.5f", it[0], it[1]) },
         "Altitude" to altitude.takeIf { it.isFinite() }?.let { "${it.roundToInt()} m" },
     ).mapNotNull { (label, value) -> if (value.isNullOrEmpty()) null else label to value }
 }

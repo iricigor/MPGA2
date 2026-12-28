@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -46,8 +47,15 @@ import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.ui.theme.palette
 
 @Composable
-fun AlbumsScreen(gallery: GalleryViewModel, header: Header, menu: MenuState, onOpen: (Album) -> Unit) {
+fun AlbumsScreen(
+    gallery: GalleryViewModel,
+    header: Header,
+    menu: MenuState,
+    onOpen: (Album) -> Unit,
+    onSearch: () -> Unit,
+) {
     val albums by gallery.listing.collectAsStateWithLifecycle()
+    val search by gallery.search.state.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val views = gallery.views
@@ -100,7 +108,13 @@ fun AlbumsScreen(gallery: GalleryViewModel, header: Header, menu: MenuState, onO
                     }
                 }
                 else -> {
-                    Toolbar(query, { query = it }, views, arranged.periods, onJump = { grid.showMonth(it, arranged.periods) })
+                    Toolbar(views, arranged.periods, onJump = { grid.showMonth(it, arranged.periods) }) {
+                        if (search.isAvailable) {
+                            SearchOpener(stringResource(R.string.search_field), onSearch, Modifier.weight(1f))
+                        } else {
+                            SearchField(query, { query = it }, stringResource(R.string.search_albums), Modifier.weight(1f))
+                        }
+                    }
                     if (arranged.own.isEmpty() && arranged.closed.isEmpty()) {
                         EmptyState(stringResource(R.string.nothing_matches, query.trim())) {
                             ActionButton(stringResource(R.string.clear_search), onClick = { query = "" })
@@ -150,17 +164,17 @@ fun AlbumsScreen(gallery: GalleryViewModel, header: Header, menu: MenuState, onO
     }
 }
 
+/** @param search begins the first row. */
 @Composable
 private fun Toolbar(
-    query: String,
-    onSearch: (String) -> Unit,
     views: ViewSettings,
     periods: List<Period<OwnAlbum>>,
     onJump: (String?) -> Unit,
+    search: @Composable RowScope.() -> Unit,
 ) {
     val resources = LocalResources.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        SearchField(query, onSearch, stringResource(R.string.search_albums), Modifier.weight(1f))
+        search()
         Segments(
             listOf(
                 Option(AlbumsView.List, stringResource(R.string.view_list), R.drawable.view_list),
@@ -216,7 +230,7 @@ private fun LazyGridScope.timeline(
 }
 
 @Composable
-private fun AlbumRow(own: OwnAlbum, images: ImageLoader, attempt: Int, onOpen: () -> Unit, modifier: Modifier) {
+internal fun AlbumRow(own: OwnAlbum, images: ImageLoader, attempt: Int, onOpen: () -> Unit, modifier: Modifier) {
     Row(
         modifier
             .fillMaxWidth()
