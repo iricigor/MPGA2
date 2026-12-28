@@ -36,12 +36,15 @@ private class PhotoFetcher(
         SourceFetchResult(ImageSource(photos.read(image), options.fileSystem), mimeType = null, DataSource.NETWORK)
 }
 
+/** The photo storage works, but does not give this photo. */
+class PhotoRefused : IOException("The photo storage refused a new link.")
+
 /** Downloads photos from the photo storage. */
 class PhotoDownloads(private val links: PhotoLinks, private val http: OkHttpClient) : PhotoReader {
     override suspend fun read(image: PhotoImage): Buffer =
         download(links.url(image))
             ?: download(links.url(image, fresh = true))
-            ?: throw IOException("The photo storage refused a new link.")
+            ?: throw PhotoRefused()
 
     /** Returns null when the photo storage refuses the link, for example because it has expired. */
     private suspend fun download(url: HttpUrl): Buffer? =

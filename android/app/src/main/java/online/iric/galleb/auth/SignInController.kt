@@ -42,8 +42,13 @@ data class SessionState(
  * Runs sign-in and sign-out, and tells the screens about the session.
  *
  * @param scope outlives the screens, because the browser covers the app while the user signs in.
+ * @param films reads a picture of the demo's film album.
  */
-class SignInController(private val authentication: Authentication, private val scope: CoroutineScope) {
+class SignInController(
+    private val authentication: Authentication,
+    private val scope: CoroutineScope,
+    private val films: (String) -> ByteArray,
+) {
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -96,7 +101,7 @@ class SignInController(private val authentication: Authentication, private val s
         return awaitStatus { it !is AuthStatus.SignedIn }
     }
 
-    private fun newDemo() = sampleGallery(demoAccount.name, demoAccount.email)
+    private fun newDemo() = sampleGallery(demoAccount.name, demoAccount.email, films = films)
 
     fun retry() = authentication.retry()
 

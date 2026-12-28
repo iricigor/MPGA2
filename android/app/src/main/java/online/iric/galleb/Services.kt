@@ -14,10 +14,14 @@ import online.iric.galleb.auth.SignInController
 import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.GalleryApi
 import online.iric.galleb.gallery.GalleryLink
+import online.iric.galleb.recognition.FaceReading
+import online.iric.galleb.recognition.FaceScans
 
 /**
  * What the screens need from outside the app. Tests pass their own.
  *
+ * @param faces finds faces in pictures on this device.
+ * @param films reads a picture that the app contains for the demo.
  * @property mapImages loads the tiles of the map. Without it, the map stays empty and nothing contacts the map service.
  */
 class Services(
@@ -25,20 +29,26 @@ class Services(
     origin: HttpUrl,
     http: OkHttpClient,
     scope: CoroutineScope,
+    faces: FaceReading,
+    films: (String) -> ByteArray,
     val mapImages: Lazy<ImageLoader?> = lazyOf(null),
 ) {
-    val signIn = SignInController(authentication, scope)
+    val signIn = SignInController(authentication, scope, films)
     val api = GalleryApi(origin, http, authentication::token)
 
     /** The link that brought the user here. It waits until they are signed in, and is null once it is open. */
     val link = MutableStateFlow<GalleryLink?>(null)
     val downloads = AlbumDownloads(scope)
+    val scans = FaceScans(scope, faces)
 
     init {
-        // A download ends with the session that it belongs to.
+        // A download or a scan ends with the session that it belongs to.
         scope.launch {
             signIn.state.map { it.demo ?: (it.status as? AuthStatus.SignedIn)?.account?.id }.distinctUntilChanged()
-                .collect { downloads.clear() }
+                .collect {
+                    downloads.clear()
+                    scans.clear()
+                }
         }
     }
 }

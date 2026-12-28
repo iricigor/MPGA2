@@ -1,0 +1,135 @@
+{
+ "version": "yunet-2026may.sface-2021dec.1",
+ "pictures": [
+  {
+   "file": "group.png",
+   "faces": [
+    {
+     "area": {
+      "x": 0.46387,
+      "y": 0.47241,
+      "width": 0.10123,
+      "height": 0.20835
+     },
+     "data": "4NE9WFpH9xn2RHdVMfM5Ew3sEUTjouoL3lpY5OFO8zP6JrMN9jjoNtQ06/nip96h6xkgBuVjajD8rZv5/iiyw+b0xsErAc0XOBv8xVcZFYEZzSgy8Ujft2Pz8yMwSx0hMzkU7zMextyuK/tbDPr+5zvLIxc70xpuN2UYzxEJEv8="
+    },
+    {
+     "area": {
+      "x": 0.29751,
+      "y": 0.40315,
+      "width": 0.05709,
+      "height": 0.14609
+     },
+     "data": "2wElLR7nCtKgDjQ98SAk997o8hDl79Ux3T37CuobIOBY1ynGQPgPSN8EEBsigcQfIECmCwkYPtMN3LbzAmH73eW24+VEJrYiGfzc2Apc15f87u4r0iwqHlvK9DtRGiUFGEwfBxMe2AX8zebs+uwn9eybKCvP5P8m/hQK5Coq7i4="
+    },
+    {
+     "area": {
+      "x": 0.64572,
+      "y": 0.2267,
+      "width": 0.07179,
+      "height": 0.20496
+     },
+     "data": "BOv8EgEWTfPGI95UHOhOAvnxyQc9/ewvLQ8Q2RbzJgHwxCP0FE8EPh/eGPQP1OIo2h71IPgb9ush0s7v8Q8QwBXm1BEK1vsBFTFUBOIx3OAh9yZg7/UsAvnrCRRBRuH47hwgD/ou84HKKRkhTNAl3gTaKU0KNtfp+P0JHDkVEBQ="
+    },
+    {
+     "area": {
+      "x": 0.16637,
+      "y": 0.57369,
+      "width": 0.06882,
+      "height": 0.18275
+     },
+     "data": "4s1ZnuZFR/2a+QlRf5Yx1O/bGsQJF+SfrkH7n+om0TBpJB7RZATLbju3HvEu0ivoBvQhQCEc9jvF/t2/8SjnPeS5Q90XBxhOVtTs6d8CyKQ8/woRA+3R1xFX2jtzLAG3IPjE+wUUzOEp3fUdYQMY077c5SHoHPzd7xsEcP0Zsio="
+    }
+   ]
+  },
+  {
+   "file": "single.png",
+   "faces": [
+    {
+     "area": {
+      "x": 0.33654,
+      "y": 0.28586,
+      "width": 0.30742,
+      "height": 0.41429
+     },
+     "data": "/eFWPG5A/tbTXz1rFL9SKRn/L2Tt0f8uyVR99OxPEEvN+/sN8XcSAuTv+rgI4ceu5fIWUeguWzL/4JjV+f7+pv3uwcLu3OUICxQYyDoI84E13wIHxkEbzj42691HSDUeFgBR/BRO6Mu6OwZAOeo7/Pmz5/MU2NJK6yX3uQAUHQg="
+    }
+   ]
+  }
+ ],
+ "matching": {
+  "names": {
+   "f01": "victoria",
+   "f05": "ellie",
+   "f07": "mirror"
+  },
+  "suggestions": {
+   "f02": "mirror",
+   "f04": "mirror",
+   "f08": "ellie",
+   "f12": "mirror",
+   "f13": "ellie",
+   "f14": "mirror",
+   "f16": "mirror",
+   "f17": "ellie"
+  },
+  "groups": [
+   [
+    "f20",
+    "f24",
+    "f30",
+    "f31",
+    "f34",
+    "f37",
+    "f42",
+    "f43"
+   ],
+   [
+    "f21",
+    "f22",
+    "f29",
+    "f32",
+    "f35",
+    "f39",
+    "f41",
+    "f44"
+   ],
+   [
+    "f03",
+    "f10",
+    "f15",
+    "f18"
+   ],
+   [
+    "f19",
+    "f25",
+    "f36",
+    "f38"
+   ],
+   [
+    "f26",
+    "f28",
+    "f40"
+   ],
+   [
+    "f06",
+    "f11"
+   ],
+   [
+    "f09"
+   ],
+   [
+    "f23"
+   ],
+   [
+    "f27"
+   ],
+   [
+    "f33"
+   ],
+   [
+    "f45"
+   ]
+  ]
+ }
+}

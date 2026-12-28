@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
@@ -35,17 +37,38 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import online.iric.galleb.R
+import online.iric.galleb.gallery.FacePhoto
 import online.iric.galleb.gallery.FaceTag
+import online.iric.galleb.ui.theme.palette
 
-/** @property onPerson shows all photos of a person. */
-class ViewerFaces(val controller: FaceTagsController, val nameLength: Int, val onPerson: (personId: String) -> Unit)
+/**
+ * @property onPerson shows all photos of a person.
+ * @property recognition finds and suggests people, or null when this user cannot use it in the album.
+ * @property picture shows a face.
+ */
+class ViewerFaces(
+    val controller: FaceTagsController,
+    val nameLength: Int,
+    val onPerson: (personId: String) -> Unit,
+    val recognition: RecognitionController? = null,
+    val picture: @Composable (face: FacePhoto, modifier: Modifier) -> Unit = { _, _ -> },
+) {
+    /** The faces in this photo that recognition found and nobody named. */
+    fun open(): List<OpenFace> {
+        val photoId = controller.photoId
+        if (recognition == null || photoId == null || !controller.canTag || controller.tags == null) return emptyList()
+        return recognition.known.openIn(photoId, controller.editVersion)
+    }
+}
 
 /** Who is in the photo, for everybody in the album. */
 @Composable
@@ -59,7 +82,8 @@ fun FacesOverview(faces: ViewerFaces) {
                 LoadingPeople(controller)
                 return@Column
             }
-            if (tags.isEmpty()) MutedText(stringResource(R.string.face_nobody))
+            val guesses = faces.open().filter { it.person != null }
+            if (tags.isEmpty() && guesses.isEmpty()) MutedText(stringResource(R.string.face_nobody))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val label = stringResource(R.string.face_open)
                 // Somebody can have several boxes, for example in a mirror.
@@ -71,8 +95,9 @@ fun FacesOverview(faces: ViewerFaces) {
                     )
                 }
             }
+            if (faces.recognition != null) Guesses(faces, faces.recognition, guesses)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                if (tags.any { it.area != null }) {
+                if (guesses.isNotEmpty() || tags.any { it.area != null }) {
                     FilterChip(
                         controller.showsBoxes,
                         { controller.showsBoxes = !controller.showsBoxes },
@@ -81,6 +106,59 @@ fun FacesOverview(faces: ViewerFaces) {
                 }
                 if (controller.canTag) StartButton(controller)
             }
+        }
+    }
+}
+
+/** Whom the faces without a name look like. The user has the last word. */
+@Composable
+private fun Guesses(faces: ViewerFaces, recognition: RecognitionController, guesses: List<OpenFace>) {
+    val usesKeys = usesKeys()
+    val isBusy = recognition.isSaving
+    val answer = recognition.answer
+    val problem = recognition.problem
+    when {
+        isBusy -> NoticeText(stringResource(R.string.saving))
+        problem != null -> ErrorText(problem.text())
+        answer == null -> Unit
+        answer.done == 0 -> ErrorText(stringResource(R.string.recognition_not_tagged))
+        else -> NoticeText(stringResource(if (answer.isNamed) R.string.face_added else R.string.recognition_is_not, answer.name))
+    }
+    if (guesses.isEmpty()) return
+    MutedText(stringResource(R.string.recognition_photo_suggestions))
+    guesses.forEach { face ->
+        val person = face.person ?: return@forEach
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            faces.picture(face.photo, Modifier.padding(4.dp).dashedCircle(palette.muted).size(40.dp))
+            Text(
+                stringResource(R.string.recognition_guess, person.name),
+                Modifier.padding(horizontal = 8.dp),
+                fontStyle = FontStyle.Italic,
+            )
+            val yes = stringResource(R.string.recognition_yes_named, person.name)
+            val no = stringResource(R.string.recognition_no_named, person.name)
+            val change = stringResource(R.string.recognition_change_named, person.name)
+            QuietButton(
+                stringResource(R.string.recognition_yes),
+                { recognition.name(listOf(face), person.name) },
+                Modifier.semantics { contentDescription = yes },
+                enabled = !isBusy,
+            )
+            QuietButton(
+                stringResource(R.string.recognition_no),
+                { recognition.reject(listOf(face), person) },
+                Modifier.semantics { contentDescription = no },
+                enabled = !isBusy,
+            )
+            QuietButton(
+                stringResource(R.string.recognition_change),
+                {
+                    recognition.clear()
+                    if (faces.controller.select(face) && usesKeys) faces.controller.wantsFocus = FacePart.Name
+                },
+                Modifier.semantics { contentDescription = change },
+                enabled = !isBusy,
+            )
         }
     }
 }
@@ -226,7 +304,7 @@ private fun NameField(faces: ViewerFaces, draft: FaceDraft, onAfter: () -> Unit)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             ActionButton(stringResource(R.string.save), controller::save, isPrimary = true, enabled = !isBusy)
-            if (draft.tag != null || draft.isChanged) {
+            if (draft.isOpen) {
                 QuietButton(
                     stringResource(R.string.cancel),
                     onClick = {

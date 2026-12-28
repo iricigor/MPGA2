@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - android/**
+      # Files outside of android/ that become part of the app or of its tests.
+      - public/demo/**
+      - public/third-party-notices.txt
+      - recognition/**
       - .github/workflows/android-release.yml
       - .github/workflows/android-publish.yml
       - tests/android-workflows.test.ts

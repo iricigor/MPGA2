@@ -269,7 +269,7 @@ fun PhotoViewer(
                             onLoaded = { loaded[shown.id] = it },
                             overlay = faces?.controller
                                 ?.takeIf { page == position && showsInformation && it.photoId == shown.id && variant != PhotoVariant.Unedited }
-                                ?.let { controller -> { place, stage -> FaceLayer(controller, place, stage) } },
+                                ?.let { controller -> { place, stage -> FaceLayer(controller, place, stage, faces.open()) } },
                         )
                     }
                     if (slideshow.isOn) {
@@ -549,6 +549,13 @@ private fun InformationPanel(
     if (faces != null) {
         LaunchedEffect(faces.controller, photo.id, canTag, photo.editVersion) {
             faces.controller.show(photo.id, canTag, photo.editVersion)
+        }
+        // An answer is about the photo that it was given for.
+        DisposableEffect(faces.recognition, photo.id) {
+            onDispose { faces.recognition?.clear() }
+        }
+        LaunchedEffect(faces.recognition, photo.id, canTag, photo.editVersion) {
+            if (canTag) faces.recognition?.known?.visit(photo.id, photo.editVersion)
         }
     }
     val isTagging = faces?.controller?.isTagging == true

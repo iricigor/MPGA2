@@ -11,9 +11,18 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.min
 
-/** The demo with three albums already in it, which fictional people share. They have the same content as on the website. */
-/** @param today some photos were taken on this day in earlier years. */
-fun sampleGallery(name: String, email: String, today: LocalDate = LocalDate.now()) = DemoGallery(name, email).apply {
+/**
+ * The demo with four albums already in it, three of which fictional people share. They have the same content as on the website.
+ *
+ * @param today some photos were taken on this day in earlier years.
+ * @param films reads a picture of the film album when somebody first looks at it.
+ */
+fun sampleGallery(
+    name: String,
+    email: String,
+    today: LocalDate = LocalDate.now(),
+    films: (String) -> ByteArray = { error("This demo has no pictures from films.") },
+) = DemoGallery(name, email).apply {
     val added = ago(8, 17, 20)
     val noraAdded = ago(6, 9, 12)
     val lukaAdded = ago(4, 18, 40)
@@ -98,6 +107,7 @@ fun sampleGallery(name: String, email: String, today: LocalDate = LocalDate.now(
     }
     addSampleFaces("Pine ridge.jpg", listOf(Look.Nora.title to null))
     addAutumnAlbum(nora, luka)
+    addFilmAlbum(films)
     addTripsAlbum(nora, today)
 }
 
@@ -141,7 +151,38 @@ private fun DemoGallery.addAutumnAlbum(nora: Member, luka: Member) {
     addSampleFaces("Chestnut woods.jpg", listOf(Look.Nora.title to null))
 }
 
-/** A third album, for the map, the calendar and "On this day". */
+/** Face recognition needs more of a face than the drawings have. These are characters of an animated film. */
+private fun DemoGallery.addFilmAlbum(films: (String) -> ByteArray) {
+    val titles = listOf(
+        "Victoria and Rex", "Phil and Jay", "Rex and Jay", "Ellie", "All five", "All five again", "Looking up", "Ellie at the back",
+    )
+    val photos = titles.mapIndexed { index, title ->
+        val photo = Photo(
+            UUID.randomUUID().toString(), "$title.webp", canDelete = true, contentType = "image/webp",
+            date = "2021-10", uploadedAt = ago(30, 19, index), width = 1200, height = 503, uploader = self,
+            description = Description("", emptyList(), canEdit = true),
+        )
+        SamplePhoto(photo) {
+            val bytes = films("${title.lowercase().replace(' ', '-')}.webp")
+            StoredFile(PhotoDetails(photo.name, "image/webp", bytes.size.toLong(), 1200, 503, emptyList()), bytes)
+        }
+    }
+    addSample(
+        AlbumInput(
+            "Sprite Fright",
+            "Pictures from the animated film by Blender Studio, studio.blender.org, licensed under CC BY 4.0. " +
+                "Turn on face recognition in the details to try it here.",
+            "", "",
+        ),
+        others = emptyList(),
+        photos,
+        activity = listOf(ActivityEntry(ActivityType.PhotosAdded, self, ago(30, 19, 8), photoIds = photos.map { it.photo.id })),
+        isSeen = true,
+    )
+    addSampleFaces("Victoria and Rex.webp", listOf("Victoria" to FaceArea(0.09, 0.47, 0.085, 0.23)))
+}
+
+/** A fourth album, for the map, the calendar and "On this day". */
 private fun DemoGallery.addTripsAlbum(nora: Member, today: LocalDate) {
     val added = ago(12, 17, 35)
     val sameDay = todayInEarlierYears(8, today)

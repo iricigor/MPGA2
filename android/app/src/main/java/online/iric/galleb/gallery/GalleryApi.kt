@@ -20,6 +20,18 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import kotlinx.serialization.encodeToString
+import online.iric.galleb.recognition.FaceData
+import online.iric.galleb.recognition.FaceKey
+import online.iric.galleb.recognition.FaceModels
+import online.iric.galleb.recognition.FaceRecognition
+import online.iric.galleb.recognition.NamingResult
+import online.iric.galleb.recognition.Recognized
+import online.iric.galleb.recognition.RecognizedFace
+import online.iric.galleb.recognition.RecognizedPhoto
+import online.iric.galleb.recognition.RecognitionRules
+import online.iric.galleb.recognition.ScannedFace
+import online.iric.galleb.recognition.SkippedFace
+import online.iric.galleb.recognition.SwitchResult
 
 /**
  * Reads the gallery as the signed-in user. Every failure is a [GalleryException].
@@ -42,6 +54,7 @@ class GalleryApi(
     override val responses: PhotoResponses = Responses()
     override val faces: PhotoFaces = Faces()
     override val overview: PhotoOverview = Overview()
+    override val recognition: FaceRecognition = Recognition()
 
     suspend fun albums(): List<Album> = albumListing().items
 
@@ -435,6 +448,51 @@ class GalleryApi(
             return get(target.build()) { json.decodeFromString<OverviewJson>(it).toStep() }
         }
     }
+
+    private inner class Recognition : FaceRecognition {
+        override suspend fun switch(albumId: String, on: Boolean): SwitchResult {
+            val input = SwitchInput(on, FaceModels.VERSION.takeIf { on })
+            return change(url("albums", albumId, "recognition"), "PUT", jsonBody(input)) {
+                json.decodeFromString<SwitchJson>(it).run { SwitchResult(album.toAlbum(), cleanupPending) }
+            }
+        }
+
+        override suspend fun read(albumId: String): Recognized {
+            val photos = mutableListOf<RecognizedPhoto>()
+            var after = ""
+            while (true) {
+                val page = get(url("albums", albumId, "recognition").newBuilder().addQueryParameter("after", after).build()) {
+                    json.decodeFromString<RecognizedJson>(it).run { Recognized(items.map(RecognizedPhotoJson::toPhoto), people) to next }
+                }
+                photos += page.first.photos
+                val next = page.second ?: return Recognized(photos, page.first.people)
+                if (next <= after) throw GalleryException(Problem.InvalidResponse)
+                after = next
+            }
+        }
+
+        override suspend fun pending(albumId: String): List<String> =
+            get(url("albums", albumId, "recognition", "pending")) { json.decodeFromString<Page<String>>(it) }.items
+
+        override suspend fun save(albumId: String, photoId: String, faces: List<ScannedFace>) {
+            val input = ScanInput(FaceModels.VERSION, faces.map { ScannedJson(it.area.rounded(), it.data.encode()) })
+            change(url("albums", albumId, "recognition", "photos", photoId), "PUT", jsonBody(input)) { }
+        }
+
+        override suspend fun name(albumId: String, name: String, faces: List<FaceKey>): NamingResult =
+            decide(faces) { change(url("albums", albumId, "recognition", "names"), "POST", jsonBody(NamesInput(name, it)), read = ::decisions) }
+
+        override suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>): NamingResult = decide(faces) {
+            change(url("albums", albumId, "recognition", "rejections"), "POST", jsonBody(RejectionsInput(personId, it)), read = ::decisions)
+        }
+
+        private suspend fun decide(faces: List<FaceKey>, send: suspend (List<FaceKey>) -> NamingResult): NamingResult =
+            faces.chunked(MAX_CHOSEN_FACES).map { send(it) }.reduce { sum, part ->
+                NamingResult(sum.done + part.done, sum.skipped + part.skipped, part.album, part.person ?: sum.person)
+            }
+
+        private fun decisions(body: String): NamingResult = json.decodeFromString<DecisionsJson>(body).toResult()
+    }
 }
 
 @Serializable
@@ -471,6 +529,7 @@ private class AlbumJson(
     val movePhotos: Int = 0,
     val editPhotos: Boolean = false,
     val coverVersion: Int = 0,
+    val recognition: RecognitionRules? = null,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -488,6 +547,7 @@ private class AlbumJson(
         activityDays = activityDays,
         newActivity = newActivity,
         faces = faces,
+        recognition = recognition,
         movePhotos = movePhotos,
         editPhotos = editPhotos,
         coverVersion = coverVersion,
@@ -690,10 +750,61 @@ private class TagInput(val name: String, val area: FaceArea? = null, val request
 @Serializable
 private class TagChangeInput(val name: String? = null, val area: FaceArea? = null, val editVersion: Int? = null)
 
+@Serializable
+private class SwitchInput(val enabled: Boolean, val version: String? = null)
+
+@Serializable
+private class SwitchJson(val album: AlbumJson, val cleanupPending: Boolean = false)
+
+@Serializable
+private class RecognizedJson(val items: List<RecognizedPhotoJson>, val people: List<PersonName>, val next: String? = null)
+
+@Serializable
+private class RecognizedPhotoJson(val photoId: String, val editVersion: Int = 0, val faces: List<RecognizedFaceJson>) {
+    fun toPhoto() = RecognizedPhoto(photoId, editVersion, faces.map(RecognizedFaceJson::toFace))
+}
+
+@Serializable
+private class RecognizedFaceJson(
+    val id: String, val area: FaceArea? = null, val data: String, val personId: String? = null, val rejected: List<String> = emptyList(),
+) {
+    fun toFace() = RecognizedFace(id, area, FaceData.decode(data), personId, rejected)
+}
+
+@Serializable
+private class ScanInput(val version: String, val faces: List<ScannedJson>)
+
+@Serializable
+private class ScannedJson(val area: FaceArea, val data: String)
+
+@Serializable
+private class NamesInput(val name: String, val faces: List<FaceKey>)
+
+@Serializable
+private class RejectionsInput(val personId: String, val faces: List<FaceKey>)
+
+@Serializable
+private class DecisionsJson(val items: List<DecisionJson>, val person: PersonName? = null, val album: AlbumJson) {
+    fun toResult(): NamingResult {
+        val (skipped, done) = items.partition { it.status == "skipped" }
+        return NamingResult(
+            done.map(DecisionJson::key), skipped.map { SkippedFace(it.key, it.reason.orEmpty()) }, album.toAlbum(), person,
+        )
+    }
+}
+
+@Serializable
+private class DecisionJson(val photoId: String, val id: String, val status: String, val reason: String? = null) {
+    val key get() = FaceKey(photoId, id)
+}
+
 private val JSON = "application/json".toMediaType()
 
 /** The gallery service changes at most this many photos at once. */
 private const val MAX_DATED_PHOTOS = 50
+
+/** The gallery service names at most this many faces at once. */
+private const val MAX_CHOSEN_FACES = 50
 
 /** The gallery service looks for at most this many files at once. */
 private const val MAX_COMPARED_FILES = 200

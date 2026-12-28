@@ -12,6 +12,9 @@ import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
 import { createFaces, faceOptions } from "./faces.ts";
 import type { FaceOptions, PhotoFaces } from "./faces.ts";
+import { createRecognition } from "./recognition/memory-recognition.ts";
+import { recognitionVersion } from "./recognition/models.ts";
+import type { FaceRecognition, RecognitionOptions } from "./recognition/recognition.ts";
 import { createResponses, responseOptions } from "./responses.ts";
 import type { PhotoResponses, ResponseOptions } from "./responses.ts";
 
@@ -169,6 +172,8 @@ export interface Album extends AlbumDetails {
   readonly responses?: ResponseOptions;
   /** Absent when the service does not know people in photos. */
   readonly faces?: FaceOptions;
+  /** Absent when the service does not know face recognition. */
+  readonly recognition?: RecognitionOptions;
   /** How long activity is kept; absent when the service does not record any. */
   readonly activityDays?: number;
   /** How many photos can be moved to another album at once; absent when the service cannot move photos. */
@@ -222,6 +227,7 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   readonly persistent?: boolean;
   readonly responses: PhotoResponses;
   readonly faces: PhotoFaces;
+  readonly recognition: FaceRecognition;
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
@@ -355,12 +361,21 @@ export function createStore(
     changePhoto(albumId, photoId, () => changes);
   });
 
-  const { faces, peopleIn, addFaceSamples, forgetFaces } = createFaces(requireAlbum);
+  const { recognition, changes, forgetFaceData } = createRecognition({
+    album: requireAlbum, changeAlbum,
+    peopleOf: (albumId) => tagged.peopleOf(albumId),
+    tagsOf: (photoId) => tagged.storedTagsOf(photoId),
+    shownArea: (albumId, photoId, area) => tagged.shownArea(albumId, photoId, area),
+    addTag: (albumId, photoId, name, area) => tagged.addTag(albumId, photoId, name, area, createDemoId()),
+  });
+  const tagged = createFaces(requireAlbum, changes);
+  const { faces, peopleIn, addFaceSamples, forgetFaces } = tagged;
 
   function forgetPhotos(photos: readonly Photo[]): void {
     const ids = photos.map(({ id }) => id);
     forget(ids);
     forgetFaces(ids);
+    forgetFaceData(ids);
   }
 
   function forgetBinned(leaving: (photo: (typeof binned)[number]) => boolean): void {
@@ -385,6 +400,7 @@ export function createStore(
     currentUser,
     responses,
     faces,
+    recognition,
     addFaceSamples,
     addSamples,
     ...createMemorySearch(() => albums, peopleIn),
@@ -406,6 +422,7 @@ export function createStore(
         binDays,
         responses: responseOptions,
         faces: faceOptions,
+        recognition: { version: recognitionVersion, on: false },
         activityDays,
         movePhotos: movedAtOnce,
         editPhotos: Boolean(renderEdit),

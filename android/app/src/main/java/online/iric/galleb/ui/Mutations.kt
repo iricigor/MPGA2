@@ -27,14 +27,24 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
         _state.value = MutationState(completed = true, cleanupPending = pending)
     }
 
-    fun run(onSuccess: () -> Unit = {}, message: String? = null, change: suspend () -> Boolean) {
+    /**
+     * @param message tells what was done, instead of the usual text.
+     * @param pendingMessage the same for when the service still has something to clean up.
+     * @param change returns whether that is so.
+     */
+    fun run(
+        onSuccess: () -> Unit = {},
+        message: String? = null,
+        pendingMessage: String? = null,
+        change: suspend () -> Boolean,
+    ) {
         if (_state.value.busy) return
         _state.value = MutationState(busy = true)
         scope.launch {
             try {
                 val pending = change()
                 refresh()
-                _state.value = MutationState(completed = true, cleanupPending = pending, message = message)
+                _state.value = MutationState(completed = true, cleanupPending = pending, message = if (pending) pendingMessage else message)
                 onSuccess()
             } catch (e: GalleryException) {
                 _state.value = MutationState(problem = e.problem)

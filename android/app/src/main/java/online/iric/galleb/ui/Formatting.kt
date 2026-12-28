@@ -1,6 +1,8 @@
 package online.iric.galleb.ui
 
+import android.content.res.Resources
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import java.util.Locale
@@ -89,14 +91,16 @@ fun SessionState.Notice.text(): String = when (this) {
 }
 
 @Composable
-fun Problem.text(): String = when (this) {
-    Problem.Offline -> stringResource(R.string.problem_offline)
-    Problem.NoAccess -> stringResource(R.string.no_access_title)
-    is Problem.SignedOut -> message ?: stringResource(R.string.problem_signed_out)
-    is Problem.Failed -> message ?: stringResource(R.string.problem_failed, status)
-    is Problem.DescriptionChanged -> stringResource(R.string.description_changed)
-    is Problem.PhotoEdited -> stringResource(R.string.photo_edited)
-    Problem.InvalidResponse -> stringResource(R.string.problem_invalid_response)
+fun Problem.text(): String = text(LocalResources.current)
+
+fun Problem.text(resources: Resources): String = when (this) {
+    Problem.Offline -> resources.getString(R.string.problem_offline)
+    Problem.NoAccess -> resources.getString(R.string.no_access_title)
+    is Problem.SignedOut -> message ?: resources.getString(R.string.problem_signed_out)
+    is Problem.Failed -> message ?: resources.getString(R.string.problem_failed, status)
+    is Problem.DescriptionChanged -> resources.getString(R.string.description_changed)
+    is Problem.PhotoEdited -> resources.getString(R.string.photo_edited)
+    Problem.InvalidResponse -> resources.getString(R.string.problem_invalid_response)
 }
 
 /** Why an image could not be shown, in a few words when the gallery gave no reason. */

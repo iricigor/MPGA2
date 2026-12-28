@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.gallery.canEdit
@@ -179,6 +180,7 @@ fun AlbumFacts(
     Fact(stringResource(R.string.description), details.description.ifBlank { notSet })
     localDay(details.createdAt)?.let { Fact(stringResource(R.string.details_created), LocalResources.current.formatDate(it)) }
     if (details.role.canEdit) AlbumTools(details, onTool)
+    RecognitionFacts(model, album, details)
     if (details.role == Role.Admin) {
         Heading(stringResource(R.string.delete_this_album), 20.sp, Modifier.padding(top = 40.dp, bottom = 8.dp))
         MutedText(stringResource(R.string.delete_this_album_note), Modifier.padding(bottom = 12.dp))
@@ -202,6 +204,40 @@ fun AlbumFacts(
         }) {
             gallery.api.deleteAlbum(album).cleanupPending
         }
+    }
+}
+
+/** What recognition does in this album, and where an Admin turns it on and off. */
+@Composable
+private fun RecognitionFacts(model: AlbumViewModel, album: Album, details: AlbumDetails) {
+    val rules = details.recognition ?: return
+    val isAdmin = details.role == Role.Admin
+    if (!rules.on && !isAdmin) return
+    val mutation by model.mutations.state.collectAsStateWithLifecycle()
+    // What the open dialog is about. The rules change before it closes.
+    var switchesOn by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    Heading(stringResource(R.string.recognition), 20.sp, Modifier.padding(top = 40.dp, bottom = 8.dp))
+    val text = when {
+        !rules.on -> R.string.recognition_about_off
+        isAdmin -> R.string.recognition_about_on_admin
+        else -> R.string.recognition_about_on
+    }
+    MutedText(stringResource(text), Modifier.padding(bottom = 12.dp))
+    if (!rules.isSupported) MutedText(stringResource(R.string.recognition_old_app), Modifier.padding(bottom = 12.dp))
+    if (isAdmin && (rules.on || rules.isSupported)) {
+        ActionButton(
+            stringResource(if (rules.on) R.string.recognition_turn_off else R.string.recognition_turn_on),
+            onClick = {
+                model.mutations.clear()
+                switchesOn = !rules.on
+            },
+            enabled = !mutation.busy,
+        )
+    }
+    when (switchesOn) {
+        true -> TurnOnDialog(model, album, onClose = { switchesOn = null })
+        false -> TurnOffDialog(model, album, onClose = { switchesOn = null })
+        null -> Unit
     }
 }
 

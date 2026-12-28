@@ -90,9 +90,9 @@ class OverviewTest {
         val demo = sampleGallery("Demo Admin", "demo.admin@example.com")
         assertTrue(demo.albumListing().hasOverview)
         val photos = demo.overview.step().photos
-        assertEquals(18, photos.size)
+        assertEquals(26, photos.size)
         assertEquals(7, groupPlaces(photos, PLACE_ZOOM).size)
-        assertEquals(9, photosOfGroup(photos, UNPLACED).size)
+        assertEquals(17, photosOfGroup(photos, UNPLACED).size)
 
         val today = LocalDate.now()
         val found = demo.overview.onThisDay(today)

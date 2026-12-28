@@ -76,8 +76,17 @@ interface StoredTag {
   readonly area: FaceArea | null;
 }
 
+/** Told before names change, because what recognition stored for a face has to follow. */
+export interface NameChanges {
+  /** Somebody took the name off a face or gave it another one. */
+  corrected(photoId: string, tag: { readonly id: string }): void;
+  /** The person of this tag is deleted. */
+  removed(photoId: string, tag: { readonly id: string }): void;
+  merged(personId: string, into: string): void;
+}
+
 /** Keeps the people in memory, apart from the photos so that tags stay while a photo is in the recycle bin. */
-export function createFaces(album: (id: string) => Album) {
+export function createFaces(album: (id: string) => Album, changes?: NameChanges) {
   let people: readonly (PersonName & { readonly albumId: string })[] = [];
   let tags: readonly StoredTag[] = [];
 
@@ -151,10 +160,10 @@ export function createFaces(album: (id: string) => Album) {
     return person.id;
   }
 
-  function addTag(albumId: string, photoId: string, name: string, area: FaceArea | null, id: string): readonly FaceTag[] {
+  /** `place` belongs to the unedited photo. */
+  function addTag(albumId: string, photoId: string, name: string, place: FaceArea | null, id: string): readonly FaceTag[] {
     requirePhoto(albumId, photoId);
     const clean = cleanName(name);
-    const place = area && areasOf(albumId, photoId).stored(area);
     if (tags.some((tag) => tag.id === id)) return tagsOf(albumId, photoId);
     const personId = personFor(albumId, clean);
     const own = visible(tags.filter((tag) => tag.photoId === photoId && tag.personId === personId));
@@ -185,11 +194,13 @@ export function createFaces(album: (id: string) => Album) {
     async merge(albumId, personId, into) {
       const person = requirePerson(albumId, personId);
       const target = requirePerson(albumId, into);
+      changes?.merged(person.id, target.id);
       setTags(tags.map((tag) => tag.personId === person.id ? { ...tag, personId: target.id } : tag));
       return describe(target);
     },
     async remove(albumId, personId) {
       const person = requirePerson(albumId, personId);
+      for (const tag of tags) if (tag.personId === person.id) changes?.removed(tag.photoId, tag);
       setTags(tags.filter((tag) => tag.personId !== person.id));
       return { cleanupPending: false };
     },
@@ -197,13 +208,15 @@ export function createFaces(album: (id: string) => Album) {
       requirePhoto(albumId, photoId);
       return tagsOf(albumId, photoId);
     },
-    addTag: async (albumId, photoId, name, area, requestId) => addTag(albumId, photoId, name, area, requestId),
+    addTag: async (albumId, photoId, name, area, requestId) =>
+      addTag(albumId, photoId, name, area && areasOf(albumId, photoId).stored(area), requestId),
     async changeTag(albumId, photoId, tagId, change) {
       requirePhoto(albumId, photoId);
       const tag = tags.find(({ id }) => id === tagId);
       if (!tag) throw new Error("This tag was removed.");
       const personId = change.name === undefined ? tag.personId : personFor(albumId, cleanName(change.name));
       const area = change.area ? areasOf(albumId, photoId).stored(change.area) : tag.area;
+      if (personId !== tag.personId) changes?.corrected(photoId, tag);
       setTags(tags.map((candidate) => candidate === tag ? { ...tag, personId, area } : candidate));
       return tagsOf(albumId, photoId);
     },
@@ -212,6 +225,7 @@ export function createFaces(album: (id: string) => Album) {
       const tag = tags.find(({ id }) => id === tagId);
       // Mentions without an area are hidden behind this tag and would appear once it is gone.
       if (tag) {
+        changes?.corrected(photoId, tag);
         setTags(tags.filter((other) => other !== tag &&
           !(other.photoId === photoId && other.personId === tag.personId && !other.area)));
       }
@@ -221,12 +235,20 @@ export function createFaces(album: (id: string) => Album) {
 
   return {
     faces,
+    addTag,
+    /** The tags of a photo with their places in the unedited photo. */
+    storedTagsOf: (photoId: string): readonly FaceTag[] => visible(tags.filter((tag) => tag.photoId === photoId))
+      .map(({ id, personId, area }) => ({ id, person: { id: personId, name: people.find((person) => person.id === personId)!.name }, area })),
+    /** The place of a face in the photo as it looks now; null if it was cropped out. */
+    shownArea: (albumId: string, photoId: string, area: FaceArea): FaceArea | null => areasOf(albumId, photoId).shown(area),
+    peopleOf: (albumId: string): readonly PersonName[] =>
+      people.filter((person) => person.albumId === albumId).map(({ id, name }) => ({ id, name })),
     /** Who is in a photo, each person once. */
     peopleIn: (photoId: string): readonly PersonName[] =>
       people.filter(({ id }) => tags.some((tag) => tag.photoId === photoId && tag.personId === id)).map(({ id, name }) => ({ id, name })),
     /** Marks the fictional people of the demo. */
     addFaceSamples(albumId: string, photoId: string, samples: readonly (readonly [name: string, area: FaceArea | null])[]): void {
-      for (const [name, area] of samples) addTag(albumId, photoId, name, area, createDemoId());
+      for (const [name, area] of samples) addTag(albumId, photoId, name, area && roundArea(area), createDemoId());
     },
     /** For photos that are deleted permanently. */
     forgetFaces(photoIds: readonly string[]): void {

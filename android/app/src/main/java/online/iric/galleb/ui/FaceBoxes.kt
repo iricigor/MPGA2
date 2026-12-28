@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -28,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -75,21 +78,29 @@ private val LabelShape = RoundedCornerShape(4.dp)
  * The boxes around faces, and the place to draw them while the user is tagging people.
  *
  * @param photo where the photo is on its [stage].
+ * @param open the faces that recognition found and nobody named.
  */
 @Composable
-fun FaceLayer(controller: FaceTagsController, photo: Rect, stage: Size) {
+fun FaceLayer(controller: FaceTagsController, photo: Rect, stage: Size, open: List<OpenFace> = emptyList()) {
     val density = LocalDensity.current
     val frame = remember(photo, stage, density) { PhotoFrame(photo, stage, with(density) { LeastSide.toPx() }) }
     SideEffect { controller.frame = frame }
     DisposableEffect(controller) { onDispose { controller.frame = null } }
     val draft = controller.draft
     if (draft == null && !controller.showsBoxes) return
-    val drawing = if (draft == null) Modifier else Modifier.pointerInput(controller) { awaitEachGesture { useFinger(controller) } }
+    val others = open.filter { it.key != draft?.found?.key }
+    val touchable by rememberUpdatedState(others)
+    val drawing = if (draft == null) Modifier else Modifier.pointerInput(controller) { awaitEachGesture { useFinger(controller) { touchable } } }
     Box(
         Modifier.fillMaxSize().testTag("face-layer").then(drawing),
         // The boxes have the same place in every language.
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
+        // Without a guess they only matter to somebody who is naming people.
+        others.filter { draft != null || it.person != null }.forEach { face ->
+            val name = face.person?.let { stringResource(R.string.recognition_guess, it.name) } ?: stringResource(R.string.recognition_unknown)
+            MarkedFace(name, frame.boxOf(face.area), stage, isGuess = true)
+        }
         controller.tags.orEmpty().forEach { tag ->
             if (tag.area != null && tag.id != draft?.tag?.id) MarkedFace(tag.person.name, frame.boxOf(tag.area), stage)
         }
@@ -99,10 +110,10 @@ fun FaceLayer(controller: FaceTagsController, photo: Rect, stage: Size) {
 
 /** A box that only tells whose face it is. The list of names already tells that to a screen reader. */
 @Composable
-private fun MarkedFace(name: String, box: Rect, stage: Size) {
+private fun MarkedFace(name: String, box: Rect, stage: Size, isGuess: Boolean = false) {
     if (!box.overlaps(Rect(Offset.Zero, stage))) return
-    Box(Modifier.at(box).clearAndSetSemantics { }.drawBehind { outline(Color.White, LineWidth.toPx()) })
-    FaceLabel(name, box, stage)
+    Box(Modifier.at(box).clearAndSetSemantics { }.drawBehind { outline(Color.White, LineWidth.toPx(), isDashed = isGuess) })
+    FaceLabel(name, box, stage, isGuess)
 }
 
 /** The box that the user is changing. */
@@ -155,7 +166,7 @@ private fun DraftBox(controller: FaceTagsController, draft: FaceDraft, area: Fac
 
 /** The name below a box, or above it where there is no room. */
 @Composable
-private fun FaceLabel(name: String, box: Rect, stage: Size) {
+private fun FaceLabel(name: String, box: Rect, stage: Size, isGuess: Boolean = false) {
     Text(
         name,
         Modifier
@@ -177,6 +188,7 @@ private fun FaceLabel(name: String, box: Rect, stage: Size) {
             .padding(horizontal = 6.dp, vertical = 2.dp),
         color = Color.White,
         fontSize = 13.sp,
+        fontStyle = if (isGuess) FontStyle.Italic else FontStyle.Normal,
         overflow = TextOverflow.Ellipsis,
         maxLines = 1,
     )
@@ -191,10 +203,11 @@ internal fun Modifier.at(box: Rect) = layout { measurable, _ ->
 }
 
 /** A line that is visible on every photo. */
-internal fun DrawScope.outline(color: Color, width: Float) {
+internal fun DrawScope.outline(color: Color, width: Float, isDashed: Boolean = false) {
     val corner = CornerRadius(4.dp.toPx())
-    drawRoundRect(Color.Black.copy(alpha = 0.6f), cornerRadius = corner, style = Stroke(width + 2.dp.toPx()))
-    drawRoundRect(color, cornerRadius = corner, style = Stroke(width))
+    val dashes = if (isDashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())) else null
+    drawRoundRect(Color.Black.copy(alpha = 0.6f), cornerRadius = corner, style = Stroke(width + 2.dp.toPx(), pathEffect = dashes))
+    drawRoundRect(color, cornerRadius = corner, style = Stroke(width, pathEffect = dashes))
 }
 
 /** The corners, which a finger can drag. */
@@ -226,7 +239,7 @@ private fun useKey(controller: FaceTagsController, frame: PhotoFrame, event: Key
  * Follows one finger: it draws a box, moves one or drags a corner. A second finger takes the movement back and enlarges
  * the photo. Short touches stay available for enlarging it with a double tap.
  */
-private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsController) {
+private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsController, open: () -> List<OpenFace>) {
     val down = awaitFirstDown(requireUnconsumed = false)
     val frame = controller.frame ?: return
     val before = controller.draft ?: return
@@ -243,7 +256,7 @@ private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsControl
         if (!finger.pressed) {
             when {
                 finger.isConsumed -> if (isMoving) controller.restore(before)
-                !isMoving -> controller.tap(finger.position, frame)
+                !isMoving -> controller.tap(finger.position, frame, open())
                 grip == Grip.Nothing -> {
                     if (controller.draft?.area?.let(frame::isTooSmall) == true) controller.restore(before)
                     else if (finger.type == PointerType.Mouse) controller.wantsFocus = FacePart.Name
@@ -255,7 +268,7 @@ private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsControl
         if (!isMoving) {
             if (finger.isConsumed) return
             if (by.getDistance() < viewConfiguration.touchSlop) continue
-            if (grip == Grip.Nothing && before.tag?.let { it.area != null || it.hidden } == true) {
+            if (grip == Grip.Nothing && (before.found != null || before.tag?.let { it.area != null || it.hidden } == true)) {
                 // Somebody else. The tag that was open is left when that loses nothing.
                 if (!controller.release()) return
                 controller.cancel()
@@ -272,17 +285,17 @@ private suspend fun AwaitPointerEventScope.useFinger(controller: FaceTagsControl
     }
 }
 
-/** Opens the tag of the box at this place. The smallest is meant where boxes lie on each other. */
-private fun FaceTagsController.tap(point: Offset, frame: PhotoFrame) {
+/** Opens the face at this place, with its tag if it has one. The smallest is meant where boxes lie on each other. */
+private fun FaceTagsController.tap(point: Offset, frame: PhotoFrame, open: List<OpenFace>) {
     fun size(area: FaceArea) = area.width * area.height
     fun holds(area: FaceArea) = frame.boxOf(area).contains(point)
     val draft = draft ?: return
     val own = draft.area?.takeIf(::holds)
-    val other = tags.orEmpty()
-        .filter { it.id != draft.tag?.id && it.area != null && holds(it.area) }
-        .minByOrNull { size(it.area!!) }
+    val tagged = tags.orEmpty().filter { it.id != draft.tag?.id }.mapNotNull { tag -> tag.area?.let { it to { select(tag) } } }
+    val found = open.map { face -> face.area to { select(face) } }
+    val other = (tagged + found).filter { (area) -> holds(area) }.minByOrNull { (area) -> size(area) }
     when {
-        other != null && (own == null || size(other.area!!) < size(own)) -> select(other)
-        own == null && draft.tag != null && !draft.isChanged -> cancel()
+        other != null && (own == null || size(other.first) < size(own)) -> other.second()
+        own == null && draft.isOpen && !draft.isChanged -> cancel()
     }
 }

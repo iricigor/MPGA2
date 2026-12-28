@@ -33,7 +33,7 @@ function todayInEarlierYears(count: number): string[] {
     .filter((date) => new Date(`${date}T12:00:00Z`).toISOString().startsWith(date)).slice(0, count);
 }
 
-/** The in-memory gallery of the demo, with three albums shared by fictional people. */
+/** The in-memory gallery of the demo, with three albums shared by fictional people and one of film characters. */
 export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = renderInBrowser) {
   const store = createStore(signedInUser, renderEdit);
   const album = store.createAlbum({
@@ -147,6 +147,22 @@ export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = ren
     { type: "photos-added", at: ago(18, 21, 15), actor: self, photoIds: autumnPhotos.slice(3) },
   ]);
   store.markActivitySeen(autumn.id);
+
+  // Face recognition needs more of a face than the drawings have. These are characters of an animated film.
+  const film = store.createAlbum({
+    title: "Sprite Fright", location: "", date: "2021-10",
+    description: "Pictures from the animated film by Blender Studio, studio.blender.org, licensed under CC BY 4.0. Turn on face recognition in the details to try it here.",
+  });
+  store.addPhotos(film.id, [
+    "Victoria and Rex", "Phil and Jay", "Rex and Jay", "Ellie", "All five", "All five again", "Looking up", "Ellie at the back",
+  ].map((title, index) => ({
+    name: `${title}.webp`, date: "2021-10", uploadedAt: ago(30, 19, index),
+    url: `/demo/sprite-fright/${title.toLowerCase().replace(/ /g, "-")}.webp`,
+  })));
+  const filmPhotos = store.album(film.id)!.photos.map(({ id }) => id);
+  store.addFaceSamples(film.id, filmPhotos[0], [["Victoria", { x: 0.09, y: 0.47, width: 0.085, height: 0.23 }]]);
+  store.setActivity(film.id, [{ type: "photos-added", at: ago(30, 19, 8), actor: self, photoIds: filmPhotos }]);
+  store.markActivitySeen(film.id);
 
   // A third album for the map, the calendar and "On this day", whatever day the demo is opened on.
   const trips = store.createAlbum({

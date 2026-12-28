@@ -47,6 +47,7 @@ import online.iric.galleb.gallery.byPeriod
 import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.gallery.isUncertain
 import online.iric.galleb.gallery.photoDate
+import online.iric.galleb.recognition.ScanStep
 import online.iric.galleb.ui.theme.palette
 
 /**
@@ -253,6 +254,13 @@ private fun AlbumPage(
     val canEdit = details?.role?.canEdit == true
     val activity by model.activity.state.collectAsStateWithLifecycle()
     val people by model.people.state.collectAsStateWithLifecycle()
+    val recognition = model.recognition
+    val showsRecognition = tab == AlbumTab.Faces && details?.canRecognize == true
+    if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, photos)
+    val bundles = remember(showsRecognition, recognition.known.groupKey, recognition.known.isGrouped, photos) {
+        if (showsRecognition) recognition.known.bundles(photos) else FaceBundles()
+    }
+    var showsOnce by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
@@ -271,6 +279,7 @@ private fun AlbumPage(
         onRefresh = {
             if (tab == AlbumTab.Activity) model.activity.refresh()
             if (tab == AlbumTab.Faces) model.people.refresh()
+            if (showsRecognition) recognition.refresh()
             model.page.refresh()
         },
         state = place.grid,
@@ -321,7 +330,12 @@ private fun AlbumPage(
                     }
                     when (tab) {
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
-                        AlbumTab.Faces -> FacesTop(people, canEdit, onRetry = { model.people.refresh() }, header.onSignOut)
+                        AlbumTab.Faces -> FacesTop(
+                            people, canEdit,
+                            isWaiting = showsRecognition && recognition.hasFaces(photos),
+                            onRetry = { model.people.refresh() },
+                            header.onSignOut,
+                        ) { RecognitionTop(model, gallery, album, details, photos, header.onSignOut) }
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
                         AlbumTab.Activity -> ActivityTop(model, gallery, album)
                         AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
@@ -336,8 +350,16 @@ private fun AlbumPage(
         }
         if (tab == AlbumTab.Photos) place.Follow(lines)
         val rows = remember(people.data, width) { personRows(people.data.orEmpty(), width) }
+        val faces = remember(bundles, width) { bundleRows(bundles, width) }
         val content: LazyGridScope.() -> Unit = {
-            if (album != null && tab == AlbumTab.Faces) personCards(rows, album.id, gallery.images, people.attempt, onPerson)
+            if (album != null && tab == AlbumTab.Faces) {
+                personCards(rows, album.id, gallery.images, people.attempt, onPerson)
+                bundleCards(
+                    faces, album.id, gallery.images, people.attempt, showsOnce,
+                    onShowOnce = { showsOnce = it },
+                    onOpen = recognition::open,
+                )
+            }
             if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen)
             val known = activity.data
             if (album != null && tab == AlbumTab.Activity && known != null) {
@@ -354,6 +376,13 @@ private fun AlbumPage(
             onSaved = { chosen = null },
         )
     }
+    val faceRules = details?.faces
+    if (showsRecognition && faceRules != null) {
+        ReviewDialog(
+            recognition, album.id, photos, people.data.orEmpty().map { it.name }, faceRules.nameLength, gallery.images, people.attempt,
+        )
+        AnswerMessage(recognition)
+    }
     if (album != null) {
         BulkDialogs(
             model, gallery, album, photos, selected, action,
@@ -361,6 +390,24 @@ private fun AlbumPage(
             onFinished = { left -> chosen = left.ifEmpty { null } },
         )
     }
+}
+
+/** Keeps what the Faces tab shows of recognition up to date. */
+@Composable
+private fun FollowRecognition(recognition: RecognitionController, gallery: GalleryViewModel, albumId: String?, photos: List<Photo>) {
+    LifecycleStartEffect(recognition) {
+        recognition.refresh()
+        onStopOrDispose { }
+    }
+    val state by gallery.scans.state.collectAsStateWithLifecycle()
+    val step = state?.takeIf { it.source === gallery.api && it.album.id == albumId }?.step
+    val isScanning = step is ScanStep.Preparing || step is ScanStep.Scanning || step is ScanStep.Interrupted
+    val isOver = step is ScanStep.End
+    LaunchedEffect(recognition, isScanning, isOver) {
+        if (isScanning) recognition.expectScan()
+        if (isOver) recognition.refresh()
+    }
+    LaunchedEffect(recognition.known.groupKey, photos) { recognition.known.group(photos) }
 }
 
 @Composable

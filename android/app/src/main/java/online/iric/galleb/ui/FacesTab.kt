@@ -1,10 +1,7 @@
 package online.iric.galleb.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -26,27 +23,44 @@ import coil3.ImageLoader
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Person
 
-private val CardGap = 8.dp
+internal val CardGap = 8.dp
 
 /** Some people of the album next to each other. */
 class PersonRow(val people: List<Person>, val columns: Int)
 
 fun personRows(people: List<Person>, width: Dp): List<PersonRow> {
-    val card = if (width < 600.dp) 104.dp else 140.dp
-    val columns = ((width + CardGap) / (card + CardGap)).toInt().coerceAtLeast(1)
+    val columns = faceColumns(width)
     return people.chunked(columns) { PersonRow(it.toList(), columns) }
 }
 
-/** What stands above the people. */
+/** How many faces fit next to each other. */
+internal fun faceColumns(width: Dp): Int {
+    val card = if (width < 600.dp) 104.dp else 140.dp
+    return ((width + CardGap) / (card + CardGap)).toInt().coerceAtLeast(1)
+}
+
+/**
+ * What stands above the people.
+ *
+ * @param isWaiting whether recognition has something to show or to do, so that an album without people is not empty.
+ */
 @Composable
-fun FacesTop(load: Load<List<Person>>, canTag: Boolean, onRetry: () -> Unit, onSignOut: () -> Unit) {
+fun FacesTop(
+    load: Load<List<Person>>,
+    canTag: Boolean,
+    isWaiting: Boolean,
+    onRetry: () -> Unit,
+    onSignOut: () -> Unit,
+    recognition: @Composable () -> Unit,
+) {
     MutedText(stringResource(R.string.faces_about), Modifier.padding(top = 16.dp, bottom = 16.dp))
+    recognition()
     val problem = load.problem
     if (problem != null) ProblemMessage(problem, onRetry, onSignOut)
     val people = load.data
     when {
         people == null -> if (problem == null) EmptyBox(stringResource(R.string.face_loading))
-        people.isNotEmpty() -> Unit
+        people.isNotEmpty() || isWaiting -> Unit
         canTag -> EmptyState(stringResource(R.string.faces_empty_advice), stringResource(R.string.faces_empty))
         else -> EmptyBox(stringResource(R.string.faces_empty))
     }
@@ -60,11 +74,8 @@ fun LazyGridScope.personCards(
     onOpen: (personId: String) -> Unit,
 ) {
     items(rows, key = { "person-${it.people.first().id}" }, contentType = { "people" }) { row ->
-        Row(Modifier.padding(bottom = CardGap), Arrangement.spacedBy(CardGap)) {
-            row.people.forEach { person ->
-                PersonCard(person, albumId, images, attempt, onOpen = { onOpen(person.id) }, Modifier.weight(1f))
-            }
-            repeat(row.columns - row.people.size) { Spacer(Modifier.weight(1f)) }
+        FaceRow(row.people, row.columns) { _, person, modifier ->
+            PersonCard(person, albumId, images, attempt, onOpen = { onOpen(person.id) }, modifier)
         }
     }
 }

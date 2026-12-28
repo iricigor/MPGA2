@@ -166,11 +166,11 @@ test("the list of places does all that the map does, from the keyboard", async (
 
   await page.getByRole("button", { name: "Show them" }).press("Enter");
   await expect(title(page)).toHaveText("Photos without a location");
-  await expect(photos(page)).toHaveCount(9);
+  await expect(photos(page)).toHaveCount(17);
   await page.goBack();
   await expect(page.getByRole("button", { name: "Show them" })).toBeFocused();
   await page.goForward();
-  await expect(photos(page)).toHaveCount(9);
+  await expect(photos(page)).toHaveCount(17);
   expect(tiles).toHaveLength(0);
 });
 

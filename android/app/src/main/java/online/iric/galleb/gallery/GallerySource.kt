@@ -1,6 +1,7 @@
 package online.iric.galleb.gallery
 
 import okio.BufferedSource
+import online.iric.galleb.recognition.FaceRecognition
 
 /** Where the screens get their albums and photos from. Every failure is a [GalleryException]. */
 interface GallerySource {
@@ -10,6 +11,7 @@ interface GallerySource {
     val responses: PhotoResponses
     val faces: PhotoFaces
     val overview: PhotoOverview
+    val recognition: FaceRecognition
 
     suspend fun albumListing(): AlbumListing
 

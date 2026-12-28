@@ -40,6 +40,9 @@ class SearchTest {
         val trips = listOf(
             "Bridge at noon", "River bend", "Sandstone towers", "Harbor lights", "White cliffs", "Midnight sun", "First snow",
         )
+        val film = listOf(
+            "Victoria and Rex", "Phil and Jay", "Rex and Jay", "Ellie", "All five", "All five again", "Looking up", "Ellie at the back",
+        ).map { "$it.webp" }
         assertEquals(listOf("Road to Šarac", "Vineyards", "Lake in the fog", "Chestnut woods").sorted(), found(SearchQuery(albumId = albumId("Autumn in Šarac"))).sorted())
         assertEquals(listOf("Morning hills", "Pine ridge"), found(SearchQuery(from = "2026-08-14", to = "2026-08-14")))
         assertEquals(listOf("Lake in the fog", "Vineyards"), found(SearchQuery(from = "2025-10-12", to = "2025-12-31")))
@@ -47,7 +50,7 @@ class SearchTest {
         assertEquals(listOf("Old postcard"), found(SearchQuery(from = "1998-07-20", to = "1998-07-21")))
         assertEquals(listOf("Old postcard"), found(SearchQuery(to = "2000-01-01")))
         assertEquals(listOf("Morning hills", "Pine ridge", "Road to Šarac", "Chestnut woods"), found(SearchQuery(uploaderId = nora)))
-        assertEquals(listOf("Way home", "Vineyards") + trips + "Found in a box", found(SearchQuery(uploaderId = self)))
+        assertEquals(listOf("Way home", "Vineyards") + film + trips + "Found in a box", found(SearchQuery(uploaderId = self)))
         assertEquals(listOf("Lakeside", "Lake in the fog"), found(SearchQuery(tag = "lake")))
         assertEquals(listOf("Lake in the fog"), found(SearchQuery(camera = "Samplecam Pocket")))
         assertEquals(listOf("Road to Šarac", "Chestnut woods") + trips, found(SearchQuery(hasLocation = true)))
@@ -65,7 +68,7 @@ class SearchTest {
         suspend fun people(albumId: String = "") = demo.searchChoices(albumId).choices.people
         val weekend = albumId("Sample weekend")
         val autumn = albumId("Autumn in Šarac")
-        assertEquals(listOf("Grandma Ida", "Luka", "Nora", "Nora"), people().map { it.name })
+        assertEquals(listOf("Grandma Ida", "Luka", "Nora", "Nora", "Victoria"), people().map { it.name })
         val other = people(autumn).single()
         assertEquals("Nora" to autumn, other.name to other.albumId)
         val nora = people(weekend).first { it.name == "Nora" }

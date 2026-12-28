@@ -11,6 +11,8 @@ coil = "3.7.0"
 okhttp = "5.5.1"
 coroutines = "1.11.0"
 serialization = "1.13.0"
+# The same version as onnxruntime-web in package.json, so that both platforms calculate alike.
+onnxruntime = "1.31.1"
 clerk = "1.5.3"
 junit = "4.13.2"
 androidxTestRunner = "1.7.0"
@@ -36,6 +38,8 @@ coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-androi
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestJunit" }

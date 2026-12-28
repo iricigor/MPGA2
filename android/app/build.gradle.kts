@@ -114,7 +114,40 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Smaller to download. The code is large, and the app does not come from a store that would compress it.
+        jniLibs.useLegacyPackaging = true
+        // Face recognition works on 64-bit phones. Everything else works on all others too, so they can still install the app.
+        jniLibs.excludes += listOf("lib/armeabi-v7a/libonnxruntime*.so", "lib/x86/libonnxruntime*.so")
     }
+
+    sourceSets {
+        getByName("main").assets.directories += "../../public/demo"
+        getByName("androidTest").assets.directories += "../../recognition/tests"
+    }
+}
+
+/** Puts the licences of what the app contains into the app. */
+abstract class CopyNotices : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val notices: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        notices.get().asFile.copyTo(assets.file("third-party-notices.txt").get().asFile, overwrite = true)
+    }
+}
+
+val copyNotices = tasks.register<CopyNotices>("copyNotices") {
+    notices = rootProject.layout.projectDirectory.file("../public/third-party-notices.txt")
+}
+
+tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.layout.projectDirectory.dir("../recognition/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
+    environment("ORT_DISABLE_TELEMETRY", "1")
 }
 
 androidComponents {
@@ -122,7 +155,10 @@ androidComponents {
     beforeVariants(selector().withBuildType("release")) { it.enable = productionRelease.get() }
 
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyNotices, CopyNotices::assets)
         if (variant.buildType == "release") {
+            // Only emulators and a few old tablets have these processors.
+            variant.packaging.jniLibs.excludes.add("lib/x86_64/libonnxruntime*.so")
             variant.buildConfigFields?.put(
                 "CLERK_PUBLISHABLE_KEY",
                 releaseSetting("GALLEB_RELEASE_CLERK_PUBLISHABLE_KEY") { validKey(it, "pk_live_") },
@@ -179,11 +215,13 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.onnxruntime.android)
     implementation(libs.serialization.json)
 
     testImplementation(libs.coroutines.test)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.onnxruntime)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.test.junit)

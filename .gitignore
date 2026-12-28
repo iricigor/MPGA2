@@ -1,5 +1,6 @@
 node_modules/
 dist/
+public/recognition/
 test-results/
 .swa-deploy/
 .env.local

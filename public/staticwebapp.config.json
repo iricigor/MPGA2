@@ -1,5 +1,15 @@
 {
+  "mimeTypes": {
+    ".gzip": "application/gzip",
+    ".onnx": "application/octet-stream"
+  },
   "routes": [
+    {
+      "route": "/recognition/*",
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable"
+      }
+    },
     {
       "route": "/privacy",
       "rewrite": "/privacy.html"

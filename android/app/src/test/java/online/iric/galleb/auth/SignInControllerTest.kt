@@ -125,7 +125,7 @@ class SignInControllerTest {
 
     private fun TestScope.start(status: AuthStatus): SignInController {
         authentication.status.value = status
-        return SignInController(authentication, backgroundScope).also { runCurrent() }
+        return SignInController(authentication, backgroundScope) { ByteArray(0) }.also { runCurrent() }
     }
 
     private class FakeAuthentication : Authentication {

@@ -65,29 +65,37 @@ export function facesView({ photos, people, canTag, load, onOpen }: {
   ];
 }
 
-function formDialog({ title, label, danger, content, inputs, action }: {
+/** Asks something in a form. The actions close the dialog. */
+export function formDialog({ title, label, danger, content, inputs, action, other }: {
   title: string;
   label: string;
   danger?: boolean;
   content: readonly Node[];
   inputs: Partial<Record<Field, HTMLElement>>;
   action: () => Promise<void>;
+  /** Another way to answer. */
+  other?: readonly [label: string, action: () => Promise<void>];
 }): HTMLDialogElement {
   const error = el("p", { className: "form-error" });
   error.setAttribute("role", "alert");
   const heading = el("h2", { id: "face-dialog-heading" }, title);
   const confirm = el("button", { type: "submit", className: `button ${danger ? "danger" : "primary"}` }, label);
+  const second = other && el("button", { type: "button", className: "button", onclick: () => void run(other[1]) }, other[0]);
+  const answers = [confirm, ...(second ? [second] : [])];
+  async function run(answer: () => Promise<void>): Promise<void> {
+    if (confirm.getAttribute("aria-disabled")) return;
+    for (const button of answers) button.setAttribute("aria-disabled", "true");
+    await submitForm(error, inputs, answer);
+    for (const button of answers) button.removeAttribute("aria-disabled");
+  }
   const dialog = el("dialog", { className: "dialog", onclose: () => dialog.remove() }, el("form", {
     noValidate: true,
-    onsubmit: async (event) => {
+    onsubmit: (event) => {
       event.preventDefault();
-      if (confirm.getAttribute("aria-disabled")) return;
-      confirm.setAttribute("aria-disabled", "true");
-      await submitForm(error, inputs, action);
-      confirm.removeAttribute("aria-disabled");
+      void run(action);
     },
   }, heading, ...content, error, el("div", { className: "form-actions" },
-    el("button", { type: "button", className: "button", onclick: () => dialog.close() }, "Cancel"), confirm)));
+    el("button", { type: "button", className: "button", onclick: () => dialog.close() }, "Cancel"), ...(second ? [second] : []), confirm)));
   dialog.setAttribute("aria-labelledby", heading.id);
   return dialog;
 }

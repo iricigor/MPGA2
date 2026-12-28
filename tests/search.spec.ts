@@ -184,8 +184,9 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(page).toHaveURL(`${origin}/search?q=lake`);
     await expect(inViewer(page)).toContainText("Lake 173.jpg");
     await page.keyboard.press("Escape");
+    // A closed viewer stays in the page for a moment.
     await expect(page.locator("dialog.viewer")).toBeHidden();
-    await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
+    await expect(page.locator(".search-results").getByAltText("Lake 173.jpg")).toBeInViewport();
 
     // Photos that are still loading move the rows.
     let before = NaN;
@@ -223,7 +224,7 @@ test("the person filter names the album, keeps its name after a refresh and goes
   const person = page.getByLabel("Person in the photo");
   const album = page.getByRole("combobox", { name: "Album" });
   await expect(person.locator("option")).toHaveText(
-    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)"]);
+    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)", "Victoria (Sprite Fright)"]);
   await person.selectOption("Nora (Autumn in Šarac)");
   await expect(labels(page)).toHaveText(["Person: Nora (Autumn in Šarac)"]);
   await expect(status(page)).toHaveText("1 photo from 1 album", visible);

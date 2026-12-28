@@ -4,6 +4,10 @@ import java.text.Collator
 
 private val INVISIBLE = Regex("""[\p{Cc}\p{Cf}&&[^\u200C\u200D]]""")
 
+/** Where a stored area is in the picture that members see. An edit can cut it off. */
+fun Photo.shown(area: FaceArea?): FaceArea? =
+    if (edit == null || area == null) area else edit.shownArea(PhotoSize(width, height), area)
+
 /**
  * The people in the photos of the demo, in memory only. They are kept apart from the photos, so that they stay while a
  * photo is in the recycle bin.
@@ -23,6 +27,19 @@ class DemoFaces(
     private data class StoredTag(
         val id: String, val albumId: String, val photoId: String, val personId: String, val area: FaceArea?,
     )
+
+    /** Is told what names changes mean for the recognized faces. */
+    interface Follower {
+        /** Somebody is about to take the tag away, or to give it another name. */
+        fun corrected(photoId: String, tagId: String)
+
+        /** The person of the tag is about to be deleted. */
+        fun removed(photoId: String, tagId: String)
+
+        fun merged(personId: String, into: String)
+    }
+
+    var follower: Follower? = null
 
     private var people = emptyList<StoredPerson>()
 
@@ -58,12 +75,14 @@ class DemoFaces(
     override suspend fun merge(albumId: String, personId: String, into: String): Person {
         val person = find(albumId, personId)
         val target = find(albumId, into)
+        follower?.merged(person.id, target.id)
         tags = tags.map { if (it.personId == person.id) it.copy(personId = target.id) else it }
         return describe(target)
     }
 
     override suspend fun remove(albumId: String, personId: String): Deletion {
         val person = find(albumId, personId)
+        for (tag in tags) if (tag.personId == person.id) follower?.removed(tag.photoId, tag.id)
         tags = tags.filter { it.personId != person.id }
         return Deletion()
     }
@@ -95,6 +114,7 @@ class DemoFaces(
             personId = if (name == null) tag.personId else personFor(albumId, name.checked()),
             area = moved?.let { photo.stored(it) } ?: tag.area,
         )
+        if (changed.personId != tag.personId) follower?.corrected(photoId, tag.id)
         tags = tags.map { if (it == tag) changed else it }
         return changeOf(albumId, photoId)
     }
@@ -102,6 +122,7 @@ class DemoFaces(
     override suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange {
         photo(albumId, photoId)
         val tag = tags.find { it.id == tagId }
+        if (tag != null) follower?.corrected(photoId, tag.id)
         // Mentions without an area are hidden behind this tag and would appear once it is gone.
         if (tag != null) tags = tags.filter {
             it != tag && !(it.photoId == photoId && it.personId == tag.personId && it.area == null)
@@ -112,6 +133,15 @@ class DemoFaces(
     /** Marks a fictional person in a photo that is not edited. */
     fun addSample(albumId: String, photoId: String, name: String, area: FaceArea?) =
         add(albumId, photoId, name, area?.rounded(), newId())
+
+    fun namesIn(albumId: String): List<PersonName> = people.filter { it.albumId == albumId }.map { PersonName(it.id, it.name) }
+
+    /** The tags of a photo with their places in the photo without edits. */
+    fun storedTags(photoId: String): List<FaceTag> =
+        visible(tags.filter { it.photoId == photoId }).map { FaceTag(it.id, nameOf(it), it.area) }
+
+    /** Names a recognized face. Its [place] is relative to the photo without edits. */
+    fun addRecognized(albumId: String, photoId: String, name: String, place: FaceArea) = add(albumId, photoId, name, place, newId())
 
     /** For photos that are deleted permanently. */
     fun forget(photoIds: Collection<String>) {
@@ -124,10 +154,6 @@ class DemoFaces(
             throw GalleryException(Problem.Failed(412, "Someone else edited this photo. Mark the face again.", PHOTO_EDITED))
         }
     }
-
-    /** Where a stored area is in the picture that members see. An edit can cut it off. */
-    private fun Photo.shown(area: FaceArea?): FaceArea? =
-        if (edit == null || area == null) area else edit.shownArea(PhotoSize(width, height), area)
 
     private fun Photo.stored(area: FaceArea): FaceArea = (edit?.sourceArea(PhotoSize(width, height), area) ?: area).rounded()
 
