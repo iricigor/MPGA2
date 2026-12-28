@@ -516,13 +516,16 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
           return;
         }
         const control = event.target instanceof Element ? event.target.closest("button, input, textarea, select") : null;
+        // Space has nothing left to do on the chosen number of seconds, which keeps the focus after a click.
+        const chosen = control instanceof HTMLInputElement && control.type === "radio" && control.checked;
+        if (event.key === " " && slideshow.active && (!control || chosen)) {
+          event.preventDefault();
+          slideshow.toggle();
+          return;
+        }
         if (control && !(control instanceof HTMLButtonElement)) return;
         if (event.key === "ArrowLeft") move(-1);
         else if (event.key === "ArrowRight") move(1);
-        else if (event.key === " " && slideshow.active && !control) {
-          event.preventDefault();
-          slideshow.toggle();
-        }
       },
     },
     frame,
