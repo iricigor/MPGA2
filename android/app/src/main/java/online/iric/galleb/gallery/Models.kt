@@ -5,6 +5,7 @@ import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
+import online.iric.galleb.recognition.RecognitionRules
 
 enum class Role { Admin, Contributor, Reader }
 
@@ -33,6 +34,8 @@ data class AlbumDetails(
     val newActivity: Boolean = false,
     /** Null when the gallery service does not know people in photos yet. */
     val faces: FaceRules? = null,
+    /** Null when the gallery service does not know face recognition yet. */
+    val recognition: RecognitionRules? = null,
     /** How many photos can move to another album at once. Zero when the gallery service cannot move photos yet. */
     val movePhotos: Int = 0,
     /** Whether the gallery service can edit photos. */

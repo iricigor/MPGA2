@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
+import online.iric.galleb.recognition.FaceModels
+import online.iric.galleb.recognition.RecognitionRules
 
 private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
 private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
@@ -58,6 +60,14 @@ class DemoGallery(
         album = { find(it).toAlbum() },
         photoIds = { id -> find(id).photos.map { it.photo.id }.toSet() },
         photo = { albumId, photoId -> stored(albumId, photoId).photo },
+        newId = ::newId,
+    )
+
+    override val recognition = DemoRecognition(
+        album = { find(it).toAlbum() },
+        photos = { id -> find(id).photos.map { it.photo } },
+        setOn = { id, on -> change(id) { it.copy(isRecognitionOn = on) }.toAlbum() },
+        names = faces,
         newId = ::newId,
     )
 
@@ -115,6 +125,7 @@ class DemoGallery(
         val bin: List<DeletedPhoto> = emptyList(),
         val coverPhotoId: String? = null,
         val coverVersion: Int = 0,
+        val isRecognitionOn: Boolean = false,
         val createdAt: String = Instant.now().toString(),
     )
 
@@ -418,6 +429,7 @@ class DemoGallery(
     private fun forget(photoIds: List<String>) {
         responses.forget(photoIds)
         faces.forget(photoIds)
+        recognition.forget(photoIds)
     }
 
     override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
@@ -509,6 +521,7 @@ class DemoGallery(
                 binDays = BIN_DAYS,
                 responses = DemoResponses.RULES,
                 faces = DemoFaces.RULES,
+                recognition = RecognitionRules(FaceModels.VERSION, isRecognitionOn),
                 activityDays = ACTIVITY_DAYS,
                 newActivity = log.isNew(id),
                 movePhotos = MOVE_PHOTOS,
