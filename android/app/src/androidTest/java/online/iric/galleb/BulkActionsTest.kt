@@ -72,8 +72,8 @@ class BulkActionsTest {
 
     @Test
     fun movesPhotosToAnotherAlbum() {
-        val autumn = names("Autumn in Šarac").toSet()
         openAlbum()
+        val autumn = names("Autumn in Šarac").toSet()
         choose("Way home.jpg", "Lakeside.jpg")
         compose.onNodeWithContentDescription("Move").performClick()
         waitFor(hasText("Reactions, comments, favorites and the names of people in the photos do not, and are removed.", substring = true))

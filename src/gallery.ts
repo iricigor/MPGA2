@@ -310,7 +310,7 @@ export function startGallery(
       }
     }
     if (next.name === "favorites" && next.photoId) openFavorite(next.photoId);
-    if (next.name === "albums" || next.name === "profile") void loadCoverDates();
+    if (next.name === "albums" || next.name === "profile" || next.name === "search") void loadCoverDates();
     if (next.name === "activity" && album?.activityDays) void markActivitySeen(next.albumId);
   }
 
@@ -367,6 +367,7 @@ export function startGallery(
     await store.loadCoverDates(undated.map(({ id }) => id));
     if (!active) return;
     albumsPage?.refresh();
+    searchPage?.refreshAlbums();
     if (!albumIdOf(view) && !profileButton.hidden) updateShell();
   }
 

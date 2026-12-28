@@ -47,7 +47,7 @@ async function signIn(page: Page, modern = true) {
     fails: false,
   };
   const album = (id: "one" | "two") => ({ id, title: titles[id], description: "", location: "", date: "", role: "Reader",
-    photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: null, etag: "v1" });
+    photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: id === "one" ? "p0" : null, etag: "v1" });
   const context = page.context();
   await context.route((url) => url.origin === origin && (["/", "/search"].includes(url.pathname) || url.pathname.startsWith("/albums/")),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
@@ -78,7 +78,10 @@ async function signIn(page: Page, modern = true) {
     if (!resource) return route.fulfill({ json: album(id) });
     if (resource === "users") return route.fulfill({ json: { items: [], cursor: null } });
     if (!photoId) return route.fulfill({ json: { items: photos.filter(({ albumId }) => albumId === id), cursor: null } });
-    if (!action) return route.fulfill({ json: { ...photos.find((photo) => photo.id === photoId), properties: [] } });
+    if (!action) {
+      const photo = photos.find((photo) => photo.id === photoId)!;
+      return route.fulfill({ json: { ...photo, properties: [["Date taken", photo.dates.captured]] } });
+    }
     return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
   });
   await context.route("https://test.blob.core.windows.net/**", (route) =>
@@ -121,6 +124,12 @@ test("a search goes on in steps, shows that it is still searching and can be con
   await expect(status(page)).toHaveText("150 photos from 2 albums", visible);
   await expect(results(page)).toHaveCount(150);
   await expect(page.getByRole("button", { name: "Show more results" })).toHaveCount(0);
+});
+
+test("an album without a date is found with the date of its cover, also when the search is the first page", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`${origin}/search?q=trip`);
+  await expect(page.locator(".album-row", { hasText: "Trip" })).toContainText("December 2025");
 });
 
 test("filters are labels and part of the address, for Back, a refresh and a search in one album", async ({ page }) => {

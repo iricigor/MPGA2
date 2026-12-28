@@ -53,6 +53,12 @@ class PhotoSearchTest {
         waitFor(hasText("1 photo from 1 album"))
         scrollTo(hasContentDescription("Lake in the fog.jpg"))
 
+        // An album without a date shows that of its cover, as in the list of albums.
+        scrollTo(hasContentDescription("Clear search"))
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        search("SARAC")
+        scrollTo(hasText("Autumn in Šarac") and hasText("October 2025", substring = true))
+
         scrollTo(hasContentDescription("Clear search"))
         compose.onNodeWithContentDescription("Clear search").performClick()
         compose.onNodeWithText("Filters").performScrollTo().performClick()
