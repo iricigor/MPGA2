@@ -1,0 +1,39 @@
+name: Task
+description: Describe a task that belongs to an epic.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every task must belong to an epic. Use the Backlog epic (#167) if no other epic fits.
+        Enter the epic below, then add this task as a GitHub sub-issue of that epic after creation.
+        A reference in the description does not create the parent relationship automatically.
+  - type: input
+    id: epic
+    attributes:
+      label: Epic
+      description: Issue number or URL of the parent epic.
+      placeholder: "#167"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description and scope
+      description: Describe the change, why it is needed, and what is out of scope. Specify web, Android, or both where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: List measurable acceptance criteria.
+      placeholder: |
+        - [ ] Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Link any tasks that must be completed first, or write "None".
