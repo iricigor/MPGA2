@@ -292,6 +292,12 @@ not edit your account or change any role.
   confirmation, then shows what happened in each album and can retry the ones that failed.
   Where the person already has access, nothing changes, including the role. Albums created
   later are not included.
+- **Who has access:** this page in the sidebar lists everybody in the albums where you are
+  Contributor or Admin, each person once, with their albums and roles. People are matched by
+  email address. You can filter by name or email, album, role and unused invitations, and open
+  the **People** page of an album to change something. Albums where you are only a Reader are
+  not mentioned. If the people of an album cannot be loaded, the page says which one and
+  offers to retry.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
 show uploaders, the slideshow settings, whether you want the map, whether **On this day**
@@ -1250,7 +1256,7 @@ pending file cleanup separately from removal from the gallery. **Details** has t
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
 for exact copies before they are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
-one person can be added to several albums at once there too.
+one person can be added to several albums at once there too. **Who has access** is in the menu.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
 there too and open in a dialog for editing. **Edit photo** in the **More** menu of a photo has

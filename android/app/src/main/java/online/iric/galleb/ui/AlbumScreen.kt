@@ -56,6 +56,7 @@ import online.iric.galleb.ui.theme.palette
  * The photos of an album, or the photo that the user is looking at.
  *
  * @param linkedPhoto the ID of the photo to open first.
+ * @param startTab the part of the album to show first.
  * @param onPhoto opens a photo in another album.
  */
 @Composable
@@ -66,6 +67,7 @@ fun AlbumScreen(
     menu: MenuState,
     linkedPhoto: String?,
     linkedPerson: String?,
+    startTab: AlbumTab,
     onPhoto: (LinkedPhoto) -> Unit,
     onPersonElsewhere: (PersonPlace) -> Unit,
     onAlbum: (albumId: String, photoId: String) -> Unit,
@@ -83,7 +85,7 @@ fun AlbumScreen(
         if (id != null) gallery.observeAlbum(id) { album.reload() }
         onDispose { if (id != null) gallery.observeAlbum(id, null) }
     }
-    var tab by rememberSaveable { mutableStateOf(if (linkedPerson == null) AlbumTab.Photos else AlbumTab.Faces) }
+    var tab by rememberSaveable { mutableStateOf(startTab) }
     LifecycleStartEffect(album) {
         album.page.refresh()
         if (tab == AlbumTab.Activity) album.activity.refresh()

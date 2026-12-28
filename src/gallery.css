@@ -2434,6 +2434,59 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   color: var(--text);
 }
 
+.access-filters {
+  margin-top: 16px;
+}
+
+.access-problem {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+
+.access-problem:not(:empty) {
+  margin-bottom: 16px;
+}
+
+.access-problem .is-error {
+  color: var(--error);
+}
+
+.access-list {
+  max-width: 1000px;
+}
+
+.access-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.access-list .user-details {
+  align-content: start;
+  padding-top: 10px;
+}
+
+.access-list ul > li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.access-list .back-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.access-list + p {
+  margin-top: 16px;
+}
+
 /* Activity */
 
 /* A border stays visible where forced colors remove backgrounds. */
@@ -3058,6 +3111,10 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
   .user-list li {
     flex-wrap: wrap;
+  }
+
+  .access-list > li {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .user-details {
