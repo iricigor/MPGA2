@@ -60,6 +60,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Large photo view:** a photo opens in a dark viewer with a filmstrip, photo information, and arrows for the next and previous photo. It can be opened full size, or full screen with nothing but the photo.
 - **Web and Android:** both offer the same views, dates and permissions, adapted to each platform.
 - **Who uploaded a photo:** members see the name and picture of the person who uploaded a photo, on the photo and in its information, where the upload time is shown too. Each person chooses per device whether the photo shows it on hover or focus, always or never, and whether their own photos show it. People who left the album are still named, without their email address. When nobody was recorded, the information says "Unknown".
+- **Reactions and comments:** every member of an album, including Readers, can give a photo one reaction, a like or one of a few fixed emoji, and write comments of up to 1,000 characters. Choosing the same reaction again removes it. Members see the totals and who reacted. Comments are plain text in one list, oldest first. People can edit and delete their own comments, and an edited comment says so. Admins can delete any comment but not change it. Both are in the photo information; the album shows only small totals on photos that have any, and full screen stays free of them. They stay with a photo in the recycle bin and return when it is restored. Comments and reactions of people who left the album stay with their name.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 
 ## Planned for a future version (v2+)
@@ -67,7 +68,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Installation flexibility:** ability to decouple and separately host the storage and API components.
 - **Advanced features:**
   - EXIF metadata filtering
-  - Social interactions
+  - Replies, mentions and notifications for comments
   - Built-in image editing tools
 
 ## Open questions
