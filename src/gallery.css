@@ -445,6 +445,10 @@ body.gallery-open {
   overflow-wrap: anywhere;
 }
 
+.album-facts + .toolbar {
+  margin-top: 20px;
+}
+
 .album-description {
   max-width: 70ch;
   margin-top: 8px;
@@ -1607,7 +1611,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   padding: 0 12px;
   color: inherit;
   background: none;
-  border: 1px dashed var(--border);
+  border: 1px dashed var(--control-border);
   border-radius: 16px;
   font: inherit;
   font-size: 0.875rem;
@@ -2298,9 +2302,29 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 }
 
 @media (max-width: 560px) {
+  /* The name has its own line, because the actions need the whole width. */
   .viewer-bar {
+    flex-wrap: wrap;
     gap: 0;
-    padding: 8px 8px 8px 16px;
+    justify-content: space-between;
+    padding: 8px 4px 4px;
+  }
+
+  .viewer-caption {
+    flex-basis: 100%;
+    padding: 0 12px;
+  }
+
+  :is(.viewer-bar, .slideshow-controls) .viewer-button {
+    padding: 0;
+  }
+
+  .slideshow-controls {
+    gap: 0;
+  }
+
+  .slideshow-controls .segmented label {
+    padding-inline: 8px;
   }
 
   /* The panel shows a long file name in full. */

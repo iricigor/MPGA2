@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
-import { ValidationError } from "../src/store.ts";
+import { DescriptionConflict, ValidationError } from "../src/store.ts";
 import { apiOrigin } from "../src/api-origin.ts";
 
 test("only standalone HTTPS Function App origins or the local proxy are accepted", () => {
@@ -372,4 +372,85 @@ test("photo dates are saved in groups of 50, and an older service explains why i
   supported = false;
   await assert.rejects(async () => store.setPhotoDate("one", ["p0"], ""), /cannot save photo dates yet/);
   assert.equal(store.album("one")?.photos[0].date, "1999-07");
+});
+
+const described = { id: "p1", name: "a.jpg", caption: "Hills", tags: ["Alps", 7], descriptionVersion: 3, canDescribe: true, favorite: false };
+
+/** A service that keeps captions, tags and favorites, or an older one that has never heard of them. */
+function describingService(t: import("node:test").TestContext, modern = true) {
+  const calls: string[] = [];
+  const service = { photo: modern ? described : { id: "p1", name: "a.jpg" }, calls, status: 200, code: "" };
+  t.mock.method(globalThis, "fetch", async (url: unknown, options?: RequestInit) => {
+    const path = String(url).slice("/api".length);
+    if (options?.method !== "GET" && options?.method) {
+      calls.push([options.method, path, options.body].filter(Boolean).join(" "));
+      if (service.status !== 200) return Response.json({ error: "Refused.", code: service.code }, { status: service.status });
+      return Response.json(path.endsWith("/favorite") ? { favorite: options.method === "PUT" } : { photo: service.photo, album: { ...album, etag: "v2" } });
+    }
+    if (path === "/albums") return Response.json({ items: [album], cursor: null, canCreate: true, ...(modern && { favorites: true }) });
+    if (path === "/albums/one") return Response.json(album);
+    if (path.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    if (path.endsWith("/photos")) return Response.json({ items: [service.photo], cursor: null });
+    if (path === "/favorites") return Response.json({ items: [], cursor: "more" });
+    if (path === "/favorites?cursor=more") {
+      return Response.json({ items: [{ ...service.photo, favorite: true, albumId: "one", albumTitle: "Album" }], cursor: null });
+    }
+    return Response.json({ ...service.photo, properties: [] });
+  });
+  return service;
+}
+
+test("a caption is saved over the version that was shown, and a newer one is reported instead of replaced", async (t) => {
+  const service = describingService(t);
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  assert.deepEqual(store.album("one")?.photos[0].tags, ["Alps"]);
+
+  service.photo = { ...described, caption: "Theirs", descriptionVersion: 4 };
+  Object.assign(service, { status: 412, code: "description_changed" });
+  await assert.rejects(async () => store.describePhoto("one", "p1", { caption: "Mine", tags: [] }, 3),
+    (error: unknown) => error instanceof DescriptionConflict && error.latest.caption === "Theirs" && error.latest.descriptionVersion === 4);
+  assert.equal(store.album("one")?.photos[0].caption, "Theirs");
+
+  Object.assign(service, { status: 503, code: "" });
+  await assert.rejects(async () => store.describePhoto("one", "p1", { caption: "Mine", tags: [] }, 4), /Refused/);
+  service.photo = { ...described, caption: "Mine", descriptionVersion: 5 };
+  service.status = 200;
+  await store.describePhoto("one", "p1", { caption: "Mine", tags: ["Sea"] }, 4);
+  assert.equal(store.album("one")?.photos[0].caption, "Mine");
+  assert.equal(store.album("one")?.etag, "v2");
+  assert.equal(service.calls.at(-1), 'PUT /albums/one/photos/p1/description {"caption":"Mine","tags":["Sea"],"version":4}');
+});
+
+test("favorites are read page by page and change together with the photo in its album", async (t) => {
+  const service = describingService(t);
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  assert.equal(store.hasFavorites!(), true);
+  await store.setFavorite("one", "p1", true);
+  assert.equal(store.album("one")?.photos[0].favorite, true);
+  await store.loadFavorites!();
+  assert.deepEqual(store.favorites().map(({ id, albumId, albumTitle }) => [id, albumId, albumTitle]), [["p1", "one", "Album"]]);
+
+  service.status = 503;
+  await assert.rejects(async () => store.setFavorite("one", "p1", false), /Refused/);
+  assert.equal(store.favorites().length, 1);
+  service.status = 200;
+  await store.setFavorite("one", "p1", false);
+  assert.deepEqual(store.favorites(), []);
+  assert.equal(store.album("one")?.photos[0].favorite, false);
+  assert.deepEqual(service.calls, ["PUT", "DELETE", "DELETE"].map((method) => `${method} /albums/one/photos/p1/favorite`));
+  store.dispose?.();
+});
+
+test("an older service without captions, tags and favorites leaves them out", async (t) => {
+  describingService(t, false);
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  const { caption, tags, canDescribe, favorite } = store.album("one")!.photos[0];
+  assert.deepEqual({ caption, tags, canDescribe, favorite }, { caption: undefined, tags: undefined, canDescribe: undefined, favorite: undefined });
+  assert.equal(store.hasFavorites!(), false);
 });
