@@ -81,6 +81,8 @@ function albumDto(album, member) {
     responses: require("./responses").responseOptions,
     // Tells clients that the album has a list of activity, and for how long.
     activityDays,
+    // Tells clients that photos can be moved to another album, and how many at once.
+    movePhotos: require("./moves").maxPhotos,
   };
 }
 
@@ -341,6 +343,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });
       }
+    } else if (!albumId && resource === "search") {
+      if (method === "GET") {
+        return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
+      }
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
@@ -353,7 +359,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         }
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
           // Tells clients that this service has favorites.
-          favorites: true };
+          favorites: true,
+          // Tells clients that they can search the photos of their albums.
+          search: true };
       }
       if (method === "POST") {
         const eligible = await canCreate(identity);
@@ -411,7 +419,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return require("./responses").responseRoute(request, identity,
         { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
     } else if (resource === "activity") {
-      return activity().activityRoute(request, identity, { table, people, access, findPhoto, page, body, albumDto });
+      return activity().activityRoute(request, identity, { table, people, access, liveAlbum, memberFor, findPhoto, page, body, albumDto });
+    } else if (resource === "move" && method === "POST" && !recordId) {
+      return require("./moves").movePhotos(albumId, await body(request), identity,
+        { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover" && method === "PUT" && !recordId) {
@@ -441,7 +452,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       const { variant } = request.params;
       if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
       const photo = await readyPhoto(albumId, recordId, Boolean(variant));
-      if (!photo) throw new ApiError(404, "Photo not found.");
+      if (!photo) throw await require("./moves").missingPhoto(albumId, recordId, identity, { findPhoto, liveAlbum, memberFor });
       return variant ? media.link(photo.blobPrefix, variant) : (await photoDtos(albumId, [photo], member, identity))[0];
     } else if (resource === "users") {
       const { album, member: admin } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
@@ -497,7 +508,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (result?.etag) headers.ETag = result.etag;
       return { status: result === null ? 204 : request.method === "POST" ? 201 : 200, headers, ...(result === null ? {} : { jsonBody: result }) };
     } catch (error) {
-      if (error instanceof ApiError) return { status: error.status, headers, jsonBody: { error: error.message, field: error.field, code: error.code } };
+      if (error instanceof ApiError) return { status: error.status, headers, jsonBody: {
+        error: error.message, field: error.field, code: error.code, ...(error.movedTo && { movedTo: error.movedTo }),
+      } };
       const status = error.statusCode;
       if ([409, 412].includes(status)) {
         return { status, headers, jsonBody: { error: status === 409 ? "A duplicate membership or concurrent change occurred. Reload before retrying." : "The album or membership changed. Reload before retrying." } };

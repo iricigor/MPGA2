@@ -1,6 +1,7 @@
 import { el } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
+import type { IconName } from "./icons";
 import { loadMedia } from "./media";
 import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources } from "./photo-dates";
@@ -21,14 +22,29 @@ export interface PhotoSelection {
   promptDismissed: boolean;
 }
 
-/** Photos by month, with display options and date correction. */
-export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOpen, onChangeDate, onPeriod }: {
+/** Something to do with the selected photos. */
+export interface SelectionAction {
+  readonly label: string;
+  readonly icon: IconName;
+  /** Receives the photos in the order shown. */
+  readonly run: (photoIds: readonly string[]) => void;
+}
+
+/** Photos by month, with display options and a selection. */
+export function createPhotoGrid({
+  photos, dateOf, canEdit, actions = [], selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
+}: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
+  /** Whether dates can be corrected. */
   canEdit: boolean;
+  /** What else can be done with selected photos. */
+  actions?: readonly SelectionAction[];
   selection: PhotoSelection;
   /** Loads a thumbnail once it comes near the visible area. */
   load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  /** Shapes known from their images, for a page that builds its grid more than once. */
+  ratios?: Map<string, number>;
   onOpen: (photoId: string) => void;
   onChangeDate: (photoIds: readonly string[]) => void;
   /** Reports the month being looked at. */
@@ -40,11 +56,14 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
   const buttons = new Map<string, HTMLButtonElement>();
   const known = new Set(photos.map(({ id }) => id));
   for (const id of selection.ids) if (!known.has(id)) selection.ids.delete(id);
-  if (!canEdit) selection.active = false;
+  const canSelect = canEdit || actions.length > 0;
+  if (!canSelect) selection.active = false;
+  const order = periods.flatMap(({ items }) => items.map(({ id }) => id));
+  let anchor: string | undefined;
+  let shiftHeld = false;
 
   const groups = el("div", { className: "photo-groups" });
   const stars = new Map<string, HTMLElement>();
-  const ratios = new Map<string, number>();
   let layoutFrame = 0;
 
   function layOut(): void {
@@ -79,10 +98,9 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
     stars.set(photo.id, star);
     const button = el("button", {
       type: "button", className: "photo-button",
-      onclick: () => {
+      onclick: (event) => {
         if (!selection.active) return onOpen(photo.id);
-        if (!selection.ids.delete(photo.id)) selection.ids.add(photo.id);
-        showSelection();
+        choose(photo.id, event.shiftKey || (event.detail === 0 && shiftHeld));
       },
     }, mark, ...uploaderBadge(photo), el("span", { className: "photo-marks" }, star, ...responsesBadge(photo)));
     button.dataset.photoId = photo.id;
@@ -153,7 +171,7 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
       el("div", { className: "period-header" },
         el("h2", { tabIndex: -1 }, label),
         el("span", { className: "muted" }, String(items.length), ...(hint ? [` · ${hint}`] : [])),
-        ...(canEdit ? [all] : [])),
+        ...(canSelect ? [all] : [])),
       el("ul", { className: "photo-grid" }, ...items.map(photoItem)));
     section.dataset.period = key;
     return section;
@@ -163,16 +181,18 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
 
   const total = el("p", { className: "selection-count" });
   total.setAttribute("aria-live", "polite");
-  const change = el("button", {
-    type: "button", className: "button primary", onclick: () => onChangeDate([...selection.ids]),
-  }, "Change date");
+  const rangeHint = el("span", { className: "selection-hint muted" }, "Hold Shift for a range");
+  const actionButtons = [
+    ...(canEdit ? [{ label: "Change date", icon: "calendar", run: onChangeDate } as const] : []), ...actions,
+  ].map(({ label, icon: glyph, run }) => el("button", {
+    type: "button", className: "button", onclick: () => run(order.filter((id) => selection.ids.has(id))),
+  }, icon(glyph), el("span", {}, label)));
   const bar = el("div", { className: "selection-bar" },
-    total,
-    change,
-    el("button", {
-      type: "button", className: "button", onclick: () => { for (const id of known) selection.ids.add(id); showSelection(); },
-    }, "Select all"),
-    el("button", { type: "button", className: "button", onclick: () => select(false) }, "Done"));
+    el("div", { className: "selection-choice" },
+      el("div", {}, total, rangeHint),
+      el("button", { type: "button", className: "button quiet", onclick: selectAll }, "Select all"),
+      el("button", { type: "button", className: "button quiet", onclick: () => select(false) }, "Done")),
+    el("div", { className: "selection-actions" }, ...actionButtons));
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "Selected photos");
 
@@ -189,7 +209,7 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
       onclick: () => {
         for (const { id } of uncertain) selection.ids.add(id);
         select(true);
-        change.focus();
+        actionButtons[0].focus();
       },
     }, "Set a date"),
     el("button", {
@@ -201,8 +221,27 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
       },
     }, "Not now"));
 
+  /** Chooses or clears one photo, or everything from the last one to it. */
+  function choose(id: string, range: boolean): void {
+    const from = range && anchor ? anchor : id;
+    const wanted = from === id ? !selection.ids.has(id) : selection.ids.has(from);
+    const [first, last] = [order.indexOf(from), order.indexOf(id)].sort((a, b) => a - b);
+    for (const each of order.slice(first, last + 1)) {
+      if (wanted) selection.ids.add(each);
+      else selection.ids.delete(each);
+    }
+    anchor = id;
+    showSelection();
+  }
+
+  function selectAll(): void {
+    for (const id of order) selection.ids.add(id);
+    showSelection();
+  }
+
   function select(active: boolean): void {
     selection.active = active;
+    anchor = undefined;
     if (!active) selection.ids.clear();
     showSelection();
     if (!active) start.focus({ preventScroll: true });
@@ -217,7 +256,8 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
     }
     bar.hidden = !selection.active;
     total.textContent = selection.ids.size ? `${selection.ids.size} selected` : "Choose photos";
-    change.disabled = selection.ids.size === 0;
+    rangeHint.hidden = selection.ids.size > 0;
+    for (const button of actionButtons) button.disabled = selection.ids.size === 0;
     prompt.hidden = !canEdit || selection.active || selection.promptDismissed || uncertain.length === 0;
   }
   showSelection();
@@ -231,7 +271,7 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
     ...periodJump(groups, periods),
     segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
       (next) => { shape.value = next; display(); }),
-    ...(canEdit ? [start] : []));
+    ...(canSelect ? [start] : []));
 
   let frame = 0;
   let jumping = 0;
@@ -248,12 +288,19 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
     element: el("div", {
       className: "photos-view",
       onkeydown: (event) => {
-        if (event.key !== "Escape" || !selection.active) return;
+        shiftHeld = event.shiftKey;
+        if (!selection.active) return;
+        if (event.key === "Escape") select(false);
+        else if (event.key.toLowerCase() === "a" && (event.ctrlKey || event.metaKey)) selectAll();
+        else return;
         event.preventDefault();
-        select(false);
       },
+      // The space bar presses a button when it is released.
+      onkeyup: (event) => { if (event.key === "Shift") shiftHeld = false; },
     }, prompt, toolbar, groups, bar),
     reportPeriod,
+    /** Gives the photos their places at once, for a page that then scrolls to one of them. */
+    layOut,
     jump(key: string): void {
       // The last months may be too short to reach the top, so say which one was chosen.
       jumping = performance.now() + 1000;
@@ -271,7 +318,9 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
       marks?.querySelector(".photo-counts")?.remove();
       marks?.append(...responsesBadge(photo));
     },
-    /** Ends selection after its date was saved; the grid is new by then. */
+    /** The chosen photos are taken care of. */
+    endSelection: () => select(false),
+    /** Keeps the focus here after an action ended the selection; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),
     dispose(): void {
       cancelAnimationFrame(frame);

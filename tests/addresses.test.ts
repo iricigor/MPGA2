@@ -40,6 +40,8 @@ test("sign-in returns once to the album, photo or favorites, and only to those",
 
   keepDestination("/favorites");
   assert.equal(takeDestination(), "/favorites");
+  keepDestination("/search?q=%C5%A0arac&tag=Lake&next=https://evil.example/");
+  assert.equal(takeDestination(), "/search?q=%C5%A0arac&tag=Lake");
 
   keepDestination(`/albums/${album}`);
   keepDestination("/");

@@ -22,6 +22,7 @@ import online.iric.galleb.auth.AuthStatus
 import online.iric.galleb.auth.Authentication
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SignInResult
+import online.iric.galleb.gallery.GalleryLink
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -76,6 +77,10 @@ class FakeGallery(
     @Volatile
     var canViewStorage = false
 
+    /** Whether the gallery service can search for photos. */
+    @Volatile
+    var hasSearch = false
+
     @Volatile
     var storageAnswer = Answer(200, """{"measuredAt":"2026-12-27T12:00:00Z","albums":[],
         "blobs":{"original":0,"preview":0,"thumbnail":0,"total":0},
@@ -97,6 +102,10 @@ class FakeGallery(
     /** The photos of the album "split" that are identical, by ID. */
     @Volatile
     var identicalPhotos = emptySet<Int>()
+
+    /** Where photos that left the album "weekend" are now, by their old ID. Null is for an album that nobody may name. */
+    @Volatile
+    var movedPhotos = emptyMap<String, GalleryLink?>()
 
     /** Nobody was recorded for the other photos. */
     private val uploaders = mapOf(
@@ -127,7 +136,11 @@ class FakeGallery(
         }
         requests += chain.request()
         val path = url.pathSegments.drop(1)
-        val answer = onlyAnswer ?: responses?.answer(path, chain.request()) ?: if (chain.request().method == "GET") answer(path) else mutate(path, chain.request())
+        val answer = onlyAnswer ?: responses?.answer(path, chain.request()) ?: when {
+            path == listOf("search") && hasSearch -> Answer(200, found(url))
+            chain.request().method == "GET" -> answer(path)
+            else -> mutate(path, chain.request())
+        }
         return response.code(answer.status).body(answer.body.toResponseBody("application/json".toMediaType())).build()
     }
 
@@ -136,19 +149,14 @@ class FakeGallery(
         val album = path.getOrNull(1)
         val photo = path.getOrNull(3)
         val body = when (path.size) {
-            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canCreate":${role != "Reader"},"canViewStorage":$canViewStorage}"""
+            1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canCreate":${role != "Reader"},"canViewStorage":$canViewStorage,"search":$hasSearch}"""
             2 -> albums[album]
             3 -> {
                 if (path[2] == "users") {
                     """{"items":[{"id":"self","name":"Ada","email":"ada@example.com","role":"$role","isSelf":true,"etag":"u1"},
                         {"id":"other","name":"Other","email":"other@example.com","role":"Reader","isSelf":false,"etag":"u2"}],"cursor":null}"""
                 } else {
-                    val photos = if (album == "split") (1..photoCount).filter { it.toString() !in removedPhotos }.map {
-                        """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},
-                            "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}",
-                            "digest":"${if (it in identicalPhotos) "same" else it}",
-                            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[it]}${responses?.counts("$it").orEmpty()}}"""
-                    } else emptyList()
+                    val photos = if (album == "split") currentPhotos().map { "{${photo(it)}}" } else emptyList()
                     val binned = removedPhotos.filter { album == "split" }.map {
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":true,"contentType":"image/jpeg","deletedBy":"Ada",
                             "deletedAt":"2100-01-01T00:00:00.000Z","expiresAt":"2100-01-31T00:00:00.000Z"}"""
@@ -157,7 +165,10 @@ class FakeGallery(
                 }
             }
 
-            4 -> """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
+            4 -> if (album == "weekend" && photo in movedPhotos) {
+                val target = movedPhotos[photo]?.let { ""","movedTo":{"albumId":"${it.albumId}","photoId":"${it.photoId}"}""" }
+                return Answer(404, """{"error":"This photo was moved.","code":"photo_moved"${target.orEmpty()}}""")
+            } else """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
                 "date":"${photoDates[photo].orEmpty()}",
                 "properties":[["Camera","Pixel 9"],["GPS position","43.508133, 16.440193"]]}"""
             else -> {
@@ -166,6 +177,24 @@ class FakeGallery(
             }
         }
         return if (body == null) Answer(404, """{"error":"Album not found."}""") else Answer(200, body)
+    }
+
+    private fun currentPhotos() = (1..photoCount).filter { it.toString() !in removedPhotos }
+
+    private fun photo(number: Int) =
+        """"id":"$number","name":"IMG_$number.jpg","canDelete":${role == "Admin" || role == "Contributor" && number == 1},
+            "contentType":"image/jpeg","date":"${photoDates["$number"].orEmpty()}",
+            "digest":"${if (number in identicalPhotos) "same" else number}",
+            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[number]}${responses?.counts("$number").orEmpty()}"""
+
+    /** Looks for a file name in the album "split", which takes two steps. */
+    private fun found(url: HttpUrl): String {
+        val isFirst = url.queryParameter("cursor") == null
+        val half = photoCount / 2
+        val progress = """"checked":${if (isFirst) half else photoCount - half},"cursor":${if (isFirst) "\"half\"" else null}"""
+        if (url.queryParameter("choices") != null) return """{"tags":[],"cameras":["Pixel 9"],"uploaders":[],$progress}"""
+        val photos = currentPhotos().filter { (it <= half) == isFirst && "IMG_$it.jpg".contains(url.queryParameter("q").orEmpty()) }
+        return """{"items":[${photos.joinToString { """{${photo(it)},"albumId":"split","albumTitle":"Summer in Split"}""" }}],$progress}"""
     }
 
     private fun mutate(path: List<String>, request: okhttp3.Request): Answer {

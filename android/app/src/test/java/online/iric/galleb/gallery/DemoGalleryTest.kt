@@ -199,11 +199,49 @@ class DemoGalleryTest {
     @Test
     fun `opens with photos from several people`() = runBlocking {
         val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val album = samples.albumListing().items.single().id
+        val album = samples.albumListing().items.first { it.title == "Sample weekend" }.id
         val uploaders = samples.photos(album).map { it.uploader?.name }
         assertEquals(setOf("Nora Sample", "Luka Sample", "Demo Admin", null), uploaders.toSet())
         assertEquals(samples.members(album).filter { !it.isPending }.map { it.name }.toSet(), uploaders.filterNotNull().toSet())
         assertEquals(listOf(samples.self), samples.photos(album).mapNotNull { it.uploader }.filter { it.isSelf })
+    }
+
+    @Test
+    fun `moves photos with their details, and leaves the reactions behind`() = runBlocking {
+        val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
+        val (weekend, autumn) = listOf("Sample weekend", "Autumn in Šarac").map { title ->
+            samples.albumListing().items.single { it.title == title }.id
+        }
+        val before = samples.photos(weekend)
+        val lake = before.first { it.name == "Lakeside.jpg" }
+        val hills = before.first { it.name == "Morning hills.jpg" }
+        samples.setCover(weekend, lake.id)
+
+        val done = samples.movePhotos(weekend, listOf(lake.id, hills.id, "unknown"), autumn)
+        assertEquals(
+            mapOf(lake.id to PhotoOutcome.Done, hills.id to PhotoOutcome.Done, "unknown" to PhotoOutcome.Skipped(SkipReason.Gone)), done,
+        )
+        assertEquals("asking again changes nothing", PhotoOutcome.Done, samples.movePhotos(weekend, listOf(lake.id), autumn)[lake.id])
+        assertEquals(before - setOf(lake, hills), samples.photos(weekend))
+        assertEquals(samples.photos(weekend).first().id, samples.album(weekend).details?.coverPhotoId)
+        val arrived = samples.photos(autumn).drop(4)
+        assertEquals(setOf("Lakeside.jpg", "Morning hills.jpg"), arrived.map { it.name }.toSet())
+        val moved = arrived.first { it.name == "Lakeside.jpg" }
+        assertEquals(
+            lake.copy(id = moved.id, digest = moved.digest, isFavorite = false, reactionCount = 0, commentCount = 0), moved,
+        )
+        assertTrue(samples.favorites().isEmpty())
+
+        val out = samples.activity(weekend).entries.first()
+        assertEquals(Triple(ActivityType.PhotosMovedOut, 2, "Autumn in Šarac"), Triple(out.type, out.count, out.otherAlbum?.title))
+        val into = samples.activity(autumn).entries.first()
+        assertEquals(Triple(ActivityType.PhotosMovedIn, 2, "Sample weekend"), Triple(into.type, into.count, into.otherAlbum?.title))
+        assertEquals(arrived.map { it.id }.toSet(), into.photoIds.toSet())
+
+        assertEquals(PhotoPlace(autumn, moved.id), failure { samples.photo(weekend, lake.id) }.movedTo)
+        samples.deletePhoto(autumn, moved.id)
+        assertEquals(false to null, failure { samples.photo(weekend, lake.id) }.let { it.isMoved to it.movedTo })
+        assertEquals(400, failure { samples.movePhotos(autumn, listOf(moved.id), autumn) }.status)
     }
 
     @Test

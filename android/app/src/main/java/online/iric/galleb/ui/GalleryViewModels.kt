@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Description
 import online.iric.galleb.gallery.GalleryException
@@ -21,16 +22,18 @@ import online.iric.galleb.gallery.UploadCheck
 import online.iric.galleb.gallery.UploadQueue
 
 /** Keeps the albums and images of one user, until that user signs out. */
-class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
+class GalleryViewModel(val api: GallerySource, context: Context, val downloads: AlbumDownloads) : ViewModel() {
     val isDemo = api is DemoGallery
     val images = photoImageLoader(context, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val favorites = FavoritesController(viewModelScope, api)
+    val search = SearchController(viewModelScope, api)
     val albums = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
             storage.permit(listing.canViewStorage)
             favorites.permit(listing.hasFavorites)
+            search.permit(listing.hasSearch)
             listing.items
         } catch (e: GalleryException) {
             if (!e.problem.isTemporary) storage.permit(false)
@@ -69,7 +72,8 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
         all.map { if (it.id == seen.id) it.copy(details = it.details?.copy(newActivity = seen.details?.newActivity == true)) else it }
     }
 
-    private suspend fun onPhotosChanged(albumId: String) {
+    /** Loads the album again if it is on the screen, and the list of albums. */
+    suspend fun onPhotosChanged(albumId: String) {
         albumRefreshers[albumId]?.invoke()
         albums.reload().join()
     }
@@ -119,6 +123,14 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         if (members.state.value.data != null) members.reload().join()
         if (bin.state.value.data != null) bin.reload().join()
     }
+
+    /** Loads the recycle bin again if it was opened. */
+    suspend fun refreshBin() {
+        if (bin.state.value.data != null) bin.reload().join()
+    }
+
+    /** What the user does with several photos together. */
+    val bulk = BulkController(viewModelScope)
 
     /** Loads the album again, and its activity if the user has looked at that. */
     suspend fun reload() {

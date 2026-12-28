@@ -20,12 +20,16 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,10 +60,10 @@ import online.iric.galleb.ui.theme.palette
 val PHOTO_GAP = 6.dp
 
 /**
- * The photos that an editor chose, to change them together.
+ * The photos that the user chose, to download or change them together.
  *
  * @property ids null while photos open when they are tapped.
- * @property onChange null for users who cannot change photos.
+ * @property onChange null where photos cannot be chosen.
  */
 class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) {
     fun toggle(photo: Photo) {
@@ -243,9 +247,23 @@ private fun ViewOptions(views: ViewSettings) {
     }
 }
 
-/** Takes the place of the usual bar while an editor chooses photos. */
+/**
+ * What the user can do with the chosen photos.
+ *
+ * @property onMove null when the photos cannot move. The same goes for the other actions.
+ */
+class SelectionActions(
+    val onDownload: () -> Unit,
+    val onMove: (() -> Unit)? = null,
+    val onDelete: (() -> Unit)? = null,
+    val onEditTags: (() -> Unit)? = null,
+    val onChangeDate: (() -> Unit)? = null,
+)
+
+/** Takes the place of the usual bar while the user chooses photos. */
 @Composable
-fun SelectionBar(count: Int, onChangeDate: () -> Unit, onDone: () -> Unit) {
+fun SelectionBar(count: Int, actions: SelectionActions, onDone: () -> Unit) {
+    val enabled = count > 0
     BarRow {
         IconAction(R.drawable.close, stringResource(R.string.done), onDone)
         Text(
@@ -253,7 +271,29 @@ fun SelectionBar(count: Int, onChangeDate: () -> Unit, onDone: () -> Unit) {
             Modifier.weight(1f).padding(horizontal = 4.dp).announced(),
             fontWeight = FontWeight.SemiBold,
         )
-        QuietButton(stringResource(R.string.change_date), onChangeDate, enabled = count > 0)
+        IconAction(R.drawable.download, stringResource(R.string.download), actions.onDownload, enabled = enabled)
+        actions.onMove?.let { IconAction(R.drawable.move, stringResource(R.string.move), it, enabled = enabled) }
+        actions.onDelete?.let { IconAction(R.drawable.delete, stringResource(R.string.delete), it, enabled = enabled) }
+        val more = listOf(R.string.edit_tags to actions.onEditTags, R.string.change_date to actions.onChangeDate)
+        if (more.any { it.second != null }) MoreActions(more, enabled)
+    }
+}
+
+@Composable
+private fun MoreActions(actions: List<Pair<Int, (() -> Unit)?>>, enabled: Boolean) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        IconAction(R.drawable.more, stringResource(R.string.more_actions), { isOpen = true }, enabled = enabled)
+        DropdownMenu(isOpen, { isOpen = false }, containerColor = palette.surface) {
+            actions.forEach { (label, onClick) ->
+                if (onClick != null) {
+                    MenuAction(stringResource(label)) {
+                        isOpen = false
+                        onClick()
+                    }
+                }
+            }
+        }
     }
 }
 

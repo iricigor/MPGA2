@@ -1,6 +1,5 @@
 package online.iric.galleb.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,14 +8,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +28,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,10 +38,7 @@ import online.iric.galleb.gallery.CAPTION_LIMIT
 import online.iric.galleb.gallery.Description
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
-import online.iric.galleb.gallery.TAG_LENGTH
 import online.iric.galleb.gallery.TAG_LIMIT
-import online.iric.galleb.gallery.addTags
-import online.iric.galleb.gallery.suggestTags
 import online.iric.galleb.gallery.tagsOf
 import online.iric.galleb.ui.theme.palette
 
@@ -92,33 +84,19 @@ fun DescriptionDialog(
 ) {
     val original = photo.description ?: return
     var caption by rememberSaveable { mutableStateOf(original.caption) }
-    var tags by rememberSaveable { mutableStateOf(ArrayList(original.tags)) }
-    var typed by rememberSaveable { mutableStateOf("") }
+    val known = remember(photos) { tagsOf(photos) }
+    val tags = rememberTagInput(original.tags, known)
     var version by rememberSaveable { mutableIntStateOf(original.version) }
-    var problem by rememberSaveable { mutableStateOf<TagProblem?>(null) }
     val state by model.mutations.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.mutations.clear() }
     val theirs = (state.problem as? Problem.DescriptionChanged)?.latest
     LaunchedEffect(theirs) { if (theirs != null) version = theirs.version }
-    val known = remember(photos) { tagsOf(photos) }
-    val isChanged = caption != original.caption || tags != original.tags || typed.isNotBlank()
-
-    fun add(text: String): Boolean {
-        val next = addTags(tags, text, known)
-        problem = when {
-            next.any { it.length > TAG_LENGTH } -> TagProblem.TooLong
-            next.size > TAG_LIMIT -> TagProblem.TooMany
-            else -> null
-        }
-        if (problem == null) tags = ArrayList(next)
-        return problem == null
-    }
+    val isChanged = caption != original.caption || tags.tags != original.tags || tags.typed.isNotBlank()
 
     fun save() {
-        if (!add(typed)) return
-        typed = ""
+        if (!tags.take()) return
         model.mutations.run(onSuccess = onClose) {
-            model.describe(photo.id, Description(caption, tags, version))
+            model.describe(photo.id, Description(caption, tags.tags, version))
             false
         }
     }
@@ -146,54 +124,10 @@ fun DescriptionDialog(
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     minLines = 3,
                 )
-                OutlinedTextField(
-                    typed,
-                    {
-                        val end = it.lastIndexOf(',')
-                        typed = if (end >= 0 && add(it.take(end))) it.drop(end + 1).trimStart() else it
-                        if (end < 0) problem = null
-                    },
-                    Modifier.fillMaxWidth(),
+                TagField(
+                    tags, stringResource(R.string.tags), stringResource(R.string.tags_advice, TAG_LIMIT),
                     enabled = !state.busy,
-                    label = { Text(stringResource(R.string.tags)) },
-                    supportingText = {
-                        val limit = problem?.limit ?: TAG_LIMIT
-                        Text(stringResource(problem?.text ?: R.string.tags_advice, limit), Modifier.announced())
-                    },
-                    isError = problem != null,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions {
-                        if (typed.isBlank()) defaultKeyboardAction(ImeAction.Done) else if (add(typed)) typed = ""
-                    },
-                    singleLine = true,
                 )
-                val suggestions = remember(known, tags, typed) { suggestTags(known, tags, typed) }
-                if (suggestions.isNotEmpty()) {
-                    Column {
-                        MutedText(stringResource(R.string.tag_suggestions))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            suggestions.forEach { tag ->
-                                SuggestionChip({ if (add(tag)) typed = "" }, { Text(tag) }, enabled = !state.busy)
-                            }
-                        }
-                    }
-                }
-                if (tags.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tags.forEach { tag ->
-                            InputChip(
-                                selected = false,
-                                onClick = {
-                                    tags = ArrayList(tags - tag)
-                                    problem = null
-                                },
-                                label = { Text(tag) },
-                                enabled = !state.busy,
-                                trailingIcon = { AppSymbol(R.drawable.close, stringResource(R.string.remove_tag), 18.dp) },
-                            )
-                        }
-                    }
-                }
                 MutationMessage(model.mutations)
                 if (theirs != null) {
                     Text(
@@ -208,9 +142,4 @@ fun DescriptionDialog(
         confirmButton = { Button(enabled = !state.busy, onClick = ::save) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(enabled = !state.busy, onClick = ::close) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-private enum class TagProblem(@StringRes val text: Int, val limit: Int) {
-    TooLong(R.string.tag_too_long, TAG_LENGTH),
-    TooMany(R.string.too_many_tags, TAG_LIMIT),
 }

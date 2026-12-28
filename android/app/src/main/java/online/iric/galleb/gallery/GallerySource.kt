@@ -66,6 +66,21 @@ interface GallerySource {
     suspend fun favorites(): List<Favorite>
 
     /**
+     * Looks through some of the photos in the albums of the user.
+     *
+     * @param query has to be the same for every step of a search.
+     * @param cursor continues after an earlier step.
+     */
+    suspend fun searchPhotos(query: SearchQuery, cursor: String? = null): SearchStep
+
+    /**
+     * Tells what the user can choose in the filters, also step by step.
+     *
+     * @param albumId is empty for all albums.
+     */
+    suspend fun searchChoices(albumId: String, cursor: String? = null): ChoicesStep
+
+    /**
      * Adds a photo.
      *
      * @param batch identifies the photo together with [index], so that trying again does not add it twice.
@@ -75,6 +90,14 @@ interface GallerySource {
 
     /** Moves the photo to the recycle bin of the album. */
     suspend fun deletePhoto(albumId: String, photoId: String): Deletion
+
+    /**
+     * Moves photos to another album, where they get new IDs. Asking for the same again is safe, also when some of the
+     * photos have moved already.
+     *
+     * @param photoIds at most as many as [AlbumDetails.movePhotos].
+     */
+    suspend fun movePhotos(albumId: String, photoIds: List<String>, targetId: String): Map<String, PhotoOutcome>
 
     /** The deleted photos that the user may restore, the latest first. */
     suspend fun recycleBin(albumId: String): List<BinnedPhoto>

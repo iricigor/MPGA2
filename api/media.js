@@ -2,6 +2,8 @@ const { BlobServiceClient, BlobSASPermissions, SASProtocol, generateBlobSASQuery
 const { ManagedIdentityCredential } = require("@azure/identity");
 const { storageTarget } = require("./storage");
 
+const variants = ["original", "preview", "thumbnail"];
+
 function galleryMedia(env) {
   const { local } = storageTarget(env);
   if (!local && !env.GALLERY_IDENTITY_CLIENT_ID) throw new Error("Missing gallery managed identity.");
@@ -26,8 +28,19 @@ function mediaStore(service, local = false) {
         },
       });
     },
+    /** Copies all files of a photo within the storage account. The service keeps their content and headers as they are. */
+    async copy(from, to) {
+      const copies = await Promise.allSettled(variants.map(async (variant) => {
+        const { url } = await this.link(from, variant);
+        const { copyStatus } = await blob(to, variant).syncCopyFromURL(url, { conditions: { ifNoneMatch: "*" } });
+        if (copyStatus !== "success") throw new Error("The storage service did not finish a copy.");
+      }));
+      // All have ended here, so whoever removes the files after a failure misses none.
+      const failed = copies.find(({ status }) => status === "rejected");
+      if (failed) throw failed.reason;
+    },
     async remove(prefix) {
-      for (const variant of ["original", "preview", "thumbnail"]) {
+      for (const variant of variants) {
         await blob(prefix, variant).deleteIfExists();
       }
     },

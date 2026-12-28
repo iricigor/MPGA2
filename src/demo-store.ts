@@ -20,7 +20,7 @@ function ago(days: number, hours: number, minutes: number): string {
   return time.toISOString();
 }
 
-/** The in-memory gallery of the demo, with one album shared by fictional people. */
+/** The in-memory gallery of the demo, with two albums shared by fictional people. */
 export function createDemoStore(signedInUser: Omit<User, "id">) {
   const store = createStore(signedInUser);
   const album = store.createAlbum({
@@ -82,8 +82,48 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { type: "album-renamed", at: ago(2, 21, 10), actor: nora, title: album.title, previousTitle: "Weekend" },
     { type: "member-added", at: ago(1, 20, 15), actor: self, person: mira, role: "Reader" },
   ]);
-  // Hashing is asynchronous, but takes less time than opening the album.
-  for (const sample of store.album(album.id)?.photos ?? []) {
+
+  // A second album, so that there is something to search for across albums, and a place to move photos to.
+  const autumn = store.createAlbum({
+    title: "Autumn in Šarac", description: "More drawn pictures, from a fictional town.", location: "Šarac", date: "",
+  });
+  for (const { name } of [nora, luka]) {
+    store.addUser(autumn.id, {
+      name, email: `${name.split(" ")[0].toLowerCase()}@example.com`, role: "Contributor", pending: false, addedAt: ago(20, 18, 0),
+    });
+  }
+  const autumnUploads = { nora: ago(19, 20, 25), luka: ago(18, 9, 40) };
+  /** Photos of a fictional camera, with the details that a real file would have. */
+  const taken = (name: string, captured: string, camera: string, place: string, uploadedAt: string, svg: string) => {
+    const { date: _, ...added } = photo(name, "", uploadedAt, svg);
+    const details: [string, string][] = [
+      ["File name", name], ["Type", added.file.type], ["Size", `${(added.file.size / 1024).toFixed(1)} KB`],
+      ["Date taken", captured], ["Camera", camera], ...(place ? [["Location", place] as [string, string]] : []),
+    ];
+    return { ...added, captured, camera, hasLocation: place !== "", loadProperties: async () => details };
+  };
+  store.addPhotos(autumn.id, [
+    { ...taken("Road to Šarac.svg", "2025-10-11 09:24", "Samplecam One", "10.00000, -30.00000", autumnUploads.nora,
+      landscape("#d9e4ec", "#fff3c9", "#b07a4a", "#7a5a3a", 1200, 800)), uploader: nora, tags: ["Hills", "Road"] },
+    { ...taken("Chestnut woods.svg", "2025-10-11 15:05", "Samplecam One", "10.00000, -30.00000", autumnUploads.nora,
+      landscape("#f3d9a4", "#fff6dd", "#a3562f", "#5e3a24", 800, 1100)), uploader: nora,
+      caption: "We came home with full pockets.", tags: ["Woods"] },
+    { ...taken("Lake in the fog.svg", "2025-10-12 07:40", "Samplecam Pocket", "", autumnUploads.luka,
+      landscape("#cdd3d6", "#eef0ee", "#94a3a6", "#6f8790", 1200, 700)), uploader: luka,
+      caption: "Somewhere behind this is the other shore.", tags: ["Lake", "Fog"] },
+    { ...photo("Vineyards.svg", "2025-10-12", ago(18, 21, 15),
+      landscape("#f0c9a0", "#ffe2ad", "#8c5a4a", "#6d7a3c", 1200, 800)), tags: ["Hills"] },
+  ]);
+  const autumnPhotos = store.album(autumn.id)!.photos.map(({ id }) => id);
+  store.setActivity(autumn.id, [
+    { type: "photos-added", at: autumnUploads.nora, actor: nora, photoIds: autumnPhotos.slice(0, 2) },
+    { type: "photos-added", at: autumnUploads.luka, actor: luka, photoIds: autumnPhotos.slice(2, 3) },
+    { type: "photos-added", at: ago(18, 21, 15), actor: self, photoIds: autumnPhotos.slice(3) },
+  ]);
+  store.markActivitySeen(autumn.id);
+
+  // Hashing is asynchronous, but takes less time than opening an album.
+  for (const sample of store.albums().flatMap(({ photos }) => photos)) {
     if (sample.file) void fileDigest(sample.file).then((digest) => Object.assign(sample, { digest }));
   }
   return store;

@@ -21,6 +21,8 @@ export interface ActivityEntry {
   readonly previousTitle?: string;
   /** The new album date, or empty when it was removed. */
   readonly date?: string;
+  /** Where moved photos came from or went to. Null when this person is not a member of that album. */
+  readonly album?: { readonly id: string; readonly title: string } | null;
 }
 
 export interface AlbumActivity {
@@ -34,14 +36,17 @@ const togetherMs = 10 * 60_000;
 
 /** What an entry says, or nothing for a kind that only newer versions of this site know. */
 export function describeActivity(entry: ActivityEntry): string {
-  const { type, actor, person, count = 0, role, previousRole, invited, title = "", previousTitle = "", date = "" } = entry;
+  const { type, actor, person, count = 0, role, previousRole, invited, title = "", previousTitle = "", date = "", album } = entry;
   const who = actor.isSelf ? "You" : actor.name || "Someone";
   const whom = person?.isSelf ? "you" : person?.name || "someone";
   const photos = count === 1 ? "1 photo" : `${count} photos`;
+  const elsewhere = album ? `“${album.title}”` : "another album";
   switch (type) {
     case "photos-added": return `${who} added ${photos}`;
     case "photos-binned": return `${who} moved ${photos} to the recycle bin`;
     case "photos-restored": return `${who} restored ${photos} from the recycle bin`;
+    case "photos-moved-out": return `${who} moved ${photos} to ${elsewhere}`;
+    case "photos-moved-in": return `${who} moved ${photos} here from ${elsewhere}`;
     case "member-added": return `${who} added ${whom}${role ? ` as ${role}` : ""}`;
     case "member-joined": return `${who} joined the album`;
     case "member-removed": return invited ? `${who} cancelled the invitation for ${whom}` : `${who} removed ${whom}`;
@@ -53,7 +58,11 @@ export function describeActivity(entry: ActivityEntry): string {
   }
 }
 
-type NewEntry = Omit<ActivityEntry, "id" | "at" | "actor" | "count">;
+type NewEntry = Omit<ActivityEntry, "id" | "at" | "actor" | "count"> & {
+  /** How many photos left the album, where they can no longer be counted. */
+  readonly moved?: number;
+};
+const together = new Set(["photos-binned", "photos-restored", "photos-moved-out", "photos-moved-in"]);
 /** An entry of the demo. It keeps all its photos, because some may be deleted later. */
 export type SampleEntry = NewEntry & { readonly at: string; readonly actor: Uploader };
 
@@ -69,9 +78,13 @@ export function createActivityLog(self: Uploader) {
     add(albumId: string, entry: NewEntry): void {
       const [last, ...older] = of(albumId);
       const at = new Date(Math.max(Date.now(), last ? Date.parse(last.at) + 1 : 0)).toISOString();
-      const moved = entry.type === "photos-binned" || entry.type === "photos-restored";
-      if (moved && last?.type === entry.type && last.actor.isSelf && Date.parse(at) - Date.parse(last.at) <= togetherMs) {
-        albums.set(albumId, [{ ...last, at, photoIds: [...entry.photoIds ?? [], ...last.photoIds ?? []] }, ...older]);
+      if (together.has(entry.type) && last?.type === entry.type && last.album?.id === entry.album?.id && last.actor.isSelf &&
+          Date.parse(at) - Date.parse(last.at) <= togetherMs) {
+        albums.set(albumId, [{
+          ...last, at,
+          ...(entry.photoIds && { photoIds: [...entry.photoIds, ...last.photoIds ?? []] }),
+          ...(entry.moved && { moved: entry.moved + (last.moved ?? 0) }),
+        }, ...older]);
       } else albums.set(albumId, [{ ...entry, at, actor: self, id: String(nextId++) }, ...of(albumId)]);
     },
 
@@ -83,8 +96,8 @@ export function createActivityLog(self: Uploader) {
     read(albumId: string, photos: readonly Photo[], binned: readonly Photo[]): AlbumActivity {
       const shown = new Set(photos.map(({ id }) => id));
       const kept = new Set([...shown, ...binned.map(({ id }) => id)]);
-      const entries = of(albumId).flatMap(({ photoIds, ...entry }): ActivityEntry[] => {
-        if (!photoIds) return [entry];
+      const entries = of(albumId).flatMap(({ photoIds, moved, ...entry }): ActivityEntry[] => {
+        if (!photoIds) return [moved ? { ...entry, count: moved } : entry];
         const remaining = photoIds.filter((id) => kept.has(id));
         return remaining.length
           ? [{ ...entry, count: remaining.length, photoIds: remaining.filter((id) => shown.has(id)).slice(0, 4) }] : [];

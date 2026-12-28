@@ -67,6 +67,7 @@ class Header(
  * The frame of a page, which loads again when pulled down.
  *
  * @param isLoaded whether the [items] are there.
+ * @param grid changes the part of the page that scrolls.
  * @param bar stays above the page.
  * @param top scrolls away together with the [items] below it.
  * @param items bring their own space between the rows. They get the width of the page.
@@ -78,6 +79,7 @@ fun GalleryPage(
     columnGap: Dp = 0.dp,
     state: LazyGridState = rememberLazyGridState(),
     isLoaded: Boolean = true,
+    grid: Modifier = Modifier,
     bar: @Composable () -> Unit,
     top: @Composable ColumnScope.() -> Unit,
     items: @Composable (width: Dp) -> LazyGridScope.() -> Unit = { {} },
@@ -109,7 +111,7 @@ fun GalleryPage(
                 key(shownState) {
                     LazyVerticalGrid(
                         columns = columns,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = grid.fillMaxSize(),
                         state = shownState,
                         contentPadding = PaddingValues(start = margin, end = margin, bottom = bottom + 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(columnGap),

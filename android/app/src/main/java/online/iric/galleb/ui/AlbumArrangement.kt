@@ -5,11 +5,16 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.BestDate
 import online.iric.galleb.gallery.Period
+import online.iric.galleb.gallery.SearchQuery
 import online.iric.galleb.gallery.albumDate
 import online.iric.galleb.gallery.byPeriod
+import online.iric.galleb.gallery.fold
+import online.iric.galleb.gallery.searchWords
 
 /** An album of the user. */
-class OwnAlbum(val album: Album, val details: AlbumDetails, val date: BestDate?, val dateLabel: String)
+class OwnAlbum(val album: Album, val details: AlbumDetails, val date: BestDate?, val dateLabel: String) {
+    val texts: List<String> get() = listOf(album.title, details.location, details.description, dateLabel)
+}
 
 /**
  * @property own in the wanted order.
@@ -25,6 +30,13 @@ fun ownAlbums(albums: List<Album>, dateLabel: (BestDate?) -> String): List<OwnAl
     }
 }
 
+/** The albums that a search finds next to the photos, in the order of [own]. Filters are only about photos. */
+fun matchingAlbums(own: List<OwnAlbum>, query: SearchQuery): List<OwnAlbum> {
+    val words = searchWords(query.text)
+    if (words.isEmpty() || query.filters.isNotEmpty()) return emptyList()
+    return own.filter { album -> fold(album.texts.joinToString("\n")).let { text -> words.all { it in text } } }
+}
+
 /** The albums whose title, location, description or date contains the [query]. */
 fun arrangeAlbums(
     albums: List<Album>,
@@ -34,10 +46,8 @@ fun arrangeAlbums(
 ): ArrangedAlbums {
     val words = query.trim()
     val names = Collator.getInstance()
-    val own = ownAlbums(albums, dateLabel).filter { own ->
-        listOf(own.album.title, own.details.location, own.details.description, own.dateLabel)
-            .any { it.contains(words, ignoreCase = true) }
-    }.sortedWith(compareBy(names) { it.album.title })
+    val own = ownAlbums(albums, dateLabel).filter { own -> own.texts.any { it.contains(words, ignoreCase = true) } }
+        .sortedWith(compareBy(names) { it.album.title })
     val periods = byPeriod(own, newestFirst = sort != AlbumSort.Oldest) { it.date?.value }
     return ArrangedAlbums(
         own = if (sort == AlbumSort.Name) own else periods.flatMap { it.items },

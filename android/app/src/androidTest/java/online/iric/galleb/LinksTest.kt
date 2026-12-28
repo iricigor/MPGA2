@@ -129,6 +129,21 @@ class LinksTest {
     }
 
     @Test
+    fun leadsToAPhotoThatMoved() {
+        gallery.movedPhotos = mapOf("7" to GalleryLink("split", "5"), "8" to null)
+        waitFor("Albums")
+        open(GalleryLink("weekend", "8"))
+        waitFor("This photo was moved")
+        compose.onNodeWithText("It is no longer in “Family weekend”, but in an album that you are not a member of.").assertIsDisplayed()
+        compose.onNodeWithText("Open the photo").assertDoesNotExist()
+
+        open(GalleryLink("weekend", "7"))
+        waitFor("It is now in “Summer in Split”.")
+        compose.onNodeWithText("Open the photo").performScrollTo().performClick()
+        waitForPhoto(5)
+    }
+
+    @Test
     fun aPhotoDeletedFromTheViewerIsNoWrongLinkUntilOpenedAgain() {
         waitFor("Albums")
         open(GalleryLink("split", "2"))
