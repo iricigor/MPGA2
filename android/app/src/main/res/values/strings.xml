@@ -916,7 +916,6 @@
     <string name="person_not_changed_untagged">the person is not tagged there any more</string>
     <string name="person_not_changed_gone">no longer in the album</string>
     <string name="person_not_changed_other">not possible</string>
-    <string name="cannot_be_undone">This cannot be undone.</string>
 
     <!-- Links -->
     <string name="copy_link">Copy link</string>
