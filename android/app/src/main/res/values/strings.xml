@@ -378,6 +378,54 @@
     <string name="uploader_self">You</string>
     <string name="uploader_unknown">Unknown</string>
 
+    <!-- Reactions and comments -->
+    <plurals name="reactions">
+        <item quantity="one">%1$d reaction</item>
+        <item quantity="other">%1$d reactions</item>
+    </plurals>
+    <plurals name="comments">
+        <item quantity="one">%1$d comment</item>
+        <item quantity="other">%1$d comments</item>
+    </plurals>
+    <string name="former_member">Former member</string>
+    <string name="former_member_by">a former member</string>
+    <string name="reactions">Reactions</string>
+    <plurals name="reaction_people">
+        <item quantity="one">%1$s, %2$d person</item>
+        <item quantity="other">%1$s, %2$d people</item>
+    </plurals>
+    <string name="reaction_like">Like</string>
+    <string name="reaction_funny">Funny</string>
+    <string name="reaction_wow">Wow</string>
+    <string name="reaction_well_done">Well done</string>
+    <string name="reaction_celebrate">Celebrate</string>
+    <string name="reaction_sad">Sad</string>
+    <string name="reaction_refused">Your reaction was not saved. %1$s</string>
+    <string name="reaction_who">Who reacted</string>
+    <string name="people_shown">People shown</string>
+    <string name="people_hidden">People hidden</string>
+    <string name="comments">Comments</string>
+    <string name="comments_loading">Loading comments…</string>
+    <string name="comments_none">No comments yet.</string>
+    <string name="comments_more">Show more comments</string>
+    <string name="comment_new">Add a comment</string>
+    <string name="comment_post">Post</string>
+    <string name="comment_posted">Comment posted.</string>
+    <string name="comment_edited">Edited</string>
+    <string name="comment_edit">Edit comment</string>
+    <string name="comment_edit_action">Edit</string>
+    <string name="comment_edit_yours">Edit your comment</string>
+    <string name="comment_saved">Comment saved.</string>
+    <string name="comment_length">%1$,d of %2$,d characters</string>
+    <string name="comment_empty">Write a comment first.</string>
+    <string name="comment_too_long">Shorten the comment to %1$,d characters.</string>
+    <string name="comment_delete_yours">Delete your comment</string>
+    <string name="comment_delete_by">Delete the comment by %1$s</string>
+    <string name="comment_delete_title">Delete comment?</string>
+    <string name="comment_delete_text_yours">Your comment will be deleted for everyone in this album. This cannot be undone.</string>
+    <string name="comment_delete_text">The comment by %1$s will be deleted for everyone in this album. This cannot be undone.</string>
+    <string name="comment_deleted">Comment deleted.</string>
+
     <!-- Links -->
     <string name="copy_link">Copy link</string>
     <string name="share_link">Share link</string>

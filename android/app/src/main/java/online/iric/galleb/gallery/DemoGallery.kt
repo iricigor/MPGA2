@@ -39,6 +39,8 @@ class DemoGallery(
     /** The user of the demo, as the one who added a photo. */
     val self = Uploader(newId(), name, isSelf = true)
 
+    override val responses = DemoResponses(self, requirePhoto = ::stored)
+
     /** @property number tells the position in the album, also after the photo was deleted and restored. */
     private class StoredPhoto(private val described: Photo, val number: Int, private val file: Lazy<StoredFile>) {
         val details get() = file.value.details
@@ -95,6 +97,12 @@ class DemoGallery(
         albums += StoredAlbum(newId(), input, listOf(admin()) + others, stored)
     }
 
+    /** Adds what fictional people think about a photo of a sample. */
+    fun addSampleResponses(photoName: String, reactions: List<Reaction>, comments: List<SampleComment> = emptyList()) {
+        val photo = albums.flatMap { it.photos }.first { it.photo.name == photoName }.photo
+        responses.addSamples(photo.id, reactions, comments)
+    }
+
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
         val checked = input.checked()
         return change(album.id) { it.copy(input = checked) }.toAlbum()
@@ -106,6 +114,7 @@ class DemoGallery(
     }
 
     override suspend fun deleteAlbum(album: Album): Deletion {
+        albums.find { it.id == album.id }?.run { responses.forget((photos + bin.map { it.stored }).map { it.photo.id }) }
         albums = albums.filter { it.id != album.id }
         return Deletion()
     }
@@ -141,11 +150,11 @@ class DemoGallery(
         change(albumId) { album -> album.copy(members = album.members.filter { it.id != member.id }) }
     }
 
-    override suspend fun photos(albumId: String): List<Photo> = find(albumId).photos.map { it.photo }
+    override suspend fun photos(albumId: String): List<Photo> = find(albumId).photos.map { responses.counted(it.photo) }
 
     override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails = stored(albumId, photoId).details
 
-    override suspend fun photo(albumId: String, photoId: String): Photo = stored(albumId, photoId).photo
+    override suspend fun photo(albumId: String, photoId: String): Photo = responses.counted(stored(albumId, photoId).photo)
 
     override suspend fun setPhotoDate(albumId: String, photoIds: List<String>, date: String) {
         val parts = date.split("-")
@@ -206,12 +215,15 @@ class DemoGallery(
     override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
         binned(albumId, photoId)
         change(albumId) { album -> album.copy(bin = album.bin.without(photoId)) }
+        responses.forget(listOf(photoId))
         return Deletion()
     }
 
     override suspend fun emptyBin(albumId: String, until: String): Deletion {
         val latest = Instant.parse(until)
-        change(albumId) { album -> album.copy(bin = album.bin.filter { it.deletedAt > latest }) }
+        val (kept, deleted) = find(albumId).bin.partition { it.deletedAt > latest }
+        change(albumId) { album -> album.copy(bin = kept) }
+        responses.forget(deleted.map { it.stored.photo.id })
         return Deletion()
     }
 
@@ -268,6 +280,7 @@ class DemoGallery(
                 coverPhotoId = cover?.photo?.id,
                 createdAt = createdAt,
                 binDays = BIN_DAYS,
+                responses = DemoResponses.RULES,
             ),
         )
     }

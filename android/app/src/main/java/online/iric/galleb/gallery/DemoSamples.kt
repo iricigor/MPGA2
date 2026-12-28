@@ -32,6 +32,21 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
                 .photo("Old postcard.jpg", "1998-07", "2026-08-18T07:06:00Z", uploader = null),
         ),
     )
+    addSampleResponses(
+        "Morning hills.jpg",
+        listOf(Reaction("❤️", luka.asUploader()), Reaction("🎉", nora.asUploader())),
+        listOf(
+            SampleComment(luka.asUploader(), "The colors were exactly like this. Was it really only six o'clock?", "2026-08-16T10:02:00Z"),
+            SampleComment(nora.asUploader(), "Ten past six. You were still asleep in the tent!", "2026-08-16T10:15:00Z"),
+        ),
+    )
+    addSampleResponses("Evening walk.jpg", listOf(Reaction("😮", nora.asUploader())))
+    addSampleResponses(
+        "Lakeside.jpg",
+        listOf(Reaction("❤️", nora.asUploader())),
+        listOf(SampleComment(nora.asUploader(), "Let's go back there next summer.", "2026-08-18T20:31:00Z")),
+    )
+    addSampleResponses("Way home.jpg", listOf(Reaction("😢", luka.asUploader())))
 }
 
 private fun contributor(name: String, email: String) =

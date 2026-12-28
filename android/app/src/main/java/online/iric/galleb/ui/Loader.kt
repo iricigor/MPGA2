@@ -55,5 +55,8 @@ class Loader<T>(
         return refresh()
     }
 
+    /** Changes what is shown, after something smaller than a reload told more. */
+    fun update(change: (T) -> T) = _state.update { load -> load.copy(data = load.data?.let(change)) }
+
     private fun show(data: T) = _state.update { it.copy(data = data) }
 }
