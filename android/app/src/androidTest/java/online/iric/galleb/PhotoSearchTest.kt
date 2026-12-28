@@ -78,6 +78,31 @@ class PhotoSearchTest {
     }
 
     @Test
+    fun aPersonIsFoundInTheirOwnAlbumOnly() {
+        waitFor(hasText("Summer in Split"))
+        signIn.status.value = AuthStatus.SignedOut
+        waitFor(hasText("Continue as demo admin"))
+        compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
+        waitFor(hasText("Sample weekend"))
+        compose.onNodeWithText(FIELD).performScrollTo().performClick()
+        waitFor(hasText("Filters"))
+        compose.onNodeWithText("Filters").performScrollTo().performClick()
+        waitFor(hasText("Person in the photo"))
+        choose("Person in the photo", "Nora (Autumn in Šarac)")
+        waitFor(hasText("1 photo from 1 album"))
+        scrollTo(hasText("Person: Nora (Autumn in Šarac)"))
+        choose("Person in the photo", "Nora (Sample weekend)")
+        waitFor(hasText("3 photos from 1 album"))
+
+        choose("Album", "Sample weekend")
+        waitFor(hasText("Person: Nora"))
+        choose("Album", "Autumn in Šarac")
+        waitFor(hasText("Album: Autumn in Šarac"))
+        compose.waitUntilDoesNotExist(hasText("Person: Nora"), TIMEOUT)
+        waitFor(hasText("4 photos from 1 album"))
+    }
+
+    @Test
     fun staysWithinTheResultsAndReturnsToThem() {
         waitFor(hasText(FIELD))
         compose.onNodeWithText(FIELD).performScrollTo().performClick()
@@ -125,6 +150,14 @@ class PhotoSearchTest {
         val field = compose.onNodeWithContentDescription(FIELD)
         field.performTextInput(words)
         field.performImeAction()
+    }
+
+    private fun choose(filter: String, option: String) {
+        scrollTo(hasText(filter))
+        compose.onNodeWithText(filter).performScrollTo().performClick()
+        val item = hasText(option) and hasAnyAncestor(isPopup())
+        waitFor(item)
+        compose.onNode(item).performScrollTo().performClick()
     }
 
     private fun scrollTo(matcher: SemanticsMatcher) = compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)

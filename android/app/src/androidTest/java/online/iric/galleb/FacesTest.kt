@@ -8,11 +8,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -22,10 +24,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.json.JsonObject
@@ -63,7 +67,7 @@ class FacesTest {
         compose.waitUntilAtLeastOneExists(hasTestTag("face-layer"), TIMEOUT)
         // The third photo is wide and lies in the middle.
         val layer = compose.onNode(hasTestTag("face-layer"))
-        layer.performTouchInput { swipe(center - Offset(60f, 60f), center + Offset(60f, 60f)) }
+        layer.performTouchInput { swipe(center - Offset(40.dp.toPx(), 40.dp.toPx()), center + Offset(40.dp.toPx(), 40.dp.toPx())) }
         waitForDescription("New box")
         compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("Mia")
         waitForDescription("Box of Mia")
@@ -75,7 +79,7 @@ class FacesTest {
         // A tap opens the tag, dragging moves its box.
         layer.performTouchInput { click(center) }
         waitForDescription("Box of Mia")
-        layer.performTouchInput { swipe(center, center + Offset(40f, 0f)) }
+        layer.performTouchInput { swipe(center, center + Offset(40.dp.toPx(), 0f)) }
         val steps = compose.onNodeWithContentDescription("Box of Mia").fetchSemanticsNode().config[SemanticsActions.CustomActions]
         compose.runOnUiThread { steps.single { it.label == "Make larger" }.action() }
         compose.onNodeWithText("Save").performScrollTo().performClick()
@@ -103,7 +107,7 @@ class FacesTest {
         waitFor("Tag people")
         compose.onNode(hasText("Ana") and hasClickAction()).performScrollTo().performClick()
         waitFor("3 photos · Summer in Split")
-        compose.onNodeWithContentDescription("IMG_2.jpg").performScrollTo().performClick()
+        scrollTo(hasContentDescription("IMG_2.jpg")).performClick()
         waitFor("Photo 2 of 3 · Ana · Summer in Split")
         compose.onNodeWithContentDescription("Close").performClick()
         waitFor("← Faces")
@@ -112,7 +116,7 @@ class FacesTest {
     @Test
     fun renamesMergesAndDeletesPeople() {
         openFaces()
-        compose.onNode(hasText("Ivo") and hasText("1 photo")).performScrollTo().performClick()
+        scrollTo(hasText("Ivo") and hasText("1 photo")).performClick()
         waitFor("Rename")
         compose.onNodeWithText("Rename").performScrollTo().performClick()
         waitFor("Rename person")
@@ -147,12 +151,12 @@ class FacesTest {
     private fun openFaces() {
         openAlbum()
         compose.onNode(hasText("Faces") and isTab).performScrollTo().performClick()
-        compose.waitUntilAtLeastOneExists(hasText("Ana") and hasText("2 photos"), TIMEOUT)
+        scrollTo(hasText("Ana") and hasText("2 photos"))
     }
 
     private fun openPhoto(number: Int) {
         openAlbum()
-        compose.onNodeWithContentDescription("IMG_$number.jpg").performScrollTo().performClick()
+        scrollTo(hasContentDescription("IMG_$number.jpg")).performClick()
         waitFor("Photo $number of 3", substring = true)
         if (compose.onAllNodes(hasText("People in this photo")).fetchSemanticsNodes().isEmpty()) {
             compose.onNodeWithContentDescription("Photo information").performClick()
@@ -164,7 +168,15 @@ class FacesTest {
     private fun openAlbum() {
         waitFor("Summer in Split")
         compose.onNode(hasText("Summer in Split")).performClick()
-        waitForDescription("IMG_1.jpg")
+        waitFor("Photos")
+    }
+
+    /** On a small screen, photos and people lie below the visible part, where the grid does not build them. */
+    private fun scrollTo(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        compose.waitUntil(TIMEOUT) {
+            runCatching { compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher) }.isSuccess
+        }
+        return compose.onNode(matcher)
     }
 
     private fun waitFor(text: String, substring: Boolean = false) =
