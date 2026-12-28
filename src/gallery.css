@@ -1,26 +1,39 @@
-/* Nearly neutral surroundings, so that the colors on the page are those of the photos. */
+/* One set of surroundings for every accent: look.css only turns the hues. The two themes have
+   hues of their own, because a tint that is warm on paper may need another one in the dark. */
 body.gallery-open {
-  --page: light-dark(#f5f5f4, #101114);
-  --surface: light-dark(#ffffff, #17191d);
-  --subtle: light-dark(#ebebea, #22252b);
-  --text: light-dark(#1d1e20, #f1f2f4);
-  --muted: light-dark(#57595d, #b1b5bc);
-  --border: light-dark(#dcdcda, #2c3037);
-  --control-border: light-dark(#75777b, #7b818b);
-  --hover: light-dark(#efefee, #22252b);
-  --active: light-dark(#e3e3e2, #2f333a);
+  --font-display: "Playfair Display Variable", Georgia, "Times New Roman", serif;
+  --font-ui: "Manrope Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --light-hue: 250;
+  --dark-hue: 262;
+  --page: light-dark(oklch(0.96 0.017 var(--light-hue)), oklch(0.225 0.038 var(--dark-hue)));
+  --sidebar: light-dark(oklch(0.935 0.026 var(--light-hue)), oklch(0.25 0.043 var(--dark-hue)));
+  --surface: light-dark(oklch(0.99 0.006 var(--light-hue)), oklch(0.275 0.046 var(--dark-hue)));
+  --subtle: light-dark(oklch(0.92 0.03 var(--light-hue)), oklch(0.315 0.05 var(--dark-hue)));
+  --text: light-dark(oklch(0.24 0.035 var(--light-hue)), oklch(0.965 0.012 var(--dark-hue)));
+  --heading: light-dark(oklch(0.27 0.06 var(--light-hue)), oklch(0.97 0.02 var(--dark-hue)));
+  --muted: light-dark(oklch(0.44 0.04 var(--light-hue)), oklch(0.8 0.032 var(--dark-hue)));
+  --border: light-dark(oklch(0.86 0.035 var(--light-hue)), oklch(0.38 0.05 var(--dark-hue)));
+  --control-border: light-dark(oklch(0.54 0.05 var(--light-hue)), oklch(0.65 0.055 var(--dark-hue)));
+  --hover: light-dark(oklch(0.9 0.036 var(--light-hue)), oklch(0.325 0.052 var(--dark-hue)));
+  --active: light-dark(oklch(0.88 0.042 var(--light-hue)), oklch(0.38 0.055 var(--dark-hue)));
   --accent: light-dark(#0b5cad, #7db8f5);
   --accent-hover: light-dark(#084480, #a3cffb);
   --on-accent: light-dark(#ffffff, #0e1c2b);
+  --info-bg: light-dark(oklch(0.93 0.035 var(--light-hue)), oklch(0.32 0.055 var(--dark-hue)));
+  --info-border: light-dark(oklch(0.72 0.08 var(--light-hue)), oklch(0.55 0.08 var(--dark-hue)));
+  /* Photos are judged against a neutral background, whatever the palette. */
+  --stage: #101114;
   display: block;
   padding: 0;
   background: var(--page);
+  font-family: var(--font-ui);
   place-items: normal;
   accent-color: var(--accent);
 }
 
 #gallery {
-  --selected: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --selected: color-mix(in srgb, var(--accent) 20%, var(--surface));
   --bar: 56px;
 }
 
@@ -39,22 +52,32 @@ body.gallery-open {
   display: none !important;
 }
 
+/* The display face counts with old-style figures, which look uneven in dates and headings. */
+#gallery h1,
+:where(#gallery) h2,
+.gallery-brand {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums;
+}
+
 #gallery h1 {
-  flex: 1 1 200px;
+  flex: 1 1 6em;
   min-width: 0;
   margin: 0;
-  font-size: 1.75rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  color: var(--heading);
+  font-size: clamp(2.25rem, 1.6rem + 1.6vw, 3.25rem);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.12;
   overflow-wrap: anywhere;
 }
 
 :where(#gallery) h2 {
   margin: 0;
-  font-size: 1.125rem;
-  font-weight: 650;
-  line-height: 1.35;
+  color: var(--heading);
+  font-size: 1.375rem;
+  font-weight: 550;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
@@ -114,7 +137,7 @@ body.gallery-open {
   height: 100vh;
   height: 100dvh;
   min-width: 0;
-  background: var(--surface);
+  background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
 
@@ -144,7 +167,12 @@ body.gallery-open {
   gap: 10px;
   align-items: center;
   min-width: 0;
-  font-weight: 650;
+  color: var(--heading);
+  /* The sidebar width is fixed, so enlarged text must not push the name past it. */
+  font-size: min(1.5rem, 42px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
 
 .app-icon {
@@ -194,6 +222,21 @@ body.gallery-open {
   font-weight: 600;
 }
 
+/* The open page is unmistakable. A month in view keeps the quieter tint, as it changes while scrolling. */
+.nav-item[aria-current="page"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.nav-item[aria-current="page"]:hover {
+  background: var(--accent-hover);
+}
+
+.nav-item[aria-current="page"] :is(.nav-count, .activity-mark) {
+  color: inherit;
+  border-color: currentColor;
+}
+
 .nav-label {
   flex: 1;
   min-width: 0;
@@ -232,6 +275,7 @@ body.gallery-open {
 .nav-section h2 {
   margin: 0 10px 6px;
   color: var(--muted);
+  font-family: inherit;
   font-size: 0.8125rem;
   font-weight: 600;
 }
@@ -358,7 +402,7 @@ body.gallery-open {
   .sidebar-hidden .gallery-brand {
     flex-direction: column;
     gap: 2px;
-    font-size: 0.75rem;
+    font-size: 0.9375rem;
   }
 
   .sidebar-hidden .gallery-foot {
@@ -523,7 +567,7 @@ progress {
   color: var(--muted);
   background: none;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-bottom: 3px solid transparent;
   border-radius: 6px 6px 0 0;
   font: inherit;
   cursor: pointer;
@@ -535,7 +579,7 @@ progress {
 }
 
 .tabs button[aria-current] {
-  color: var(--text);
+  color: var(--accent);
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
@@ -628,7 +672,8 @@ progress {
 }
 
 .empty-state h2 {
-  color: var(--text);
+  color: var(--heading);
+  font-size: 1.75rem;
 }
 
 .empty-state p {
@@ -885,13 +930,20 @@ progress {
 }
 
 .segmented label:has(:checked) {
-  background: var(--selected);
+  color: var(--on-accent);
+  background: var(--accent);
   font-weight: 600;
 }
 
 .segmented label:has(:focus-visible) {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
+}
+
+/* The accent would not show on itself. */
+.segmented label:has(:checked:focus-visible) {
+  outline: 2px solid var(--on-accent);
+  outline-offset: -5px;
 }
 
 #gallery .segmented input {
@@ -1582,7 +1634,7 @@ progress {
 }
 
 .dialog h2 {
-  font-size: 1.25rem;
+  font-size: 1.5rem;
 }
 
 .bulk-body,
@@ -1625,7 +1677,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   color: var(--text);
   /* Nothing around the photo should be brighter than the photo. */
   color-scheme: dark;
-  background: var(--page);
+  background: var(--stage);
   border: 0;
 }
 
@@ -1633,7 +1685,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--page);
+  background: var(--stage);
 }
 
 .viewer-bar {
@@ -1768,7 +1820,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 .viewer-flight-backdrop {
   position: absolute;
   inset: 0;
-  background: var(--page);
+  background: var(--stage);
 }
 
 .viewer-step,
@@ -1934,6 +1986,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .viewer-panel h2 {
   margin-bottom: 16px;
+  font-size: 1.25rem;
 }
 
 .viewer-description {
@@ -2965,7 +3018,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     left: 0;
     width: min(320px, 86vw);
     padding-top: 12px;
-    background: var(--surface);
+    background: var(--sidebar);
     border-right: 1px solid var(--border);
   }
 
@@ -2984,8 +3037,12 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     top: calc(var(--bar) + 8px);
   }
 
+  .gallery-brand {
+    font-size: 1.375rem;
+  }
+
   #gallery h1 {
-    font-size: 1.5rem;
+    font-size: 2rem;
   }
 
   .timeline-period,
@@ -3106,7 +3163,8 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   }
 
   .tabs button {
-    padding-inline: 7px;
+    padding-inline: 5px;
+    font-size: 0.9375rem;
   }
 
   .user-list li {

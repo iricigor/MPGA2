@@ -1,4 +1,5 @@
-/* Accent colors. public/appearance.js puts the saved one on the root before the first paint. */
+/* Every accent brings a palette: its own colors, and the hues that gallery.css tints everything
+   around the photos with. public/appearance.js puts the saved one on the root before the first paint. */
 .accent-swatch[data-accent="blue"] {
   --accent: light-dark(#0b5cad, #7db8f5);
   --accent-hover: light-dark(#084480, #a3cffb);
@@ -7,6 +8,8 @@
 
 :root[data-accent="teal"] body.gallery-open,
 .accent-swatch[data-accent="teal"] {
+  --light-hue: 190;
+  --dark-hue: 205;
   --accent: light-dark(#0a6668, #6fcfc8);
   --accent-hover: light-dark(#074a4c, #9be0db);
   --on-accent: light-dark(#ffffff, #062322);
@@ -14,6 +17,8 @@
 
 :root[data-accent="green"] body.gallery-open,
 .accent-swatch[data-accent="green"] {
+  --light-hue: 140;
+  --dark-hue: 160;
   --accent: light-dark(#2a6a34, #8dcf8f);
   --accent-hover: light-dark(#1d4c25, #b0e0b1);
   --on-accent: light-dark(#ffffff, #0c2410);
@@ -21,6 +26,8 @@
 
 :root[data-accent="amber"] body.gallery-open,
 .accent-swatch[data-accent="amber"] {
+  --light-hue: 68;
+  --dark-hue: 325;
   --accent: light-dark(#874a00, #efb561);
   --accent-hover: light-dark(#633600, #f6cd90);
   --on-accent: light-dark(#ffffff, #2b1a00);
@@ -28,6 +35,8 @@
 
 :root[data-accent="rose"] body.gallery-open,
 .accent-swatch[data-accent="rose"] {
+  --light-hue: 12;
+  --dark-hue: 358;
   --accent: light-dark(#a52a55, #f49bb4);
   --accent-hover: light-dark(#7c1d3e, #f9bfd0);
   --on-accent: light-dark(#ffffff, #330d1b);
@@ -35,31 +44,34 @@
 
 :root[data-accent="violet"] body.gallery-open,
 .accent-swatch[data-accent="violet"] {
+  --light-hue: 300;
+  --dark-hue: 292;
   --accent: light-dark(#6640b2, #bfa9f4);
   --accent-hover: light-dark(#4b2d87, #d6c8f9);
   --on-accent: light-dark(#ffffff, #1f1239);
 }
 
-/* Two very faint pools of light keep the page from looking flat. */
+/* Two soft pools of light keep the page from looking flat. */
 body.gallery-open::before {
   position: fixed;
   z-index: -2;
   inset: 0;
   background:
-    radial-gradient(80vw 60vh at 85% -10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent),
-    radial-gradient(70vw 60vh at 25% 115%, light-dark(rgb(120 90 60 / 6%), rgb(190 150 120 / 5%)), transparent);
+    radial-gradient(80vw 60vh at 85% -10%, color-mix(in srgb, var(--accent) 11%, transparent), transparent),
+    radial-gradient(70vw 60vh at 25% 115%, color-mix(in srgb, var(--active) 45%, transparent), transparent);
   content: "";
   pointer-events: none;
 }
 
-/* The cover of the open album, blurred beyond recognition and fading into the page. */
+/* The cover of the open album, blurred beyond recognition and fading into the page. Faint enough
+   that the header text stays readable over an all-black or all-white cover in every palette. */
 .album-imprint {
   position: fixed;
   z-index: -1;
   inset: 0 0 auto;
   height: 75vh;
   overflow: hidden;
-  opacity: 0.22;
+  opacity: 0.13;
   mask-image: linear-gradient(#000 20%, transparent);
   pointer-events: none;
 }
@@ -68,7 +80,7 @@ body.gallery-open::before {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: blur(56px) saturate(1.15);
+  filter: blur(56px) saturate(1.9);
   opacity: 0;
   transform: scale(1.25);
   transition: opacity 600ms ease-out;
@@ -76,6 +88,14 @@ body.gallery-open::before {
 
 .album-imprint img.is-loaded {
   opacity: 1;
+}
+
+/* A dark cover weighs more on a light page than a bright one does on a dark page. */
+.album-imprint::after {
+  position: absolute;
+  inset: 0;
+  background: light-dark(color-mix(in srgb, var(--page) 55%, transparent), transparent);
+  content: "";
 }
 
 .greeting {
@@ -113,7 +133,7 @@ body.gallery-open::before {
   right: 5%;
   left: 5%;
   height: 24px;
-  background: light-dark(#cfd0d1, #3a3e46);
+  background: color-mix(in srgb, var(--accent) 26%, var(--active));
   border-radius: 9px 9px 0 0;
   content: "";
 }
@@ -123,7 +143,7 @@ body.gallery-open::before {
   top: -10px;
   right: 10%;
   left: 10%;
-  background: light-dark(#dfdfdf, #282b31);
+  background: color-mix(in srgb, var(--accent) 12%, var(--subtle));
 }
 
 .album-tile,
@@ -310,6 +330,11 @@ body.gallery-open::before {
   height: 16px;
   background: var(--accent);
   border-radius: 50%;
+}
+
+/* The chosen label is filled with the color of its own swatch. */
+.segmented label:has(:checked) .accent-swatch {
+  box-shadow: 0 0 0 2px var(--on-accent);
 }
 
 .account-version dl {
