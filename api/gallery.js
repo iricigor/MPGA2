@@ -341,6 +341,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });
       }
+    } else if (!albumId && resource === "search") {
+      if (method === "GET") {
+        return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
+      }
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
@@ -353,7 +357,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         }
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
           // Tells clients that this service has favorites.
-          favorites: true };
+          favorites: true,
+          // Tells clients that they can search the photos of their albums.
+          search: true };
       }
       if (method === "POST") {
         const eligible = await canCreate(identity);
