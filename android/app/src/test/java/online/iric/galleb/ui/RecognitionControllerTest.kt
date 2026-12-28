@@ -7,7 +7,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.PersonName
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.recognition.FaceRecognition
 import online.iric.galleb.recognition.LEFT
@@ -88,6 +90,33 @@ class RecognitionControllerTest {
         assertEquals(1 to mapOf(FaceRecognition.TAKEN to 1), recognition.answer?.run { done to skipped })
         assertEquals(listOf(listOf("Ida"), listOf("Nora")), album.names())
         assertTrue(album.photos.all { recognition.known.openIn(it, 0).isEmpty() })
+    }
+
+    @Test
+    fun `naming faces can connect the person, and the name stays when that is refused`() = runTest {
+        val album = TestAlbum(listOf(1), listOf(2)).apply { scan() }
+        val joins = mutableListOf<Pair<String, PersonPlace>>()
+        val refused = Problem.Failed(403, "No", "connect_refused")
+        val recognition = RecognitionController(
+            this, album.recognition, album.id, StandardTestDispatcher(testScheduler), onChange = changed::add,
+            connect = { personId, other ->
+                joins += personId to other
+                if (other.albumId == "closed") throw GalleryException(refused)
+            },
+        )
+        recognition.refresh()
+        advanceUntilIdle()
+        val (first, second) = recognition.bundles(album).once.sortedBy { it.photos(album).single() }
+        recognition.name(first.faces, "Nora", PersonPlace("open", "nora"))
+        advanceUntilIdle()
+        assertEquals("Nora" to null, recognition.answer?.run { name to notConnected })
+        recognition.name(second.faces, "Ida", PersonPlace("closed", "ida"))
+        advanceUntilIdle()
+        assertEquals("Ida" to refused, recognition.answer?.run { name to notConnected })
+        assertNull(recognition.problem)
+        assertEquals(listOf(listOf("Nora"), listOf("Ida")), album.names())
+        val ids = album.demo.faces.people(album.id).associate { it.name to it.id }
+        assertEquals(listOf(ids["Nora"] to PersonPlace("open", "nora"), ids["Ida"] to PersonPlace("closed", "ida")), joins)
     }
 
     @Test
