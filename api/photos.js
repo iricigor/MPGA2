@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, orderedPhotoId } = require("./gallery");
+const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, orderedPhotoId } = require("./gallery");
 const { uploaderFields } = require("./uploaders");
 
 const maxBytes = 25_000_000;
@@ -148,13 +148,14 @@ async function removeRows(table, filter) {
 }
 
 /**
- * Removes a deleted photo's blobs, reactions, comments and favorites, then keeps an ID-only
+ * Removes a deleted photo's blobs, reactions, comments, face tags and favorites, then keeps an ID-only
  * tombstone so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
  */
 async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
   if (blobPrefix) await media.remove(blobPrefix);
   await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
+  await removeRows(table, withPrefix(faceTagPrefix(albumId, id)));
   await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
   await require("./activity").forgetPhoto(table, albumId, id);
   try {
@@ -210,8 +211,8 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   await each(withPrefix(batchKey(marker.id, "")), remove);
   // After the photos, because marking one needs its row.
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
-  // After the photos: whoever responds to one meanwhile checks it again and removes their own row.
-  for (const prefix of ["r", "c"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
+  // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
+  for (const prefix of ["r", "c", "t", "n"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
@@ -272,6 +273,7 @@ async function sweep(table, media, now = Date.now()) {
     await attempt(() => cleanAlbum(table, media, marker));
   }
   await attempt(() => require("./activity").sweepActivity(table, now, attempt));
+  await attempt(() => require("./faces").sweepFaces(table, now, attempt));
   if (failure) throw failure;
 }
 

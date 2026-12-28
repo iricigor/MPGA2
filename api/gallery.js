@@ -13,6 +13,9 @@ const batchKey = (albumId, batch) => `b!${albumId}!${batch}`;
 /** Reactions and comments have rows of their own, because writing to a photo's row would make other edits of it fail. */
 const reactionPrefix = (albumId, photoId) => `r!${albumId}!${photoId}!`;
 const commentPrefix = (albumId, photoId) => `c!${albumId}!${photoId}!`;
+/** People who are tagged in the photos of an album, and where they are tagged; see faces.js. */
+const personPrefix = (albumId) => `n!${albumId}!`;
+const faceTagPrefix = (albumId, photoId) => `t!${albumId}!${photoId}!`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
@@ -81,6 +84,8 @@ function albumDto(album, member) {
     responses: require("./responses").responseOptions,
     // Tells clients that the album has a list of activity, and for how long.
     activityDays,
+    // Tells clients that people can be tagged in photos, and how long their names may be.
+    faces: require("./faces").faceOptions,
   };
 }
 
@@ -410,6 +415,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "reactions" || resource === "comments") {
       return require("./responses").responseRoute(request, identity,
         { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
+    } else if (resource === "faces" || resource === "face-tags") {
+      return require("./faces").faceRoute(request, identity,
+        { table, get, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, findPhoto, page, body, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
@@ -509,4 +517,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, orderedPhotoId };
