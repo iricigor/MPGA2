@@ -8,6 +8,7 @@ interface GallerySource {
     val canCreateAlbums: Boolean
 
     val responses: PhotoResponses
+    val faces: PhotoFaces
 
     suspend fun albumListing(): AlbumListing
 

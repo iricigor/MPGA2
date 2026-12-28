@@ -38,10 +38,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.text.Collator
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import online.iric.galleb.R
+import online.iric.galleb.gallery.AlbumPerson
 import online.iric.galleb.gallery.SearchChoices
 import online.iric.galleb.gallery.SearchFilter
 import online.iric.galleb.gallery.SearchQuery
@@ -53,6 +55,7 @@ class FilterNames(
     private val resources: Resources,
     private val albums: List<OwnAlbum>,
     private val uploader: (id: String) -> Uploader?,
+    private val person: (id: String) -> AlbumPerson?,
 ) {
     fun of(filter: SearchFilter, query: SearchQuery): String = when (filter) {
         SearchFilter.Album -> albums.find { it.album.id == query.albumId }
@@ -69,6 +72,9 @@ class FilterNames(
             }
         }
         SearchFilter.Uploader -> resources.getString(R.string.uploader_named, uploaderName(query.uploaderId))
+        SearchFilter.Person -> person(query.personId)
+            ?.let { resources.getString(R.string.filter_person_label, personName(it, query)) }
+            ?: resources.getString(R.string.filter_person_missing)
         SearchFilter.Tag -> resources.getString(R.string.filter_tag_label, query.tag)
         SearchFilter.Camera -> resources.getString(R.string.filter_camera_label, query.camera)
         SearchFilter.Location -> resources.getString(R.string.filter_location)
@@ -78,6 +84,16 @@ class FilterNames(
     fun uploaderName(id: String): String {
         val known = uploader(id) ?: return resources.getString(R.string.filter_uploader_missing)
         return if (known.isSelf) resources.getString(R.string.uploader_self) else known.name
+    }
+
+    fun personName(id: String, query: SearchQuery): String =
+        person(id)?.let { personName(it, query) } ?: resources.getString(R.string.filter_person_missing)
+
+    /** Names belong to one album, so those from several albums say which. */
+    fun personName(person: AlbumPerson, query: SearchQuery): String {
+        if (query.albumId.isNotEmpty()) return person.name
+        val album = albums.find { it.album.id == person.albumId }?.album?.title ?: resources.getString(R.string.filter_album_missing)
+        return resources.getString(R.string.filter_person_in_album, person.name, album)
     }
 }
 
@@ -104,6 +120,7 @@ fun FilterLabels(query: SearchQuery, names: FilterNames, search: SearchControlle
  * The form with all filters. Each one works as soon as it changes.
  *
  * @param canFindFavorites whether the gallery service has favorites.
+ * @param canFindPeople whether it knows the people in the photos.
  */
 @Composable
 fun FilterPanel(
@@ -112,10 +129,10 @@ fun FilterPanel(
     names: FilterNames,
     search: SearchController,
     canFindFavorites: Boolean,
+    canFindPeople: Boolean,
 ) {
     val loader = search.choices(query.albumId)
     val load by loader.state.collectAsStateWithLifecycle()
-    LaunchedEffect(loader) { loader.refresh() }
     val choices = load.data?.choices ?: SearchChoices()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         FlowRow(
@@ -129,7 +146,8 @@ fun FilterPanel(
                 albums.map { Option(it.album.id, it.album.title) },
                 Option(query.albumId, stringResource(R.string.filter_album_missing)),
                 field,
-            ) { chosen -> search.change { it.copy(albumId = chosen) } }
+                search::chooseAlbum,
+            )
             DayField(stringResource(R.string.filter_from), query.from, field) { day -> search.change { it.copy(from = day) } }
             DayField(stringResource(R.string.filter_to), query.to, field) { day -> search.change { it.copy(to = day) } }
             Choice(
@@ -139,6 +157,15 @@ fun FilterPanel(
                 Option(query.uploaderId, names.uploaderName(query.uploaderId)),
                 field,
             ) { chosen -> search.change { it.copy(uploaderId = chosen) } }
+            if (canFindPeople) {
+                Choice(
+                    stringResource(R.string.filter_person),
+                    stringResource(R.string.filter_person_any),
+                    choices.people.map { Option(it.id, names.personName(it, query)) }.sortedWith(compareBy(Collator.getInstance()) { it.label }),
+                    Option(query.personId, names.personName(query.personId, query)),
+                    field,
+                ) { chosen -> search.change { it.copy(personId = chosen) } }
+            }
             Choice(
                 stringResource(R.string.filter_tag),
                 stringResource(R.string.filter_tag_any),

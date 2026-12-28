@@ -6,6 +6,7 @@ import { createApiSearch } from "./photo-search.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
+import { createFacesApi, faceOptionsFrom } from "./faces-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -279,7 +280,7 @@ export function createApiStore(
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
-      activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
+      faces: faceOptionsFrom(value.faces), activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -406,8 +407,14 @@ export function createApiStore(
     },
   };
 
+  // The answers to changes describe the album without its photos and members.
+  const faces = createFacesApi(request, (albumId, value) => {
+    const known = albums.find(({ id }) => id === albumId);
+    if (known) replace({ ...albumFrom(value), photos: known.photos, users: known.users });
+  });
+
   return {
-    persistent: true, currentUser, responses,
+    persistent: true, currentUser, responses, faces,
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,

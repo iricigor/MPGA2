@@ -31,6 +31,8 @@ data class AlbumDetails(
     val activityDays: Int = 0,
     /** Whether others did something since the user last looked at the activity. */
     val newActivity: Boolean = false,
+    /** Null when the gallery service does not know people in photos yet. */
+    val faces: FaceRules? = null,
     /** How many photos can move to another album at once. Zero when the gallery service cannot move photos yet. */
     val movePhotos: Int = 0,
 )

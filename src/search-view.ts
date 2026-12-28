@@ -8,7 +8,7 @@ import { createPhotoGrid } from "./photo-grid";
 import {
   activeFilters, fold, isEmptyQuery, joinChoices, matchingAlbums, searchAddress, searchQuery, withoutFilters,
 } from "./search";
-import type { SearchChoices, SearchField, SearchQuery } from "./search";
+import type { AlbumPerson, SearchChoices, SearchField, SearchQuery } from "./search";
 import type { Album, FavoritePhoto, GalleryStore, MediaLink, Uploader } from "./store";
 
 /** How many results to collect before waiting for "Show more results". */
@@ -99,6 +99,12 @@ export function createSearchView({
 
   const useText = () => apply({}, true);
 
+  /** People belong to one album, so nobody of the album before can be in the photos of another one. */
+  function chooseAlbum(id: string): void {
+    const known = findPerson(query.person);
+    apply({ album: id, ...(id && known && known.albumId !== id && { person: "" }) });
+  }
+
   /** Changes a part of the query. What was typed last counts, even if it was not searched yet. */
   function apply(changes: Partial<SearchQuery>, replace = false): void {
     window.clearTimeout(typing);
@@ -118,8 +124,11 @@ export function createSearchView({
 
   // Filters.
 
-  const options = (name: SearchField & ("album" | "uploader" | "tag" | "camera")) => {
-    const select = el("select", { onchange: () => apply({ [name]: select.value }) });
+  const missing: Partial<Record<SearchField, string>> = { album: "Album not found", uploader: "One person", person: "One person" };
+  const options = (name: SearchField & ("album" | "uploader" | "person" | "tag" | "camera")) => {
+    const select = el("select", {
+      onchange: () => { if (name === "album") chooseAlbum(select.value); else apply({ [name]: select.value }); },
+    });
     let shown = "";
     return {
       select,
@@ -128,7 +137,7 @@ export function createSearchView({
         const used = known.find(([value]) => fold(value) === wantedValue);
         // The address can ask for something that is not in the list, or not yet.
         const all = !query[name] || used ? known
-          : [[query[name], name === "album" ? "Album not found" : name === "uploader" ? "One person" : query[name]] as const, ...known];
+          : [[query[name], missing[name] ?? query[name]] as const, ...known];
         const next = JSON.stringify(all);
         if (next !== shown) {
           shown = next;
@@ -152,6 +161,7 @@ export function createSearchView({
   };
   const album = options("album");
   const uploader = options("uploader");
+  const person = options("person");
   const tag = options("tag");
   const camera = options("camera");
   const from = day("from");
@@ -168,6 +178,7 @@ export function createSearchView({
     field("Taken from", from),
     field("Taken until", to),
     field("Added by", uploader.select),
+    ...(memberAlbums().some(({ faces }) => faces) ? [field("Person in the photo", person.select)] : []),
     field("Tag", tag.select),
     field("Camera", camera.select),
     el("label", { className: "check-field" }, location, "Has a location"),
@@ -206,6 +217,17 @@ export function createSearchView({
     }
   }
 
+  const albumTitle = (id: string) => memberAlbums().find((candidate) => candidate.id === id)?.title;
+  let lastPerson: AlbumPerson | undefined;
+  /** Also while the choices of another album are still loading. */
+  function findPerson(id: string): AlbumPerson | undefined {
+    const known = choices.people.find((candidate) => candidate.id === id);
+    if (known) lastPerson = known;
+    return known ?? (lastPerson?.id === id ? lastPerson : undefined);
+  }
+  /** Names belong to one album, so those from several albums say which. */
+  const taggedName = ({ name, albumId }: AlbumPerson) => query.album ? name : `${name} (${albumTitle(albumId) ?? "Album not found"})`;
+
   const clearButton = () => el("button", {
     type: "button", className: "button", onclick: () => { text.focus(); apply({ ...withoutFilters(query), q: text.value }); },
   }, "Clear filters");
@@ -216,10 +238,14 @@ export function createSearchView({
   let shownLabels = "";
 
   const usedLabels = () => activeFilters(query, {
-    album: (id) => memberAlbums().find((candidate) => candidate.id === id)?.title,
+    album: albumTitle,
     uploader: (id) => {
       const known = [...choices.uploaders, ...photos.flatMap((photo) => photo.uploader ?? [])].find((person) => person.id === id);
       return known && personName(known);
+    },
+    person: (id) => {
+      const known = findPerson(id);
+      return known && taggedName(known);
     },
   });
 
@@ -227,13 +253,16 @@ export function createSearchView({
     const sorted = [...memberAlbums()].sort((a, b) => a.title.localeCompare(b.title));
     album.fill("All albums", sorted.map(({ id, title }) => [id, title]));
     uploader.fill("Anyone", choices.uploaders.map((person) => [person.id, personName(person)]));
+    person.fill("Any person", choices.people.map((known) => [known.id, taggedName(known)] as const)
+      .sort(([, first], [, second]) => first.localeCompare(second)));
     tag.fill("Any tag", choices.tags.map((value) => [value, value]));
     camera.fill("Any camera", choices.cameras.map((value) => [value, value]));
     if (from.value !== query.from) from.value = query.from;
     if (to.value !== query.to) to.value = query.to;
     location.checked = query.location !== "";
     favorite.checked = query.favorite !== "";
-    if (state.filtersOpen) void loadChoices();
+    // The address has only the ID of a person, and the label needs the name.
+    if (state.filtersOpen || query.person) void loadChoices();
     showLabels();
   }
 

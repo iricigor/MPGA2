@@ -33,14 +33,14 @@ class SearchApiTest {
         reply("""{"items":[{"id":"p","name":"p.jpg","albumId":"a","albumTitle":"Alps"}],"checked":1900,"cursor":"next"}""")
         reply("""{"items":[],"checked":12,"cursor":null}""")
         val query = SearchQuery(
-            "Šarac & lake", "a", "2026-01-01", "2026-12-31", "u1", "Sea", "X 1", hasLocation = true, isFavorite = true,
+            "Šarac & lake", "a", "2026-01-01", "2026-12-31", "u1", "p1", "Sea", "X 1", hasLocation = true, isFavorite = true,
         )
         val step = api.searchPhotos(query)
         assertEquals(listOf(Favorite(Photo("p", "p.jpg"), "a", "Alps")), step.photos)
         assertEquals(1900 to "next", step.checked to step.cursor)
         val sent = mapOf(
             "zone" to ZoneId.systemDefault().id, "q" to "Šarac & lake", "album" to "a", "from" to "2026-01-01", "to" to "2026-12-31",
-            "uploader" to "u1", "tag" to "Sea", "camera" to "X 1", "location" to "1", "favorite" to "1",
+            "uploader" to "u1", "person" to "p1", "tag" to "Sea", "camera" to "X 1", "location" to "1", "favorite" to "1",
         )
         assertEquals(sent, asked())
 
@@ -55,12 +55,13 @@ class SearchApiTest {
     @Test
     fun `asks for the choices of one album or of all`() = runBlocking {
         val body = """{"tags":["Sea"],"cameras":["X 1"],"uploaders":[{"id":"u1","name":"Ana","imageUrl":"","isSelf":true}],"checked":5,"cursor":"next"}"""
-        repeat(2) { reply(body) }
+        reply(body)
+        reply(body.replace("\"checked\"", "\"people\":[{\"id\":\"p1\",\"name\":\"Ida\",\"albumId\":\"a\"}],\"checked\""))
         val step = api.searchChoices("")
         assertEquals(SearchChoices(listOf("Sea"), listOf("X 1"), listOf(Uploader("u1", "Ana", isSelf = true))), step.choices)
         assertEquals("next", step.cursor)
         assertEquals(mapOf("choices" to "1"), asked())
-        api.searchChoices("a", "next")
+        assertEquals(listOf(AlbumPerson("p1", "Ida", "a")), api.searchChoices("a", "next").choices.people)
         assertEquals(mapOf("choices" to "1", "album" to "a", "cursor" to "next"), asked())
     }
 

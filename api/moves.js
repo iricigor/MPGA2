@@ -2,6 +2,7 @@ const { randomUUID } = require("node:crypto");
 const { ApiError, batchKey, partitionKey, photoKey } = require("./gallery");
 const { addToAlbum, allowed, deletingRow, discard, finishPhoto, removeFromAlbum, retryConflict } = require("./photos");
 const { movedIn, movedOut, recordAll, withEntries } = require("./activity");
+const { removeUnused } = require("./faces");
 
 /** At most this many photos per request, so that it finishes within the browser's 15-second limit. */
 const maxPhotos = 20;
@@ -165,14 +166,16 @@ async function movePhotos(albumId, input, identity, tools) {
   }
 
   let cleanupPending = false;
+  const people = new Set();
   await each([...results.values()].filter(({ status }) => status === "moved"), async ({ id }) => {
     try {
       const photo = await findPhoto(albumId, id);
       if (photo?.state !== "deleting") return;
       if (Date.now() > cleanUntil) cleanupPending = true;
-      else await finishPhoto(table, media, photo);
+      else await finishPhoto(table, media, photo, people);
     } catch { cleanupPending = true; } // The hourly cleanup tries again.
   });
+  await removeUnused(table, albumId, people).catch(() => { cleanupPending = true; });
   const { source, target } = await authorize();
   return {
     items: photoIds.map((id) => results.get(id)), cleanupPending,

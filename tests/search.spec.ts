@@ -187,14 +187,20 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(page.locator("dialog.viewer")).toBeHidden();
     await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
 
-    const before = await topOf("Lake 173.jpg");
+    // Photos that are still loading move the rows.
+    let before = NaN;
+    await expect.poll(async () => {
+      const last = before;
+      before = await topOf("Lake 173.jpg");
+      return before === last;
+    }, { intervals: [300] }).toBe(true);
     const searches = service.searches.length;
     if (size === "phone") await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
     await expect(page).toHaveURL(`${origin}/`);
     await page.goBack();
-    await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
-    expect(Math.abs(await topOf("Lake 173.jpg") - before)).toBeLessThan(40);
+    // Loading may have moved the photo out of the window before, so only its place counts.
+    await expect.poll(async () => Math.abs(await topOf("Lake 173.jpg") - before)).toBeLessThan(40);
     expect(service.searches.length, "going back does not search again").toBe(searches);
   });
 }
@@ -207,6 +213,40 @@ test("a service without search keeps the album search of before", async ({ page 
   await expect(page.locator(".gallery-content").getByRole("button", { name: /Trip/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
   expect(service.searches).toEqual([]);
+});
+
+test("the person filter names the album, keeps its name after a refresh and goes away with the album", async ({ page }) => {
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Filters" }).click();
+  const person = page.getByLabel("Person in the photo");
+  const album = page.getByRole("combobox", { name: "Album" });
+  await expect(person.locator("option")).toHaveText(
+    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)"]);
+  await person.selectOption("Nora (Autumn in Šarac)");
+  await expect(labels(page)).toHaveText(["Person: Nora (Autumn in Šarac)"]);
+  await expect(status(page)).toHaveText("1 photo from 1 album", visible);
+  await album.selectOption("Autumn in Šarac");
+  await expect(labels(page)).toHaveText(["Album: Autumn in Šarac", "Person: Nora"]);
+  await expect(person.locator("option")).toHaveText(["Any person", "Nora"]);
+  await album.selectOption("Sample weekend");
+  await expect(labels(page)).toHaveText(["Album: Sample weekend"]);
+  await expect(person).toHaveValue("");
+});
+
+test("an address with a person gets its name from the service, which older services do not know", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`${origin}/search?person=p1`);
+  await expect(labels(page)).toHaveText(["One person"]);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await expect(page.getByLabel("Added by")).toBeVisible();
+  await expect(page.getByLabel("Person in the photo")).toHaveCount(0);
+  await page.context().route("**/api/search?**choices**", (route) => route.fulfill({ json: {
+    tags: [], cameras: [], uploaders: [], people: [{ id: "p1", name: "Ida", albumId: "two" }], checked: 300, cursor: null,
+  } }));
+  await page.reload();
+  await expect(labels(page)).toHaveText(["Person: Ida (Garden)"]);
 });
 
 test("the demo searches its own albums from the keyboard, without the gallery service", async ({ page }) => {
@@ -237,6 +277,8 @@ test("the demo searches its own albums from the keyboard, without the gallery se
   await alone(() => page.getByLabel("Tag").selectOption("Lake"), [fog, "Lakeside"]);
   await alone(() => page.getByLabel("Camera").selectOption("Samplecam One"), ["Road to Šarac", "Chestnut woods"]);
   await alone(() => page.getByLabel("Added by").selectOption("Luka Sample"), ["Evening walk", "Lakeside", fog]);
+  await alone(() => page.getByLabel("Person in the photo").selectOption("Nora (Sample weekend)"),
+    ["Morning hills", "Pine ridge", "Evening walk"]);
   await alone(() => page.getByLabel("Taken until").fill("2000-01-01"), ["Old postcard"]);
   await alone(() => page.getByLabel("Taken from").fill("2026-08-15"), ["Evening walk", "Lakeside", "Way home"]);
   await alone(() => page.getByLabel("Has a location").check(), ["Road to Šarac", "Chestnut woods"]);

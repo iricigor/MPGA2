@@ -59,11 +59,13 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
  * Answers like the gallery API and the photo storage, for an album with [photoCount] photos.
  *
  * @param responses is null for a gallery service that does not know reactions and comments yet.
+ * @param faces is null for one that does not know the people in photos yet.
  */
 class FakeGallery(
     private val photoCount: Int = 5,
     private val role: String = "Admin",
     private val responses: FakeResponses? = null,
+    private val faces: FakeFaces? = null,
 ) : Interceptor {
     class Answer(val status: Int, val body: String)
 
@@ -116,7 +118,7 @@ class FakeGallery(
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}${faces?.album.orEmpty()}}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
             "description":"","photoCount":0,"coverPhotoId":null,"binDays":30}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
@@ -136,11 +138,14 @@ class FakeGallery(
         }
         requests += chain.request()
         val path = url.pathSegments.drop(1)
-        val answer = onlyAnswer ?: responses?.answer(path, chain.request()) ?: when {
-            path == listOf("search") && hasSearch -> Answer(200, found(url))
-            chain.request().method == "GET" -> answer(path)
-            else -> mutate(path, chain.request())
-        }
+        val answer = onlyAnswer
+            ?: responses?.answer(path, chain.request())
+            ?: faces?.answer(path, chain.request(), path.getOrNull(1)?.let(albums::get))
+            ?: when {
+                path == listOf("search") && hasSearch -> Answer(200, found(url))
+                chain.request().method == "GET" -> answer(path)
+                else -> mutate(path, chain.request())
+            }
         return response.code(answer.status).body(answer.body.toResponseBody("application/json".toMediaType())).build()
     }
 
@@ -185,7 +190,7 @@ class FakeGallery(
         """"id":"$number","name":"IMG_$number.jpg","canDelete":${role == "Admin" || role == "Contributor" && number == 1},
             "contentType":"image/jpeg","date":"${photoDates["$number"].orEmpty()}",
             "digest":"${if (number in identicalPhotos) "same" else number}",
-            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[number]}${responses?.counts("$number").orEmpty()}"""
+            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[number]}${responses?.counts("$number").orEmpty()}${faces?.photo.orEmpty()}"""
 
     /** Looks for a file name in the album "split", which takes two steps. */
     private fun found(url: HttpUrl): String {

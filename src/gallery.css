@@ -496,7 +496,7 @@ progress {
   overflow-wrap: anywhere;
 }
 
-.album-facts + .toolbar {
+.album-facts + :is(.toolbar, .photos-view) {
   margin-top: 20px;
 }
 
@@ -2789,8 +2789,13 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Five tabs fit on one line of a phone. */
+  .tabs {
+    gap: 0;
+  }
+
   .tabs button {
-    padding-inline: 10px;
+    padding-inline: 7px;
   }
 
   .user-list li {

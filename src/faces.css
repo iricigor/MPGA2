@@ -1,0 +1,363 @@
+/* Faces of an album */
+
+/* Cut out of the photo: the page sets the place and size of the image. */
+.face-image {
+  position: relative;
+  display: grid;
+  width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  background: var(--subtle);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  place-items: center;
+}
+
+.face-image img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
+
+.face-image .icon {
+  width: 40%;
+  height: 40%;
+}
+
+.face-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+#gallery .face-grid {
+  margin-top: 20px;
+}
+
+.face-card {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  align-content: start;
+  justify-items: center;
+}
+
+.face-card:hover {
+  background: var(--hover);
+}
+
+.face-card .face-image {
+  max-width: 160px;
+  margin-bottom: 8px;
+}
+
+.face-card-name {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.merge-people {
+  max-height: min(320px, 40vh);
+  margin: 0;
+  padding: 0 4px;
+  overflow: auto;
+  border: 0;
+}
+
+.merge-people legend {
+  padding: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.merge-people .choice {
+  min-height: 56px;
+}
+
+.merge-people .face-image {
+  flex: none;
+  width: 40px;
+}
+
+.merge-name {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* People in the information about a photo */
+
+/* Positioned to keep the hidden status inside, which would otherwise make the whole viewer scroll. */
+.viewer-faces {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.face-overview,
+.face-editor {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.viewer-faces h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.viewer-faces h3:focus {
+  outline: none;
+}
+
+.viewer-faces .form-error:empty {
+  display: none;
+}
+
+.viewer-faces > .form-error {
+  margin-top: 12px;
+}
+
+.face-editor > .field {
+  width: 100%;
+}
+
+.face-editor-head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+}
+
+.face-editor-head h3 {
+  flex: 1;
+}
+
+.face-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.face-names li {
+  max-width: 100%;
+}
+
+.face-names button {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 14px;
+  color: inherit;
+  background: var(--selected);
+  border: 1px solid transparent;
+  border-radius: 18px;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.face-names button:hover {
+  background: var(--active);
+}
+
+.face-names button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.description-actions .button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+/* Tagging needs the room: only the editor stays in the panel. */
+.is-tagging .viewer-panel > :not(.viewer-faces),
+.is-tagging:not(.is-immersive) .viewer-step {
+  display: none;
+}
+
+/* The boxes over the photo. The page gives the layer the place and size of the photo. */
+
+.is-tagging .viewer-stage {
+  touch-action: pinch-zoom;
+}
+
+.face-layer {
+  position: absolute;
+  pointer-events: none;
+}
+
+.face-layer.is-editing {
+  cursor: crosshair;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-immersive .face-layer {
+  display: none;
+}
+
+/* Two colours, so that a box is visible on any photo. */
+.face-box {
+  position: absolute;
+  display: block;
+  margin: 0;
+  padding: 0;
+  color: #ffffff;
+  background: none;
+  border: 2px solid #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 70%), inset 0 0 0 1px rgb(0 0 0 / 70%);
+  font: inherit;
+}
+
+button.face-box {
+  cursor: pointer;
+}
+
+button.face-box:hover {
+  background: rgb(255 255 255 / 20%);
+}
+
+.face-box-name {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  width: max-content;
+  max-width: 180px;
+  padding: 2px 8px;
+  overflow: hidden;
+  background: rgb(20 20 20 / 80%);
+  border-radius: 4px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.face-box.is-low .face-box-name {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
+
+.face-box-name:empty {
+  display: none;
+}
+
+.face-box.is-draft {
+  z-index: 1;
+  border-color: var(--accent);
+  cursor: move;
+}
+
+.face-box.is-draft:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+}
+
+/* A finger needs more room than the visible dot, most of it outside the box. */
+.face-handle {
+  position: absolute;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+}
+
+.face-handle::before {
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 70%);
+  content: "";
+}
+
+.face-handle[data-corner="-1,-1"] {
+  top: -26px;
+  left: -26px;
+  cursor: nwse-resize;
+}
+
+.face-handle[data-corner="1,-1"] {
+  top: -26px;
+  right: -26px;
+  cursor: nesw-resize;
+}
+
+.face-handle[data-corner="-1,1"] {
+  bottom: -26px;
+  left: -26px;
+  cursor: nesw-resize;
+}
+
+.face-handle[data-corner="1,1"] {
+  right: -26px;
+  bottom: -26px;
+  cursor: nwse-resize;
+}
+
+.face-handle[data-corner="-1,-1"]::before { transform: translate(8px, 8px); }
+.face-handle[data-corner="1,-1"]::before { transform: translate(-8px, 8px); }
+.face-handle[data-corner="-1,1"]::before { transform: translate(8px, -8px); }
+.face-handle[data-corner="1,1"]::before { transform: translate(-8px, -8px); }
+
+@media (max-width: 720px) {
+  .face-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 4px;
+  }
+
+  .face-card {
+    padding: 8px 4px;
+  }
+}
+
+@media (pointer: coarse) {
+  .face-names button {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+
+  .viewer-faces .tag-suggestion {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+}
+
+@media (forced-colors: active) {
+  .face-names button {
+    border-color: ButtonText;
+  }
+
+  :is(.face-names button, .description-actions .button)[aria-pressed="true"] {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  /* A photo has its own colours, and the box needs both of its own to be seen on them. */
+  .face-box {
+    forced-color-adjust: none;
+  }
+}

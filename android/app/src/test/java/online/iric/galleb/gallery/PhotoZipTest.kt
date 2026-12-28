@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipFile
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
@@ -23,7 +23,7 @@ class PhotoZipTest {
     val folder = TemporaryFolder()
 
     private val files = mutableMapOf<String, ByteArray>()
-    private val requests = Collections.synchronizedList(mutableListOf<PhotoImage>())
+    private val requests = CopyOnWriteArrayList<PhotoImage>()
     private var answer: (PhotoImage) -> ByteArray = { files.getValue(it.photoId) }
     private val zip = PhotoZip("album", PhotoReader { image ->
         requests += image

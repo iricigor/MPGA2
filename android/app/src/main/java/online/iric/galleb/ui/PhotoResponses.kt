@@ -414,10 +414,10 @@ private fun DeleteComment(comment: PhotoComment, controller: CommentsController,
 }
 
 @Composable
-private fun ErrorText(text: String) = Text(text, Modifier.announced(), color = palette.error.text)
+fun ErrorText(text: String) = Text(text, Modifier.announced(), color = palette.error.text)
 
 @Composable
-private fun NoticeText(text: String) = MutedText(text, Modifier.announced())
+fun NoticeText(text: String) = MutedText(text, Modifier.announced())
 
 /** Somebody who never had a public name still gets a line. */
 @Composable
