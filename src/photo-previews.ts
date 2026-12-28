@@ -1,5 +1,5 @@
 import { el } from "./dom";
-import { loadMedia } from "./media";
+import { loadMedia, loadUrl } from "./media";
 import { isLoaded } from "./photo-motion";
 import type { Photo } from "./store";
 
@@ -35,7 +35,9 @@ export function createPreviews() {
         known.removeAttribute("aria-hidden");
         known.removeAttribute("style");
         known.onerror = () => {
-          if (photo.media && known.isConnected) void loadMedia(known, photo.media, "preview", failed, true);
+          if (!known.isConnected) return;
+          if (photo.media) void loadMedia(known, photo.media, "preview", failed, true);
+          else loadUrl(known, photo.url, failed);
         };
         return { image: known, isLoading: true };
       }
