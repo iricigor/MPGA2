@@ -1,0 +1,36 @@
+name: Epic
+description: Group related tasks under a shared goal.
+title: "🔥Epic: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Describe the outcome this epic should achieve.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Describe what is included and what is out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks and dependencies
+      description: List the tasks and their order or dependencies. After creating the epic, add its tasks as GitHub sub-issues.
+      placeholder: |
+        - #123 First task
+        - #124 Second task (needs #123)
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: List measurable acceptance criteria for the whole epic.
+      placeholder: |
+        - [ ] Expected outcome
+    validations:
+      required: true
