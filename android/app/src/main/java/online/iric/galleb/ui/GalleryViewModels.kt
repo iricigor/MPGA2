@@ -1,6 +1,9 @@
 package online.iric.galleb.ui
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -8,12 +11,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Description
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
+import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
 import online.iric.galleb.gallery.photoImageLoader
@@ -87,6 +92,9 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
 /** @property photos null until they are loaded, and always for a user who is not a member of the album. */
 data class AlbumPage(val album: Album, val photos: List<Photo>?)
 
+/** The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags. */
+class PersonPhotos(val name: String, val ids: Set<String>)
+
 /** @param known what the list of albums already told about this album. */
 class AlbumViewModel(private val api: GallerySource, private val albumId: String, known: Album?) : ViewModel() {
     val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
@@ -114,16 +122,47 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
         known
     }
     private var olderActivityPages = 0
+
+    /** Everybody who is tagged in the photos. */
+    val people = Loader(viewModelScope) { api.faces.people(albumId) }
+
+    /** Set while the viewer shows the photos of one person. */
+    var personPhotos by mutableStateOf<PersonPhotos?>(null)
+    private var openPerson: Pair<String, Loader<Person>>? = null
+    val faceTags = FaceTagsController(viewModelScope, api.faces, albumId) { changed ->
+        page.update { it.copy(album = changed) }
+        reloadPeople()
+    }
     val mutations = Mutations(viewModelScope) {
         reload()
         if (members.state.value.data != null) members.reload().join()
         if (bin.state.value.data != null) bin.reload().join()
     }
 
-    /** Loads the album again, and its activity if the user has looked at that. */
+    /** Loads the album again, and its activity and people if the user has looked at those. */
     suspend fun reload() {
         page.reload().join()
         if (activity.state.value.data != null) activity.reload().join()
+        reloadPeople().joinAll()
+    }
+
+    private fun reloadPeople(): List<Job> =
+        listOfNotNull(people, openPerson?.second).filter { it.state.value.data != null }.map { it.reload() }
+
+    /** Only the last person is kept. */
+    fun person(personId: String): Loader<Person> = openPerson?.takeIf { it.first == personId }?.second
+        ?: Loader(viewModelScope) { api.faces.person(albumId, personId) }.also { openPerson = personId to it }
+
+    suspend fun renamePerson(personId: String, name: String) = api.faces.rename(albumId, personId, name)
+
+    suspend fun mergePerson(personId: String, into: String) {
+        api.faces.merge(albumId, personId, into)
+        openPerson = null
+    }
+
+    suspend fun removePerson(personId: String) {
+        api.faces.remove(albumId, personId)
+        openPerson = null
     }
 
     fun showOlderActivity(): Job {

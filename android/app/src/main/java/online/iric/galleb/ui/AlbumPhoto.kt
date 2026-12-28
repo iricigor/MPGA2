@@ -19,7 +19,12 @@ import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.ui.theme.DarkSurroundings
 import online.iric.galleb.ui.theme.palette
 
-/** One photo of an album, with what the user may change about it. */
+/**
+ * One photo of an album, with what the user may change about it.
+ *
+ * @param personName whose photos these are, or null for all photos of the album.
+ * @param onPerson shows all photos of a person.
+ */
 @Composable
 fun AlbumPhoto(
     model: AlbumViewModel,
@@ -30,6 +35,8 @@ fun AlbumPhoto(
     startsSlideshow: Boolean,
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
+    personName: String?,
+    onPerson: (personId: String) -> Unit,
 ) {
     val photo = photos[index]
     val canEdit = album.details?.role?.canEdit == true
@@ -58,6 +65,8 @@ fun AlbumPhoto(
             },
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
             startsSlideshow = startsSlideshow,
+            personName = personName,
+            faces = album.details?.faces?.let { ViewerFaces(model.faceTags, it.nameLength, onPerson) },
             message = {
                 FavoriteProblem(favorites.problem)
                 val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()

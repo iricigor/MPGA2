@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.geometry.isSpecified
@@ -92,9 +93,17 @@ class Zoom {
  *
  * @param zoom enlarges the photo with two fingers or a double tap. Null while the photo is not in front.
  * @param onLoaded tells whether the photo itself is shown, rather than a smaller image of it or nothing.
+ * @param overlay lies on the photo once it is shown, and gets the place that the photo has on its stage.
  */
 @Composable
-fun ZoomablePhoto(image: PhotoImage, name: String, images: ImageLoader, zoom: Zoom?, onLoaded: (Boolean) -> Unit = {}) {
+fun ZoomablePhoto(
+    image: PhotoImage,
+    name: String,
+    images: ImageLoader,
+    zoom: Zoom?,
+    onLoaded: (Boolean) -> Unit = {},
+    overlay: (@Composable (photo: Rect, stage: Size) -> Unit)? = null,
+) {
     val context = LocalContext.current
     var attempt by remember(image) { mutableIntStateOf(0) }
     var state by remember(image, attempt) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
@@ -136,6 +145,7 @@ fun ZoomablePhoto(image: PhotoImage, name: String, images: ImageLoader, zoom: Zo
                 contentScale = ContentScale.Fit,
             )
             if (state is AsyncImagePainter.State.Loading) CircularProgressIndicator()
+            if (overlay != null && isLoaded && !stage.isEmpty()) overlay(placeOf(state, stage, zoom), stage)
         } else {
             Column(
                 // Leaves room for the buttons at the sides.
@@ -157,6 +167,12 @@ fun ZoomablePhoto(image: PhotoImage, name: String, images: ImageLoader, zoom: Zo
 private fun fittedSize(state: AsyncImagePainter.State, stage: Size): Size {
     val photo = state.painter?.intrinsicSize ?: return stage
     return if (photo.isSpecified) photo * ContentScale.Fit.computeScaleFactor(photo, stage) else stage
+}
+
+private fun placeOf(state: AsyncImagePainter.State, stage: Size, zoom: Zoom?): Rect {
+    val size = fittedSize(state, stage) * (zoom?.scale ?: 1f)
+    val center = stage.center + (zoom?.offset ?: Offset.Zero)
+    return Rect(center - Offset(size.width / 2, size.height / 2), size)
 }
 
 @Composable
