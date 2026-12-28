@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -90,6 +91,18 @@ class AlbumActivityTest {
 
         compose.onNodeWithText("Activity").performClick()
         waitFor("You cancelled the invitation for Mira Sample")
+    }
+
+    @Test
+    fun offersBothWaysToAddSomebodyInOneRow() {
+        openDemo()
+        openAlbum()
+        compose.onNodeWithText("People").performClick()
+        waitFor("Add to several albums…")
+        val one = compose.onNodeWithText("Add a person").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val several = compose.onNodeWithText("Add to several albums…").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(one.top, several.top)
+        assertTrue("$one, $several", one.right < several.left)
     }
 
     private fun openDemo() {

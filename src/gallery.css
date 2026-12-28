@@ -2349,20 +2349,29 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   justify-items: start;
 }
 
-.user-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr 160px auto;
+.user-form,
+.user-form-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.user-form {
   align-items: end;
   margin-top: 16px;
 }
 
-.user-form .form-error {
-  grid-column: 1 / -1;
+/* The buttons move below the fields together when an email address would no longer fit. */
+.user-form .field {
+  flex: 1 1 200px;
 }
 
-.user-form + .button {
-  margin-top: 12px;
+.user-form .field:has(select) {
+  flex: 0 1 160px;
+}
+
+.user-form .form-error {
+  flex-basis: 100%;
 }
 
 .invite-albums {
@@ -3033,8 +3042,9 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     line-height: 1.2;
   }
 
-  .user-form {
-    grid-template-columns: minmax(0, 1fr);
+  .user-form .field,
+  .user-form .field:has(select) {
+    flex: 1 1 100%;
   }
 
   /* Five tabs fit on one line of a phone. */
