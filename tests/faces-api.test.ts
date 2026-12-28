@@ -561,3 +561,92 @@ test("several photos are corrected at once and say what was skipped", { timeout:
   assert.equal(fresh.status, 201);
   assert.deepEqual(await people(), ["Mira 2"]);
 });
+
+test("devices compare only people of albums whose every connection the caller may change", { timeout: 60_000 }, async (t) => {
+  const { send, tag } = await gallery(t, [["c", ada, "Contributor"], ["c", bob, "Reader"], ["d", ada, "Reader"], ["d", bob, "Admin"]]);
+  const a = await tagged(tag, ada, "a", photo, "Mum", face);
+  const b = await tagged(tag, ada, "b", photo, "Anna");
+  const c = await tagged(tag, ada, "c", photo, "Nora");
+  await tagged(tag, bob, "d", photo, "Secret");
+  const list = async (identity: Identity) => {
+    const { status, jsonBody } = await send(identity, "GET", "people", { albumId: "" });
+    assert.equal(status, 200);
+    return jsonBody;
+  };
+  const summary = (items: any[]) => items.map(({ albumIds, people }) => [albumIds.join(), ...people.map((item: any) => item.name)]).sort();
+  const { items, different } = await list(ada);
+  assert.deepEqual(items.find(({ albumIds }: any) => albumIds[0] === "a"), { albumIds: ["a"], people: [
+    { albumId: "a", albumTitle: "a", id: a, name: "Mum", photoCount: 1, face: { photoId: photo, area: face } }] });
+  assert.deepEqual([summary(items), different], [[["a", "Mum"], ["b", "Anna"], ["c", "Nora"]], []]);
+  assert.deepEqual(summary((await list(bob)).items), [["a", "Mum"], ["d", "Secret"]], "not the albums he only reads");
+  assert.deepEqual(await list(carol), { items: [], different: [] });
+
+  // Bob learns nothing from the connection with an album he cannot open, except that he gets no suggestion.
+  await send(ada, "POST", "faces", { recordId: a, variant: "join", body: { albumId: "b", personId: b } });
+  assert.deepEqual(summary((await list(ada)).items), [["a,b", "Mum", "Anna"], ["c", "Nora"]]);
+  assert.deepEqual(summary((await list(bob)).items), [["d", "Secret"]]);
+  assert.doesNotMatch(JSON.stringify(await list(ada)), /sharedId/);
+
+  // The answer holds for everybody who is connected to one of the two.
+  const refuse = (identity: Identity, albumId: string, recordId: string, body: unknown) =>
+    send(identity, "POST", "faces", { albumId, recordId, variant: "different", body });
+  assert.equal((await refuse(ada, "b", b, { albumId: "c", personId: c })).status, 204);
+  assert.equal((await refuse(ada, "c", c, { albumId: "a", personId: a })).status, 204);
+  const answered = await list(ada);
+  assert.deepEqual(answered.different, [[0, 1]]);
+  assert.deepEqual((await list(bob)).different, []);
+  for (const [identity, albumId, recordId, body, status] of [
+    [bob, "a", a, { albumId: "c", personId: c }, 403], [bob, "a", a, { albumId: "nowhere", personId: c }, 403],
+    [carol, "a", a, { albumId: "c", personId: c }, 403], [ada, "a", a, { albumId: "a", personId: b }, 400],
+    [ada, "a", a, null, 400], [ada, "a", crypto.randomUUID(), { albumId: "c", personId: c }, 404],
+  ] as const) assert.equal((await refuse(identity, albumId, recordId, body)).status, status);
+
+  // It does not keep anybody from connecting them by hand.
+  assert.equal((await send(ada, "POST", "faces", { recordId: a, variant: "join", body: { albumId: "c", personId: c } })).status, 201);
+  assert.deepEqual((await list(ada)).different, []);
+});
+
+test("“not the same person” ends with either person and moves along with a merge", { timeout: 60_000 }, async (t) => {
+  const { table, media, send, tag, rows } = await gallery(t, [["c", ada, "Admin"]]);
+  const a = await tagged(tag, ada, "a", photo, "Nora");
+  const target = await tagged(tag, ada, "a", third, "Norah");
+  const b = await tagged(tag, ada, "b", photo, "Nora");
+  const c = await tagged(tag, ada, "c", photo, "Nora");
+  const refuse = (recordId: string, albumId: string, personId: string) =>
+    send(ada, "POST", "faces", { recordId, variant: "different", body: { albumId, personId } });
+  const answers = async () => (await rows(/^x!/)).map((row: any) => [row.personA, row.personB].sort());
+  const pair = (...ids: string[]) => ids.sort();
+  await Promise.all([refuse(a, "b", b), refuse(a, "c", c), refuse(a, "b", b)]);
+  assert.equal((await answers()).length, 2);
+
+  await send(ada, "POST", "faces", { recordId: a, variant: "merge", body: { into: target } });
+  const { items, different } = (await send(ada, "GET", "people", { albumId: "" })).jsonBody;
+  assert.deepEqual([items.length, different.length], [3, 2], "found through the merged person");
+  await sweep(table, media, Date.now() + 2 * 3600_000);
+  assert.deepEqual(new Set((await answers()).map(String)), new Set([pair(target, b), pair(target, c)].map(String)));
+
+  assert.equal((await send(ada, "DELETE", "faces", { albumId: "c", recordId: c })).status, 200);
+  assert.deepEqual(await answers(), [pair(target, b)]);
+  // Without the last tag, the person is gone as well.
+  const [{ id }] = (await send(ada, "GET", "face-tags", { albumId: "b", recordId: photo })).jsonBody.items;
+  await send(ada, "DELETE", "face-tags", { albumId: "b", recordId: photo, variant: id });
+  assert.deepEqual(await answers(), []);
+
+  await refuse(target, "b", await tagged(tag, ada, "b", photo, "Nora"));
+  const { etag } = await table.getEntity(partitionKey, albumKey("a"));
+  await createGalleryApi({ table, media, authenticate: async () => ada })({
+    method: "DELETE", params: { albumId: "a" }, headers: new Headers({ "If-Match": etag }), url: "http://localhost/api/albums/a",
+  });
+  assert.deepEqual(await answers(), []);
+});
+
+test("separated people are not suggested again", { timeout: 60_000 }, async (t) => {
+  const { send, tag } = await gallery(t, [["c", ada, "Admin"]]);
+  const a = await tagged(tag, ada, "a", photo, "Nora");
+  for (const albumId of ["b", "c"]) {
+    await send(ada, "POST", "faces", { recordId: a, variant: "join", body: { albumId, personId: await tagged(tag, ada, albumId, photo, "Nora") } });
+  }
+  await send(ada, "POST", "faces", { recordId: a, variant: "separate" });
+  const { items, different } = (await send(ada, "GET", "people", { albumId: "" })).jsonBody;
+  assert.deepEqual([items.map(({ albumIds }: any) => albumIds.join()).sort(), different], [["a", "b,c"], [[0, 1]]]);
+});
