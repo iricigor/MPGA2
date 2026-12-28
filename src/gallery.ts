@@ -37,6 +37,7 @@ import { createShell } from "./shell";
 import { roles, ValidationError } from "./store";
 import type { Album, Deletion, FavoritePhoto, GalleryStore, Photo, Role, StorageUsage, User } from "./store";
 import { storageView } from "./storage-view";
+import { storageCurrency, storageSettings } from "./storage-settings";
 import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
@@ -285,7 +286,7 @@ export function startGallery(
       try {
         if (needsAlbumsOnly(next)) await store.load?.();
         else if (next.name === "storage") {
-          const measured = await store.storageUsage?.();
+          const measured = await store.storageUsage?.(storageCurrency.value);
           if (current === navigation) usage = measured;
         } else if (next.name === "favorites") {
           await store.load?.();
@@ -464,8 +465,9 @@ export function startGallery(
         backButton("All albums", { name: "albums" }),
         pageHeader("Storage by album"),
         ...storageView(usage, {
+          currency: storageCurrency.value,
           onAlbum: (id) => navigate({ name: "album", id }),
-          measure: () => store.storageUsage!(),
+          measure: () => store.storageUsage!(storageCurrency.value),
           announce,
         }),
       );
@@ -652,6 +654,7 @@ export function startGallery(
         appearance)] : []),
       ...(hasOverview() ? [onThisDaySettings()] : []),
       uploaderSettings(),
+      ...(store.canViewStorage?.() ? [storageSettings()] : []),
       el("section", { className: "account-section" },
         el("button", { type: "button", className: "button", onclick: logOut }, "Log out")),
     ];

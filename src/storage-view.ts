@@ -1,5 +1,6 @@
 import { el } from "./dom";
-import type { MediaUsage, StorageUsage } from "./store";
+import type { MediaUsage, StorageCurrency, StorageUsage } from "./store";
+import { blobMonthlyCost, currencySymbol, formatStorageCost, tableMonthlyCost } from "./storage-cost";
 
 type Column = "title" | keyof MediaUsage;
 type Sort = `${Column}:${"ascending" | "descending"}`;
@@ -36,7 +37,8 @@ function formatSize(bytes: number): string {
 /** The approved album ledger. The caller supplies the page heading and the first measurement. */
 export function storageView(
   initial: StorageUsage,
-  { onAlbum, measure, announce }: {
+  { currency, onAlbum, measure, announce }: {
+    currency: StorageCurrency | "none";
     onAlbum: (id: string) => void;
     measure: () => Promise<StorageUsage>;
     announce: (message: string, isError?: boolean) => void;
@@ -44,10 +46,15 @@ export function storageView(
 ): Node[] {
   let usage = initial;
   let sort: Sort = "total:descending";
+  const showCosts = currency !== "none";
+  const prices = () => usage.pricing?.currency === currency ? usage.pricing : undefined;
+  const formatCost = (amount: number) => currency === "none" ? "" : formatStorageCost(amount, currency);
 
   const summary = el("dl", { className: "storage-panel storage-summary" });
   const measuredAt = el("span");
   const tableLine = el("p");
+  const pricingLine = el("p");
+  const pricingMethod = el("p");
   const empty = el("p", { className: "empty-state" }, "No photo files are stored.");
 
   const search = el("input", { type: "search", id: "storage-search", oninput: () => renderRows() });
@@ -74,7 +81,8 @@ export function storageView(
   const totals = el("tfoot");
   const scroll = el("div", { className: "storage-scroll", tabIndex: 0 },
     el("table", { className: "storage-table" },
-      el("thead", {}, el("tr", {}, ...headings.map(({ heading }) => heading))), rows, totals));
+      el("thead", {}, el("tr", {}, ...headings.map(({ heading }) => heading),
+        ...(showCosts ? [el("th", { scope: "col" }, "Est. cost / month")] : []))), rows, totals));
   scroll.setAttribute("role", "region");
   scroll.setAttribute("aria-label", "Storage by album");
   const ledger = el("div", {},
@@ -84,6 +92,7 @@ export function storageView(
     scroll);
 
   function row(name: Node | string, item: MediaUsage): HTMLElement {
+    const pricing = prices();
     const fill = el("span");
     fill.style.width = `${usage.blobs.total ? item.total / usage.blobs.total * 100 : 0}%`;
     const bar = el("span", { className: "storage-bar" }, fill);
@@ -93,7 +102,10 @@ export function storageView(
       el("td", {}, formatSize(item.original)),
       el("td", {}, formatSize(item.preview)),
       el("td", {}, formatSize(item.thumbnail)),
-      el("td", {}, el("div", { className: "storage-total" }, el("span", {}, formatSize(item.total)), bar)));
+      el("td", {}, el("div", { className: "storage-total" }, el("span", {}, formatSize(item.total)), bar)),
+      ...(showCosts ? [el("td", {}, pricing
+        ? formatCost(usage.blobs.total ? blobMonthlyCost(usage.blobs.total, pricing) * item.total / usage.blobs.total : 0)
+        : "Unavailable")] : []));
   }
 
   function renderRows(): void {
@@ -110,19 +122,40 @@ export function storageView(
     rows.replaceChildren(...albums.map((album) => row(
       el("button", { type: "button", className: "back-link", onclick: () => onAlbum(album.id) }, album.title), album)));
     if (query && !albums.length) {
-      rows.append(el("tr", {}, el("td", { colSpan: columns.length }, "No albums match your search.")));
+      rows.append(el("tr", {}, el("td", { colSpan: columns.length + Number(showCosts) }, "No albums match your search.")));
     }
     if (!query && usage.unassigned.total) rows.append(row("Files outside current albums", usage.unassigned));
   }
 
   function renderUsage(): void {
+    const pricing = prices();
     const table = `~${formatSize(usage.tableEstimate)}`;
     summary.replaceChildren(...[
       ["Approximate total", `~${formatSize(usage.blobs.total + usage.tableEstimate)}`],
       ["Blob Storage", formatSize(usage.blobs.total)],
       ["Table records", `${table} estimated`],
+      ...(showCosts ? [["Estimated cost / month", pricing
+        ? formatCost(blobMonthlyCost(usage.blobs.total, pricing) + tableMonthlyCost(usage.tableEstimate, pricing))
+        : "Unavailable"]] : []),
+      ["Blob account capacity", "No fixed published limit"],
     ].map(([term, value]) => el("div", {}, el("dt", {}, term), el("dd", {}, value))));
-    tableLine.textContent = `Gallery Table records: ${table} estimated, application-wide; not assigned to individual albums.`;
+    tableLine.textContent = `Gallery Table records: ${table} estimated` +
+      (pricing ? ` (${formatCost(tableMonthlyCost(usage.tableEstimate, pricing))} / month)` : "") +
+      ", application-wide; not assigned to individual albums.";
+    pricingLine.hidden = !showCosts;
+    pricingMethod.hidden = !showCosts;
+    pricingLine.textContent = pricing
+      ? `${pricing.source === "live" ? "Online retail rates" : "Saved price estimate"}: ${pricing.region}, ` +
+        `Hot LRS blobs + Standard LRS Tables. Rates checked ${new Date(pricing.checkedAt).toLocaleDateString()}. ` +
+        (pricing.warning ?? "")
+      : "Storage prices in the selected currency are unavailable from this version of the service.";
+    pricingMethod.textContent = pricing
+      ? `Blob rates (${currencySymbol[pricing.currency]} / GiB-month): ${pricing.blobTiers.map((tier) =>
+        `${tier.perGiBMonth} from ${tier.fromGiB.toLocaleString()} GiB`).join("; ")}. ` +
+        `Table rate: ${pricing.tablePerGiBMonth} ${currencySymbol[pricing.currency]} / GiB-month. ` +
+        "Blob volume discounts are calculated across all files and shared proportionally by album. " +
+        "The total also includes the estimated Table cost; album rows and the file total exclude it."
+      : "Cost estimates require storage rates from the service.";
     measuredAt.textContent = `Measured at: ${usage.measuredAt.toLocaleString(undefined, {
       dateStyle: "medium", timeStyle: "long",
     })}`;
@@ -162,13 +195,21 @@ export function storageView(
       ledger,
       empty,
       tableLine,
+      pricingLine,
+      el("p", {}, "Azure publishes no fixed maximum capacity for standard Blob Storage accounts, so a usage percentage is not available. " +
+        "This is not a measurement of an account-specific quota. ",
+      el("a", { href: "https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account" }, "Azure capacity guidance")),
       el("p", {}, "Album sizes include photos in their recycle bins."),
       el("div", { className: "storage-measured" }, measuredAt, refresh),
       el("details", { className: "storage-method muted" }, el("summary", {}, "How this is measured"), el("p", {},
         "Included: originals, previews, thumbnails and estimated gallery Table records. " +
         "Photos in recycle bins count until they are removed for good. " +
         "Files outside current albums belong to deleted albums and are awaiting cleanup. " +
-        "Excluded: storage service overhead and billing."),
+        "Excluded: storage service overhead." +
+        (showCosts ? " Monthly costs assume these sizes remain stored for a full month. " +
+          "Transactions, data transfer, taxes, negotiated discounts and other Azure services are excluded. " +
+          "Estimates are not an Azure bill." : "")),
+      pricingMethod,
       el("p", {},
         "1 GiB = 1,073,741,824 bytes. The Table estimate is application data, not physical Azure allocation. " +
         "Each measurement reads storage when requested; changes made while it runs may be missed."))),

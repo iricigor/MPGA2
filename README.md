@@ -338,7 +338,29 @@ awaiting cleanup are shown separately.
   Sizes use binary units: 1 GiB = 1,073,741,824 bytes.
 - The size of Table records is an estimate from their contents, for the whole
   application. It is not physical Azure allocation and is not assigned to albums.
-- Service overhead and billing are excluded.
+- In **Your profile**, **Storage costs → Currency** defaults to **None**, which
+  hides all cost summaries, columns and pricing details and skips the price lookup.
+  The global administrator can choose **USD ($)**, **EUR (€)** or **CZK (Kč)**.
+  This preference is saved in this browser only; costs display only the short symbol.
+- Estimated monthly costs in the selected currency cover all blobs and estimated Table data. Each album's
+  cost is its share of the blob total, including the account-wide volume discount;
+  Table costs remain application-wide. These assume a full month at the measured size,
+  not actual billed usage. Transactions, transfer, overhead, taxes, negotiated discounts
+  and other Azure services are excluded.
+- The API reads public Azure Retail Prices for Hot LRS Blob Storage and Standard LRS
+  Tables in `GALLERY_STORAGE_REGION` (set by Bicep), requesting the selected currency
+  directly from Azure (not merely relabelling USD), caching each currency for 24 hours.
+  If the region is missing or pricing cannot be read within five seconds, the page
+  explicitly shows a saved **West Europe estimate**, captured on 2026-12-28:
+  blob tiers starting at 0 / 51,200 / 512,000 GiB cost
+  $0.0196 / $0.018816 / $0.018032, €0.0179 / €0.0172 / €0.0164,
+  or 0.4362 / 0.4187 / 0.4013 Kč per GiB-month.
+  Tables cost $0.045, €0.041 or 1.0014 Kč per GiB-month.
+  Failed lookups are retried after 15 minutes. Keep these assumptions in sync if
+  the provisioned account's tier or redundancy changes.
+- [Azure currently publishes no fixed maximum Blob account capacity](https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account).
+  The page explains this instead of inventing a maximum or a percentage used.
+  It does not retrieve account-specific quota increases or usage outside the gallery.
 - Storage is measured when the page opens and on **Refresh measurement**; the time
   is shown. A failed measurement is an error, never a zero or a partial total.
 
@@ -602,7 +624,7 @@ The standalone API exposes:
 | Route | Methods |
 |---|---|
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
-| `/api/storage` | GET storage usage in bytes (global administrator only) |
+| `/api/storage` | GET storage usage in bytes; optional `currency=USD`, `EUR` or `CZK` includes price estimates; omitted or `none` skips pricing (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |

@@ -324,7 +324,7 @@ test("storage usage is offered only when the server says so, and malformed sizes
     unassigned: { original: 0, preview: 0, thumbnail: 0, total: 0 }, blobs: sizes, tableEstimate: 100 };
   let list: object = { items: [album], cursor: null, canCreate: true };
   let body: object = usage;
-  t.mock.method(globalThis, "fetch", async (url) => Response.json(String(url).endsWith("/api/storage") ? body : list));
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(String(url).includes("/api/storage?") ? body : list));
   const store = createApiStore(currentUser, async () => "token");
   await store.load!();
   assert.equal(store.canViewStorage!(), false, "an older API does not send the permission");
@@ -336,6 +336,40 @@ test("storage usage is offered only when the server says so, and malformed sizes
     { albums: [{ id: "one", title: "Album", ...sizes, preview: "3" }] }]) {
     body = { ...usage, ...change };
     await assert.rejects(store.storageUsage!(), /invalid response/, JSON.stringify(change));
+  }
+});
+
+test("storage pricing preserves live or saved rates and rejects malformed prices", async (t) => {
+  const sizes = { original: 0, preview: 0, thumbnail: 0, total: 0 };
+  const pricing = { currency: "USD", region: "westeurope", source: "live", checkedAt: "2026-12-28T00:00:00Z",
+    blobTiers: [{ fromGiB: 0, perGiBMonth: 0.0196 }], tablePerGiBMonth: 0.045 };
+  const usage = { measuredAt: "2026-12-28T00:00:00Z", albums: [], unassigned: sizes,
+    blobs: sizes, tableEstimate: 100 };
+  let body: object = { ...usage, pricing };
+  let path = "";
+  t.mock.method(globalThis, "fetch", async (url) => { path = String(url); return Response.json(body); });
+  const store = createApiStore(currentUser, async () => "token");
+  assert.equal((await store.storageUsage!()).pricing, undefined);
+  assert.equal(path, "/api/storage?currency=none");
+  assert.deepEqual((await store.storageUsage!("USD")).pricing, pricing);
+  assert.equal(path, "/api/storage?currency=USD");
+  for (const currency of ["EUR", "CZK"] as const) {
+    body = { ...usage, pricing: { ...pricing, currency } };
+    assert.equal((await store.storageUsage!(currency)).pricing?.currency, currency);
+    assert.equal(path, `/api/storage?currency=${currency}`);
+  }
+  const saved = { ...pricing, source: "estimate", warning: "Using saved rates." };
+  body = { ...usage, pricing: saved };
+  assert.deepEqual((await store.storageUsage!("USD")).pricing, saved);
+  for (const change of [
+    { source: "unknown" }, { currency: "GBP" }, { currency: "EUR" }, { region: null }, { checkedAt: "soon" }, { warning: 42 },
+    { tablePerGiBMonth: -1 }, { tablePerGiBMonth: "0.045" },
+    { blobTiers: [] }, { blobTiers: [{ fromGiB: 1, perGiBMonth: 0.02 }] },
+    { blobTiers: [{ fromGiB: 0, perGiBMonth: null }] },
+    { blobTiers: [pricing.blobTiers[0], pricing.blobTiers[0]] },
+  ]) {
+    body = { ...usage, pricing: { ...pricing, ...change } };
+    await assert.rejects(store.storageUsage!("USD"), /invalid response/, JSON.stringify(change));
   }
 });
 

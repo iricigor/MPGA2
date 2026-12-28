@@ -694,7 +694,7 @@ test("the storage overview is for the global administrator and never replaces a 
   let status = 503;
   let usage: object = full;
   await page.route("**/api/albums", (route) => route.fulfill({ json: { ...member, canViewStorage } }));
-  await page.route("**/api/storage", (route) =>
+  await page.route("**/api/storage?*", (route) =>
     route.fulfill({ status, json: status === 200 ? usage : { error: "Gallery storage is unavailable." } }));
   const open = page.getByRole("button", { name: "Storage overview" });
   const table = page.getByRole("table");
@@ -719,6 +719,8 @@ test("the storage overview is for the global administrator and never replaces a 
     all.map((bar) => Math.round(bar.firstElementChild!.getBoundingClientRect().width / bar.getBoundingClientRect().width * 100)));
   expect(bars, "each bar shows the share of all files").toEqual([58, 33, 8, 100]);
   await expect(page.locator(".storage-summary")).toContainText("Table records~2 KiB estimated");
+  await expect(page.locator(".storage-summary")).not.toContainText("Estimated cost");
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
   await expect(page.locator(".storage-table tfoot")).toContainText("12 MiB");
 
   await table.getByRole("button", { name: "Album", exact: true }).click();
@@ -744,6 +746,114 @@ test("the storage overview is for the global administrator and never replaces a 
   await page.getByRole("button", { name: "Refresh measurement" }).click();
   await expect(page.getByText("No photo files are stored.")).toBeVisible();
   await expect(table).toBeHidden();
+});
+
+for (const width of [360, 1280]) {
+  test(`storage costs show totals, album shares and explicit pricing fallback at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const GiB = 1024 ** 3;
+    const sizes = (total: number) => ({ original: total, preview: 0, thumbnail: 0, total });
+    const pricing = { currency: "USD", region: "westeurope", source: "live", checkedAt: "2026-12-28T00:00:00.000Z",
+      blobTiers: [{ fromGiB: 0, perGiBMonth: 0.0196 }], tablePerGiBMonth: 0.045 };
+    const full = { measuredAt: "2026-12-28T00:00:00.000Z", pricing,
+      albums: [
+        { id: "one", title: "Beach", ...sizes(3 * GiB) },
+        { id: "two", title: "Alps", ...sizes(GiB) },
+        { id: "tiny", title: "Tiny", ...sizes(1) },
+        { id: "empty", title: "Empty", ...sizes(0) },
+      ],
+      unassigned: sizes(GiB), blobs: sizes(5 * GiB + 1), tableEstimate: GiB };
+    let usage: object = full;
+    await page.route("**/api/albums", (route) => route.fulfill({ json: { ...member, canViewStorage: true } }));
+    await page.route("**/api/storage?*", (route) => route.fulfill({ json: usage }));
+    await startGallery(page);
+    await page.getByRole("button", { name: /Open your profile/ }).click();
+    await page.getByLabel("Currency", { exact: true }).selectOption("USD");
+    await page.getByRole("button", { name: "Return to gallery" }).click();
+    if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Storage overview" }).click();
+    const summary = page.locator(".storage-summary");
+    await expect(summary).toContainText("Estimated cost / month~$0.14");
+    await expect(summary).toContainText("Blob account capacityNo fixed published limit");
+    const rows = page.locator(".storage-table tbody tr");
+    await expect(rows.filter({ hasText: "Beach" }).locator("td").last()).toHaveText("~$0.06");
+    await expect(rows.filter({ hasText: "Alps" }).locator("td").last()).toHaveText("~$0.02");
+    await expect(rows.filter({ hasText: "Tiny" }).locator("td").last()).toHaveText("<$0.01");
+    await expect(rows.filter({ hasText: "Empty" }).locator("td").last()).toHaveText("~$0.00");
+    await expect(page.locator(".storage-table tfoot td").last()).toHaveText("~$0.10");
+    await expect(page.getByText(/^Gallery Table records:/)).toContainText("~$0.05 / month");
+    await expect(page.getByText(/^Online retail rates:/)).toContainText("westeurope");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath("storage-costs.png"), fullPage: true });
+    await page.getByLabel("Find an album").fill("no match");
+    await expect(page.getByRole("cell", { name: "No albums match your search." })).toHaveAttribute("colspan", "6");
+    await page.getByLabel("Find an album").fill("");
+    usage = { ...full, pricing: { ...pricing, source: "estimate",
+      warning: "Azure retail pricing is unavailable. Using the saved West Europe price estimate." } };
+    await page.getByRole("button", { name: "Refresh measurement" }).click();
+    await expect(page.getByText(/^Saved price estimate:/)).toContainText("Azure retail pricing is unavailable.");
+    await expect(summary).toContainText("~$0.14");
+    usage = { ...full, albums: [], unassigned: sizes(0), blobs: sizes(0), tableEstimate: 0 };
+    await page.getByRole("button", { name: "Refresh measurement" }).click();
+    await expect(summary).toContainText("Estimated cost / month~$0.00");
+    await expect(page.getByText("No photo files are stored.")).toBeVisible();
+  });
+}
+
+test("storage currency defaults to None, persists, and displays only the selected short symbol", async ({ page }) => {
+  const GiB = 1024 ** 3;
+  const sizes = { original: GiB, preview: 0, thumbnail: 0, total: GiB };
+  const requests: string[] = [];
+  await page.route("**/api/albums", (route) => route.fulfill({ json: { ...member, canViewStorage: true } }));
+  await page.route("**/api/storage?*", (route) => {
+    const currency = new URL(route.request().url()).searchParams.get("currency")!;
+    requests.push(currency);
+    const price = currency === "EUR" ? 0.0179 : currency === "CZK" ? 0.4362 : 0.0196;
+    return route.fulfill({ json: {
+      measuredAt: "2026-12-28T00:00:00Z", albums: [{ id: "one", title: "Beach", ...sizes }],
+      blobs: sizes, unassigned: { original: 0, preview: 0, thumbnail: 0, total: 0 }, tableEstimate: 0,
+      // An older service may send prices even when None was requested.
+      pricing: { currency: currency === "none" ? "USD" : currency, source: "live", region: "westeurope",
+        checkedAt: "2026-12-28T00:00:00Z", blobTiers: [{ fromGiB: 0, perGiBMonth: price }], tablePerGiBMonth: 0.045 },
+    } });
+  });
+  await startGallery(page);
+  const profile = page.getByRole("button", { name: /Open your profile/ });
+  await profile.click();
+  const selector = page.getByLabel("Currency", { exact: true });
+  await expect(selector).toHaveValue("none");
+  await expect(selector.locator("option")).toHaveText(["None", "USD ($)", "EUR (\u20ac)", "CZK (K\u010d)"]);
+  await page.getByRole("button", { name: "Return to gallery" }).click();
+  const open = page.getByRole("button", { name: "Storage overview" });
+  await open.click();
+  const summary = page.locator(".storage-summary");
+  await expect(summary).not.toContainText("Estimated cost");
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
+  await expect(page.getByText(/^Online retail rates:/)).toBeHidden();
+  await expect(page.getByText(/^Gallery Table records:/)).not.toContainText("/ month");
+  await expect(page.getByText(/^Blob rates/)).toBeHidden();
+  expect(requests.at(-1)).toBe("none");
+
+  for (const [currency, expected] of [["USD", "~$0.02"], ["EUR", "~\u20ac0.02"], ["CZK", "~0.44 K\u010d"]]) {
+    await profile.click();
+    await selector.selectOption(currency);
+    // A real navigation reloads the module and its browser preference.
+    await startGallery(page);
+    await profile.click();
+    await expect(selector).toHaveValue(currency);
+    await page.getByRole("button", { name: "Return to gallery" }).click();
+    await open.click();
+    await expect(summary).toContainText(`Estimated cost / month${expected}`);
+    await expect(page.locator(".storage-table tbody td").last()).toHaveText(expected);
+    await expect(summary).not.toContainText(currency);
+    expect(requests.at(-1)).toBe(currency);
+  }
+  await profile.click();
+  await selector.selectOption("none");
+  await page.getByRole("button", { name: "Return to gallery" }).click();
+  await expect(summary).not.toContainText("Estimated cost");
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
+  expect(requests.at(-1)).toBe("none");
 });
 
 async function mockLibrary(page: import("@playwright/test").Page, { role = "Contributor", date = "2024-07" } = {}) {
