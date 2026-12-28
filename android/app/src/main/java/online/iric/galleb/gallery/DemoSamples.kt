@@ -6,38 +6,68 @@ import android.graphics.Paint
 import android.graphics.Path
 import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.min
 
-/** The demo with one album already in it, which fictional people share. It has the same photos as on the website. */
+/** The demo with one album already in it, which fictional people share. It has the same content as on the website. */
 fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply {
-    val nora = contributor("Nora Sample", "nora@example.com")
-    val luka = contributor("Luka Sample", "luka@example.com")
+    val added = ago(8, 17, 20)
+    val noraAdded = ago(6, 9, 12)
+    val lukaAdded = ago(4, 18, 40)
+    val selfAdded = ago(3, 7, 5)
+    val invited = ago(1, 20, 15)
+    val nora = member("Nora Sample", "nora@example.com", Role.Contributor, added)
+    val luka = member("Luka Sample", "luka@example.com", Role.Contributor, added)
+    val mira = member("Mira Sample", "mira@example.com", Role.Reader, invited).copy(isPending = true)
+    val album = AlbumInput("Sample weekend", "Drawn pictures from fictional people.", "Sampleton", "")
+    val photos = listOf(
+        Landscape(1200, 800, sky = 0xFFF7CFA8, sun = 0xFFFFF4D6, hills = 0xFF8A6F8F, ground = 0xFF4D5B4A)
+            .photo("Morning hills.jpg", "2026-08-14", noraAdded, nora.asUploader()),
+        Landscape(800, 1100, sky = 0xFFA9D3EA, sun = 0xFFFFF8DC, hills = 0xFF4F7F86, ground = 0xFF2F5D3A)
+            .photo("Pine ridge.jpg", "2026-08-14", noraAdded, nora.asUploader()),
+        Landscape(1200, 800, sky = 0xFF5A4A78, sun = 0xFFF6B26B, hills = 0xFF33304F, ground = 0xFF1D2433)
+            .photo("Evening walk.jpg", "2026-08-15", lukaAdded, luka.asUploader()),
+        Landscape(1000, 800, sky = 0xFFCFE8EF, sun = 0xFFFFE9A8, hills = 0xFF7FA08A, ground = 0xFF3F7EA6)
+            .photo("Lakeside.jpg", "2026-08-15", lukaAdded, luka.asUploader()),
+        Landscape(1200, 700, sky = 0xFFE8D5E0, sun = 0xFFFFFFFF, hills = 0xFFA07A8C, ground = 0xFF6B8056)
+            .photo("Way home.jpg", "2026-08-16", selfAdded, self),
+        // As in galleries with photos from before uploaders were recorded.
+        Landscape(1100, 800, sky = 0xFFE6DCC3, sun = 0xFFF3ECD8, hills = 0xFFA8987A, ground = 0xFF7D6F55)
+            .photo("Old postcard.jpg", "1998-07", "2026-08-18T07:06:00Z", uploader = null),
+    )
+    fun photosOf(person: Uploader) = photos.map { it.photo }.filter { it.uploader == person }.map { it.id }
+    val (byNora, byLuka) = listOf(nora.asUploader(), luka.asUploader())
     addSample(
-        AlbumInput("Sample weekend", "Drawn pictures from fictional people.", "Sampleton", ""),
-        others = listOf(nora, luka),
-        photos = listOf(
-            Landscape(1200, 800, sky = 0xFFF7CFA8, sun = 0xFFFFF4D6, hills = 0xFF8A6F8F, ground = 0xFF4D5B4A)
-                .photo("Morning hills.jpg", "2026-08-14", "2026-08-16T09:12:00Z", nora.asUploader()),
-            Landscape(800, 1100, sky = 0xFFA9D3EA, sun = 0xFFFFF8DC, hills = 0xFF4F7F86, ground = 0xFF2F5D3A)
-                .photo("Pine ridge.jpg", "2026-08-14", "2026-08-16T09:13:00Z", nora.asUploader()),
-            Landscape(1200, 800, sky = 0xFF5A4A78, sun = 0xFFF6B26B, hills = 0xFF33304F, ground = 0xFF1D2433)
-                .photo("Evening walk.jpg", "2026-08-15", "2026-08-17T18:40:00Z", luka.asUploader()),
-            Landscape(1000, 800, sky = 0xFFCFE8EF, sun = 0xFFFFE9A8, hills = 0xFF7FA08A, ground = 0xFF3F7EA6)
-                .photo("Lakeside.jpg", "2026-08-15", "2026-08-17T18:41:00Z", luka.asUploader()),
-            Landscape(1200, 700, sky = 0xFFE8D5E0, sun = 0xFFFFFFFF, hills = 0xFFA07A8C, ground = 0xFF6B8056)
-                .photo("Way home.jpg", "2026-08-16", "2026-08-18T07:05:00Z", self),
-            // As in galleries with photos from before uploaders were recorded.
-            Landscape(1100, 800, sky = 0xFFE6DCC3, sun = 0xFFF3ECD8, hills = 0xFFA8987A, ground = 0xFF7D6F55)
-                .photo("Old postcard.jpg", "1998-07", "2026-08-18T07:06:00Z", uploader = null),
+        album,
+        others = listOf(nora, luka, mira),
+        photos,
+        activity = listOf(
+            ActivityEntry(ActivityType.MemberAdded, self, added, person = byNora, role = Role.Contributor),
+            ActivityEntry(ActivityType.MemberAdded, self, added, person = byLuka, role = Role.Reader),
+            ActivityEntry(ActivityType.MemberJoined, byNora, ago(7, 19, 48)),
+            ActivityEntry(ActivityType.PhotosAdded, byNora, noraAdded, photoIds = photosOf(byNora)),
+            ActivityEntry(ActivityType.MemberJoined, byLuka, ago(5, 8, 30)),
+            ActivityEntry(
+                ActivityType.MemberRole, self, ago(5, 12, 2), person = byLuka, role = Role.Contributor, previousRole = Role.Reader,
+            ),
+            ActivityEntry(ActivityType.PhotosAdded, byLuka, lukaAdded, photoIds = photosOf(byLuka)),
+            ActivityEntry(ActivityType.PhotosAdded, self, selfAdded, photoIds = photosOf(self)),
+            ActivityEntry(ActivityType.AlbumRenamed, byNora, ago(2, 21, 10), title = album.title, previousTitle = "Weekend"),
+            ActivityEntry(ActivityType.MemberAdded, self, invited, person = mira.asUploader(), role = Role.Reader),
         ),
     )
 }
 
-private fun contributor(name: String, email: String) =
-    Member(UUID.randomUUID().toString(), name, email, Role.Contributor, isSelf = false, etag = "")
+/** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */
+private fun ago(days: Long, hour: Int, minute: Int): String =
+    LocalDate.now().minusDays(days).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toString()
 
-private fun Member.asUploader() = Uploader(id, name)
+private fun member(name: String, email: String, role: Role, addedAt: String) =
+    Member(UUID.randomUUID().toString(), name, email, role, isSelf = false, etag = "", addedAt = addedAt)
+
+internal fun Member.asUploader() = Uploader(id, name)
 
 /** A drawn picture, so that the demo needs neither real photos nor the network. */
 private class Landscape(

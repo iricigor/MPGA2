@@ -1,5 +1,6 @@
 package online.iric.galleb.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -69,6 +70,7 @@ fun AlbumEditor(album: Album?, mutations: Mutations, onClose: () -> Unit, onSave
 /**
  * @param text tells more than the [title].
  * @param isPermanent whether nothing can bring back what is deleted.
+ * @param confirm and [dismiss] name the choices.
  */
 @Composable
 fun ConfirmDeletion(
@@ -78,6 +80,8 @@ fun ConfirmDeletion(
     isDemo: Boolean,
     text: String? = null,
     isPermanent: Boolean = true,
+    @StringRes confirm: Int = R.string.delete,
+    @StringRes dismiss: Int = R.string.cancel,
     onDelete: () -> Unit,
 ) {
     val state by mutations.state.collectAsStateWithLifecycle()
@@ -91,8 +95,8 @@ fun ConfirmDeletion(
                 MutationMessage(mutations)
             }
         },
-        confirmButton = { Button(enabled = !state.busy, onClick = onDelete) { Text(stringResource(R.string.delete)) } },
-        dismissButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { Button(enabled = !state.busy, onClick = onDelete) { Text(stringResource(confirm)) } },
+        dismissButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(dismiss)) } },
     )
 }
 
