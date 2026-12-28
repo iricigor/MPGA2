@@ -333,6 +333,8 @@ test.describe("on a phone", () => {
     const client = await page.context().newCDPSession(page);
     const touch = (type: string, points: readonly { x: number; y: number }[]) =>
       client.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: [...points] });
+    // The photo turns with the next frame.
+    await expect.poll(async () => { const { width, height } = await boxOf(page.locator(".crop-layer")); return height > width; }).toBe(true);
     const layer = await boxOf(page.locator(".crop-layer"));
     const corner = middle(await boxOf(cropBox(page).locator('[data-corner="-1,-1"]')));
     const inner = { x: corner.x + 0.4 * layer.width, y: corner.y + 0.3 * layer.height };
