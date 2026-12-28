@@ -58,6 +58,21 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
             ActivityEntry(ActivityType.MemberAdded, self, invited, person = mira.asUploader(), role = Role.Reader),
         ),
     )
+    addSampleResponses(
+        "Morning hills.jpg",
+        listOf(Reaction("❤️", luka.asUploader()), Reaction("🎉", nora.asUploader())),
+        listOf(
+            SampleComment(luka.asUploader(), "The colors were exactly like this. Was it really only six o'clock?", ago(5, 10, 2)),
+            SampleComment(nora.asUploader(), "Ten past six. You were still asleep in the tent!", ago(5, 10, 15)),
+        ),
+    )
+    addSampleResponses("Evening walk.jpg", listOf(Reaction("😮", nora.asUploader())))
+    addSampleResponses(
+        "Lakeside.jpg",
+        listOf(Reaction("❤️", nora.asUploader())),
+        listOf(SampleComment(nora.asUploader(), "Let's go back there next summer.", ago(4, 20, 31))),
+    )
+    addSampleResponses("Way home.jpg", listOf(Reaction("😢", luka.asUploader())))
 }
 
 /** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */

@@ -55,6 +55,16 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { ...photo("Old postcard.svg", "1998-07", "2026-08-18T07:06:00Z",
       landscape("#e6dcc3", "#f3ecd8", "#a8987a", "#7d6f55", 1100, 800)), uploader: undefined },
   ]);
+  const [hills, , walk, lakeside, home] = store.album(album.id)!.photos;
+  store.addSamples(album.id, hills.id, { reactions: [[luka, "❤️"], [nora, "🎉"]], comments: [
+    [luka, "The colors were exactly like this. Was it really only six o'clock?", ago(5, 10, 2)],
+    [nora, "Ten past six. You were still asleep in the tent!", ago(5, 10, 15)],
+  ] });
+  store.addSamples(album.id, walk.id, { reactions: [[nora, "😮"]] });
+  store.addSamples(album.id, lakeside.id, { reactions: [[nora, "❤️"]], comments: [
+    [nora, "Let's go back there next summer.", ago(4, 20, 31)],
+  ] });
+  store.addSamples(album.id, home.id, { reactions: [[luka, "😢"]] });
   const self = { id: store.currentUser.id, name: store.currentUser.name, isSelf: true };
   const photosOf = (uploader: Uploader) => (store.album(album.id)?.photos ?? [])
     .filter((candidate) => candidate.uploader?.id === uploader.id).map(({ id }) => id);

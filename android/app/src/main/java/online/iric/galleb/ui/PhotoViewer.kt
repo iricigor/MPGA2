@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -61,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -109,8 +113,10 @@ private val overlay = Color(0xA6141414)
  * @param onShow tells which photo the user has swiped to.
  * @param onEditDate is null when the user may not change the date.
  * @param message stands above the photo.
+ * @param responses what members did with a photo, or null when the gallery service does not know that.
  * @param menu more to do with the photo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoViewer(
     album: Album,
@@ -123,6 +129,7 @@ fun PhotoViewer(
     onEditDate: (() -> Unit)?,
     privacy: String?,
     message: @Composable () -> Unit = {},
+    responses: (@Composable (Photo) -> Unit)? = null,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
 ) {
     val currentPhotos by rememberUpdatedState(photos)
@@ -137,6 +144,8 @@ fun PhotoViewer(
     var showsOriginal by rememberSaveable(photo.id) { mutableStateOf(false) }
     var informationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var isFullScreen by rememberSaveable { mutableStateOf(false) }
+    var hasPanelFocus by remember { mutableStateOf(false) }
+    val isTyping = hasPanelFocus && WindowInsets.isImeVisible
     var fingers by remember { mutableIntStateOf(0) }
     // Counted too, as a finger can come and go before anything notices.
     var touches by remember { mutableIntStateOf(0) }
@@ -199,10 +208,13 @@ fun PhotoViewer(
             }
         }
         val panel = @Composable { modifier: Modifier ->
-            InformationPanel(photo, album, details(photo.id), images, onEditDate, privacy, modifier)
+            InformationPanel(
+                photo, album, details(photo.id), images, onEditDate, privacy, responses,
+                modifier.onFocusChanged { hasPanelFocus = it.hasFocus },
+            )
         }
         Column(Modifier.fillMaxSize()) {
-            if (!isFullScreen) {
+            if (!isFullScreen && !(isTyping && isLow)) {
                 Bar(
                     photo.name,
                     joinFacts(
@@ -229,8 +241,11 @@ fun PhotoViewer(
                     if (showsInformation) panel(Modifier.width(320.dp).fillMaxHeight())
                 }
             } else {
-                main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
-                if (showsInformation) panel(Modifier.fillMaxWidth().heightIn(max = panelHeight))
+                // The keyboard leaves no room for both.
+                if (!isTyping) main(Modifier.weight(1f).then(if (isFullScreen || showsInformation) Modifier else aboveBottomEdge))
+                if (showsInformation) {
+                    panel(Modifier.fillMaxWidth().then(if (isTyping) Modifier.weight(1f) else Modifier.heightIn(max = panelHeight)))
+                }
             }
         }
     }
@@ -403,11 +418,12 @@ private fun InformationPanel(
     images: ImageLoader,
     onEditDate: (() -> Unit)?,
     privacy: String?,
+    responses: (@Composable (Photo) -> Unit)?,
     modifier: Modifier,
 ) {
     val load by loader.state.collectAsStateWithLifecycle()
     LaunchedEffect(loader) { if (loader.state.value.data == null) loader.refresh() }
-    SelectionContainer(modifier.background(palette.surface)) {
+    SelectionContainer(modifier.background(palette.surface).windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))) {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -442,6 +458,7 @@ private fun InformationPanel(
                 Text(stringResource(R.string.properties_loading), Modifier.announced())
             }
             if (privacy != null) MutedText(privacy)
+            responses?.invoke(photo)
         }
     }
 }

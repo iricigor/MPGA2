@@ -54,8 +54,16 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
     }
 }
 
-/** Answers like the gallery API and the photo storage, for an album with [photoCount] photos. */
-class FakeGallery(private val photoCount: Int = 5, private val role: String = "Admin") : Interceptor {
+/**
+ * Answers like the gallery API and the photo storage, for an album with [photoCount] photos.
+ *
+ * @param responses is null for a gallery service that does not know reactions and comments yet.
+ */
+class FakeGallery(
+    private val photoCount: Int = 5,
+    private val role: String = "Admin",
+    private val responses: FakeResponses? = null,
+) : Interceptor {
     class Answer(val status: Int, val body: String)
 
     @Volatile
@@ -99,7 +107,7 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
             "description":"","photoCount":0,"coverPhotoId":null,"binDays":30}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
@@ -119,7 +127,7 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
         }
         requests += chain.request()
         val path = url.pathSegments.drop(1)
-        val answer = onlyAnswer ?: if (chain.request().method == "GET") answer(path) else mutate(path, chain.request())
+        val answer = onlyAnswer ?: responses?.answer(path, chain.request()) ?: if (chain.request().method == "GET") answer(path) else mutate(path, chain.request())
         return response.code(answer.status).body(answer.body.toResponseBody("application/json".toMediaType())).build()
     }
 
@@ -139,7 +147,7 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},
                             "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}",
                             "digest":"${if (it in identicalPhotos) "same" else it}",
-                            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[it]}}"""
+                            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[it]}${responses?.counts("$it").orEmpty()}}"""
                     } else emptyList()
                     val binned = removedPhotos.filter { album == "split" }.map {
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":true,"contentType":"image/jpeg","deletedBy":"Ada",

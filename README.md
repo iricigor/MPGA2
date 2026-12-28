@@ -64,7 +64,8 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity and invitations in the same browser, also without Clerk.
+access" page, links, album activity, invitations, reactions and comments in the same
+browser, also without Clerk.
 
 ## Favicon
 
@@ -145,6 +146,12 @@ not edit your account or change any role.
   on by default. Touch screens have no hover, so there only **Always** shows uploaders
   in the album. Photos without a known uploader show nothing in the album, and
   "Unknown" in the panel.
+- **Reactions and comments** are at the end of the photo information panel, for every
+  member including Readers. You have one reaction per photo: the like ❤️ or 😂 😮 👏 🎉 😢.
+  Choosing it again removes it, choosing another replaces it, and **Who reacted** lists
+  the names. Comments are plain text of up to 1,000 characters, oldest first. You can edit
+  and delete your own; Admins can delete any. Photos in an album show small totals when
+  there are any. Opening the panel or returning to a photo loads what others have added.
 
 - **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
   Admins and Contributors open it from **Details**. Admins see all deleted photos,
@@ -243,7 +250,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with one album of drawn pictures, uploaded by several fictional people, with sample activity and one pending invitation.
+- It opens with one album of drawn pictures, uploaded by several fictional people, with sample activity, reactions and comments, and one pending invitation.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -486,6 +493,9 @@ The standalone API exposes:
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
 | `/api/albums/{albumId}/bin/{photoId}/{variant}` | GET `{url,expiresOn}`, as for other photos |
 | `/api/albums/{albumId}/duplicates` | POST `{digests}` to find identical photos (Admin or Contributor) |
+| `/api/albums/{albumId}/reactions/{photoId}` | GET who reacted; PUT `{reaction}`; DELETE your own |
+| `/api/albums/{albumId}/comments/{photoId}` | GET paginated comments, oldest first; POST `{text,requestId}` |
+| `/api/albums/{albumId}/comments/{photoId}/{commentId}` | PATCH `{text}` (author); DELETE (author or Admin) |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -567,6 +577,29 @@ identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
 only to people who may restore it. Digests that match nothing are not stored.
 
+Every member of an album can react to its ready photos and comment on them; for photos in
+the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
+for members: the emoji the API accepts, the like first, and the length limit. Clients that
+do not receive it show neither reactions nor comments. Photos return `reactionCount` and
+`commentCount`, counted when they are read. Nothing is written to the album or photo rows,
+so a reaction or comment never makes someone else's edit fail with 412.
+
+The reaction routes all return `{mine,items}` with `items` of `{reaction,person}`. A row
+`r!{albumId}!{photoId}!{person}` holds the reaction, where `person` is the hash that is also
+`uploader.id`, so one person cannot have two. A comment is a row
+`c!{albumId}!{photoId}!{commentId}`, whose ID starts with the time so that comments sort by
+age. It returns `{id,text,createdAt,editedAt,author,canEdit,canDelete}`; `editedAt` is empty
+until the text changes. `requestId` is a UUID chosen by the client: repeating a POST after a
+lost response returns the first comment instead of adding another. `person` and `author` have
+the form of `uploader`. Both rows keep the account ID and name, so people who left the album
+are still named, and `null` means that no name is known. Comments need no `If-Match`: only
+the author can change one, and the last edit wins. Clients must show the text as text, never
+as HTML.
+
+Reactions and comments stay in place while a photo is in the bin. Permanent deletion of the
+photo or album removes them with the files, and the hourly timer finishes interrupted
+cleanup. A write that meets a deletion is taken back and answers 404.
+
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
 `title`, `previousTitle`, `date`, `count` and `photoIds`. People
@@ -589,9 +622,9 @@ which is empty for memberships from before that date was stored.
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches and memberships are removed next,
-then the marker. The response is 204, or 200 with `{"cleanupPending":true}` if
-files remain. Photos in the bin are removed with their album. The hourly timer
+all members at once. Its photos, files, batches, reactions, comments and memberships
+are removed next, then the marker. The response is 204, or 200 with
+`{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
 Every album/membership mutation updates the album's revision using its current
@@ -629,8 +662,8 @@ run the API and Vite as described below. The in-memory emulator discards its
 data when stopped; omit that option and choose an explicit local data directory
 if cross-restart persistence is needed.
 
-`node --test tests/table-api.test.ts tests/gallery-api.test.ts` starts an isolated
-set of in-memory Azurite services on available local ports, uses real Table
+`node --test tests/table-api.test.ts tests/responses-api.test.ts tests/gallery-api.test.ts`
+starts an isolated set of in-memory Azurite services on available local ports, uses real Table
 transactions, Blob reads and signed test JWTs, and stops them afterwards. It does not
 access Azure or real Clerk users. API dev dependencies are required for these
 tests; deployment continues installing only runtime dependencies.
@@ -735,6 +768,8 @@ pending file cleanup separately from removal from the gallery. **Details** has t
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
 for exact copies before they are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet.
+Reactions and comments are in the photo information as on the website. While you write
+with the phone's keyboard open, the photo makes way for the comments.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.

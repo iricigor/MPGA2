@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { createServer } from "node:net";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { azurite } from "./azurite.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { TableClient } = require("@azure/data-tables");
@@ -18,39 +15,6 @@ const carol = { subject: "user_carol", name: "Carol", emails: ["carol@example.co
 const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outsider@example.com"] };
 // Generated red/blue halves, 90-degree container rotation, EXIF 6 and fictional tags.
 const heic = readFileSync(new URL("./synthetic.heic", import.meta.url));
-
-async function azurite(t: TestContext, service: "table" | "blob") {
-  const socket = createServer();
-  await new Promise<void>((resolve) => socket.listen(0, "127.0.0.1", resolve));
-  const address = socket.address();
-  assert.ok(address && typeof address !== "string");
-  const port = address.port;
-  await new Promise<void>((resolve) => socket.close(() => resolve()));
-  const key = Buffer.alloc(32, 7).toString("base64");
-  const emulator = spawn(process.execPath, [
-    fileURLToPath(new URL(`../api/node_modules/azurite/dist/src/${service}/main.js`, import.meta.url)),
-    `--${service}Host`, "127.0.0.1", `--${service}Port`, String(port), "--inMemoryPersistence", "--silent", "--skipApiVersionCheck",
-  ], { env: { ...process.env, AZURITE_ACCOUNTS: `local:${key}` }, stdio: ["ignore", "pipe", "pipe"] });
-  let logs = "";
-  emulator.stdout.on("data", (data) => { logs += data; });
-  emulator.stderr.on("data", (data) => { logs += data; });
-  t.after(async () => {
-    if (emulator.exitCode === null) {
-      const exited = new Promise<void>((resolve) => emulator.once("exit", () => resolve()));
-      emulator.kill();
-      await exited;
-    }
-  });
-  const endpoint = service === "table" ? "TableEndpoint" : "BlobEndpoint";
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (emulator.exitCode !== null) assert.fail(logs);
-    if (logs.includes("successfully listens")) {
-      return `DefaultEndpointsProtocol=http;AccountName=local;AccountKey=${key};${endpoint}=http://127.0.0.1:${port}/local;`;
-    }
-    await delay(100);
-  }
-  assert.fail(logs);
-}
 
 const exifPrefix = Buffer.from("Exif\0\0", "latin1");
 

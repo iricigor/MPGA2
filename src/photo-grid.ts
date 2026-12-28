@@ -5,6 +5,7 @@ import { loadMedia } from "./media";
 import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources, photoDate } from "./photo-dates";
 import type { DateSource } from "./photo-dates";
+import { responsesBadge } from "./photo-responses";
 import { photoRows } from "./photo-rows";
 import { preference } from "./preferences";
 import type { Album, MediaLink, Photo } from "./store";
@@ -78,7 +79,7 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
         if (!selection.ids.delete(photo.id)) selection.ids.add(photo.id);
         showSelection();
       },
-    }, mark, ...uploaderBadge(photo));
+    }, mark, ...uploaderBadge(photo), ...responsesBadge(photo));
     button.dataset.photoId = photo.id;
     buttons.set(photo.id, button);
     const item = el("li", {}, button);
@@ -253,6 +254,12 @@ export function createPhotoGrid({ album, canEdit, selection, load, onOpen, onCha
       jumping = performance.now() + 1000;
       showPeriod(groups, key);
       onPeriod(key);
+    },
+    /** Shows the counts of a photo again, without building the grid. */
+    showResponses(photo: Photo): void {
+      const button = buttons.get(photo.id);
+      button?.querySelector(".photo-counts")?.remove();
+      button?.append(...responsesBadge(photo));
     },
     /** Ends selection after its date was saved; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),

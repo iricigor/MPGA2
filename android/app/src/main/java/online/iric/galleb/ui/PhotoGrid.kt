@@ -178,6 +178,7 @@ private fun PhotoCell(
             }
         }
         UploaderBadge(photo, views, images, interactions, Modifier.align(Alignment.BottomStart))
+        ResponseBadge(photo, Modifier.align(Alignment.TopEnd))
     }
 }
 

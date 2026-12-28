@@ -10,6 +10,9 @@ const photoPrefix = (albumId) => `p!${albumId}!`;
 const photoKey = (albumId, id) => `${photoPrefix(albumId)}${id.split("-", 1)[0]}!${id}`;
 const orderedPhotoId = /^\d{21}-[\da-f-]{36}$/;
 const batchKey = (albumId, batch) => `b!${albumId}!${batch}`;
+/** Reactions and comments have rows of their own, because writing to a photo's row would make other edits of it fail. */
+const reactionPrefix = (albumId, photoId) => `r!${albumId}!${photoId}!`;
+const commentPrefix = (albumId, photoId) => `c!${albumId}!${photoId}!`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
 
@@ -74,6 +77,8 @@ function albumDto(album, member) {
     coverPhotoId: album.coverPhotoId || null, role: member.role, etag: album.etag,
     // Tells clients that deleted photos can be restored, and for how long.
     createdAt: album.createdAt, binDays,
+    // Tells clients that members can react and comment, with which emoji and how long a comment may be.
+    responses: require("./responses").responseOptions,
     // Tells clients that the album has a list of activity, and for how long.
     activityDays,
   };
@@ -284,17 +289,27 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       (member.role === "Contributor" && await uploadedBy(photo) === identity.subject);
   }
 
-  async function photoDtos(albumId, photos, member, identity) {
-    const uploadedBy = batchUploader(albumId);
-    const canDelete = deletionRule(albumId, member, identity, uploadedBy);
-    const uploader = await describeUploaders(photos, identity, { uploadedBy, people, listMembers: async () => {
+  /** Names the people behind rows that carry `uploadedBy` and `uploaderName`. */
+  function describePeople(albumId, rows, identity, uploadedBy = async () => undefined) {
+    return describeUploaders(rows, identity, { uploadedBy, people, listMembers: async () => {
       const members = [];
       const filter = `${baseFilter} and RowKey ge 'm!' and RowKey lt 'm!~' and albumId eq ${quote(albumId)}`;
       for await (const entry of table.listEntities({ queryOptions: { filter } })) members.push(entry);
       return members;
     } });
+  }
+
+  async function photoDtos(albumId, photos, member, identity) {
+    const uploadedBy = batchUploader(albumId);
+    const canDelete = deletionRule(albumId, member, identity, uploadedBy);
+    const [uploader, responses] = await Promise.all([
+      describePeople(albumId, photos, identity, uploadedBy),
+      require("./responses").countResponses(table, albumId, photos),
+    ]);
     const items = [];
-    for (const photo of photos) items.push({ ...photoDto(photo, await canDelete(photo)), uploader: uploader(photo) });
+    for (const photo of photos) {
+      items.push({ ...photoDto(photo, await canDelete(photo)), uploader: uploader(photo), ...responses.get(photo.id) });
+    }
     return items;
   }
 
@@ -370,6 +385,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "bin") {
       return require("./recycle-bin").binRoute(request, identity,
         { table, media, access, guard, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto });
+    } else if (resource === "reactions" || resource === "comments") {
+      return require("./responses").responseRoute(request, identity,
+        { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, findPhoto, page, body, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
@@ -469,4 +487,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, orderedPhotoId };
