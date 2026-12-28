@@ -65,8 +65,8 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
 access" page, links, album activity, invitations, reactions, comments, captions, favorites,
-tagged people, the slideshow, the search, the map, the calendar, bulk actions and photo editing in the same browser,
-also without Clerk.
+tagged people, face recognition, the slideshow, the search, the map, the calendar, bulk actions and photo editing in the
+same browser, also without Clerk.
 
 ## Favicon
 
@@ -190,7 +190,7 @@ not edit your account or change any role.
   information panel undoes the edit at any time, on any device. The panel marks edited photos
   and offers both versions to download. The edited version is up to 2,048 pixels long. If
   someone else edited the photo meanwhile, you choose whose version to keep.
-- **People in photos** are tagged by hand; Galleb does not recognize anybody. **Tag people**
+- **People in photos** are named by people, never automatically. **Tag people**
   in the photo information panel lets you draw a box around a face and name it, or enter a
   name without a box. Admins can tag in any photo, Contributors in photos they uploaded, and
   everybody in the album sees the names. The boxes stay hidden until you choose
@@ -202,6 +202,19 @@ not edit your account or change any role.
   the same, and delete a person from all photos; the last two say first how many photos
   change. A name belongs to one album and is not connected to any account or member, so the
   same name in two albums is two people. A person without any tag left disappears.
+- **Face recognition** can help with that. It is off until an Admin turns it on for an album,
+  under **Details**, where Galleb first explains what is calculated and stored and who can see
+  it. Admins and Contributors then choose **Scan photos** on the **Faces** page; Contributors
+  scan the photos they uploaded. The scan runs on your own device and never sends photos to a
+  recognition service. It downloads about 40 MB once, after telling you, and can be paused,
+  continued and cancelled. On the website, keep the page open meanwhile. Photos that are
+  already scanned are skipped.
+  **Faces** then shows similar faces together, so that one name tags all of them, and marks
+  every guess with a question mark, as in **Mira?**. Confirm it, reject it or give another
+  name, for a group or for one face; a rejected guess does not come back, and names that
+  people gave are never replaced. Readers see only confirmed names. Turning it off deletes
+  all face data of the album and keeps the names. Without a suitable browser or phone, tagging
+  by hand works as before.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
   follow your account to other devices, and are together on the **Favorites** page, across
   albums. A photo leaves the page when you lose access to its album or it is deleted, and
@@ -232,7 +245,7 @@ not edit your account or change any role.
 - **Move** takes photos to another album. You need the right to delete them here and to add
   photos there. Everyone in the other album then sees them, and people who are only in this
   one no longer do. The file, its edit, dates, caption, tags, uploader and upload time stay with the
-  photo; its reactions, comments, favorites and the names of people in it are removed.
+  photo; its reactions, comments, favorites, the names of people in it and its face data are removed.
   Photos that the other album already has are left out unless you decide otherwise.
 - **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
   Admins and Contributors open it from **Details**. Admins see all deleted photos,
@@ -360,6 +373,7 @@ The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
 - It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened.
+- A fourth album, **Sprite Fright**, is for trying [face recognition](#face-recognition). Its pictures are from the animated film of that name by Blender Studio, licensed under CC BY 4.0, so they show no real person. The demo really scans them on your device with the same recognition files, and keeps the results in memory.
 - Its map loads the same map pictures from OpenStreetMap, after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - It cannot call the API, so your browser or phone creates the pictures of edited photos,
@@ -589,7 +603,9 @@ Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, a
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
 People tagged in an album are `n!{albumId}!{personId}` and their tags
-`t!{albumId}!{photoId}!{tagId}`. `l!{albumId}!photos` is the list of dates and places that the
+`t!{albumId}!{photoId}!{tagId}`. [Face recognition](#face-recognition) uses `d!!{albumId}`,
+`d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
+`l!{albumId}!photos` is the list of dates and places that the
 [map and the calendar](#overview-of-dates-and-places) read.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
@@ -628,6 +644,11 @@ The standalone API exposes:
 | `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin) |
 | `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId}` |
 | `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area}`; DELETE |
+| `/api/albums/{albumId}/recognition` | PUT `{enabled,version}` to turn face recognition on or off (Admin); GET scanned photos with face data, in pages with `?after={photoId}` (Admin or Contributor) |
+| `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet |
+| `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
+| `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
+| `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces}` to say who they are not |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -863,9 +884,9 @@ an edit changes no tag and a revert brings every box back exactly. A face outsid
 returned with `area: null` and `hidden: true`: its name stays, without a box. When a box is
 added or moved, `editVersion` can tell which version of the picture it was drawn on; if
 that is no longer the current one, the response is 412 with `code: "photo_edited"`. `face` has
-an `editVersion` if the photo was edited. A tag row also has
-`source=manual` and `state=confirmed`. Reads skip tags that are not confirmed or have no
-person, which leaves room for suggestions later.
+an `editVersion` if the photo was edited. A tag row also has `state=confirmed` and
+`source`: `manual`, or `recognition` when somebody named a found face or confirmed a
+suggestion. Reads skip tags that are not confirmed or have no person.
 
 A name is unique in its album, regardless of letter case and extra spaces: tagging with a
 known name uses that person, and renaming to one answers 409 with `code: "name_taken"`.
@@ -880,6 +901,58 @@ still be removed. Permanent deletion of a photo or album removes the tags with t
 people nobody is tagged as any more; the hourly timer finishes interrupted cleanup. Moving a
 photo to another album does the same here, and the photo arrives there without tags, because
 names belong to one album.
+
+#### Face recognition
+
+Members' devices find the faces and calculate the face data; the API only stores the results.
+Albums return `recognition`, `{version,on}`, for members, and clients that do not receive it
+hide the feature. Everything else is for Admins and Contributors, checked on every request:
+Readers get 403, and face data is never logged or sent anywhere else. While recognition is off,
+these routes answer 409 with `code: "recognition_off"`.
+
+- **Rows:** `d!!{albumId}` exists while recognition is on or its data is being deleted.
+  `d!{albumId}!{photoId}!scan` marks a scanned photo, and `d!{albumId}!{photoId}!{faceId}` holds
+  a face: its area in the unedited photo, `data` (128 numbers from -127 to 127 as Base64), the
+  `version`, and in `rejected` the people it is not. A photo has up to 90 faces.
+- **Names:** the tags described above alone say who is in a photo. A face counts as named when a tag
+  covers it, whether that was drawn by hand or not. Naming faces adds tags and never changes one:
+  the answer says for each face whether it was named or skipped, and why. Removing or correcting
+  a name also rejects it for that face. Suggestions are not stored; each device calculates
+  the same ones from the face data.
+- **Edited photos:** devices scan the `unedited` variant, so an edit or a revert needs no new scan.
+  The API converts the areas as it does for tags, and `area: null` is a face outside the crop.
+- **Version:** `version` stands for both models and all steps that prepare a photo. The API
+  rejects others with 409 and `code: "recognition_version"`, returns only face data of its own
+  version, and lists photos with another one as not scanned.
+- **Deletion:** turning recognition off deletes the face data of the album, and `cleanupPending`
+  says that the hourly timer will delete the rest. Deleting a photo for good, moving it or deleting an
+  album deletes its face data, and deleting a person deletes that of their named faces. Photos
+  in the bin keep it.
+
+**Models.** [YuNet](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet)
+(MIT) finds faces and [SFace](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface)
+(Apache 2.0) describes them, both from OpenCV Zoo. Do not use InsightFace models: they are for
+non-commercial research only. `npm run models` downloads them (39 MB) into `public/recognition/`,
+which Git ignores, together with the compressed ONNX Runtime from `node_modules`. `npm run build`
+does this too; for `npm run dev`, run it once. The website publishes the files under
+`/recognition/`, and the Android app downloads the models from there. `src/recognition/models.ts` and
+`FaceModels.kt` hold the SHA-256 of each file, and a device uses only files that match. The licences are in
+`public/third-party-notices.txt`.
+
+**Same results everywhere.** `src/recognition/pipeline.ts` and `FacePipeline.kt` do the same steps
+with the same numbers, including the resizing, because browsers and Android resize pictures
+differently. The tests of the website, the API and the app read the pictures and values in
+`recognition/tests/`, and fail when the cosine similarity of the same face is not above 0.999.
+Before a scan, each device also calculates one known face. The website finds faces on the CPU and
+describes them with WebGPU where that is available, otherwise on the CPU as well, in one thread.
+`src/recognition/match.ts` and `FaceMatching.kt` compare faces: a suggestion needs a similarity of 0.42
+to the average of the named faces of a person, a group of unnamed faces more than 0.5.
+
+To change a model or a step, change it on both platforms together with the version in
+`api/recognition.js`, `src/recognition/models.ts`, `FaceModels.kt` and
+`recognition/tests/expected.json`. Every album then needs a new scan; confirmed names and
+rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
+`src/recognition/models.ts`, and `npm run models` fails until they are there.
 
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
@@ -904,7 +977,7 @@ Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
 all members at once. Its photos, files, batches, reactions, comments, favorites, tagged
-people, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
+people, face data, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
@@ -1020,6 +1093,7 @@ full-stack checks, or an Azure deployment for the production routing.
 npm ci          # install dependencies
 npm run dev     # HTTPS with the shared development API
 npm run dev:local # HTTP with the local Functions API
+npm run models  # download the face recognition files once, to try a scan with npm run dev
 npm run build   # type-check and bundle into dist/; defaults to development auth
 npm run preview # preview the production build locally
 npm ci --prefix api  # install API dependencies, including Azurite
@@ -1059,7 +1133,10 @@ edited picture and the original can be saved to a place you choose.
 **Faces** and **Tag people** work as on the
 website: draw the box with a finger, mouse or stylus, or choose **Add a box** and move it with
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
-photo, and the arrows next to **Done** lead to other photos. The star is in the photo viewer
+photo, and the arrows next to **Done** lead to other photos. **Face recognition** works as on the
+website, with the same models and results. A scan goes on in the background, with its progress in a
+notification that can pause or cancel it. The app downloads the models, about 39 MB, from the website
+when a scan starts. The star is in the photo viewer
 and **Favorites** in the menu. **Search** is in the menu, the album list and each album, with
 the same filters as on the website. **Map**, **Calendar** and **On this day** work as on the
 website, with a map view of the app's own; two fingers or the buttons zoom it. The slideshow has the same controls as on the website; on a narrow phone, start
@@ -1108,6 +1185,11 @@ Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
 PhotoGalleryApp Development and the deployed development API. Installing a debug
 APK never switches it to production. Use the separately signed production APK
 below for production accounts and data.
+
+Face recognition needs ONNX Runtime, which adds about 14 MB for each processor type. Debug
+builds contain it for `arm64-v8a` and `x86_64`, the emulator's; releases only for `arm64-v8a`. On
+other phones the app says that the device cannot recognize faces, and everything else works.
+The unit tests use the models in `public/recognition/` or download them.
 
 Building needs JDK 17 or later and the Android SDK with platform 37.2
 (`sdkmanager "platforms;android-37.2"`). Set `JAVA_HOME` and `ANDROID_HOME`,
@@ -1212,9 +1294,9 @@ and retain their development settings even when release preparation is enabled.
 The permanent package remains `online.iric.galleb`.
 
 The **Android signed APK** Actions workflow automatically builds, tests, signs
-and publishes a stable GitHub Release when changes to `android/`, either Android
-release/publication workflow, the update metadata generator or their tests
-reach `main`. Web-only and documentation-only
+and publishes a stable GitHub Release when changes to `android/`, `recognition/`, `public/demo/`,
+`public/third-party-notices.txt`, either Android release/publication workflow, the update
+metadata generator or their tests reach `main`. Other web-only and documentation-only
 changes do not trigger it. A manual run on `main` is also available for recovery.
 There are no version inputs, per-run approval inputs or pull-request triggers.
 
@@ -1574,7 +1656,7 @@ To redeploy the infrastructure, API and website from the current `main` branch w
 
 ### What is deployed
 
-The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files.
+The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files. About 50 MB of it are the [face recognition](#face-recognition) files.
 
 The separate Gallery API workflow packages the Node.js 22 runtime dependencies
 and deploys to Azure Functions using OIDC. Full deployments use the Function App
