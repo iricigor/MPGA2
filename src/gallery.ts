@@ -1,7 +1,9 @@
 import "./gallery.css";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
+import { createAlbumDownload } from "./album-download";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
+import { createBulkActions } from "./bulk-dialogs";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
@@ -12,7 +14,7 @@ import { GalleryApiError, isMissing } from "./gallery-api";
 import { icon } from "./icons";
 import { albumDate, byPeriod, formatDate, localDay, photoDate } from "./photo-dates";
 import { createPhotoGrid } from "./photo-grid";
-import type { PhotoSelection } from "./photo-grid";
+import type { PhotoSelection, SelectionAction } from "./photo-grid";
 import { readMetadata } from "./photo-properties";
 import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
@@ -132,6 +134,8 @@ export function startGallery(
   let pendingPeriod: string | undefined;
   /** The address leads to a photo that this album does not have, or not any more. */
   let photoMissing = false;
+  /** Where that photo went, as far as this person may know. */
+  let moved: Awaited<ReturnType<GalleryStore["findMoved"]>>;
 
   const status = el("p", { className: "gallery-status" });
   status.setAttribute("role", "status");
@@ -256,6 +260,12 @@ export function startGallery(
     const album = store.album(albumIdOf(next));
     photoMissing = next.name === "album" && next.photoId !== undefined && album !== undefined && album.role !== null &&
       !album.photos.some(({ id }) => id === next.photoId);
+    moved = undefined;
+    if (photoMissing && next.name === "album") {
+      const found = await store.findMoved(next.id, next.photoId!).catch(() => undefined);
+      if (!active || current !== navigation) return;
+      moved = found;
+    }
     render();
     const tab = sameAlbum && content.querySelector<HTMLElement>('.tabs [aria-current="page"]');
     if (tab) tab.focus();
@@ -385,14 +395,23 @@ export function startGallery(
         el("p", { className: "empty-state" }, "You are not a member of this album. Only its title is visible; photos, details and people are private."),
       );
     } else if (photoMissing) {
+      const place = moved?.place;
+      const target = place && store.album(place.albumId);
       setContent(
         backButton("All albums", { name: "albums" }),
-        pageHeader("Photo not found"),
+        pageHeader(moved ? "This photo was moved" : "Photo not found"),
         el("div", { className: "empty-state" },
-          el("p", {}, `This photo is not in "${album.title}". It may have been deleted, or the link may be incomplete.`),
-          el("button", {
-            type: "button", className: "button primary", onclick: () => navigate({ name: "album", id: album.id }),
-          }, "Open the album")),
+          el("p", {}, target ? `It is now in "${target.title}".`
+            : moved ? `It is no longer in "${album.title}", but in an album that you are not a member of.`
+              : `This photo is not in "${album.title}". It may have been deleted, or the link may be incomplete.`),
+          el("div", { className: "access-actions" },
+            ...(target ? [el("button", {
+              type: "button", className: "button primary",
+              onclick: () => navigate({ name: "album", id: target.id, photoId: place.photoId }),
+            }, "Open the photo")] : []),
+            el("button", {
+              type: "button", className: `button${target ? "" : " primary"}`, onclick: () => navigate({ name: "album", id: album.id }),
+            }, target ? `Open "${album.title}"` : "Open the album"))),
       );
     } else if (view.name === "users") {
       setContent(...albumHeader(album, "users"), ...usersView(album));
@@ -739,6 +758,33 @@ export function startGallery(
     ? `will be moved to the recycle bin of "${title}" and can be restored for ${binDays} days.`
     : `will be permanently deleted from "${title}" for all members. This cannot be undone.`;
 
+  const download = createAlbumDownload({ openDialog });
+  const bulk = createBulkActions({
+    store,
+    openDialog,
+    announce: (message, isError) => { if (active) announce(message, isError); },
+    async onFinished(albumId, left, outdated) {
+      if (outdated) {
+        try {
+          await store.loadAlbum?.(albumId);
+        } catch {
+          // The page keeps what it knows; the next visit loads the album again.
+        }
+      }
+      if (!active) return;
+      if (selection.albumId === albumId) {
+        selection.active = left.length > 0;
+        selection.ids.clear();
+        for (const id of left) selection.ids.add(id);
+      }
+      if (view.name !== "album" || view.id !== albumId) return;
+      render();
+      if (!left.length) photoGrid?.focusStart();
+    },
+    deletionEffect,
+    focusPage: () => { if (active) photoGrid?.focusStart(); },
+  });
+
   function photoDeletionDialog(album: Album, photo: Photo, onDeleted: () => void): HTMLDialogElement {
     return deletionDialog("Delete photo", el("p", {}, `"${photo.name}" ${deletionEffect(album)}`), async (dialog) => {
       const result = await store.deletePhoto(album.id, photo.id);
@@ -970,11 +1016,17 @@ export function startGallery(
       openViewer(album.id, photoId, slideshow);
     };
     const dateOf = (photo: Photo) => photoDate(photo, album);
+    const periods = byPeriod(album.photos, dateOf);
+    const shown = periods.flatMap(({ items }) => items);
     const search = hasSearch() && album.photos.length > 1 ? [el("button", {
       type: "button", className: "button",
       onclick: () => navigate({ name: "search", query: searchQuery({ album: album.id }) }),
     }, "Search this album")] : [];
-    const header = albumHeader(album, "album", ...search, ...slideshowButton(byPeriod(album.photos, dateOf), open), ...(canEdit ? [
+    const header = albumHeader(album, "album", ...search, ...slideshowButton(periods, open), ...(shown.length ? [
+      el("button", {
+        type: "button", className: "button", onclick: () => void download.start(album.title, "", shown),
+      }, "Download album"),
+    ] : []), ...(canEdit ? [
       picker, el("button", { type: "button", className: "button primary", onclick: () => picker.click() }, "Add photos"),
     ] : []));
     const uploadNote = canEdit && store.persistent ? [el("p", { className: "muted upload-note" },
@@ -987,10 +1039,27 @@ export function startGallery(
     if (selection.albumId !== album.id) {
       selection = { albumId: album.id, active: false, ids: new Set(), promptDismissed: false };
     }
+    const actions: SelectionAction[] = [{
+      label: "Download", icon: "download",
+      run: (ids) => {
+        const chosen = new Set(ids);
+        const photos = shown.filter(({ id }) => chosen.has(id));
+        void download.start(album.title, count(photos.length, "photo"), photos, () => photoGrid?.endSelection());
+      },
+    }];
+    if (canEdit) {
+      // An older service has no captions and cannot move photos.
+      if (shown.some(({ caption }) => caption !== undefined)) {
+        actions.push({ label: "Edit tags", icon: "tag", run: (ids) => bulk.tag(album.id, ids) });
+      }
+      if (album.movePhotos) actions.push({ label: "Move", icon: "move", run: (ids) => bulk.move(album.id, ids) });
+      actions.push({ label: "Delete", icon: "trash", run: (ids) => bulk.delete(album.id, ids) });
+    }
     const grid = createPhotoGrid({
       photos: album.photos,
       dateOf,
       canEdit,
+      actions,
       selection,
       load: thumbnails.add,
       onOpen: open,
@@ -1587,6 +1656,7 @@ export function startGallery(
     active = false;
     store.dispose?.();
     window.clearTimeout(clearStatus);
+    download.cancel();
     closeDialogs();
     setContent();
     thumbnails.clear();
@@ -1602,7 +1672,8 @@ export function startGallery(
   };
   const logOut = (): void => leave(onLogout);
 
-  const main = el("div", { className: "gallery-main" }, notice, status, content, ...uploads.elements);
+  const main = el("div", { className: "gallery-main" }, notice,
+    el("div", { className: "gallery-notices" }, status, ...download.elements), content, ...uploads.elements);
   const shell = createShell(container, {
     main,
     foot: [profileButton, healthIndicator],

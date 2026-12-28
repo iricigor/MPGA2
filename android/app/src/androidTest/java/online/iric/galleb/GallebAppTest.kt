@@ -677,6 +677,7 @@ class GallebAppTest {
         compose.onNodeWithText("Select").performClick()
         compose.onNodeWithText("Select all").performClick()
         waitFor("40 selected")
+        compose.onNodeWithContentDescription("More actions").performClick()
         compose.onNodeWithText("Change date").performClick()
         saveYear("1994")
         waitFor("1994")

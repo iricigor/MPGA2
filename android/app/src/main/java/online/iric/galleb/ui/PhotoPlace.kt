@@ -22,6 +22,11 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
 
     private var goal by mutableStateOf<Goal?>(null)
 
+    private var lines = emptyList<PhotoLine>()
+
+    /** All photos in the order in which they are shown. */
+    val photoIds: List<String> get() = lines.filterIsInstance<PhotoLine.Row>().flatMap { it.photos }.map { it.id }
+
     /** The photo at the top of the screen, or null at the start of the page. */
     private var firstPhoto by firstPhoto
 
@@ -34,10 +39,14 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
         goal = Goal(isLeftAloneWhenVisible = true) { line -> line is PhotoLine.Row && line.photos.any { it.id == id } }
     }
 
+    /** @param item the position in the grid. */
+    fun lineAt(item: Int): PhotoLine? = lines.getOrNull(item - TOP_ITEMS)
+
     /** Has to be called before the grid that shows the [lines]. */
     @Composable
     fun Follow(lines: List<PhotoLine>) {
         DisposableEffect(lines, goal) {
+            this@PhotoPlace.lines = lines
             if (lines.isNotEmpty()) {
                 val target = goal
                 goal = null

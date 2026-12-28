@@ -240,8 +240,9 @@ fun IconAction(
     description: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    IconButton(onClick, modifier.size(48.dp)) { AppSymbol(icon, description) }
+    IconButton(onClick, modifier.size(48.dp), enabled) { AppSymbol(icon, description) }
 }
 
 /**

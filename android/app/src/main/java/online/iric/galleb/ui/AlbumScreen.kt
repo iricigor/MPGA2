@@ -39,6 +39,7 @@ import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
+import online.iric.galleb.gallery.PhotoPlace as LinkedPhoto
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.albumDate
 import online.iric.galleb.gallery.byPeriod
@@ -51,6 +52,7 @@ import online.iric.galleb.ui.theme.palette
  * The photos of an album, or the photo that the user is looking at.
  *
  * @param linkedPhoto the ID of the photo to open first.
+ * @param onPhoto opens a photo in another album.
  */
 @Composable
 fun AlbumScreen(
@@ -59,6 +61,7 @@ fun AlbumScreen(
     header: Header,
     menu: MenuState,
     linkedPhoto: String?,
+    onPhoto: (LinkedPhoto) -> Unit,
     onSearch: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -113,7 +116,10 @@ fun AlbumScreen(
     } else if (page != null && openTool != null) {
         AlbumToolPage(openTool, album, gallery, page, header, onBack = { tool = null })
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
-        MissingPhoto(header, page.album.title, album.page::refresh, onBack, onAlbum = { linkedId = null })
+        MissingPhoto(
+            gallery.api, header, page.album, linkedId.orEmpty(), album.page::refresh,
+            onPhoto, onBack, onAlbum = { linkedId = null },
+        )
     } else if (page == null || index < 0) {
         val hasActivity = page?.album?.details?.activityDays != 0
         AlbumPage(
@@ -192,10 +198,16 @@ private fun AlbumPage(
     val activity by model.activity.state.collectAsStateWithLifecycle()
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
-    val selection = remember(chosen, photos, canEdit) {
+    var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
+    val isMember = details != null
+    val selection = remember(chosen, photos, isMember) {
         val known = photos.map { it.id }.toSet()
-        Selection(chosen?.intersect(known), onChange = if (canEdit) ({ chosen = it }) else null)
+        Selection(chosen?.intersect(known), onChange = if (isMember) ({ chosen = it }) else null)
     }
+    val selected = remember(selection) { photos.filter { it.id in selection.ids.orEmpty() } }
+    val isLoaded = page?.photos != null
+    val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
+    val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
 
     GalleryPage(
@@ -204,15 +216,34 @@ private fun AlbumPage(
             model.page.refresh()
         },
         state = place.grid,
-        isLoaded = page?.photos != null,
+        isLoaded = isLoaded,
+        grid = if (tab == AlbumTab.Photos && isMember) Modifier.dragSelection(place, selection) else Modifier,
         bar = {
-            val ids = selection.ids
-            if (ids == null) PageBar(header) else SelectionBar(ids.size, { isDating = true }, onDone = { chosen = null })
+            if (selection.ids == null) {
+                PageBar(header)
+            } else {
+                fun open(next: BulkAction, isPossible: Boolean = true) = { action = next }.takeIf { canEdit && isPossible }
+                val actions = SelectionActions(
+                    onDownload = { downloadSelected(selected.size == photos.size) },
+                    onMove = open(BulkAction.Move, isPossible = (details?.movePhotos ?: 0) > 0),
+                    onDelete = open(BulkAction.Delete),
+                    onEditTags = open(BulkAction.Tag, isPossible = photos.any { it.description != null }),
+                    onChangeDate = { isDating = true }.takeIf { canEdit },
+                )
+                SelectionBar(selected.size, actions, onDone = { chosen = null })
+            }
         },
         top = {
             DemoNotice(header)
             LinkButton(stringResource(R.string.all_albums), onBack)
-            if (page != null) Introduction(page, onSlideshow.takeIf { photos.size > 1 }, onSearch.takeIf { photos.size > 1 })
+            if (page != null) {
+                Introduction(
+                    page,
+                    onSlideshow = onSlideshow.takeIf { photos.size > 1 },
+                    onSearch = onSearch.takeIf { photos.size > 1 },
+                    onDownload = { downloadAlbum(true) }.takeIf { photos.isNotEmpty() },
+                )
+            }
             if (album != null && canEdit) {
                 PhoneUploadButton(album, gallery)
                 UploadCheckMessage(gallery.uploadCheck, album.id)
@@ -229,7 +260,7 @@ private fun AlbumPage(
                         onTab(it)
                     }
                     when (tab) {
-                        AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place)
+                        AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
                         AlbumTab.Activity -> ActivityTop(model, gallery, album)
                         AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
@@ -255,15 +286,22 @@ private fun AlbumPage(
     if (isDating && album != null) {
         DateDialog(
             model, gallery, album,
-            photos.filter { it.id in selection.ids.orEmpty() },
+            selected,
             onClose = { isDating = false },
             onSaved = { chosen = null },
+        )
+    }
+    if (album != null) {
+        BulkDialogs(
+            model, gallery, album, photos, selected, action,
+            onAction = { action = it },
+            onFinished = { left -> chosen = left.ifEmpty { null } },
         )
     }
 }
 
 @Composable
-private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: (() -> Unit)?) {
+private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: (() -> Unit)?, onDownload: (() -> Unit)?) {
     PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
@@ -277,6 +315,7 @@ private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: 
     LinkButtons(GalleryLink(page.album.id)) {
         if (onSlideshow != null) LinkButton(stringResource(R.string.slideshow), onSlideshow)
         if (onSearch != null) LinkButton(stringResource(R.string.search_album), onSearch)
+        if (onDownload != null) LinkButton(stringResource(R.string.download_album), onDownload)
     }
 }
 
@@ -334,15 +373,16 @@ private fun PhotosTop(
     views: ViewSettings,
     selection: Selection,
     place: PhotoPlace,
+    canEdit: Boolean,
 ) {
     var isPromptClosed by rememberSaveable { mutableStateOf(false) }
     if (periods.isEmpty()) {
-        if (selection.onChange == null) EmptyBox(stringResource(R.string.album_empty))
+        if (!canEdit) EmptyBox(stringResource(R.string.album_empty))
         else EmptyState(stringResource(R.string.album_empty_advice), stringResource(R.string.album_empty))
         return
     }
     PhotoToolbar(periods, views, selection, onJump = place::showMonth)
-    if (selection.onChange == null || selection.ids != null || isPromptClosed) return
+    if (!canEdit || selection.onChange == null || selection.ids != null || isPromptClosed) return
     val uncertain = remember(album, periods) {
         val details = album.details
         periods.flatMap { it.items }.filter { details != null && photoDate(it, details).isUncertain }.map { it.id }.toSet()

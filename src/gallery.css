@@ -407,10 +407,14 @@ body.gallery-open {
   font-size: 0.875rem;
 }
 
-.gallery-status:not(:empty, .visually-hidden) {
+/* Messages and a running download stay in view. */
+.gallery-notices {
   position: sticky;
   z-index: 5;
   top: 8px;
+}
+
+.gallery-status:not(:empty, .visually-hidden) {
   margin: 0 0 12px;
   padding: 10px 14px;
   background: var(--info-bg);
@@ -424,6 +428,53 @@ body.gallery-open {
   color: var(--error);
   background: var(--error-bg);
   border-color: var(--error-border);
+}
+
+.download-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 10px 10px 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+
+.download-panel > .icon {
+  color: var(--muted);
+}
+
+.download-text {
+  display: grid;
+  flex: 1 1 160px;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.download-detail {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.download-panel.is-error .download-detail {
+  color: var(--error);
+}
+
+.download-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+progress {
+  width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  accent-color: var(--accent);
 }
 
 .page-header,
@@ -1088,6 +1139,11 @@ body.gallery-open {
   place-items: center;
 }
 
+.is-selecting {
+  /* Shift chooses a range of photos here, not of text. */
+  user-select: none;
+}
+
 .is-selecting .photo-button {
   cursor: pointer;
 }
@@ -1260,8 +1316,9 @@ body.gallery-open {
   bottom: 16px;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 16px;
   align-items: center;
+  justify-content: center;
   width: fit-content;
   max-width: 100%;
   margin: 24px auto 0;
@@ -1271,9 +1328,36 @@ body.gallery-open {
   border-radius: 8px;
 }
 
+.selection-choice,
+.selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.selection-choice > div {
+  min-width: 9em;
+}
+
 .selection-count {
-  min-width: 8em;
   font-weight: 600;
+}
+
+.selection-hint {
+  font-size: 0.8125rem;
+}
+
+.selection-actions .button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding-inline: 12px;
+}
+
+.selection-actions .icon {
+  width: 18px;
+  height: 18px;
 }
 
 .upload-note {
@@ -1342,6 +1426,12 @@ body.gallery-open {
 
 .dialog h2 {
   font-size: 1.25rem;
+}
+
+.bulk-body,
+.bulk-result {
+  display: grid;
+  gap: 12px;
 }
 
 .date-fields {
@@ -1724,6 +1814,30 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   font: inherit;
   font-size: 0.875rem;
   cursor: pointer;
+}
+
+.tag-toggle {
+  min-height: 32px;
+  padding: 0 12px;
+  color: inherit;
+  background: var(--selected);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tag-toggle:hover {
+  background: var(--hover);
+}
+
+.tag-toggle[aria-pressed="true"] {
+  color: var(--error);
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  text-decoration: line-through;
 }
 
 .tag-suggestion::before {
@@ -2631,15 +2745,44 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     --scale: 0.6;
   }
 
-  .selection-bar {
-    bottom: 8px;
-    justify-content: center;
-    padding: 10px;
+  .gallery-notices {
+    top: calc(var(--bar) + 8px);
   }
 
-  .selection-count {
+  .selection-bar {
+    bottom: 8px;
+    gap: 4px;
+    width: auto;
+    padding: 6px;
+  }
+
+  .selection-choice,
+  .selection-actions {
     flex: 1 0 100%;
-    text-align: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .selection-choice > div {
+    flex: 1;
+    min-width: 0;
+    padding-left: 8px;
+  }
+
+  .selection-hint {
+    display: none;
+  }
+
+  /* All actions fit next to each other when their names are below the icons. */
+  .selection-actions .button {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 6px 2px;
+    border-color: transparent;
+    font-size: 0.75rem;
+    line-height: 1.2;
   }
 
   .user-form {
@@ -2728,6 +2871,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   }
 
   .viewer-strip [aria-current],
+  .tag-toggle[aria-pressed="true"],
   .reaction[aria-pressed="true"] {
     border: 3px solid Highlight;
   }

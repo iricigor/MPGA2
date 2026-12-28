@@ -165,7 +165,7 @@ test("public pages distinguish temporary demo content from cloud records and alb
     assert.match(text, /can see (all album IDs and titles|the IDs and titles of all albums)/);
     assert.match(text, /Only members of an album can see its other details, member list and photo metadata/);
     assert.match(text, /Album Admins manage sharing/);
-    assert.match(text, /Members can see originals and GPS details/);
+    assert.match(text, /Members can see (and download )?originals and GPS details/);
     assert.doesNotMatch(text, /roles are currently recorded but not enforced|Gallery content is session-only/i);
   }
 });

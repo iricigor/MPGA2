@@ -589,6 +589,10 @@
     <string name="activity_photos_added">%1$s added %2$s</string>
     <string name="activity_photos_binned">%1$s moved %2$s to the recycle bin</string>
     <string name="activity_photos_restored">%1$s restored %2$s from the recycle bin</string>
+    <string name="activity_photos_moved_out">%1$s moved %2$s to “%3$s”</string>
+    <string name="activity_photos_moved_out_unknown">%1$s moved %2$s to another album</string>
+    <string name="activity_photos_moved_in">%1$s moved %2$s here from “%3$s”</string>
+    <string name="activity_photos_moved_in_unknown">%1$s moved %2$s here from another album</string>
     <string name="activity_member_added">%1$s added %2$s as %3$s</string>
     <string name="activity_member_joined">%1$s joined the album</string>
     <string name="activity_member_removed">%1$s removed %2$s</string>
@@ -598,4 +602,173 @@
     <string name="activity_album_renamed">%1$s renamed the album from “%2$s” to “%3$s”</string>
     <string name="activity_date_changed">%1$s changed the album date to %2$s</string>
     <string name="activity_date_removed">%1$s removed the album date</string>
+
+    <!-- Changing several photos together -->
+    <string name="edit_tags">Edit tags</string>
+    <string name="move">Move</string>
+    <string name="more_actions">More actions</string>
+    <string name="bulk_of">%1$d of %2$s</string>
+    <string name="bulk_stop">Stop</string>
+    <string name="bulk_stopping">Stopping…</string>
+    <string name="bulk_incomplete">Not everything is done</string>
+    <string name="bulk_stopped">Stopped</string>
+    <plurals name="bulk_retry">
+        <item quantity="one">Retry %1$d photo</item>
+        <item quantity="other">Retry %1$d photos</item>
+    </plurals>
+    <plurals name="bulk_continue">
+        <item quantity="one">Continue with %1$d photo</item>
+        <item quantity="other">Continue with %1$d photos</item>
+    </plurals>
+    <plurals name="bulk_left">
+        <item quantity="one">%1$d photo left unchanged.</item>
+        <item quantity="other">%1$d photos left unchanged.</item>
+    </plurals>
+    <plurals name="bulk_left_reason">
+        <item quantity="one">%1$d photo left unchanged: %2$s</item>
+        <item quantity="other">%1$d photos left unchanged: %2$s</item>
+    </plurals>
+    <plurals name="bulk_left_stopped">
+        <item quantity="one">%1$d photo left unchanged, because you stopped.</item>
+        <item quantity="other">%1$d photos left unchanged, because you stopped.</item>
+    </plurals>
+    <plurals name="bulk_skipped_gone">
+        <item quantity="one">%1$d photo skipped: no longer in “%2$s”.</item>
+        <item quantity="other">%1$d photos skipped: no longer in “%2$s”.</item>
+    </plurals>
+    <plurals name="bulk_skipped_duplicate">
+        <item quantity="one">%1$d photo skipped: already in “%2$s”.</item>
+        <item quantity="other">%1$d photos skipped: already in “%2$s”.</item>
+    </plurals>
+    <plurals name="bulk_skipped_full">
+        <item quantity="one">%1$d photo skipped: more than %2$d tags.</item>
+        <item quantity="other">%1$d photos skipped: more than %2$d tags.</item>
+    </plurals>
+    <plurals name="bulk_skipped_delete">
+        <item quantity="one">%1$d photo skipped: you can delete only photos that you added.</item>
+        <item quantity="other">%1$d photos skipped: you can delete only photos that you added.</item>
+    </plurals>
+    <plurals name="bulk_others_delete">
+        <item quantity="one">%1$d photo will be skipped, because you can delete only photos that you added.</item>
+        <item quantity="other">%1$d photos will be skipped, because you can delete only photos that you added.</item>
+    </plurals>
+    <plurals name="bulk_skipped_move">
+        <item quantity="one">%1$d photo skipped: you can move only photos that you added.</item>
+        <item quantity="other">%1$d photos skipped: you can move only photos that you added.</item>
+    </plurals>
+    <plurals name="bulk_others_move">
+        <item quantity="one">%1$d photo will be skipped, because you can move only photos that you added.</item>
+        <item quantity="other">%1$d photos will be skipped, because you can move only photos that you added.</item>
+    </plurals>
+    <plurals name="bulk_skipped_tag">
+        <item quantity="one">%1$d photo skipped: you can tag only photos that you added.</item>
+        <item quantity="other">%1$d photos skipped: you can tag only photos that you added.</item>
+    </plurals>
+    <plurals name="bulk_others_tag">
+        <item quantity="one">%1$d photo will be skipped, because you can tag only photos that you added.</item>
+        <item quantity="other">%1$d photos will be skipped, because you can tag only photos that you added.</item>
+    </plurals>
+    <string name="bulk_delete_none">You can delete only photos that you added.</string>
+    <string name="bulk_move_none">You can move only photos that you added.</string>
+    <string name="bulk_tag_none">You can tag only photos that you added.</string>
+    <string name="delete_photos">Delete photos</string>
+    <string name="move_photos">Move photos</string>
+    <plurals name="delete_count">
+        <item quantity="one">Delete %1$d photo</item>
+        <item quantity="other">Delete %1$d photos</item>
+    </plurals>
+    <plurals name="delete_question">
+        <item quantity="one">Delete %1$d photo?</item>
+        <item quantity="other">Delete %1$d photos?</item>
+    </plurals>
+    <plurals name="delete_to_bin">
+        <item quantity="one">It will be moved to the recycle bin of “%2$s” and can be restored for %3$d days.</item>
+        <item quantity="other">They will be moved to the recycle bin of “%2$s” and can be restored for %3$d days.</item>
+    </plurals>
+    <plurals name="deleted_to_bin">
+        <item quantity="one">%1$d photo moved to the recycle bin.</item>
+        <item quantity="other">%1$d photos moved to the recycle bin.</item>
+    </plurals>
+    <plurals name="deleted_photos">
+        <item quantity="one">%1$d photo deleted.</item>
+        <item quantity="other">%1$d photos deleted.</item>
+    </plurals>
+    <plurals name="move_count">
+        <item quantity="one">Move %1$d photo</item>
+        <item quantity="other">Move %1$d photos</item>
+    </plurals>
+    <plurals name="moved_photos">
+        <item quantity="one">%1$d photo moved to “%2$s”.</item>
+        <item quantity="other">%1$d photos moved to “%2$s”.</item>
+    </plurals>
+    <string name="move_to">Move to</string>
+    <string name="choose_album">Choose an album</string>
+    <string name="move_visible">Everyone in “%1$s” will see the photos, including originals and GPS details. They will no longer be in “%2$s”.</string>
+    <string name="move_visible_other">Everyone in the other album will see the photos, including originals and GPS details. They will no longer be in “%1$s”.</string>
+    <string name="move_keeps">Dates, captions, tags and who added the photos move with them. Reactions, comments and favorites do not, and are removed.</string>
+    <plurals name="move_leave_out">
+        <item quantity="one">Leave out %1$d photo already in “%2$s”</item>
+        <item quantity="other">Leave out %1$d photos already in “%2$s”</item>
+    </plurals>
+    <string name="move_no_target">There is no other album that you can add photos to. Create one, or ask its Admin to make you a Contributor.</string>
+    <plurals name="edit_tags_count">
+        <item quantity="one">Edit tags of %1$d photo</item>
+        <item quantity="other">Edit tags of %1$d photos</item>
+    </plurals>
+    <plurals name="tags_saved">
+        <item quantity="one">Tags of %1$d photo saved.</item>
+        <item quantity="other">Tags of %1$d photos saved.</item>
+    </plurals>
+    <string name="add_tags">Add tags</string>
+    <string name="add_tags_advice">To all of these photos. Separate tags with a comma or Enter. A photo can have %1$d.</string>
+    <string name="tags_to_remove">Choose tags to remove</string>
+    <plurals name="remove_tag_from">
+        <item quantity="one">Remove %2$s from %1$d photo</item>
+        <item quantity="other">Remove %2$s from %1$d photos</item>
+    </plurals>
+    <string name="tags_missing">Add a tag.</string>
+    <string name="tags_missing_choice">Add a tag, or choose one to remove.</string>
+
+    <!-- Links to photos that moved -->
+    <string name="photo_moved_title">This photo was moved</string>
+    <string name="photo_moved_to">It is now in “%1$s”.</string>
+    <string name="photo_moved_away">It is no longer in “%1$s”, but in an album that you are not a member of.</string>
+    <string name="open_the_photo">Open the photo</string>
+
+    <!-- Downloads -->
+    <string name="download">Download</string>
+    <string name="download_album">Download album</string>
+    <string name="download_choose_failed">No app on this device can save the file.</string>
+    <string name="download_title">Downloading “%1$s”</string>
+    <string name="download_progress">%1$d of %2$s · %3$s</string>
+    <string name="download_progress_of">%1$d of %2$s · %3$s of %4$s</string>
+    <string name="download_background_note">You can use other apps meanwhile. The download continues in the background.</string>
+    <string name="download_hide">Continue in background</string>
+    <string name="download_cancel">Cancel download</string>
+    <string name="download_done">Download complete</string>
+    <string name="download_partly">Not everything was downloaded</string>
+    <string name="download_nothing">Nothing was downloaded</string>
+    <plurals name="download_saved">
+        <item quantity="one">%1$d photo saved in “%2$s”.</item>
+        <item quantity="other">%1$d photos saved in “%2$s”.</item>
+    </plurals>
+    <plurals name="download_gone">
+        <item quantity="one">%1$d photo is no longer in the album.</item>
+        <item quantity="other">%1$d photos are no longer in the album.</item>
+    </plurals>
+    <plurals name="download_failed">
+        <item quantity="one">%1$d photo could not be downloaded.</item>
+        <item quantity="other">%1$d photos could not be downloaded.</item>
+    </plurals>
+    <plurals name="download_failed_reason">
+        <item quantity="one">%1$d photo could not be downloaded: %2$s</item>
+        <item quantity="other">%1$d photos could not be downloaded: %2$s</item>
+    </plurals>
+    <string name="download_write_failed">The ZIP file could not be saved. Check the free space, then try again.</string>
+    <plurals name="download_rest">
+        <item quantity="one">Download the other %1$d photo</item>
+        <item quantity="other">Download the other %1$d photos</item>
+    </plurals>
+    <string name="download_file_photos">%1$s - %2$s</string>
+    <string name="download_channel">Downloads</string>
 </resources>

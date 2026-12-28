@@ -83,7 +83,7 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { type: "member-added", at: ago(1, 20, 15), actor: self, person: mira, role: "Reader" },
   ]);
 
-  // A second album, so that there is something to search for across albums.
+  // A second album, so that there is something to search for across albums, and a place to move photos to.
   const autumn = store.createAlbum({
     title: "Autumn in Šarac", description: "More drawn pictures, from a fictional town.", location: "Šarac", date: "",
   });

@@ -339,6 +339,35 @@ class GalleryApiTest {
     private fun reply(body: String, status: Int = 200) = server.enqueue(MockResponse(code = status, body = body))
 
     @Test
+    fun `moves photos and tells which stayed`() = runBlocking {
+        reply(
+            """{"items":[{"id":"p","status":"moved","newId":"n"},{"id":"q","status":"skipped","reason":"gone"},
+                {"id":"r","status":"skipped","reason":"forbidden"},{"id":"s","status":"failed","reason":"retry"}],
+                "cleanupPending":true}""", 201,
+        )
+        assertEquals(
+            mapOf(
+                "p" to PhotoOutcome.Done, "q" to PhotoOutcome.Skipped(SkipReason.Gone),
+                "r" to PhotoOutcome.Skipped(SkipReason.Forbidden), "s" to PhotoOutcome.Failed,
+            ),
+            api.movePhotos("a", listOf("p", "q", "r", "s"), "b"),
+        )
+        val request = server.takeRequest()
+        assertEquals("POST /api/albums/a/move", "${request.method} ${request.url.encodedPath}")
+        assertEquals("""{"photoIds":["p","q","r","s"],"targetAlbumId":"b"}""", request.body!!.utf8())
+    }
+
+    @Test
+    fun `tells where a photo moved to only when the gallery service does`() = runBlocking {
+        reply("""{"error":"Moved.","code":"photo_moved","movedTo":{"albumId":"b","photoId":"n"}}""", 404)
+        val moved = problem { api.photo("a", "p") } as Problem.Failed
+        assertEquals(true to PhotoPlace("b", "n"), moved.isMoved to moved.movedTo)
+        reply("""{"error":"Moved.","code":"photo_moved"}""", 404)
+        val unknown = problem { api.photo("a", "p") } as Problem.Failed
+        assertEquals(true to null, unknown.isMoved to unknown.movedTo)
+    }
+
+    @Test
     fun `storage access requires true on the final album page and does not use album roles`() = runBlocking {
         reply("""{"items":[],"cursor":null,"canCreate":true,"canViewStorage":true}""")
         assertEquals(AlbumListing(emptyList(), true, true), api.albumListing())

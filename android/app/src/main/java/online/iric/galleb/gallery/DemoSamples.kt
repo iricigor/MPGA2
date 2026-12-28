@@ -82,7 +82,7 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
     addAutumnAlbum(nora, luka)
 }
 
-/** A second album, so that there is something to search through. */
+/** A second album, so that there is something to search through, and a place to move photos to. */
 private fun DemoGallery.addAutumnAlbum(nora: Member, luka: Member) {
     val added = ago(20, 18, 30)
     val noraAdded = ago(19, 20, 25)
