@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, orderedPhotoId } = require("./gallery");
+const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId } = require("./gallery");
 const { uploaderFields } = require("./uploaders");
 
 const maxBytes = 25_000_000;
@@ -128,8 +128,9 @@ async function discard(table, media, row) {
 
 const isStatus = (error, ...statuses) => statuses.includes(error.statusCode);
 
-function listRows(table, filter) {
-  return table.listEntities({ queryOptions: { filter: `PartitionKey eq '${partitionKey}' and ${filter}` } });
+/** `select` limits the reply to the columns that are needed. */
+function listRows(table, filter, select) {
+  return table.listEntities({ queryOptions: { filter: `PartitionKey eq '${partitionKey}' and ${filter}`, select } });
 }
 const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'`;
 
@@ -160,6 +161,7 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, move
   await removeRows(table, withPrefix(faceTagPrefix(albumId, id)), ({ personId }) => people.add(personId));
   await require("./recognition").forgetPhoto(table, albumId, id);
   await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
+  await removeRows(table, withPrefix(overviewPrefix(albumId)));
   await require("./activity").forgetPhoto(table, albumId, id);
   try {
     await table.updateEntity({
@@ -231,7 +233,7 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   // After the photos, because marking one needs its row.
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
   // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
-  for (const prefix of ["r", "c", "t", "n"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
+  for (const prefix of ["r", "c", "t", "n", "l"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
@@ -295,6 +297,7 @@ async function sweep(table, media, now = Date.now()) {
   await attempt(() => require("./activity").sweepActivity(table, now, attempt));
   await attempt(() => require("./faces").sweepFaces(table, now, attempt));
   await attempt(() => require("./recognition").sweepRecognition(table, attempt));
+  await attempt(() => require("./overview").sweepOverviews(table, attempt));
   if (failure) throw failure;
 }
 

@@ -71,7 +71,7 @@ function factsOf(photo) {
   const taken = properties.get("Date taken") ?? "";
   return {
     photo, tags: descriptionOf(photo).tags, camera: properties.get("Camera") ?? "",
-    hasLocation: Boolean(properties.get("Location")), captured: /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : "",
+    location: properties.get("Location") ?? "", captured: /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : "",
   };
 }
 
@@ -132,7 +132,7 @@ const filters = [
   },
   {
     read: (params) => flag(params, "location"),
-    open: () => ({ hasLocation }) => hasLocation,
+    open: () => ({ location }) => Boolean(location),
   },
   {
     read: (params) => flag(params, "favorite"),
@@ -221,6 +221,47 @@ function positionFrom(token, scope) {
   } catch { throw new ApiError(400, "Invalid continuation token for this query."); }
 }
 
+const tokenFor = (scope, next) => next ? Buffer.from(JSON.stringify({ scope, ...next })).toString("base64url") : null;
+
+/** How much one request may read. `spent` says that the rest is for the next one. */
+function pace(rows, ms) {
+  const started = Date.now();
+  let read = 0;
+  let size = 100;
+  return {
+    spent: () => read > 0 && (read >= rows || Date.now() - started >= ms),
+    async page(pages) {
+      const { value: rows = [] } = await pages(size).next();
+      read += rows.length;
+      size = Math.min(size * 4, 1000);
+      return rows;
+    },
+  };
+}
+
+/**
+ * Reads the photos of an album that are on show, after the row with the given key, until the step is used up
+ * or `visit` returns false. Returns the key to continue after, or undefined when the album is finished.
+ */
+async function readPhotos(albumId, row, { table, step, visit, columns }) {
+  const prefix = photoPrefix(albumId);
+  const range = `RowKey ${row ? `gt '${row}'` : `ge '${prefix}'`} and RowKey lt '${prefix}~'`;
+  let continuationToken;
+  do {
+    const rows = await step.page((maxPageSize) => listRows(table, range, columns).byPage({ maxPageSize, continuationToken }));
+    for (const photo of rows) {
+      row = photo.rowKey;
+      if (photo.state === "ready" && await visit(photo) === false) return row;
+    }
+    continuationToken = rows.continuationToken;
+    if (continuationToken && step.spent()) return row;
+  } while (continuationToken);
+  return undefined;
+}
+
+/** The row to continue after, if it belongs to the album. */
+const rowIn = (albumId, { row }) => row.startsWith(photoPrefix(albumId)) ? row : "";
+
 /**
  * Reads photo rows from the given position until the step is used up or `visit` returns false.
  * The position only says where to continue: it can neither add an album nor leave one.
@@ -228,36 +269,25 @@ function positionFrom(token, scope) {
  * `enter` returns what `visit` needs for the album, or a number: photos that need no reading.
  */
 async function walk(albums, position, { table, enter, visit }) {
-  const started = Date.now();
-  let read = 0;
+  const step = pace(stepRows, stepMs);
   let checked = 0;
-  let pageSize = 100;
-  const spent = () => read > 0 && (read >= stepRows || Date.now() - started >= stepMs);
   for (const { album, place } of albums) {
     if (isBefore(place, position.place)) continue;
-    if (spent()) return { checked, next: { place, row: "" } };
-    const prefix = photoPrefix(album.id);
-    let row = position.row.startsWith(prefix) ? position.row : "";
+    if (step.spent()) return { checked, next: { place, row: "" } };
+    const row = rowIn(album.id, position);
     const context = await enter(album);
     if (typeof context === "number") {
       if (!row) checked += context;
       continue;
     }
-    const range = `RowKey ${row ? `gt '${row}'` : `ge '${prefix}'`} and RowKey lt '${prefix}~'`;
-    let continuationToken;
-    do {
-      const { value: rows = [] } = await listRows(table, range).byPage({ maxPageSize: pageSize, continuationToken }).next();
-      read += rows.length;
-      for (const photo of rows) {
-        row = photo.rowKey;
-        if (photo.state !== "ready") continue;
+    const last = await readPhotos(album.id, row, {
+      table, step,
+      visit(photo) {
         checked += 1;
-        if (await visit(photo, context) === false) return { checked, next: { place, row } };
-      }
-      continuationToken = rows.continuationToken;
-      pageSize = Math.min(pageSize * 4, 1000);
-      if (continuationToken && spent()) return { checked, next: { place, row } };
-    } while (continuationToken);
+        return visit(photo, context);
+      },
+    });
+    if (last) return { checked, next: { place, row: last } };
   }
   return { checked, next: undefined };
 }
@@ -353,7 +383,10 @@ async function search(request, identity, { table, liveAlbum, memberFor, photoDto
   const { result, next } = listChoices
     ? await choices(albums, position, { table, identity, memberFor, describePeople })
     : await matches(albums, position, wanted, size, { table, identity, localDay: dayIn(zone), albumId, memberFor, photoDtos });
-  return { ...result, cursor: next ? Buffer.from(JSON.stringify({ scope, ...next })).toString("base64url") : null };
+  return { ...result, cursor: tokenFor(scope, next) };
 }
 
-module.exports = { search };
+module.exports = {
+  search,
+  candidates, dayIn, day, factsOf, identifier, inGroups, isBefore, pace, photoDate, positionFrom, readPhotos, rowIn, short, tokenFor,
+};

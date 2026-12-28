@@ -6,7 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import online.iric.galleb.auth.ClerkAuthentication
+import online.iric.galleb.gallery.MapTiles
 import online.iric.galleb.gallery.galleryHttpClient
+import online.iric.galleb.gallery.mapHttpClient
 
 open class GallebApplication : Application() {
     lateinit var services: Services
@@ -25,6 +27,7 @@ open class GallebApplication : Application() {
             origin = BuildConfig.GALLERY_API_ORIGIN.toHttpUrl(),
             http = galleryHttpClient(),
             scope = scope,
+            mapImages = lazy { MapTiles(mapHttpClient(cacheDir.resolve("map"))).imageLoader(this) },
         )
     }
 }

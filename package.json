@@ -12,10 +12,11 @@
     "preview": "vite preview",
     "test": "node --test \"tests/**/*.test.ts\"",
     "test:welcome": "playwright test welcome.spec.ts --workers=1",
-    "test:access": "playwright test access.spec.ts links.spec.ts activity.spec.ts responses.spec.ts favorites.spec.ts faces.spec.ts recognition.spec.ts search.spec.ts bulk.spec.ts --workers=1"
+    "test:access": "playwright test access.spec.ts links.spec.ts activity.spec.ts responses.spec.ts favorites.spec.ts faces.spec.ts recognition.spec.ts search.spec.ts bulk.spec.ts overview.spec.ts --workers=1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/leaflet": "^1.9.23",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
@@ -23,6 +24,7 @@
   "dependencies": {
     "@clerk/clerk-js": "^6.25.13",
     "exifreader": "^4.58.0",
+    "leaflet": "^1.9.4",
     "onnxruntime-web": "1.31.1"
   }
 }

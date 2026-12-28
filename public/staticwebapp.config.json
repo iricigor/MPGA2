@@ -32,6 +32,14 @@
     {
       "route": "/search",
       "rewrite": "/index.html"
+    },
+    {
+      "route": "/map",
+      "rewrite": "/index.html"
+    },
+    {
+      "route": "/calendar",
+      "rewrite": "/index.html"
     }
   ]
 }

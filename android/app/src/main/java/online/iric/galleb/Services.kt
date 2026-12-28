@@ -1,5 +1,6 @@
 package online.iric.galleb
 
+import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -14,8 +15,18 @@ import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.GalleryApi
 import online.iric.galleb.gallery.GalleryLink
 
-/** What the screens need from outside the app. Tests pass their own. */
-class Services(authentication: Authentication, origin: HttpUrl, http: OkHttpClient, scope: CoroutineScope) {
+/**
+ * What the screens need from outside the app. Tests pass their own.
+ *
+ * @property mapImages loads the tiles of the map. Without it, the map stays empty and nothing contacts the map service.
+ */
+class Services(
+    authentication: Authentication,
+    origin: HttpUrl,
+    http: OkHttpClient,
+    scope: CoroutineScope,
+    val mapImages: Lazy<ImageLoader?> = lazyOf(null),
+) {
     val signIn = SignInController(authentication, scope)
     val api = GalleryApi(origin, http, authentication::token)
 

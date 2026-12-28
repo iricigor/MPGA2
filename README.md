@@ -65,7 +65,7 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
 access" page, links, album activity, invitations, reactions, comments, captions, favorites,
-tagged people, the slideshow, the search and bulk actions in the same browser, also without Clerk.
+tagged people, the slideshow, the search, the map, the calendar and bulk actions in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -145,6 +145,20 @@ not edit your account or change any role.
   photos it has looked at. After 100 photos it waits for **Show more results**. Photos open
   in the normal viewer and stay within the results. Photos in a recycle bin are not found,
   comments are not searched, and albums of other people are never mentioned.
+- **Map** shows where photos were taken, for all your albums from the sidebar or for one with
+  **Map** in the album. Photos close to each other share a picture with their number, and open
+  together. The same places are in the list below, also for the keyboard and screen readers.
+  The map itself comes from OpenStreetMap and loads only after you choose **Show the map**;
+  see [Map service](#map-service). Photos without a location are counted, and **Show them**
+  opens them. Places have no names, and locations cannot be added or changed.
+- **Calendar** shows a month with a picture and a number on each day that has photos, for all
+  your albums or for one. A day opens its photos. Photos known only by month or year are
+  below the month, not on a day. The arrows go to the next month with photos.
+- **On this day** on the start page shows photos taken on today's date in earlier years, in
+  your albums. It uses only dates known to the day: set by an editor, recorded by the camera
+  or given to the album. On 28 February of a year without a 29th it also shows photos from
+  29 February. It is absent when there are none. **Hide** removes it in this browser, and
+  **Your profile** brings it back.
 - **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
@@ -233,7 +247,8 @@ not edit your account or change any role.
   The first sign-in makes them a normal member and adds "joined" to the activity.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
-show uploaders, and the slideshow settings.
+show uploaders, the slideshow settings, whether you want the map, and whether **On this day**
+is hidden.
 
 Dates come from the best information available, in this order:
 
@@ -259,6 +274,8 @@ date** removes them. Files uploaded before file dates were kept have none.
 | A photo in its album | `/albums/{albumId}/photos/{photoId}` |
 | Your own favorites | `/favorites` |
 | A search | `/search?q={words}`, with `album`, `from`, `to`, `uploader`, `person`, `tag`, `camera`, `location=1` and `favorite=1` |
+| The map | `/map`, with `album` for one album and `photos` for the photos of a place |
+| The calendar | `/calendar`, with `album`, `month={yyyy-mm}` and `date` for the photos of a day |
 
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
 **Copy link** in an album and in the photo viewer copies the address.
@@ -278,6 +295,24 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
 The [Android app](#android-app) opens the links to albums and photos. `public/.well-known/assetlinks.json`
 tells Android that the published app may do so; it holds the SHA-256 fingerprint of the
 release certificate and must change if that certificate ever does.
+
+### Map service
+
+The map uses the standard map pictures ("tiles") of [OpenStreetMap](https://www.openstreetmap.org/copyright),
+which are free, need no key, and have a [usage policy](https://operations.osmfoundation.org/policies/tiles/):
+
+- The credit "© OpenStreetMap contributors" is always on the map. Do not cover or remove it.
+- Tiles are cached as their HTTP headers say and are never loaded in advance or for offline use.
+- The website sends its origin as the referrer, never the address of an album. The Android app
+  names itself and the address of the website in the `User-Agent` header.
+- The service promises no availability. When it fails, the list of places still works. For
+  heavy use, choose another provider: the address is in one place on each platform, `tiles` in
+  `src/map.ts` and `TILE_ADDRESS` in `MapTiles.kt`.
+
+OpenStreetMap learns a person's IP address and which part of the world is on the screen, and
+nothing about photos. The map does not zoom in further than level 14, a small town on a
+screen, and starts further out. Nothing is loaded from there before the person agrees, which each
+device remembers and the map page can undo.
 
 ### Storage overview
 
@@ -310,7 +345,8 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with two albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across both.
+- It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened.
+- Its map loads the same map pictures from OpenStreetMap, after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -536,7 +572,8 @@ Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, a
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
 People tagged in an album are `n!{albumId}!{personId}` and their tags
-`t!{albumId}!{photoId}!{tagId}`.
+`t!{albumId}!{photoId}!{tagId}`. `l!{albumId}!photos` is the list of dates and places that the
+[map and the calendar](#overview-of-dates-and-places) read.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -558,6 +595,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
+| `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
@@ -714,6 +752,28 @@ receive it filter albums only.
   A search for something rare in 10,000 photos takes about five steps.
 - Searching writes nothing, and the API does not log the words.
 
+#### Overview of dates and places
+
+The map, the calendar and "On this day" read `/api/overview`. GET takes `zone`, as for the
+search, and returns `{albums,cursor}`: albums with `id`, `title` and `photos` of
+`{id,date,location}`. `date` is the best date in its known precision, and `location`, `[latitude,longitude]`,
+is absent when unknown. Albums come newest first, and one can continue in the next step. POST
+returns the details of the photos that somebody opens, as in `/api/favorites`. The first page of
+albums returns `overview: true`; clients that do not receive it hide all three. For one album,
+clients use the photos they have loaded anyway.
+
+- **Access:** as for the search, each request reads the memberships again and opens only those
+  albums. Photos of other albums, in a recycle bin or deleted are left out, without a hint.
+- **Cost:** reading all photo rows on every visit of the start page would be slow, so the first
+  request for an album stores the dates and places of its photos, compressed, in one row
+  `l!{albumId}!photos` with the revision of the album. Later requests read this row and the
+  album's row, whatever the number of photos. Every change to an album's photos changes its
+  revision, and the next request writes the row again. It holds nothing that is not on the photo
+  rows. No migration is needed.
+- **Limits:** a step ends after about 20,000 rows, 6 seconds or 3,000 photos, whichever is first.
+- Deleting a photo permanently, or its album, removes the row, and so does the hourly timer when
+  it finishes interrupted cleanup.
+
 Every member of an album can react to its ready photos and comment on them; for photos in
 the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
 for members: the emoji the API accepts, the like first, and the length limit. Clients that
@@ -789,7 +849,7 @@ Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
 all members at once. Its photos, files, batches, reactions, comments, favorites, tagged
-people and memberships are removed next, then the marker. The response is 204, or 200 with
+people, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
@@ -892,7 +952,7 @@ For local API development, install Node.js 22 and
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
 Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
-origin and proxies only `/api/health`, `/api/albums`, `/api/favorites` and `/api/search` routes to
+origin and proxies only `/api/health`, `/api/albums`, `/api/favorites`, `/api/search` and `/api/overview` routes to
 `http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
@@ -943,7 +1003,8 @@ website: draw the box with a finger, mouse or stylus, or choose **Add a box** an
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
 photo, and the arrows next to **Done** lead to other photos. The star is in the photo viewer
 and **Favorites** in the menu. **Search** is in the menu, the album list and each album, with
-the same filters as on the website. The slideshow has the same controls as on the website; on a narrow phone, start
+the same filters as on the website. **Map**, **Calendar** and **On this day** work as on the
+website, with a map view of the app's own; two fingers or the buttons zoom it. The slideshow has the same controls as on the website; on a narrow phone, start
 it from the album or the **More** menu of the photo. It keeps the screen on while it plays,
 waits while you touch or enlarge a photo or use another app, and changes photos without
 animation when animations are off in Android's settings. Back leaves it.
