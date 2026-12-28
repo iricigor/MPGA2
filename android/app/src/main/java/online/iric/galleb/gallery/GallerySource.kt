@@ -62,6 +62,12 @@ interface GallerySource {
      */
     suspend fun describePhoto(albumId: String, photoId: String, description: Description): Photo
 
+    /**
+     * Saves the steps from the original to the picture that all members see, or reverts the photo when [edit] is null.
+     * Fails with [Problem.PhotoEdited] when someone else did so after the given [version].
+     */
+    suspend fun editPhoto(albumId: String, photoId: String, edit: PhotoEdit?, version: Int): Photo
+
     suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean)
 
     /** The photos that the user marked in all albums that they can still open. */

@@ -144,6 +144,35 @@ test("on a phone, a scan can be paused, cancelled and finished later, and the vi
   await guesses.getByRole("button", { name: /^No/ }).click();
   await expect(guesses).toHaveCount(0);
   await page.keyboard.press("Escape");
+
+  // An edited photo needs no new scan. Its guess moves with the face, and the name stays with it after a revert.
+  await content(page).getByRole("button", { name: /Looking up/ }).click();
+  await expect(guesses).toContainText("Victoria?");
+  const middleOfBox = (selector: string) => page.evaluate((query) => {
+    const image = document.querySelector<HTMLImageElement>(".viewer-stage .viewer-image")!;
+    const [frame, box] = [image, document.querySelector(query)!].map((element) => element.getBoundingClientRect());
+    const scale = Math.min(frame.width / image.naturalWidth, frame.height / image.naturalHeight);
+    const at = (start: number, size: number, from: number, length: number, natural: number) =>
+      Math.round(20 * (start + size / 2 - from - (length - natural * scale) / 2) / scale / natural) / 20;
+    return [at(box.x, box.width, frame.x, frame.width, image.naturalWidth), at(box.y, box.height, frame.y, frame.height, image.naturalHeight)];
+  }, selector);
+  await panel.getByRole("button", { name: "Boxes" }).click();
+  await expect.poll(() => middleOfBox(".face-box.is-open")).toEqual([0.4, 0.5]);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.locator(".photo-editor");
+  await editor.getByRole("button", { name: "Rotate right" }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(guesses).toContainText("Victoria?");
+  await expect.poll(() => middleOfBox(".face-box.is-open")).toEqual([0.5, 0.4]);
+  await guesses.getByRole("button", { name: /^Yes/ }).click();
+  await expect(panel.locator(".face-names:visible button")).toHaveText(["Victoria"]);
+  await page.locator(".viewer-edit").getByRole("button", { name: "Revert to original" }).click();
+  await page.getByRole("dialog", { name: "Revert to original?" }).getByRole("button", { name: "Revert to original" }).click();
+  await expect.poll(() => middleOfBox(".face-box:not(.is-open)")).toEqual([0.4, 0.5]);
+  await expect(guesses).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
   await content(page).getByRole("button", { name: /All five again/ }).click();
   await expect(guesses).toContainText("Victoria?");
   await guesses.getByRole("button", { name: /^Change/ }).click();

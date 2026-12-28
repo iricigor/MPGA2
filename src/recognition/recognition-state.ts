@@ -1,4 +1,5 @@
 import type { FaceTag, PersonName } from "../faces.ts";
+import type { Photo } from "../store.ts";
 import { matchTags, suggestPeople } from "./match.ts";
 import type { FaceKey, FaceRecognition, RecognizedFace, RecognizedPhoto } from "./recognition.ts";
 
@@ -9,6 +10,8 @@ interface Known {
   /** Calculated when somebody asks, until something changes. */
   suggestions?: ReadonlyMap<string, string>;
 }
+
+type EditedPhoto = Pick<Photo, "id" | "editVersion">;
 
 /**
  * Remembers the faces of one album for its pages and its viewer. Reading them again after every name
@@ -62,6 +65,11 @@ export function createRecognitionState(recognition: FaceRecognition) {
       known = reading = undefined;
     },
 
+    /** Whether the photo was edited or reverted since its faces were read, so that they are elsewhere now. */
+    isOutdated({ id, editVersion = 0 }: EditedPhoto): boolean {
+      const photo = known?.photos.get(id);
+      return Boolean(photo && photo.editVersion !== editVersion);
+    },
     /** The scanned photos; undefined until they are loaded. */
     photos: (albumId: string): readonly RecognizedPhoto[] | undefined =>
       known?.albumId === albumId ? [...known.photos.values()] : undefined,
@@ -87,12 +95,14 @@ export function createRecognitionState(recognition: FaceRecognition) {
       for (const key of faces) changeFace(key, (face) => ({ ...face, rejected: [...face.rejected, personId] }));
     },
     /** Applies the tags that a photo has now. A face that lost its name is not that person, as in api/recognition.js. */
-    tagged(photoId: string, tags: readonly FaceTag[]): void {
+    tagged({ id: photoId, editVersion = 0 }: EditedPhoto, tags: readonly FaceTag[]): void {
       const photo = known?.photos.get(photoId);
-      if (!known || !photo) return;
+      if (!known || photo?.editVersion !== editVersion) return;
       const owners = matchTags(photo.faces, tags);
       for (const { person } of tags) known.names.set(person.id, person.name);
-      for (const { id, personId } of photo.faces) {
+      for (const { id, area, personId } of photo.faces) {
+        // Its tag is outside of the picture as well, and has no area to compare.
+        if (!area) continue;
         const now = owners.get(id)?.person.id ?? null;
         if (now === personId) continue;
         changes++;

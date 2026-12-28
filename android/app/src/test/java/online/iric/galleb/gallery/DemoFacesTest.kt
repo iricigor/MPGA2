@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DemoFacesTest {
-    private val demo = DemoGallery("Demo Admin", "demo.admin@example.com", capacity = 100) { file ->
+    private val demo = DemoGallery("Demo Admin", "demo.admin@example.com", capacity = 100, render = { _, _, _ -> EditedPicture(ByteArray(1), 1, 1) }) { file ->
         PhotoDetails(file.name, "image/jpeg", file.bytes.size.toLong(), 4, 3, emptyList())
     }
     private val faces = demo.faces
@@ -50,6 +50,36 @@ class DemoFacesTest {
         assertEquals(3, faces.addTag(album, a, "Luka", null, "lost answer").tags.size)
         assertEquals("Ida" to larger, shown(faces.changeTag(album, a, first, "Ida", larger).tags).first())
         assertEquals(404, failure { faces.changeTag(album, a, "gone", "Ida", null) }.status)
+    }
+
+    @Test
+    fun `faces stay on the right places while their photo is edited`() = runBlocking {
+        val (photo) = photos(1)
+        val nora = FaceArea(0.1, 0.2, 0.1, 0.2)
+        val luka = FaceArea(0.8, 0.6, 0.1, 0.2)
+        tag(photo, "Nora", nora)
+        val lukasTag = tag(photo, "Luka", luka).last().id
+        suspend fun shown() = faces.tags(album, photo).map { Triple(it.person.name, it.area, it.hidden) }
+
+        demo.editPhoto(album, photo, NO_EDIT.copy(turns = 1), 0)
+        assertEquals(
+            listOf(Triple("Nora", FaceArea(0.6, 0.1, 0.2, 0.1), false), Triple("Luka", FaceArea(0.2, 0.8, 0.2, 0.1), false)), shown(),
+        )
+        demo.editPhoto(album, photo, NO_EDIT.copy(crop = FaceArea(0.0, 0.0, 0.5, 1.0)), 1)
+        assertEquals(listOf(Triple("Nora", FaceArea(0.2, 0.2, 0.2, 0.2), false), Triple("Luka", null, true)), shown())
+        val people = faces.people(album).associateBy { it.name }
+        assertEquals(1, people["Luka"]?.photoCount)
+        assertEquals(FacePhoto(photo, FaceArea(0.2, 0.2, 0.2, 0.2), editVersion = 2), people["Nora"]?.face)
+        // A face that is marked on the edited photo is right on the original too, unless somebody else edited it meanwhile.
+        assertEquals(PHOTO_EDITED, failure { faces.addTag(album, photo, "Ida", area, "old", editVersion = 1) }.code)
+        faces.addTag(album, photo, "Ida", FaceArea(0.6, 0.4, 0.2, 0.2), "new", editVersion = 2)
+        faces.changeTag(album, photo, lukasTag, "Luka R.", null, editVersion = 2)
+
+        demo.editPhoto(album, photo, null, 2)
+        assertEquals(
+            listOf(Triple("Nora", nora, false), Triple("Luka R.", luka, false), Triple("Ida", FaceArea(0.3, 0.4, 0.1, 0.2), false)),
+            shown(),
+        )
     }
 
     @Test

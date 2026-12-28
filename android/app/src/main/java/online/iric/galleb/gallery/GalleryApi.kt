@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -210,6 +211,16 @@ class GalleryApi(
         }
     }
 
+    override suspend fun editPhoto(albumId: String, photoId: String, edit: PhotoEdit?, version: Int): Photo = try {
+        // The service creates the new picture while the app waits.
+        change(
+            url("albums", albumId, "photos", photoId, "edit"), "PUT", jsonBody(EditInput(edit, version)), client = storageHttp,
+        ) { json.decodeFromString<DescribedJson>(it).photo.toPhoto() }
+    } catch (e: GalleryException) {
+        if ((e.problem as? Problem.Failed)?.code != PHOTO_EDITED) throw e
+        throw GalleryException(Problem.PhotoEdited(photo(albumId, photoId)), e)
+    }
+
     override suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean) {
         val target = url("albums", albumId, "photos", photoId, "favorite")
         if (isFavorite) change(target, "PUT", "{}".toRequestBody(JSON)) { } else change(target, "DELETE") { }
@@ -381,14 +392,18 @@ class GalleryApi(
             get(url("albums", albumId, "face-tags", photoId)) { json.decodeFromString<Page<FaceTag>>(it).items }
 
         override suspend fun addTag(
-            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String,
-        ): TagChange =
-            change(url("albums", albumId, "face-tags", photoId), "POST", jsonBody(TagInput(name, area, requestId)), read = ::tagChange)
+            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
+        ): TagChange {
+            val input = TagInput(name, area, requestId, editVersion.takeIf { area != null })
+            return change(url("albums", albumId, "face-tags", photoId), "POST", jsonBody(input), read = ::tagChange)
+        }
 
         override suspend fun changeTag(
-            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?,
-        ): TagChange =
-            change(url("albums", albumId, "face-tags", photoId, tagId), "PATCH", jsonBody(TagChangeInput(name, area)), read = ::tagChange)
+            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
+        ): TagChange {
+            val input = TagChangeInput(name, area, editVersion.takeIf { area != null })
+            return change(url("albums", albumId, "face-tags", photoId, tagId), "PATCH", jsonBody(input), read = ::tagChange)
+        }
 
         override suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange =
             change(url("albums", albumId, "face-tags", photoId, tagId), "DELETE", read = ::tagChange)
@@ -454,6 +469,8 @@ private class AlbumJson(
     val newActivity: Boolean = false,
     val faces: FaceRules? = null,
     val movePhotos: Int = 0,
+    val editPhotos: Boolean = false,
+    val coverVersion: Int = 0,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -472,6 +489,8 @@ private class AlbumJson(
         newActivity = newActivity,
         faces = faces,
         movePhotos = movePhotos,
+        editPhotos = editPhotos,
+        coverVersion = coverVersion,
     )
 }
 
@@ -497,6 +516,10 @@ private class PhotoJson(
     val reactionCount: Int = 0,
     val commentCount: Int = 0,
     val size: Long = 0,
+    val edit: JsonElement? = null,
+    val editVersion: Int? = null,
+    val shownWidth: Int = 0,
+    val shownHeight: Int = 0,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
@@ -508,8 +531,21 @@ private class PhotoJson(
         commentCount = commentCount,
         size = size,
         location = Coordinates.parse(properties.find { it.firstOrNull() == LOCATION }?.getOrNull(1)),
+        edit = edit?.let(::readEdit),
+        editVersion = editVersion,
+        shownWidth = shownWidth,
+        shownHeight = shownHeight,
     )
 }
+
+/** Steps that a newer gallery service invented count as an edit that continues with none. */
+private fun readEdit(steps: JsonElement): PhotoEdit = try {
+    KNOWN_STEPS.decodeFromJsonElement(steps)
+} catch (_: IllegalArgumentException) {
+    NO_EDIT
+}
+
+private val KNOWN_STEPS = Json { ignoreUnknownKeys = true }
 
 /** What a photo tells in addition in a list from several albums. */
 @Serializable
@@ -524,12 +560,12 @@ private class OverviewJson(val albums: List<OverviewAlbumJson>, val cursor: Stri
 private class OverviewAlbumJson(val id: String, val title: String, val photos: List<OverviewPhotoJson>) {
     fun toPhotos() = photos.map { photo ->
         val place = photo.location?.takeIf { it.size == 2 }?.let { (latitude, longitude) -> Coordinates.of(latitude, longitude) }
-        OverviewPhoto(photo.id, id, title, photo.date, place)
+        OverviewPhoto(photo.id, id, title, photo.date, place, photo.editVersion)
     }
 }
 
 @Serializable
-private class OverviewPhotoJson(val id: String, val date: String, val location: List<Double>? = null)
+private class OverviewPhotoJson(val id: String, val date: String, val location: List<Double>? = null, val editVersion: Int = 0)
 
 @Serializable
 private class OpenInput(val photos: List<PhotoPlace>)
@@ -621,6 +657,9 @@ private class DateInput(val photoIds: List<String>, val date: String)
 private class DescriptionInput(val caption: String, val tags: List<String>, val version: Int)
 
 @Serializable
+private class EditInput(val edit: PhotoEdit?, val version: Int)
+
+@Serializable
 private class DigestsInput(val digests: List<String>)
 
 @Serializable
@@ -645,11 +684,11 @@ private class PersonInput(val name: String)
 private class MergeInput(val into: String)
 
 @Serializable
-private class TagInput(val name: String, val area: FaceArea? = null, val requestId: String)
+private class TagInput(val name: String, val area: FaceArea? = null, val requestId: String, val editVersion: Int? = null)
 
 /** What is null is left out, and stays as it is. */
 @Serializable
-private class TagChangeInput(val name: String? = null, val area: FaceArea? = null)
+private class TagChangeInput(val name: String? = null, val area: FaceArea? = null, val editVersion: Int? = null)
 
 private val JSON = "application/json".toMediaType()
 

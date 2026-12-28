@@ -74,7 +74,8 @@ const left: FaceArea = { x: 0.1, y: 0.2, width: 0.2, height: 0.3 };
 const right: FaceArea = { x: 0.6, y: 0.2, width: 0.2, height: 0.3 };
 
 function album(...names: string[]) {
-  const store = createStore(ada);
+  const store = createStore(ada, async (photo) =>
+    ({ url: `${photo.url}#edited`, shown: { width: 600, height: 800 }, unedited: { width: 1600, height: 1200 } }));
   const create = (title: string) => store.createAlbum({ title, description: "", location: "", date: "" }).id;
   const id = create("First");
   store.addPhotos(id, names.map((name) => ({ name, url: `blob:${name}`, file: new File([], name) })));
@@ -178,9 +179,47 @@ test("changes made while the faces are read again are not lost", async () => {
   assert.deepEqual([...state.suggestions()], [[open.id, person!.id]]);
   state.rejected([{ photoId: b, id: open.id }], person!.id);
   assert.equal(state.suggestions().size, 0);
-  state.tagged(a, []);
+  state.tagged({ id: a }, []);
   assert.deepEqual(state.facesIn(id, a).map(({ personId, rejected }) => [personId, rejected]), [[null, [person!.id]]]);
   assert.deepEqual(state.facesIn("other", a), []);
+});
+
+test("faces follow an edited photo without a new scan, and return to their places after a revert", async () => {
+  const { store, id, recognition, faces, face, photos: [a, b] } = album("a.png", "b.png");
+  await recognition.switch(id, true);
+  await recognition.save(id, a, [{ area: left, data: data(1) }, { area: right, data: data(2) }]);
+  await recognition.save(id, b, [{ area: left, data: data(1) }, { area: right, data: data(2) }]);
+  const state = createRecognitionState(recognition);
+  await state.load(id);
+  await recognition.name(id, "Nora", [await face(a)]);
+  await recognition.name(id, "Ida", [await face(a, 1)]);
+
+  // Turned to the right, the top right quarter shows only the first face.
+  const edited = await store.editPhoto(id, b, { turns: 1, angle: 0, brightness: 0, contrast: 0, saturation: 0, crop: { x: 0.5, y: 0, width: 0.5, height: 0.5 } }, 0);
+  assert.ok(state.isOutdated(edited));
+  await state.load(id, true);
+  assert.ok(!state.isOutdated(edited));
+  const shown = { x: 0, y: 0.2, width: 0.6, height: 0.4 };
+  const areas = () => state.facesIn(id, b).map(({ area }) => area && roundArea(area));
+  assert.deepEqual(areas(), [shown, null]);
+  assert.deepEqual(await recognition.pending(id), []);
+  assert.deepEqual([...state.suggestions()].map(([key, person]) => [key, state.person(person)?.name]), [[(await face(b)).id, "Nora"]],
+    "nobody is asked about a face outside of the picture");
+
+  await recognition.name(id, "Nora", [await face(b)]);
+  await recognition.name(id, "Ida", [await face(b, 1)]);
+  const tags = await store.faces.tags(id, b);
+  assert.deepEqual(tags.map(({ person, area }) => [person.name, area && roundArea(area)]), [["Nora", shown], ["Ida", null]]);
+  await state.load(id, true);
+  state.tagged(edited, tags);
+  assert.ok(state.facesIn(id, b).every(({ personId, rejected }) => personId && !rejected.length));
+
+  const reverted = await store.editPhoto(id, b, null, 1);
+  state.tagged(reverted, await store.faces.tags(id, b));
+  await state.load(id, true);
+  assert.deepEqual(areas(), [left, right]);
+  assert.deepEqual(await faces(), [["Nora", "Ida"], ["Nora", "Ida"]]);
+  assert.deepEqual((await store.faces.tags(id, b)).map(({ area }) => area), [left, right]);
 });
 
 /** Runs a scan over photos named after what happens to them. */
@@ -254,7 +293,7 @@ test("face data is exchanged with the service in pages and small requests, and h
     const { faces, ...rest } = body ?? {};
     calls.push([init?.method ?? "GET", path, ...(body ? [JSON.stringify(rest)] : []), ...(faces ? [faces.length] : [])].join(" "));
     const current = { ...row, ...(known && { recognition: { version: recognitionVersion, on: true } }) };
-    const photo = (photoId: string) => ({ photoId, faces: [{ id: "f", area: left, data: encodeFaceData(data(1)), personId: null, rejected: ["p"] }] });
+    const photo = (photoId: string) => ({ photoId, editVersion: 0, faces: [{ id: "f", area: left, data: encodeFaceData(data(1)), personId: null, rejected: ["p"] }] });
     if (path === "/albums" || path.startsWith("/albums?")) return Response.json({ items: [current], cursor: null, canCreate: false });
     if (path.endsWith("/pending")) return Response.json({ items: ["b"] });
     if (path.includes("/photos/")) return Response.json(photo("b"));

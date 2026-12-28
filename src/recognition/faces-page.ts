@@ -15,7 +15,7 @@ const cardsAtOnce = 60;
 /** How long calculations may keep the page from reacting, in milliseconds. */
 const longestStep = 12;
 
-const size = ({ face: { area } }: FoundFace): number => area.width * area.height;
+const size = ({ face: { area } }: FoundFace): number => area ? area.width * area.height : 0;
 const photosOf = (faces: readonly FoundFace[]): number => new Set(faces.map(({ photoId }) => photoId)).size;
 
 /** Faces that may show the same person, for one card. */
@@ -132,7 +132,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
   function show(): void {
     const suggestions = state.suggestions();
     const open = (state.photos(album.id) ?? []).flatMap(({ photoId, faces: found }) =>
-      photos.has(photoId) ? found.filter(({ personId }) => !personId).map((face) => ({ photoId, face })) : []);
+      photos.has(photoId) ? found.filter(({ area, personId }) => area && !personId).map((face) => ({ photoId, face })) : []);
     const bySuggestion = new Map<string, FoundFace[]>();
     for (const found of open) {
       const person = suggestions.get(found.face.id);

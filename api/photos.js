@@ -51,7 +51,16 @@ function validateHeic(data) {
 
 let heicQueue = Promise.resolve();
 
-async function processHeic(data, width, height, orientation) {
+/** Decoding HEIC needs a lot of memory, so only one of these photos is open at a time. */
+function oneHeic(action) {
+  const job = heicQueue.then(action);
+  // A rejected upload must not prevent the next one from starting.
+  heicQueue = job.then(() => undefined, () => undefined);
+  return job;
+}
+
+/** The pixels of a HEIC photo, and whether libheif has turned them upright already. */
+async function decodeHeic(data, width, height) {
   const worker = new Worker(require.resolve("./heic-worker"), { workerData: { data, width, height, maxPixels } });
   let timeout;
   const result = await new Promise((resolve, reject) => {
@@ -67,9 +76,13 @@ async function processHeic(data, width, height, orientation) {
     return worker.terminate();
   });
   if (result.overLimit) throw new ApiError(413, "Photos must be at most 50 megapixels.");
-  const image = sharp(result.pixels, { raw: { width, height, channels: 4 } });
+  return { image: sharp(result.pixels, { raw: { width, height, channels: 4 } }), transformed: result.transformed };
+}
+
+async function processHeic(data, width, height, orientation) {
+  const { image, transformed } = await decodeHeic(data, width, height);
   // libheif applies container transforms. Use EXIF only when these are absent.
-  if (!result.transformed) {
+  if (!transformed) {
     if ([2, 5, 7].includes(orientation)) image.flop();
     if (orientation === 4) image.flip();
     if (orientation === 3) image.rotate(180);
@@ -77,6 +90,18 @@ async function processHeic(data, width, height, orientation) {
     if ([5, 8].includes(orientation)) image.rotate(270);
   }
   return derivatives(image);
+}
+
+/** Opens the original of an uploaded photo as it is in the file, with the EXIF orientation that still has to be applied. */
+async function storedImage(data, action) {
+  const image = sharp(data, { limitInputPixels: maxPixels, failOn: "warning" });
+  const { format, width, height, orientation = 1, exif } = await image.metadata();
+  if (format !== "heif") return action({ image, width, height, orientation });
+  return oneHeic(async () => {
+    const { image: decoded, transformed } = await decodeHeic(data, width, height);
+    const tag = !transformed && exif ? readExif(exif).exif?.Orientation?.value : 1;
+    return action({ image: decoded, width, height, orientation: tag || 1 });
+  });
 }
 
 async function derivatives(image) {
@@ -101,12 +126,8 @@ async function processPhoto(data) {
     const properties = describeMetadata(tags);
     if (properties.some(([, value]) => value.length > 1024)) throw new ApiError(400, "Photo metadata is too long.");
     let variants;
-    if (heic) {
-      const job = heicQueue.then(() => processHeic(data, width, height, tags.exif?.Orientation?.value));
-      // A rejected upload must not prevent the next one from starting.
-      heicQueue = job.then(() => undefined, () => undefined);
-      variants = await job;
-    } else variants = await derivatives(image.autoOrient());
+    if (heic) variants = await oneHeic(() => processHeic(data, width, height, tags.exif?.Orientation?.value));
+    else variants = await derivatives(image.autoOrient());
     return {
       metadata: { width, height, contentType: heic ? "image/heic" : `image/${format}`, size: data.length, properties: JSON.stringify(properties) },
       ...variants,
@@ -118,11 +139,17 @@ async function processPhoto(data) {
   }
 }
 
+/** Removes the files of a photo, including the pictures made for its edit. */
+async function removeFiles(media, { blobPrefix, editPrefix }) {
+  if (blobPrefix) await media.remove(blobPrefix);
+  if (editPrefix) await media.remove(editPrefix);
+}
+
 // Claim cleanup with the same ETag used by publication. If the commit succeeded
 // but its response was lost, this transition fails before any blob is deleted.
 async function discard(table, media, row) {
   const { etag } = await table.updateEntity({ ...row, state: "cleaning" }, "Replace", { etag: row.etag });
-  await media.remove(row.blobPrefix);
+  await removeFiles(media, row);
   await table.deleteEntity(partitionKey, row.rowKey, { etag });
 }
 
@@ -150,12 +177,14 @@ async function removeRows(table, filter, onRemoved = () => {}) {
 }
 
 /**
- * Removes a deleted photo's blobs, reactions, comments, face tags, face data and favorites, then keeps an ID-only
+ * Removes a deleted photo's blobs, replaced edits, reactions, comments, face tags, face data and favorites, then keeps an ID-only
  * tombstone so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
  * `people` receives who was tagged in the photo, for removeUnused in faces.js; the hourly cleanup does without.
  */
-async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, movedTo, movedId, etag }, people = new Set()) {
-  if (blobPrefix) await media.remove(blobPrefix);
+async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, editPrefix, movedTo, movedId, etag }, people = new Set()) {
+  await removeFiles(media, { blobPrefix, editPrefix });
+  const { finishEdit, replacedEdits } = require("./edits");
+  for await (const row of listRows(table, replacedEdits(albumId, id))) await finishEdit(table, media, row);
   await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
   await removeRows(table, withPrefix(faceTagPrefix(albumId, id)), ({ personId }) => people.add(personId));
@@ -174,8 +203,9 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, move
 }
 
 /** Starts permanent deletion: from here on the photo cannot be restored and keeps no details. */
-const deletingRow = ({ rowKey, albumId, id, blobPrefix, etag }) => ["update", {
-  partitionKey, rowKey, albumId, id, kind: "photo", state: "deleting", ...(blobPrefix ? { blobPrefix } : {}),
+const deletingRow = ({ rowKey, albumId, id, blobPrefix, editPrefix, etag }) => ["update", {
+  partitionKey, rowKey, albumId, id, kind: "photo", state: "deleting",
+  ...(blobPrefix ? { blobPrefix } : {}), ...(editPrefix ? { editPrefix } : {}),
 }, "Replace", { etag }];
 
 /** Counts a photo that becomes visible in the album, and lets the first photo be the automatic cover. */
@@ -226,9 +256,11 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   // A pending row's uploader may still be writing blobs. It cannot publish without
   // the album and discards its own row; the hourly sweep covers interrupted ones.
   await each(`${withPrefix(photoPrefix(marker.id))} and state ne 'pending'`, async (row) => {
-    if (row.blobPrefix) await media.remove(row.blobPrefix);
+    await removeFiles(media, row);
     await remove(row);
   });
+  const { finishEdit, replacedEdits } = require("./edits");
+  await each(replacedEdits(marker.id), (row) => finishEdit(table, media, row));
   await each(withPrefix(batchKey(marker.id, "")), remove);
   // After the photos, because marking one needs its row.
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
@@ -294,6 +326,7 @@ async function sweep(table, media, now = Date.now()) {
   for await (const marker of listRows(table, `${withPrefix("a!")} and kind eq 'deleted-album'`)) {
     await attempt(() => cleanAlbum(table, media, marker));
   }
+  await attempt(() => require("./edits").sweepEdits(table, media, cutoff, attempt));
   await attempt(() => require("./activity").sweepActivity(table, now, attempt));
   await attempt(() => require("./faces").sweepFaces(table, now, attempt));
   await attempt(() => require("./recognition").sweepRecognition(table, attempt));
@@ -419,6 +452,6 @@ async function setDate(albumId, photoIds, date, identity, { table, access, guard
 }
 
 module.exports = {
-  processPhoto, upload, setCover, setDate, deleteAlbum, sweep,
+  processPhoto, storedImage, derivatives, upload, setCover, setDate, deleteAlbum, sweep,
   allowed, deletingRow, discard, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum,
 };

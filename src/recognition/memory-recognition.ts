@@ -3,7 +3,7 @@ import type { FaceArea } from "../face-areas.ts";
 import { roundArea } from "../face-areas.ts";
 import { samePerson } from "../faces.ts";
 import type { FaceTag, NameChanges, PersonName } from "../faces.ts";
-import type { Album } from "../store.ts";
+import type { Album, Photo } from "../store.ts";
 import { matchTags } from "./match.ts";
 import { recognitionVersion } from "./models.ts";
 import type { FaceKey, FaceRecognition, NamingResult, RecognizedPhoto, ScannedFace } from "./recognition.ts";
@@ -16,14 +16,16 @@ interface StoredFace extends ScannedFace {
 interface Surroundings {
   album(id: string): Album;
   changeAlbum(id: string, changes: Partial<Album>): void;
-  /** The people of the album, and the tags of a photo. */
   peopleOf(albumId: string): readonly PersonName[];
+  /** Like the faces, these tags have their places in the unedited photo. */
   tagsOf(photoId: string): readonly FaceTag[];
   addTag(albumId: string, photoId: string, name: string, area: FaceArea): readonly FaceTag[];
+  /** Where a face is in the photo as it looks now. */
+  shownArea(albumId: string, photoId: string, area: FaceArea): FaceArea | null;
 }
 
 /** Keeps face data in memory by the rules of api/recognition.js: names exist only as tags, and suggestions are never stored. */
-export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag }: Surroundings) {
+export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag, shownArea }: Surroundings) {
   const scans = new Map<string, { readonly albumId: string; readonly faces: readonly StoredFace[] }>();
   const facesIn = (photoId: string): readonly StoredFace[] => scans.get(photoId)?.faces ?? [];
 
@@ -31,10 +33,13 @@ export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag
     if (!album(albumId).recognition?.on) throw new Error("Face recognition is turned off for this album.");
   }
 
-  function describe(photoId: string): RecognizedPhoto {
+  function describe(albumId: string, { id: photoId, editVersion = 0 }: Photo): RecognizedPhoto {
     const faces = facesIn(photoId);
     const names = matchTags(faces, tagsOf(photoId));
-    return { photoId, faces: faces.map((face) => ({ ...face, personId: names.get(face.id)?.person.id ?? null })) };
+    return {
+      photoId, editVersion,
+      faces: faces.map((face) => ({ ...face, area: shownArea(albumId, photoId, face.area), personId: names.get(face.id)?.person.id ?? null })),
+    };
   }
 
   const changeFaces = (photoId: string, change: (face: StoredFace) => StoredFace | undefined) => {
@@ -70,7 +75,7 @@ export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag
     async read(albumId) {
       requireOn(albumId);
       return {
-        photos: album(albumId).photos.filter(({ id }) => scans.has(id)).map(({ id }) => describe(id)),
+        photos: album(albumId).photos.filter(({ id }) => scans.has(id)).map((photo) => describe(albumId, photo)),
         people: peopleOf(albumId),
       };
     },
@@ -80,11 +85,12 @@ export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag
     },
     async save(albumId, photoId, faces) {
       requireOn(albumId);
-      if (!album(albumId).photos.some(({ id }) => id === photoId)) throw new Error("Photo not found.");
+      const photo = album(albumId).photos.find(({ id }) => id === photoId);
+      if (!photo) throw new Error("Photo not found.");
       if (!scans.has(photoId)) {
         scans.set(photoId, { albumId, faces: faces.map(({ area, data }) => ({ id: createDemoId(), area: roundArea(area), data, rejected: [] })) });
       }
-      return describe(photoId);
+      return describe(albumId, photo);
     },
     async name(albumId, name, faces) {
       const result = choose(albumId, faces, ({ photoId }, face) => {

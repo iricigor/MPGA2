@@ -15,11 +15,12 @@ const byHand = "You can still tag people by hand.";
 const pictureTimeout = 60_000;
 
 /**
- * Loads the picture that gets scanned. The preview is the same file for every device, and its measures
- * are those of the photo, which the stored areas refer to. This is the only place that chooses it.
+ * Loads the picture that gets scanned: a preview without edits, which is the same file for every device.
+ * The stored areas refer to it, so a scan stays right when the photo is edited or reverted. This is the
+ * only place that chooses the picture.
  */
 async function pictureOf(photo: Photo, refresh: boolean): Promise<Blob> {
-  const address = photo.media ? await photo.media("preview", refresh) : photo.url;
+  const address = photo.media ? await photo.media("unedited", refresh) : photo.unedited?.url ?? photo.url;
   // The browser may have kept the picture without the permission to read it, so its copy is of no use here.
   const response = await fetch(address, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(pictureTimeout) });
   if (!response.ok) throw new PictureUnavailable();

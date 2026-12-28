@@ -39,12 +39,14 @@ class SamplePhoto(
  * Changes come from the main thread, while images are read from any thread.
  *
  * @param capacity how many bytes of photos fit.
+ * @param render creates the picture that an edit makes from a photo of a given size.
  * @param inspect rejects a file that cannot be shown.
  */
 class DemoGallery(
     private val name: String,
     private val email: String,
     private val capacity: Long = Runtime.getRuntime().maxMemory() / 3,
+    private val render: suspend (StoredFile, PhotoSize, PhotoEdit) -> EditedPicture = ::renderEdit,
     private val inspect: suspend (UploadFile) -> PhotoDetails = ::inspectPhoto,
 ) : GallerySource {
     /** The user of the demo, as the one who added a photo. */
@@ -55,7 +57,7 @@ class DemoGallery(
     override val faces = DemoFaces(
         album = { find(it).toAlbum() },
         photoIds = { id -> find(id).photos.map { it.photo.id }.toSet() },
-        requirePhoto = ::stored,
+        photo = { albumId, photoId -> stored(albumId, photoId).photo },
         newId = ::newId,
     )
 
@@ -63,10 +65,15 @@ class DemoGallery(
         albums.map { album -> album.toAlbum() to album.photos.map { responses.counted(it.photo) } }
     }
 
-    /** @property number tells the position in the album, also after the photo was deleted and restored. */
+    /**
+     * @property number tells the position in the album, also after the photo was deleted and restored.
+     * @property edited the picture that members see when the photo is edited.
+     */
     private class StoredPhoto(
         private val described: Photo, val number: Int, val properties: List<Pair<String, String>>, private val file: Lazy<StoredFile>,
+        val edited: EditedPicture? = null,
     ) {
+        val original get() = file.value
         val details get() = file.value.details
         val bytes get() = file.value.bytes
         val digest by lazy { described.digest.ifEmpty { sha256(bytes) } }
@@ -77,7 +84,18 @@ class DemoGallery(
         /** A sample that nobody has looked at yet is not drawn for its digest. It has no copies, so any other text will do. */
         val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number", size = usedBytes)
 
-        fun changed(number: Int = this.number, change: (Photo) -> Photo) = StoredPhoto(change(described), number, properties, file)
+        fun changed(number: Int = this.number, change: (Photo) -> Photo) =
+            StoredPhoto(change(described), number, properties, file, edited)
+
+        fun edited(edit: PhotoEdit?, picture: EditedPicture?) = StoredPhoto(
+            described.copy(
+                edit = edit,
+                editVersion = (described.editVersion ?: 0) + 1,
+                shownWidth = picture?.width ?: 0,
+                shownHeight = picture?.height ?: 0,
+            ),
+            number, properties, file, picture,
+        )
     }
 
     private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
@@ -96,6 +114,7 @@ class DemoGallery(
         /** The latest first. */
         val bin: List<DeletedPhoto> = emptyList(),
         val coverPhotoId: String? = null,
+        val coverVersion: Int = 0,
         val createdAt: String = Instant.now().toString(),
     )
 
@@ -253,6 +272,24 @@ class DemoGallery(
         return photo(albumId, photoId)
     }
 
+    override suspend fun editPhoto(albumId: String, photoId: String, edit: PhotoEdit?, version: Int): Photo {
+        val steps = edit?.run { copy(crop = crop.tidied()) }?.takeIf { it != NO_EDIT }
+        val before = stored(albumId, photoId)
+        val size = PhotoSize(before.photo.width, before.photo.height)
+        val picture = steps?.let { render(before.original, size, it) }
+        // The rest runs without a break, so nobody can change the photo in between.
+        val latest = stored(albumId, photoId).photo
+        if (latest.edit == steps) return photo(albumId, photoId)
+        if ((latest.editVersion ?: 0) != version) throw GalleryException(Problem.PhotoEdited(latest))
+        change(albumId) { album ->
+            album.copy(
+                photos = album.photos.map { if (it.photo.id == photoId) it.edited(steps, picture) else it },
+                coverVersion = album.coverVersion + 1,
+            )
+        }
+        return photo(albumId, photoId)
+    }
+
     override suspend fun setFavorite(albumId: String, photoId: String, isFavorite: Boolean) {
         stored(albumId, photoId)
         changePhotos(albumId, listOf(photoId)) { it.copy(isFavorite = isFavorite) }
@@ -298,7 +335,8 @@ class DemoGallery(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo {
         find(albumId)
-        val used = albums.sumOf { album -> (album.photos + album.bin.map { it.stored }).sumOf { it.usedBytes } }
+        val used = albums.flatMap { album -> album.photos + album.bin.map { it.stored } }
+            .sumOf { it.usedBytes + (it.edited?.bytes?.size ?: 0) }
         if (used + file.bytes.size > capacity) {
             reject("The demo has no memory left for this photo. Delete other photos first, also from the recycle bin.")
         }
@@ -407,10 +445,14 @@ class DemoGallery(
         return known.filter { it.digest in digests }.distinctBy(KnownPhoto::digest)
     }
 
-    /** Every variant is the original, which the app scales down while it decodes it. */
+    /**
+     * Every variant of an unedited photo is the original, which the app scales down while it decodes it. An edited photo
+     * has only one picture as well.
+     */
     override fun photoReader() = PhotoReader { image ->
         val photo = if (image.isBinned) binned(image.albumId, image.photoId) else stored(image.albumId, image.photoId)
-        photo.bytes.inputStream().source().buffer()
+        val edited = photo.edited.takeIf { image.variant == PhotoVariant.Thumbnail || image.variant == PhotoVariant.Preview }
+        (edited?.bytes ?: photo.bytes).inputStream().source().buffer()
     }
 
     private fun find(albumId: String): StoredAlbum =
@@ -470,6 +512,8 @@ class DemoGallery(
                 activityDays = ACTIVITY_DAYS,
                 newActivity = log.isNew(id),
                 movePhotos = MOVE_PHOTOS,
+                editPhotos = true,
+                coverVersion = coverVersion,
             ),
         )
     }

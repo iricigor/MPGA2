@@ -33,8 +33,6 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import online.iric.galleb.R
-import online.iric.galleb.gallery.PhotoImage
-import online.iric.galleb.gallery.PhotoVariant
 
 /** The photos of this day in earlier years. Nothing appears when there are none, or when the user hid them. */
 @Composable
@@ -65,7 +63,7 @@ internal fun OnThisDay(gallery: GalleryViewModel, onDay: (date: String) -> Unit)
             Column(Modifier.width(144.dp).clip(shape).clickable(role = Role.Button) { onDay(date) }) {
                 Box(Modifier.size(144.dp).clip(shape)) {
                     val first = ofDay.first()
-                    Thumbnail(PhotoImage(first.albumId, first.id, PhotoVariant.Thumbnail), gallery.images, Modifier.fillMaxSize())
+                    Thumbnail(first.thumbnail, gallery.images, Modifier.fillMaxSize())
                     if (ofDay.size > 1) PhotoCountBadge(ofDay.size, Modifier.align(Alignment.BottomEnd))
                 }
                 Text(pluralStringResource(R.plurals.years_ago, years, years), Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)

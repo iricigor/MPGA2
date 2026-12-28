@@ -1,5 +1,6 @@
 import { createDescriptionPanel } from "./description-panel";
 import { el } from "./dom";
+import { createEditSection } from "./edit-section";
 import type { FacePanel } from "./face-panel";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -33,6 +34,10 @@ interface ViewerOptions {
   knownTags?: () => readonly string[];
   /** Saves the caption and tags. Omitted where they are only shown. */
   onDescribe?: (photo: Photo, description: Description, version: number) => Promise<Photo>;
+  /** Opens the editor and calls `onEdited` once `photos` has another version. Omitted where editing is not possible. */
+  onEdit?: (photo: Photo, onEdited: () => void) => void;
+  /** Asks for confirmation and calls `onReverted` once `photos` has the original again. */
+  onRevert?: (photo: Photo, onReverted: () => void) => void;
   /** Leads to the photo in its album, from a list that crosses albums. */
   onOpenAlbum?: (photo: Photo) => void;
   onShow: (photoId: string) => void;
@@ -73,6 +78,10 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
 
   const { button: original, text: originalText } = tool("View original", "original", () => {});
   original.hidden = true;
+  const { button: editButton } = tool("Edit", "edit", () => {
+    const photo = current();
+    if (photo && mayLeave()) options.onEdit?.(photo, () => showEdited(editButton));
+  });
   const { button: favoriteButton } = tool("Favorite", "star", () => void setFavorite());
   const { button: slideshowButton } = tool("Slideshow", "slideshow", () => startSlideshow());
   const { button: linkButton } = tool("Copy link", "link", () => void copyLink());
@@ -107,6 +116,10 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     current: () => current(),
     knownTags: () => options.knownTags?.() ?? [],
     save: options.onDescribe,
+  });
+  const edited = createEditSection({
+    current: () => current(), onRevert: options.onRevert,
+    onReverted: () => showEdited(editButton.hidden ? closeButton : editButton),
   });
   const albumButton = el("button", {
     type: "button", className: "button", hidden: !options.onOpenAlbum,
@@ -148,6 +161,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
   const panel = el("aside", { className: "viewer-panel", hidden: true },
     el("h2", {}, "Photo information"),
     description.element,
+    edited.element,
     ...(options.faces ? [options.faces.element] : []),
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
@@ -186,7 +200,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
 
   function showStrip(): void {
     const photos = options.photos();
-    const ids = photos.map(({ id }) => id).join();
+    const ids = photos.map(({ id, editVersion = 0 }) => `${id}:${editVersion}`).join();
     const focused = strip.contains(document.activeElement);
     strip.hidden = photos.length < 2;
     if (ids !== stripIds) {
@@ -345,10 +359,14 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     image = nextImage;
     describe();
     description.showText();
+    edited.show(photo);
     showNotice();
-    original.hidden = !photo.media;
+    const isEdited = Boolean(photo.edit);
+    const isHeic = photo.contentType === "image/heic";
+    original.hidden = !photo.media && !isEdited;
+    editButton.hidden = !options.onEdit || !photo.canDescribe;
     deleteButton.hidden = !photo.canDelete || !options.onDelete;
-    if (photo.contentType === "image/heic" && photo.media) {
+    if (isHeic && !isEdited && photo.media) {
       const link = photo.media;
       setOriginal("Download original");
       original.onclick = async () => {
@@ -360,17 +378,26 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
         }
       };
     } else {
-      setOriginal(fullSize ? "View preview" : "View original");
+      setOriginal(!fullSize ? "View original" : isEdited ? "View edited version" : "View preview");
       original.onclick = () => show(!fullSize);
     }
-    if (photo.media) void loadMedia(image, photo.media, fullSize ? "original" : "preview", describe);
-    else image.src = photo.url;
+    // Not every browser can show a HEIC file, but there is always a preview of it.
+    const variant = !fullSize ? "preview" : isEdited && isHeic ? "unedited" : "original";
+    if (photo.media) void loadMedia(image, photo.media, variant, describe);
+    else image.src = (fullSize && photo.unedited?.url) || photo.url;
     slideshow.photoShown(image);
     previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
-    options.faces?.placeOver(image, previous.hidden);
+    options.faces?.placeOver(image, previous.hidden, fullSize && isEdited);
     showCover();
     showStrip();
     void showProperties();
+  }
+
+  /** Shows the photo again after it got another version. */
+  function showEdited(focused: HTMLElement): void {
+    if (!dialog.open) return;
+    show();
+    focused.focus();
   }
 
   function setOriginal(label: string): void {
@@ -422,7 +449,10 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     }
     const [dimensions, metadata] = await Promise.all([
       image.decode().then(
-        () => `${image.naturalWidth} × ${image.naturalHeight} pixels`,
+        () => {
+          const { width, height } = photo.unedited ?? { width: image.naturalWidth, height: image.naturalHeight };
+          return `${width} × ${height} pixels`;
+        },
         () => "",
       ),
       readMetadata(photo.file).catch(() => undefined),
@@ -510,7 +540,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
   el("div", { className: "viewer-foot" }, stageMessage, notice, showCaption, slideshow.controls));
 
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
-    el("div", { className: "viewer-bar" }, caption, favoriteButton, original, linkButton, informationButton,
+    el("div", { className: "viewer-bar" }, caption, favoriteButton, original, editButton, linkButton, informationButton,
       slideshowButton, fullScreenButton, closeButton),
     el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
   frame.addEventListener("focusin", wake);
@@ -563,7 +593,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     options.responses?.show(undefined);
     options.faces?.show(undefined);
   });
-  options.faces?.attach({ stage, mayLeave, move });
+  options.faces?.attach({ stage, mayLeave, move, refresh: () => show() });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
   return { dialog, startSlideshow };

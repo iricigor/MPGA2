@@ -65,7 +65,8 @@ browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
 access" page, links, album activity, invitations, reactions, comments, captions, favorites,
-tagged people, the slideshow, the search, the map, the calendar and bulk actions in the same browser, also without Clerk.
+tagged people, the slideshow, the search, the map, the calendar, bulk actions and photo editing in the same browser,
+also without Clerk.
 
 ## Favicon
 
@@ -178,6 +179,17 @@ not edit your account or change any role.
   characters each; letter case and extra spaces make no difference between two tags, and
   tags already used in the album are suggested while you type. If someone else saved first,
   you see their version and choose which one to keep. The original file never changes.
+- **Edit photo** in the photo viewer of an album rotates by 90 degrees, straightens by up to 45
+  degrees without empty corners, crops freely or to a shape, and changes brightness, contrast
+  and color strength. **Auto enhance** sets these three for you. Hold **Compare** to see the
+  original; **Undo**, **Redo** and **Reset all changes** work until you save. With the
+  keyboard, the arrow keys move the crop and the sliders, Shift and an arrow key change the
+  size of the crop, and Ctrl makes small steps. Admins can edit any photo, Contributors those
+  they uploaded, and everybody in the album sees the result. The original file is kept:
+  editing again continues from the last steps, and **Revert to original** in the photo
+  information panel undoes the edit at any time, on any device. The panel marks edited photos
+  and offers both versions to download. The edited version is up to 2,048 pixels long. If
+  someone else edited the photo meanwhile, you choose whose version to keep.
 - **People in photos** are tagged by hand; Galleb does not recognize anybody. **Tag people**
   in the photo information panel lets you draw a box around a face and name it, or enter a
   name without a box. Admins can tag in any photo, Contributors in photos they uploaded, and
@@ -212,14 +224,14 @@ not edit your account or change any role.
   over others. Then download, move, delete or tag them, or change their date. A result that
   is not complete says how many photos were left out and why, and what failed can be retried.
 - **Download** puts the selected photos, or everything with **Download album**, into one ZIP
-  file with the unchanged originals. Every member can do this, also for a single photo. The
-  file is written on your device while the photos arrive. A browser that cannot write files
-  directly keeps the ZIP in memory first; above 500 MB, or 250 MB on a phone, Galleb says so
-  and offers it in parts. If photos cannot be read, the ZIP has the others, and the missing
-  ones can be downloaded as another ZIP.
+  file with the unchanged originals, also of edited photos. Every member can do this, also
+  for a single photo. The file is written on your device while the photos arrive. A browser
+  that cannot write files directly keeps the ZIP in memory first; above 500 MB, or 250 MB on
+  a phone, Galleb says so and offers it in parts. If photos cannot be read, the ZIP has the
+  others, and the missing ones can be downloaded as another ZIP.
 - **Move** takes photos to another album. You need the right to delete them here and to add
   photos there. Everyone in the other album then sees them, and people who are only in this
-  one no longer do. The file, dates, caption, tags, uploader and upload time stay with the
+  one no longer do. The file, its edit, dates, caption, tags, uploader and upload time stay with the
   photo; its reactions, comments, favorites and the names of people in it are removed.
   Photos that the other album already has are left out unless you decide otherwise.
 - **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
@@ -316,9 +328,10 @@ device remembers and the map page can undo.
 
 ### Storage overview
 
-The global administrator sees **Storage overview** in the sidebar. It lists
-the originals, previews and thumbnails stored for each album, with search and
-sorting. Files left by deleted albums and awaiting cleanup are shown separately.
+The global administrator sees **Storage overview** in the sidebar. It lists the originals,
+previews and thumbnails stored for each album, with search and sorting. An edited photo has
+a second preview and thumbnail, which are included. Files left by deleted albums and
+awaiting cleanup are shown separately.
 
 - Blob sizes are the exact sizes of all stored files, including unfinished uploads
   and photos in the recycle bins.
@@ -340,6 +353,7 @@ After logging in, you can:
 - Create albums and edit their title, description, location and date.
 - Add photos from your device, view them large, and move between them with the arrows or arrow keys.
 - See a photo's properties, such as camera, exposure and GPS location, when the file contains them.
+- Edit photos and return to the original.
 - Manage the users and roles of each album.
 
 The account-free demo remains session-only:
@@ -348,6 +362,8 @@ The account-free demo remains session-only:
 - It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened.
 - Its map loads the same map pictures from OpenStreetMap, after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
+- It cannot call the API, so your browser or phone creates the pictures of edited photos,
+  with the same calculations.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
 Google/Microsoft sign-in now loads the server-backed gallery. Albums, memberships
@@ -425,7 +441,8 @@ At the illustrative rates discussed for #29, 1 GB and one million operations
 are about US$0.081/month (about 1.85 CZK at 22.85 CZK/USD), excluding transfer,
 Blob usage and taxes; confirm region/redundancy pricing before provisioning.
 Before deploying, budget for three blob writes per photo, storage for all three
-variants, read transactions, outbound transfer, Table operations, and Functions
+variants, one read of the original and two writes for each saved edit,
+read transactions, outbound transfer, Table operations, and Functions
 memory and execution time for decoding, signing, retries and hourly cleanup.
 For example, 1,000 originals averaging 5 MB with 0.5 MB of derivatives each
 require about 5.5 GB and at least 3,000 writes. Check [Blob pricing](https://azure.microsoft.com/pricing/details/storage/blobs/)
@@ -589,9 +606,10 @@ The standalone API exposes:
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
-| `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
+| `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview`, `unedited` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE moves the photo to the recycle bin |
 | `/api/albums/{albumId}/photos/{photoId}/description` | PUT `{caption,tags,version}` |
+| `/api/albums/{albumId}/photos/{photoId}/edit` | PUT `{version,edit}` to edit; `edit: null` reverts to the original |
 | `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
@@ -696,7 +714,7 @@ POST `/move` takes 1 to 20 different `photoIds`; albums announce that number as
 request: `canDelete` for each photo here, and the Admin or Contributor role there. It
 returns `{items,cleanupPending,album,target}` with one item per photo: `moved` with its
 `newId`, `skipped` because it is `forbidden` or `gone`, or `failed`, to be sent again.
-The three files are first copied within the Storage account to new, hidden rows in the
+The files are first copied within the Storage account to new, hidden rows in the
 target album. One transaction then publishes these rows, turns the originals into
 `state=deleting` and updates both albums, so each photo is in exactly one album at any
 time. Files are removed only afterwards, and only those of the original, whose path is
@@ -716,6 +734,37 @@ the recycle bin; those do not get in the way of a caption. Tags keep the spellin
 entered with, and of two that differ only in letter case or spacing the first stays. Both
 values are on the photo row, so they survive the recycle bin and vanish with the photo.
 Clients must show them as text, never as HTML.
+
+An edit is a set of steps that always starts from the original:
+`{turns,angle,crop,brightness,contrast,saturation}`. The order is fixed: EXIF rotation,
+`turns` of 90 degrees to the right (0 to 3), straightening by `angle` (-45 to 45 degrees,
+positive to the right), `crop`, then the colors (-100 to 100). Straightening keeps the largest
+part with the shape of the photo that has no empty corners, and `crop` is
+`{x,y,width,height}` in fractions of that part. All are whole numbers except the crop, whose
+sides are at least 0.05. `api/edit-math.mjs` is the only definition of this: the API, the
+editor on the website and its demo use the same file, and the app repeats it in Kotlin. Both
+are tested with the values in `android/app/src/test/resources/photo-edits.json`.
+
+- **Reading:** photos return `edit`, or `null`, and `editVersion`, which counts the edits and
+  reverts; edited photos also return `shownWidth` and `shownHeight`. `width` and `height` stay
+  those of the original. `preview` and `thumbnail` lead to the edited picture, so clients that
+  do not know about edits show it too. `unedited` is the preview of the original, for every
+  photo, and `original` is always the uploaded file. Clients cache pictures together with
+  `editVersion`; `coverVersion` on an album rises with every edit in it, because its cover may
+  look different.
+- **Writing:** follows `canDescribe` and returns `{photo,album}`. `version` is the
+  `editVersion` the edit started from; if someone else saved since, the response is 412 with
+  `code: "photo_edited"`. Saving the steps that are already stored changes nothing. Albums
+  return `editPhotos: true` for members; clients that do not receive it hide the editor. Clients
+  should wait up to two minutes: the API reads the original and creates a new preview and
+  thumbnail, with the sizes and quality of an upload.
+- **Files:** a new edit goes to a folder of its own, and one transaction then switches the
+  photo to it. Until then, and whenever something fails, the previous version stays. The original
+  and its first preview and thumbnail are never written again, so a revert only needs to
+  forget the edit. A row `v!{albumId}!{photoId}!{uuid}` names the files that are not yet, or
+  no longer, in use. The hourly timer removes them after an hour, so links that others
+  just received still work. Permanent deletion removes these files and rows as well, and a
+  photo keeps its edit in the recycle bin and when it moves to another album.
 
 `favorite` on a photo is about the person asking, and nothing in the API tells whether
 someone else marked it. The first page of albums returns `favorites: true`; clients that do
@@ -756,8 +805,9 @@ receive it filter albums only.
 
 The map, the calendar and "On this day" read `/api/overview`. GET takes `zone`, as for the
 search, and returns `{albums,cursor}`: albums with `id`, `title` and `photos` of
-`{id,date,location}`. `date` is the best date in its known precision, and `location`, `[latitude,longitude]`,
-is absent when unknown. Albums come newest first, and one can continue in the next step. POST
+`{id,date,location,editVersion}`. `date` is the best date in its known precision, and `location`, `[latitude,longitude]`,
+is absent when unknown. `editVersion` is absent until the photo is edited; clients ask for a new thumbnail when it
+changes. Albums come newest first, and one can continue in the next step. POST
 returns the details of the photos that somebody opens, as in `/api/favorites`. The first page of
 albums returns `overview: true`; clients that do not receive it hide all three. For one album,
 clients use the photos they have loaded anyway.
@@ -807,8 +857,13 @@ of the thumbnail or preview they may see anyway. The tag routes return
 the tag's ID, so a repeated POST adds nothing.
 
 An `area` is `{x,y,width,height}` in fractions of the photo as it is shown, that is after its
-EXIF rotation, from the top left corner; it is `null` for a name without a box. A change of
-the picture itself, such as a crop, has to convert the areas. A tag row also has
+EXIF rotation and its edit, from the top left corner; it is `null` for a name without a box.
+Rows keep the area in the unedited photo, and the API converts it when it reads and writes, so
+an edit changes no tag and a revert brings every box back exactly. A face outside the crop is
+returned with `area: null` and `hidden: true`: its name stays, without a box. When a box is
+added or moved, `editVersion` can tell which version of the picture it was drawn on; if
+that is no longer the current one, the response is 412 with `code: "photo_edited"`. `face` has
+an `editVersion` if the photo was edited. A tag row also has
 `source=manual` and `state=confirmed`. Reads skip tags that are not confirmed or have no
 person, which leaves room for suggestions later.
 
@@ -998,7 +1053,10 @@ for exact copies before they are uploaded. **Activity** and pending invitations 
 on the website; the invitation message can also be sent with Android's share sheet.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
-there too and open in a dialog for editing. **Faces** and **Tag people** work as on the
+there too and open in a dialog for editing. **Edit photo** in the **More** menu of a photo has
+the same tools as on the website: drag the crop or its corners, or use TalkBack's actions. The
+edited picture and the original can be saved to a place you choose.
+**Faces** and **Tag people** work as on the
 website: draw the box with a finger, mouse or stylus, or choose **Add a box** and move it with
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
 photo, and the arrows next to **Done** lead to other photos. The star is in the photo viewer
@@ -1104,6 +1162,7 @@ and 50,000,000 pixels per file. The API remains authoritative for corrupt images
 HEIC codecs/sequences, dimensions, metadata and permissions. The displayed WebP
 preview does not need a phone HEIC decoder. **View original** uses native decoding;
 **View preview** remains available when the phone cannot decode the original.
+Of an edited photo, the full size is the edited version, up to 2,048 pixels long.
 No client-side orientation correction is added: the server's WebP derivative
 already accounts for container and EXIF rotation (#75/#77).
 

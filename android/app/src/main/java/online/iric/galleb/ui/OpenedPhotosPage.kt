@@ -32,8 +32,6 @@ import coil3.ImageLoader
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.OverviewPhoto
-import online.iric.galleb.gallery.PhotoImage
-import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.byPeriod
 import online.iric.galleb.gallery.photoDate
@@ -93,7 +91,7 @@ internal fun OverviewRow(photo: OverviewPhoto, title: String, facts: String, ima
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Thumbnail(PhotoImage(photo.albumId, photo.id, PhotoVariant.Thumbnail), images, Modifier.size(64.dp).clip(shape))
+        Thumbnail(photo.thumbnail, images, Modifier.size(64.dp).clip(shape))
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             MutedText(facts)

@@ -278,7 +278,7 @@ const freshFor = 10 * 60_000;
 export function createApiOverview({ request, photoFrom, media }: {
   request: (path: string, method?: string, input?: unknown) => Promise<unknown>;
   photoFrom: (value: unknown) => FavoritePhoto;
-  media: (albumId: string, photoId: string) => MediaLink;
+  media: (albumId: string, photoId: string, version: string) => MediaLink;
 }) {
   let remembered: { today: string; until: number; photos: Promise<readonly OverviewPhoto[]> } | undefined;
 
@@ -287,9 +287,11 @@ export function createApiOverview({ request, photoFrom, media }: {
     const [albumId, albumTitle] = [value.id, value.title];
     return value.photos.map((photo: unknown): OverviewPhoto => {
       if (!isObject(photo) || typeof photo.id !== "string" || typeof photo.date !== "string") return invalid();
-      const { id, date, location } = photo;
+      const { id, date, location, editVersion } = photo;
       return {
-        id, albumId, albumTitle, date, media: media(albumId, id), url: "",
+        id, albumId, albumTitle, date, url: "",
+        // Only an edited photo tells its version.
+        media: media(albumId, id, `${Number.isSafeInteger(editVersion) ? editVersion : 0}`),
         location: Array.isArray(location) ? coordinatesFrom(location.join(", ")) : undefined,
       };
     });

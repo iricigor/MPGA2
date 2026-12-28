@@ -149,3 +149,28 @@ test("the service is asked in steps, for the photos of the day only once, and ag
   await store.onThisDay("2026-06-15");
   assert.equal(requests.length, 2);
 });
+
+test("the picture of a photo is asked for again once it was edited or reverted", async (context) => {
+  let editVersion: number | undefined;
+  let links = 0;
+  context.mock.method(globalThis, "fetch", async (input: string) => {
+    const { pathname } = new URL(input, "https://test.example");
+    if (pathname === "/api/albums") return Response.json({ items: [], cursor: null, canCreate: true, overview: true });
+    if (pathname === "/api/overview") {
+      return Response.json({ albums: [{ id: "one", title: "One", photos: [{ id: "p1", date: "2020-06-15", ...(editVersion && { editVersion }) }] }], cursor: null });
+    }
+    assert.equal(pathname, "/api/albums/one/photos/p1/thumbnail");
+    return Response.json({ url: `https://gallery.blob.core.windows.net/photos/${++links}`, expiresOn: new Date(Date.now() + 300_000).toISOString() });
+  });
+  const store = createApiStore({ id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" }, async () => "token");
+  await store.load();
+  const picture = async () => {
+    for await (const [photo] of store.overview()) return (await photo.media!("thumbnail")).slice(-1);
+  };
+  assert.equal(await picture(), "1");
+  assert.equal(await picture(), "1");
+  editVersion = 1;
+  assert.equal(await picture(), "2");
+  editVersion = 2;
+  assert.equal(await picture(), "3");
+});

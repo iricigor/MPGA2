@@ -1,6 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { ApiError, partitionKey, personPrefix, faceTagPrefix, photoKey, photoPrefix: photosPrefix } = require("./gallery");
 const { allowed, listRows, withPrefix, retryConflict } = require("./photos");
+const { editOf, faceAreas } = require("./edits");
 const { areaInput, areaOf, collect, conflict, ignore, isUuid, maxTags, nameInput, readPeople, readTags, visibleTags } = require("./faces");
 
 /**
@@ -17,6 +18,10 @@ const { areaInput, areaOf, collect, conflict, ignore, isUuid, maxTags, nameInput
  * covers it, no matter whether somebody drew the area by hand or confirmed a suggestion. Suggestions
  * are not stored: every device calculates the same ones from the face data. A face only remembers
  * who it is not (`rejected`), so that a rejected suggestion does not come back.
+ *
+ * Devices scan the unedited photo, and the rows keep areas of it, as those of tags do; see faces.js.
+ * An edit therefore needs no new scan. Only the answers turn the areas into those of the photo that
+ * members see, where an area of null stands for a face that was cropped out.
  */
 
 /**
@@ -174,14 +179,15 @@ function selectionInput(faces) {
   return faces;
 }
 
-const describeFaces = (faces, tags, people) => {
+async function describePhoto(photo, faces, tags, people) {
+  const { shown } = await faceAreas(photo);
   const matches = matchTags(faces, tags.map(({ row }) => row));
   const owner = new Map(tags.map(({ row, person }) => [row.id, person.id]));
-  return faces.map((face) => ({
-    id: face.id, area: areaOf(face), data: face.data, personId: owner.get(matches.get(face.id)?.id) ?? null,
+  return { photoId: photo.id, editVersion: editOf(photo).editVersion, faces: faces.map((face) => ({
+    id: face.id, area: shown(areaOf(face)), data: face.data, personId: owner.get(matches.get(face.id)?.id) ?? null,
     rejected: [...new Set(rejectedBy(face).map((id) => people.live(id)?.id).filter(Boolean))],
-  }));
-};
+  })) };
+}
 
 /** The scanned photos in the order of their IDs, as many as fit in one answer. */
 async function readPage(table, albumId, after) {
@@ -207,11 +213,10 @@ async function readPage(table, albumId, after) {
     collect(listRows(table, `RowKey ge '${photoKey(albumId, first)}' and RowKey le '${photoKey(albumId, last)}' and state eq 'ready'`)),
     collect(listRows(table, `RowKey ge '${faceTagPrefix(albumId, first)}' and RowKey lt '${faceTagPrefix(albumId, last)}~'`)),
   ]);
-  const shown = new Set(photos.map(({ id }) => id));
-  const current = Map.groupBy(rows.filter((row) => row.version === version && shown.has(row.photoId)), ({ photoId }) => photoId);
+  const current = Map.groupBy(rows.filter((row) => row.version === version), ({ photoId }) => photoId);
   const named = Map.groupBy(visibleTags(tags, people), ({ row }) => row.photoId);
-  const items = [...current].filter(([, rows]) => rows.some(isScan))
-    .map(([photoId, rows]) => ({ photoId, faces: describeFaces(rows.filter(isFace), named.get(photoId) ?? [], people) }));
+  const items = await Promise.all(photos.filter(({ id }) => current.get(id)?.some(isScan))
+    .map((photo) => describePhoto(photo, current.get(photo.id).filter(isFace), named.get(photo.id) ?? [], people)));
   return { items, people: list, next: more ? last : null };
 }
 
@@ -313,12 +318,13 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
       ]).catch(startOver);
     });
     // A permanent deletion that began after the check above may already have looked for these rows.
-    if (!["ready", "binned"].includes((await findPhoto(albumId, photoId))?.state)) {
+    const photo = await findPhoto(albumId, photoId);
+    if (!["ready", "binned"].includes(photo?.state)) {
       await forgetPhoto(table, albumId, photoId);
       throw new ApiError(404, "Photo not found.");
     }
     const [people, tags, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId), readFaces(table, albumId, photoId)]);
-    return { photoId, faces: describeFaces(rows.filter(isFace), visibleTags(tags, people), people) };
+    return describePhoto(photo, rows.filter(isFace), visibleTags(tags, people), people);
   }
 
   /** Reads the chosen faces with their photos. The result of each face says why it was skipped. */

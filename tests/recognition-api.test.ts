@@ -216,6 +216,45 @@ test("faces are named, rejected and corrected without touching names given by ha
   assert.deepEqual([await faces(photo), await faces(third)], [["- (Ida)", "Ida"], ["- (Ida)"]]);
 });
 
+test("faces follow an edited photo without a new scan, and return to their places after a revert", { timeout: 60_000 }, async (t) => {
+  const { table, send, turn, scan, read, refs, name, tags, rows } = await gallery(t);
+  await turn(true);
+  await scan(ada, photo, [{ area: left, data: data(1) }, { area: right, data: data(2) }]);
+  const [first, second] = await refs(photo);
+  const edited = (edit: object | null, editVersion: number) => table.updateEntity({ partitionKey, rowKey: photoKey("a", photo),
+    edit: edit ? JSON.stringify(edit) : "", editVersion, uprightWidth: 1600, uprightHeight: 1200 }, "Merge");
+  const areas = async () => {
+    const [{ editVersion, faces }] = (await read()).items;
+    const area = (id: string) => faces.find((face: any) => face.id === id).area;
+    return { editVersion, first: area(first.id), second: area(second.id) };
+  };
+  assert.deepEqual(await areas(), { editVersion: 0, first: left, second: right });
+
+  // Turned to the right, the top right quarter shows only the first face.
+  await edited({ turns: 1, angle: 0, brightness: 0, contrast: 0, saturation: 0, crop: { x: 0.5, y: 0, width: 0.5, height: 0.5 } }, 1);
+  const shown = { x: 0, y: 0.2, width: 0.6, height: 0.4 };
+  assert.deepEqual(await areas(), { editVersion: 1, first: shown, second: null });
+  assert.deepEqual((await send(ada, "GET", "recognition", { variant: "pending" })).jsonBody.items.includes(photo), false);
+  const { editVersion, faces } = (await scan(ada, photo, [])).jsonBody;
+  assert.deepEqual([editVersion, faces.map(({ area }: any) => area?.x).sort()], [1, [0, undefined]], "a repeated scan answers with the same places");
+
+  await name(ada, "Nora", [first, second]);
+  assert.deepEqual((await rows(/^t!/)).map(({ x, y, width, height }) => ({ x, y, width, height })).sort((a, b) => a.x - b.x), [left, right]);
+  assert.deepEqual((await tags(photo)).map(({ area }: any) => area), [shown]);
+  assert.deepEqual((await read()).items[0].faces.map(({ personId }: any) => Boolean(personId)), [true, true]);
+
+  // A name given by hand on the edited picture belongs to the same face.
+  const [{ id }] = await tags(photo);
+  await send(ada, "DELETE", "face-tags", { recordId: photo, variant: id });
+  await send(ada, "POST", "face-tags", { recordId: photo, body: { name: "Ida", area: shown, requestId: crypto.randomUUID(), editVersion: 1 } });
+  await edited(null, 2);
+  assert.deepEqual(await areas(), { editVersion: 2, first: left, second: right });
+  const { items: [item], people } = await read();
+  const face = item.faces.find((candidate: any) => candidate.id === first.id);
+  const names = (ids: string[]) => ids.map((personId) => people.find((person: any) => person.id === personId).name);
+  assert.deepEqual([names([face.personId]), names(face.rejected)], [["Ida"], ["Nora"]]);
+});
+
 test("face data goes with its person, photo, album and when recognition is turned off", { timeout: 60_000 }, async (t) => {
   const { table, media, send, turn, scan, read, faces, refs, name, tag, rows } = await gallery(t);
   const inAlbum = async (albumId: string) => (await rows(new RegExp(`^d!!?${albumId}(!|$)`))).length;

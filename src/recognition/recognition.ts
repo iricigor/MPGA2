@@ -10,15 +10,18 @@ export interface RecognitionOptions {
   readonly on: boolean;
 }
 
-/** What a device calculated for one face. */
+/** What a device calculated for one face of the unedited photo. */
 export interface ScannedFace {
   readonly area: FaceArea;
   /** 128 numbers from -127 to 127, which are only ever compared with each other. */
   readonly data: Int8Array;
 }
 
-export interface RecognizedFace extends ScannedFace {
+export interface RecognizedFace {
   readonly id: string;
+  /** Where the face is in the photo as members see it, or null if an edit cropped it out. */
+  readonly area: FaceArea | null;
+  readonly data: Int8Array;
   /** Whom a member named here, or null. */
   readonly personId: string | null;
   /** People who this face is not, according to a member. */
@@ -27,6 +30,8 @@ export interface RecognizedFace extends ScannedFace {
 
 export interface RecognizedPhoto {
   readonly photoId: string;
+  /** The edit that the areas belong to. */
+  readonly editVersion: number;
   readonly faces: readonly RecognizedFace[];
 }
 

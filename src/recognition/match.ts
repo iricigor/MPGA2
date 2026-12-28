@@ -29,9 +29,9 @@ function overlap(a: FaceArea, b: FaceArea): number {
 
 /** Finds the tag that names each face of one photo: the best overlaps first, and every tag names one face. */
 export function matchTags<Tag extends { readonly id: string; readonly area: FaceArea | null }>(
-  faces: readonly { readonly id: string; readonly area: FaceArea }[], tags: readonly Tag[],
+  faces: readonly { readonly id: string; readonly area: FaceArea | null }[], tags: readonly Tag[],
 ): Map<string, Tag> {
-  const pairs = faces.flatMap((face) => tags.map((tag) => ({ face, tag, value: tag.area ? overlap(face.area, tag.area) : 0 })))
+  const pairs = faces.flatMap((face) => tags.map((tag) => ({ face, tag, value: face.area && tag.area ? overlap(face.area, tag.area) : 0 })))
     .filter(({ value }) => value >= smallestOverlap)
     .sort((a, b) => b.value - a.value || (a.face.id + a.tag.id < b.face.id + b.tag.id ? -1 : 1));
   const matches = new Map<string, Tag>();
@@ -84,7 +84,10 @@ function unitOf(data: Int8Array): Float64Array {
   return unit;
 }
 
-/** Who the faces without a name could be, by face ID. A person is suggested once per photo at most. */
+/**
+ * Who the faces without a name could be, by face ID. A person is suggested once per photo at most. Faces
+ * outside of an edited picture still tell how a named person looks, but nobody is asked about them.
+ */
 export function suggestPeople(photos: readonly RecognizedPhoto[]): Map<string, string> {
   const people = new Map<string, Middle>();
   for (const { faces } of photos) {
@@ -99,8 +102,8 @@ export function suggestPeople(photos: readonly RecognizedPhoto[]): Map<string, s
   for (const { faces } of photos) {
     const present = new Set(faces.map(({ personId }) => personId));
     const pairs: { readonly face: string; readonly person: string; readonly value: number }[] = [];
-    for (const { id, personId, data, rejected } of faces) {
-      if (personId) continue;
+    for (const { id, area, personId, data, rejected } of faces) {
+      if (personId || !area) continue;
       const unit = unitOf(data);
       for (const [person, middle] of people) {
         if (present.has(person) || rejected.includes(person)) continue;

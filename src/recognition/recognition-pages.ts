@@ -111,13 +111,15 @@ export function createRecognitionPages({ store, isAdmin, mayTag, openDialog, ann
       if (!album || !isUsable(album) || !mayTag(album)) return undefined;
       const { id: albumId } = album;
       return {
-        load: () => state.load(albumId),
+        load: (photo) => state.load(albumId, Boolean(photo && state.isOutdated(photo))),
         tagged: state.tagged,
-        open(photoId) {
+        open(photo) {
+          if (state.isOutdated(photo)) return [];
           const suggestions = state.suggestions();
-          return state.facesIn(albumId, photoId).filter(({ personId }) => !personId).map(({ id, area }) => {
+          return state.facesIn(albumId, photo.id).flatMap(({ id, area, personId }) => {
+            if (personId || !area) return [];
             const person = suggestions.get(id);
-            return { id, area, person: person === undefined ? undefined : state.person(person) };
+            return [{ id, area, person: person === undefined ? undefined : state.person(person) }];
           });
         },
         async confirm(photoId, { id }, { name }: PersonName): Promise<readonly FaceTag[]> {

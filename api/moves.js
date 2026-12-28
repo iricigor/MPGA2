@@ -89,6 +89,7 @@ async function movePhotos(albumId, input, identity, tools) {
       if (Date.now() > copyUntil) return;
       try {
         await media.copy(move.photo.blobPrefix, move.blobPrefix);
+        if (move.editPrefix) await media.copy(move.photo.editPrefix, move.editPrefix, ["preview", "thumbnail"]);
         copied.push(move);
       } catch (error) { failure = error; }
     });
@@ -122,13 +123,15 @@ async function movePhotos(albumId, input, identity, tools) {
         const position = String(sequence).padStart(12, "0") + String(index).padStart(9, "0");
         move.newId = `${position}-${batches.get(move.subject)}`;
         move.blobPrefix = `${targetAlbumId}/${move.newId}/${randomUUID()}`;
+        if (move.photo.editPrefix) move.editPrefix = `${targetAlbumId}/${move.newId}/${randomUUID()}`;
       });
       await table.submitTransaction([guard({ ...album, lastBatch: sequence }),
         ...[...batches].map(([subject, batch]) => ["create", {
           partitionKey, rowKey: batchKey(targetAlbumId, batch), kind: "batch", sequence, subject, recorded: true,
         }]),
-        ...moves.map(({ newId, blobPrefix }) => ["create", {
+        ...moves.map(({ newId, blobPrefix, editPrefix }) => ["create", {
           partitionKey, rowKey: photoKey(targetAlbumId, newId), albumId: targetAlbumId, id: newId, kind: "photo", state: "pending", blobPrefix,
+          ...(editPrefix ? { editPrefix } : {}),
         }])]);
     });
   }
@@ -141,17 +144,19 @@ async function movePhotos(albumId, input, identity, tools) {
       for (const move of moves) {
         const [photo, copy] = await Promise.all([findPhoto(albumId, move.id), findPhoto(targetAlbumId, move.newId)]);
         if (await settled(photo, move.id, mayMove)) continue;
+        // Somebody edited the photo while it was being copied, so the copy shows the old picture.
+        if ((photo.editPrefix || "") !== (move.photo.editPrefix || "")) continue;
         if (copy?.state === "pending") ready.push({ ...move, photo, copy });
       }
       if (!ready.length) return;
       await removeFromAlbum(table, source.album, ready.map(({ id }) => id));
-      const changes = ready.flatMap(({ photo, copy, newId, blobPrefix }) => {
+      const changes = ready.flatMap(({ photo, copy, newId, blobPrefix, editPrefix }) => {
         const { etag, timestamp, ...details } = photo;
         addToAlbum(target.album, newId);
         const [action, original, mode, options] = deletingRow(photo);
         return [
           ["update", {
-            ...details, rowKey: copy.rowKey, albumId: targetAlbumId, id: newId, blobPrefix,
+            ...details, rowKey: copy.rowKey, albumId: targetAlbumId, id: newId, blobPrefix, ...(editPrefix ? { editPrefix } : {}),
             uploadedAt: photo.uploadedAt || timestamp || "",
           }, "Replace", { etag: copy.etag }],
           [action, { ...original, movedTo: targetAlbumId, movedId: newId }, mode, options],

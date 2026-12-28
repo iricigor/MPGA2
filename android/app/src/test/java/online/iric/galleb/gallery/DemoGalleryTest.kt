@@ -4,12 +4,16 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 class DemoGalleryTest {
-    private val demo = DemoGallery("Demo Admin", "demo.admin@example.com", capacity = 10) { file ->
+    private var picture: suspend (PhotoSize, PhotoEdit) -> EditedPicture = { _, edit -> EditedPicture(byteArrayOf(9), 2 + edit.turns, 1) }
+    private val demo = DemoGallery(
+        "Demo Admin", "demo.admin@example.com", capacity = 10, render = { _, size, edit -> picture(size, edit) },
+    ) { file ->
         if (file.name == "broken.jpg") rejectUpload("Broken.")
         PhotoDetails(file.name, "image/jpeg", file.bytes.size.toLong(), 4, 3, emptyList())
     }
@@ -107,6 +111,54 @@ class DemoGalleryTest {
         for (variant in PhotoVariant.entries) {
             reader.read(PhotoImage(album, photo.id, variant)).use { assertArrayEquals(bytes, it.readByteArray()) }
         }
+    }
+
+    @Test
+    fun `an edit is shared, can be continued and leads back to the untouched photo`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val bytes = byteArrayOf(1, 2, 3)
+        val id = add(album, "photo.jpg", bytes).id
+        suspend fun shown() = PhotoVariant.entries.map { variant ->
+            demo.photoReader().read(demo.photo(album, id).image(album, variant)).use { it.readByteArray().toList() }
+        }
+        val turned = NO_EDIT.copy(turns = 1)
+        val edited = demo.editPhoto(album, id, turned, 0)
+        assertEquals(listOf(turned, 1, 3, 1), listOf(edited.edit, edited.editVersion, edited.shownWidth, edited.shownHeight))
+        assertEquals(4 to 3, edited.width to edited.height)
+        assertEquals(listOf(listOf<Byte>(9), listOf<Byte>(9), bytes.toList(), bytes.toList()), shown())
+        assertEquals(1, demo.album(album).details?.coverVersion)
+
+        // Somebody else saves meanwhile, or the picture cannot be created. Both leave everything as it was.
+        val bright = turned.copy(brightness = 5)
+        val conflict = assertThrows(GalleryException::class.java) { runBlocking { demo.editPhoto(album, id, bright, 0) } }
+        assertEquals(Problem.PhotoEdited(edited), conflict.problem)
+        picture = { _, _ -> throw GalleryException(Problem.Failed(400, "No memory.")) }
+        assertEquals(400, failure { demo.editPhoto(album, id, bright, 1) }.status)
+        assertEquals(edited, demo.photo(album, id))
+        // The same steps again are no conflict, as after an answer that got lost.
+        picture = { _, _ -> EditedPicture(byteArrayOf(8), 1, 1) }
+        assertEquals(edited, demo.editPhoto(album, id, turned, 0))
+        assertEquals(2, demo.editPhoto(album, id, bright, 1).editVersion)
+
+        // Steps without an effect are a revert.
+        val reverted = demo.editPhoto(album, id, NO_EDIT, 2)
+        assertEquals(listOf(null, 3, 0), listOf(reverted.edit, reverted.editVersion, reverted.shownWidth))
+        assertTrue(shown().all { it == bytes.toList() })
+    }
+
+    @Test
+    fun `an edit goes through the recycle bin and to another album with its photo`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val id = add(album, "photo.jpg").id
+        val edited = demo.editPhoto(album, id, NO_EDIT.copy(turns = 1), 0)
+        demo.deletePhoto(album, id)
+        demo.restorePhoto(album, id)
+        assertEquals(edited, demo.photo(album, id))
+        val other = demo.createAlbum(input()).id
+        demo.movePhotos(album, listOf(id), other)
+        val moved = demo.photos(other).single()
+        assertEquals(edited.edit to edited.shownWidth, moved.edit to moved.shownWidth)
+        demo.photoReader().read(moved.image(other, PhotoVariant.Preview)).use { assertArrayEquals(byteArrayOf(9), it.readByteArray()) }
     }
 
     @Test

@@ -31,10 +31,14 @@ data class Coordinates(val latitude: Double, val longitude: Double) {
  * What the map, the calendar and "On this day" need to know about a photo.
  *
  * @property date yyyy, yyyy-mm or yyyy-mm-dd, as precise as it is known, or empty.
+ * @property editVersion goes up whenever the photo is edited or reverted.
  */
 data class OverviewPhoto(
     val id: String, val albumId: String, val albumTitle: String, val date: String, val location: Coordinates? = null,
-)
+    val editVersion: Int = 0,
+) {
+    val thumbnail: PhotoImage get() = PhotoImage(albumId, id, PhotoVariant.Thumbnail, version = versionOf(editVersion))
+}
 
 /** A part of the photos of all albums. The next one begins at [cursor], which is null after the last. */
 data class OverviewStep(val photos: List<OverviewPhoto>, val cursor: String?)
@@ -56,7 +60,7 @@ const val OPENED_AT_ONCE = 50
 /** What is known about the [photos] of an album that is already loaded. */
 fun overviewOf(album: Album, photos: List<Photo>): List<OverviewPhoto> = photos.map { photo ->
     val date = album.details?.let { photoDate(photo, it) }?.value.orEmpty().take(10)
-    OverviewPhoto(photo.id, album.id, album.title, date, photo.location)
+    OverviewPhoto(photo.id, album.id, album.title, date, photo.location, photo.editVersion ?: 0)
 }
 
 // Places

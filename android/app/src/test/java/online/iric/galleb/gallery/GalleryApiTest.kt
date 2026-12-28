@@ -13,6 +13,9 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
+private const val EDIT_BODY =
+    """{"turns":1,"angle":0,"crop":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"brightness":0,"contrast":0,"saturation":0}"""
+
 class GalleryApiTest {
     private val server = MockWebServer()
     private var token: (fresh: Boolean) -> String? = { fresh -> if (fresh) "fresh" else "cached" }
@@ -104,6 +107,56 @@ class GalleryApiTest {
         assertEquals(Problem.DescriptionChanged(latest), problem { api.describePhoto("a", "p", Description("Dusk", version = 2)) })
         reply("""{"error":"The album is busy."}""", 412)
         assertEquals(Problem.Failed(412, "The album is busy."), problem { api.describePhoto("a", "p", Description("Dusk")) })
+    }
+
+    @Test
+    fun `reads an edit, also one with steps from a newer gallery service`() = runBlocking {
+        val steps = """"turns":1,"angle":-3,"crop":{"x":0,"y":0,"width":0.5,"height":1},"brightness":5,"contrast":0,"saturation":0"""
+        reply(
+            """{"items":[{"id":"p","name":"p.jpg","edit":{$steps},"editVersion":4,"shownWidth":600,"shownHeight":900},
+                {"id":"q","name":"q.jpg","edit":{$steps,"filter":"sepia"},"editVersion":1},
+                {"id":"r","name":"r.jpg","edit":{"filter":"sepia"},"editVersion":1},
+                {"id":"s","name":"s.jpg","edit":null,"editVersion":0},{"id":"t","name":"t.jpg"}],"cursor":null}""",
+        )
+        val edit = PhotoEdit(1, -3, FaceArea(0.0, 0.0, 0.5, 1.0), 5, 0, 0)
+        val photos = api.photos("a")
+        assertEquals(listOf(edit, edit, NO_EDIT, null, null), photos.map(Photo::edit))
+        assertEquals(listOf(4, 1, 1, 0, null), photos.map(Photo::editVersion))
+        assertEquals(600 to 900, photos[0].shownWidth to photos[0].shownHeight)
+        // Only what an edit changes gets a new place in the caches.
+        assertEquals(listOf("4", "4", "", ""), PhotoVariant.entries.map { photos[0].image("a", it).version })
+        assertEquals(listOf("", ""), photos.takeLast(2).map { it.image("a", PhotoVariant.Preview).version })
+
+        val album = """"id":"a","title":"Alps","role":"Admin","description":"","location":"","date":"","photoCount":1,"coverPhotoId":"p""""
+        reply("""{$album,"editPhotos":true,"coverVersion":7}""")
+        reply("""{$album}""")
+        val details = List(2) { api.album("a").details!! }
+        assertEquals(listOf(true, false), details.map(AlbumDetails::editPhotos))
+        assertEquals(listOf("cover-7", ""), details.map { it.coverImage("a")!!.version })
+    }
+
+    @Test
+    fun `saves an edit with the version that the user has seen`() = runBlocking {
+        val edit = NO_EDIT.copy(turns = 1)
+        val photo = """{"id":"p","name":"p.jpg","edit":${EDIT_BODY},"editVersion":3}"""
+        repeat(2) { reply("""{"photo":$photo,"album":{"id":"a","title":"Alps","role":null}}""") }
+        assertEquals(edit to 3, api.editPhoto("a", "p", edit, 2).run { this.edit to editVersion })
+        api.editPhoto("a", "p", null, 3)
+        val requests = List(2) { server.takeRequest() }
+        assertEquals("PUT /api/albums/a/photos/p/edit", "${requests[0].method} ${requests[0].url.encodedPath}")
+        assertEquals(
+            listOf("""{"edit":$EDIT_BODY,"version":2}""", """{"edit":null,"version":3}"""),
+            requests.map { it.body!!.utf8() },
+        )
+
+        reply("""{"error":"Someone else edited this photo.","code":"photo_edited"}""", 412)
+        reply(photo)
+        assertEquals(
+            Problem.PhotoEdited(Photo("p", "p.jpg", edit = edit, editVersion = 3)),
+            problem { api.editPhoto("a", "p", null, 2) },
+        )
+        reply("""{"error":"The edited photo could not be created."}""", 503)
+        assertEquals(503, (problem { api.editPhoto("a", "p", null, 2) } as Problem.Failed).status)
     }
 
     @Test

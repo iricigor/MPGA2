@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
-import { DescriptionConflict, ValidationError } from "../src/store.ts";
+import { noEdit } from "../src/photo-edit.ts";
+import { DescriptionConflict, EditConflict, ValidationError } from "../src/store.ts";
 import { apiOrigin } from "../src/api-origin.ts";
 
 test("only standalone HTTPS Function App origins or the local proxy are accepted", () => {
@@ -406,6 +407,7 @@ test("a caption is saved over the version that was shown, and a newer one is rep
   await store.load!();
   await store.loadAlbum!("one");
   assert.deepEqual(store.album("one")?.photos[0].tags, ["Alps"]);
+  assert.equal(store.album("one")?.editPhotos, false, "an older service cannot edit photos");
 
   service.photo = { ...described, caption: "Theirs", descriptionVersion: 4 };
   Object.assign(service, { status: 412, code: "description_changed" });
@@ -421,6 +423,57 @@ test("a caption is saved over the version that was shown, and a newer one is rep
   assert.equal(store.album("one")?.photos[0].caption, "Mine");
   assert.equal(store.album("one")?.etag, "v2");
   assert.equal(service.calls.at(-1), 'PUT /albums/one/photos/p1/description {"caption":"Mine","tags":["Sea"],"version":4}');
+});
+
+test("an edit is saved over the version that was shown, and every picture of the photo is loaded again", async (t) => {
+  const original = { id: "p1", name: "a.jpg", width: 1200, height: 800, favorite: true, canDescribe: true, edit: null, editVersion: 0 };
+  const edit = { ...noEdit, turns: 1 };
+  const edited = { ...original, edit, editVersion: 1, shownWidth: 800, shownHeight: 1200 };
+  const service = { photo: original as typeof original | typeof edited, coverVersion: 0, status: 200, code: "", saved: "", links: [] as string[] };
+  const info = () => ({ ...album, photoCount: 1, coverPhotoId: "p1", editPhotos: true, coverVersion: service.coverVersion });
+  t.mock.method(globalThis, "fetch", async (url: unknown, options?: RequestInit) => {
+    const path = String(url).slice("/api".length);
+    if (options?.method === "PUT") {
+      service.saved = `${path} ${options.body}`;
+      return service.status === 200 ? Response.json({ photo: service.photo, album: info() })
+        : Response.json({ error: "Refused.", code: service.code }, { status: service.status });
+    }
+    if (path === "/albums") return Response.json({ items: [info()], cursor: null, canCreate: true, favorites: true });
+    if (path === "/albums/one") return Response.json(info());
+    if (path.endsWith("/users")) return Response.json({ items: [], cursor: null });
+    if (path.endsWith("/photos")) return Response.json({ items: [service.photo], cursor: null });
+    if (path === "/favorites") return Response.json({ items: [{ ...service.photo, albumId: "one", albumTitle: "Album" }], cursor: null });
+    if (/\/(thumbnail|preview|unedited)$/.test(path)) {
+      service.links.push(path);
+      return Response.json({ url: `https://test.blob.core.windows.net/photos/${service.links.length}`, expiresOn: new Date(Date.now() + 300_000) });
+    }
+    return Response.json({ ...service.photo, properties: [] });
+  });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  await store.loadFavorites!();
+  const photo = () => store.album("one")!.photos[0];
+  const [before, cover] = [await photo().media!("thumbnail"), await store.album("one")!.cover!("thumbnail")];
+  assert.equal(await photo().media!("thumbnail"), before);
+
+  service.status = 503;
+  await assert.rejects(async () => store.editPhoto("one", "p1", edit, 0), /Refused/);
+  assert.deepEqual([photo().edit, await photo().media!("thumbnail")], [null, before]);
+
+  Object.assign(service, { status: 200, photo: edited, coverVersion: 1 });
+  await store.editPhoto("one", "p1", edit, 0);
+  assert.equal(service.saved, `/albums/one/photos/p1/edit ${JSON.stringify({ version: 0, edit })}`);
+  assert.deepEqual([photo().edit, photo().editVersion, photo().shownWidth, photo().shownHeight, photo().width], [edit, 1, 800, 1200, 1200]);
+  assert.equal(store.favorites()[0].editVersion, 1);
+  assert.notEqual(await photo().media!("thumbnail"), before);
+  assert.equal(await store.favorites()[0].media!("thumbnail"), await photo().media!("thumbnail"));
+  assert.notEqual(await store.album("one")!.cover!("thumbnail"), cover);
+
+  Object.assign(service, { status: 412, code: "photo_edited", photo: { ...original, editVersion: 2 } });
+  await assert.rejects(async () => store.editPhoto("one", "p1", { ...noEdit, angle: 3 }, 1),
+    (error: unknown) => error instanceof EditConflict && error.latest.editVersion === 2 && error.latest.edit === null);
+  assert.deepEqual([photo().edit, photo().editVersion, photo().shownWidth], [null, 2, undefined]);
 });
 
 test("favorites are read page by page and change together with the photo in its album", async (t) => {

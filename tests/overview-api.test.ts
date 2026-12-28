@@ -156,6 +156,25 @@ test("photos are read again only after their album changed", { timeout: 60_000 }
   assert.deepEqual(await stored(), ["l!a!photos", "l!b!photos"]);
 });
 
+test("an edited or reverted photo tells its version, also from what is remembered", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, photoRow, step, touch, photoReads } = await gallery(t);
+  await addAlbum("a", { date: "2024-01-01" }, ada);
+  for (const [index, location] of [[1, "1.00000, 2.00000"], [2, undefined], [3, "3.00000, 4.00000"]] as const) await addPhoto("a", index, { location });
+  const photos = async () => (await step(ada)).albums[0].photos;
+  const date = "2024-01-01";
+  const before = [{ id: id(1), date, location: [1, 2] }, { id: id(2), date }, { id: id(3), date, location: [3, 4] }];
+  assert.deepEqual(await photos(), before);
+
+  await table.updateEntity({ ...photoRow("a", 1, { location: "1.00000, 2.00000" }), editVersion: 1 }, "Replace");
+  await table.updateEntity({ ...photoRow("a", 2), editVersion: 2 }, "Replace");
+  await touch("a");
+  const after = [{ ...before[0], editVersion: 1 }, { ...before[1], editVersion: 2 }, before[2]];
+  assert.deepEqual(await photos(), after);
+  const reads = photoReads();
+  assert.deepEqual(await photos(), after);
+  assert.equal(photoReads(), reads, "the second answer was remembered");
+});
+
 test("deleting a photo or an album for good removes what the overview remembered", { timeout: 60_000 }, async (t) => {
   const { table, addAlbum, addPhoto, photoRow, all, stored } = await gallery(t);
   for (const albumId of ["a", "b", "c"]) {

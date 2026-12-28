@@ -37,13 +37,14 @@ function areaFrom(value: unknown): FaceArea {
 }
 
 function photoFrom(value: unknown): RecognizedPhoto {
-  const { photoId, faces } = object(value);
+  const { photoId, editVersion, faces } = object(value);
+  if (typeof editVersion !== "number") invalid();
   return {
-    photoId: string(photoId),
+    photoId: string(photoId), editVersion,
     faces: list(faces).map((face) => {
       const { id, area, data, personId, rejected } = object(face);
       return {
-        id: string(id), area: areaFrom(area), data: decodeFaceData(string(data)),
+        id: string(id), area: area === null ? null : areaFrom(area), data: decodeFaceData(string(data)),
         personId: personId === null ? null : string(personId), rejected: list(rejected).map(string),
       };
     }),

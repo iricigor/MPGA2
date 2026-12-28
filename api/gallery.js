@@ -16,6 +16,9 @@ const commentPrefix = (albumId, photoId) => `c!${albumId}!${photoId}!`;
 /** People who are tagged in the photos of an album, and where they are tagged; see faces.js. */
 const personPrefix = (albumId) => `n!${albumId}!`;
 const faceTagPrefix = (albumId, photoId) => `t!${albumId}!${photoId}!`;
+/** Files that an edit of a photo replaced, or that a save has not published yet; see edits.js. */
+const editPrefixOf = (albumId, photoId) => photoId ? `v!${albumId}!${photoId}!` : `v!${albumId}!`;
+const editKey = (albumId, photoId, id) => editPrefixOf(albumId, photoId) + id;
 /** What is known about the dates and places of an album's photos; see overview.js. */
 const overviewPrefix = (albumId) => `l!${albumId}!`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
@@ -92,6 +95,8 @@ function albumDto(album, member) {
     recognition: require("./recognition").describeRecognition(album),
     // Tells clients that photos can be moved to another album, and how many at once.
     movePhotos: require("./moves").maxPhotos,
+    // Tells clients that photos can be edited, and when to load the cover again because a photo looks different now.
+    editPhotos: true, coverVersion: album.editCount || 0,
   };
 }
 
@@ -106,13 +111,14 @@ function memberDto(member, identity) {
 
 function photoDto(photo, canDelete) {
   const { descriptionOf } = require("./descriptions");
+  const { editOf } = require("./edits");
   return {
     id: photo.id, name: photo.name, contentType: photo.contentType, size: photo.size,
     width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
     canDelete, date: photo.date || "", fileDate: photo.fileDate || "",
     // Older photos have no recorded upload date, but nothing rewrote their rows after publication.
     uploadedAt: photo.uploadedAt || photo.timestamp || "", digest: photo.digest || "",
-    ...descriptionOf(photo),
+    ...descriptionOf(photo), ...editOf(photo),
   };
 }
 
@@ -422,6 +428,13 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         { table, access, guard, findPhoto, deletionRule });
       const { album, member } = await access(albumId, identity);
       return { photo: (await photoDtos(albumId, [photo], member, identity))[0], album: albumDto(album, member) };
+    } else if (resource === "photos" && recordId && request.params.variant === "edit" && method === "PUT") {
+      await access(albumId, identity, ["Admin", "Contributor"]);
+      const { editInput, saveEdit } = require("./edits");
+      const photo = await saveEdit(albumId, recordId, await editInput(await body(request)), identity,
+        { table, media, access, guard, findPhoto, deletionRule });
+      const { album, member } = await access(albumId, identity);
+      return { photo: (await photoDtos(albumId, [photo], member, identity))[0], album: albumDto(album, member) };
     } else if (resource === "photos" && method === "DELETE" && recordId && !request.params.variant) {
       const { cleanupPending } = await require("./recycle-bin").moveToBin(request, identity,
         { table, access, guard, findPhoto, deletionRule });
@@ -471,10 +484,11 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         return { items: await photoDtos(albumId, result.items, member, identity), cursor: result.cursor };
       }
       const { variant } = request.params;
-      if (variant && !["original", "preview", "thumbnail"].includes(variant)) throw new ApiError(404, "Unknown photo variant.");
+      const { linkVariants, mediaLink } = require("./edits");
+      if (variant && !linkVariants.includes(variant)) throw new ApiError(404, "Unknown photo variant.");
       const photo = await readyPhoto(albumId, recordId, Boolean(variant));
       if (!photo) throw await require("./moves").missingPhoto(albumId, recordId, identity, { findPhoto, liveAlbum, memberFor });
-      return variant ? media.link(photo.blobPrefix, variant) : (await photoDtos(albumId, [photo], member, identity))[0];
+      return variant ? mediaLink(media, photo, variant) : (await photoDtos(albumId, [photo], member, identity))[0];
     } else if (resource === "users") {
       const { album, member: admin } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
       const { forgetSeen, memberFields } = activity();
@@ -543,4 +557,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, overviewPrefix, editPrefixOf, editKey, orderedPhotoId };

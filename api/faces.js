@@ -1,6 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { ApiError, partitionKey, personPrefix, faceTagPrefix, photoPrefix } = require("./gallery");
 const { listRows, withPrefix, retryConflict } = require("./photos");
+const { faceAreas } = require("./edits");
 
 /**
  * People who are tagged in the photos of one album. They are only names: nothing links them to
@@ -10,9 +11,11 @@ const { listRows, withPrefix, retryConflict } = require("./photos");
  * renaming one row renames the person everywhere. Merging replaces a person with a reference to the
  * other one (`mergedInto`), which is one write no matter how many photos are affected.
  *
- * The area of a tag is relative to the photo as people see it, so after the rotation stored in its
- * EXIF data: x and y are the left and top edge, and all four values are fractions between 0 and 1
- * of the shown width or height. Cropping or rotating a photo therefore has to convert its areas.
+ * The stored area of a tag is relative to the unedited photo, after the rotation in its EXIF data:
+ * x and y are the left and top edge, and all four values are fractions between 0 and 1 of the
+ * upright width or height. Editing a photo never changes them, so they are right again after a
+ * revert. Clients read and write areas relative to the picture that members see; `faceAreas` in
+ * edits.js converts them. A tag whose face was cropped out has no area for clients and is `hidden`.
  *
  * `source` is "manual", or "recognition" if somebody confirmed a suggestion; see recognition.js. Every
  * tag here is "confirmed", and reads skip tags that are not confirmed or have no person.
@@ -178,15 +181,19 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
   async function describePeople(only) {
     const ready = listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`);
     const [people, rows, photos] = await Promise.all([readPeople(table, albumId), readTags(table, albumId), collect(ready)]);
-    const shown = new Set(photos.map(({ id }) => id));
+    const shown = new Map(photos.map((photo) => [photo.id, photo]));
+    const converted = new Map();
+    for (const photo of photos) if (photo.edit) converted.set(photo.id, await faceAreas(photo));
     const items = new Map(people.list().filter(({ id }) => !only || id === only)
       .map(({ id, name }) => [id, { id, name, photoIds: new Set(), face: null, size: -1 }]));
-    for (const { row, person, area } of visibleTags(rows, people)) {
+    for (const { row, person, area: stored } of visibleTags(rows, people)) {
       const item = items.get(person.id);
       if (!item || !shown.has(row.photoId)) continue;
       item.photoIds.add(row.photoId);
+      const { editVersion } = shown.get(row.photoId);
+      const area = converted.has(row.photoId) ? converted.get(row.photoId).shown(stored) : stored;
       const size = area ? area.width * area.height : 0;
-      if (size > item.size) Object.assign(item, { size, face: { photoId: row.photoId, area } });
+      if (size > item.size) Object.assign(item, { size, face: { photoId: row.photoId, area, ...(editVersion && { editVersion }) } });
     }
     return [...items.values()]
       // Someone whose photos are all in the recycle bin is of interest only to those who can remove the name.
@@ -275,14 +282,25 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
     if (variant && !isUuid(variant)) throw new ApiError(400, "Invalid record ID.");
 
     async function tagList() {
-      const [people, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId)]);
-      return { items: visibleTags(rows, people).map(({ row, person, area }) => ({ id: row.id, person: { id: person.id, name: person.name }, area })) };
+      const [people, rows, photo] = await Promise.all([
+        readPeople(table, albumId), readTags(table, albumId, photoId), readyPhoto(albumId, photoId),
+      ]);
+      if (!photo) throw new ApiError(404, "Photo not found.");
+      const { shown } = await faceAreas(photo);
+      const tags = visibleTags(rows, people).map((tag) => ({ ...tag, stored: tag.area, area: shown(tag.area) }));
+      const listed = new Set(tags.filter(({ area }) => area).map(({ person }) => person.id));
+      return { items: tags.filter(({ person, area }) => {
+        if (area) return true;
+        // One mention is enough for somebody whose face is not in the picture.
+        if (listed.has(person.id)) return false;
+        listed.add(person.id);
+        return true;
+      }).map(({ row, person, area, stored }) => ({
+        id: row.id, person: { id: person.id, name: person.name }, area, ...(stored && !area ? { hidden: true } : {}),
+      })) };
     }
 
-    if (method === "GET" && !variant) {
-      if (!await readyPhoto(albumId, photoId)) throw new ApiError(404, "Photo not found.");
-      return tagList();
-    }
+    if (method === "GET" && !variant) return tagList();
 
     async function authorize() {
       const { album, member } = await access(albumId, identity, ["Admin", "Contributor"]);
@@ -291,7 +309,14 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
       if (!await deletionRule(albumId, member, identity)(photo)) {
         throw new ApiError(403, "Contributors can tag people only in photos they uploaded.");
       }
-      return album;
+      return { album, ...await faceAreas(photo), editVersion: photo.editVersion || 0 };
+    }
+
+    /** An area means nothing on another version of the picture. Older clients do not say which one they show. */
+    function requireVersion(expected, { editVersion }) {
+      if (expected !== undefined && expected !== editVersion) {
+        throw new ApiError(412, "Someone else edited this photo. Load it again to mark faces.", undefined, "photo_edited");
+      }
     }
 
     /** A permanent deletion that began after the check above may already have looked for this row. */
@@ -323,30 +348,33 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
 
     if (method === "POST" && !variant) {
       await authorize();
-      const { name: nameValue, area: areaValue, requestId, ...rest } = await body(request);
+      const { name: nameValue, area: areaValue, requestId, editVersion, ...rest } = await body(request);
       if (!isUuid(requestId) || Object.keys(rest).length) {
         throw new ApiError(400, "Supply only a name, an optional area and a request UUID.");
       }
       const name = nameInput(nameValue);
       const area = areaValue === undefined || areaValue === null ? null : areaInput(areaValue);
       await retryConflict(async () => {
-        const album = await authorize();
+        const current = await authorize();
+        const { album, shown } = current;
         const [people, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId)]);
         const person = people.named(name);
         const own = rows.find((row) => row.id === requestId);
         // Clients repeat a request after a lost response, which must not add the tag twice.
         if (own && people.live(own.personId)) return;
+        if (area) requireVersion(editVersion, current);
+        const stored = current.source(area);
         const tags = visibleTags(rows, people).filter((tag) => tag.person.id === person?.id);
-        if (tags.some((tag) => !area || sameArea(tag.area, area))) return;
+        if (tags.some((tag) => !area || sameArea(shown(tag.area), area))) return;
         const unmarked = tags.find((tag) => !tag.area);
         if (unmarked) {
-          await table.updateEntity({ partitionKey, rowKey: unmarked.row.rowKey, ...area }, "Merge", { etag: unmarked.row.etag })
+          await table.updateEntity({ partitionKey, rowKey: unmarked.row.rowKey, ...stored }, "Merge", { etag: unmarked.row.etag })
             .catch((error) => { throw error.statusCode === 404 ? conflict() : error; });
           return;
         }
         if (!own && rows.length >= maxTags) throw new ApiError(400, `A photo can have up to ${maxTags} tagged people.`);
         await assign(album, people, name, (personId) => [own ? "upsert" : "create", {
-          partitionKey, rowKey: tagKey(requestId), kind: "face", albumId, photoId, id: requestId, personId, ...area,
+          partitionKey, rowKey: tagKey(requestId), kind: "face", albumId, photoId, id: requestId, personId, ...stored,
           source: "manual", state: "confirmed", createdAt: new Date().toISOString(),
         }, ...(own ? ["Replace"] : [])]);
         await confirmPhoto(requestId);
@@ -356,7 +384,7 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
 
     if (method === "PATCH" && variant) {
       await authorize();
-      const { name: nameValue, area: areaValue, ...rest } = await body(request);
+      const { name: nameValue, area: areaValue, editVersion, ...rest } = await body(request);
       if ((nameValue === undefined && areaValue === undefined) || Object.keys(rest).length) {
         throw new ApiError(400, "Supply a name, an area or both.");
       }
@@ -364,14 +392,19 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
       const area = areaValue === undefined ? undefined : areaInput(areaValue);
       const previous = new Set();
       await retryConflict(async () => {
-        const album = await authorize();
+        const current = await authorize();
+        const { album } = current;
         const [people, row] = await Promise.all([readPeople(table, albumId), get(tagKey(variant))]);
         const person = people.live(row?.personId);
         // The row can be left without a person by an earlier attempt of this same request.
         if (!row || (!person && !previous.size)) throw new ApiError(404, "This tag was removed.");
-        const change = (fields) => ["update", { partitionKey, rowKey: row.rowKey, ...fields, ...area }, "Merge", { etag: row.etag }];
+        // An area that was sent back as it was shown keeps its exact place in the unedited photo.
+        const isMoved = area && !sameArea(current.shown(areaOf(row)), area);
+        if (isMoved) requireVersion(editVersion, current);
+        const stored = isMoved ? current.source(area) : null;
+        const change = (fields) => ["update", { partitionKey, rowKey: row.rowKey, ...fields, ...stored }, "Merge", { etag: row.etag }];
         if (name === undefined || people.named(name)?.id === person?.id && person) {
-          if (area && !sameArea(areaOf(row), area)) await table.submitTransaction([change({})]);
+          if (isMoved) await table.submitTransaction([change({})]);
           return;
         }
         previous.add(row.personId);
@@ -384,7 +417,7 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
     }
 
     if (method === "DELETE" && variant) {
-      const album = await authorize();
+      const { album } = await authorize();
       const [people, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId)]);
       const row = rows.find(({ id }) => id === variant);
       if (row) {

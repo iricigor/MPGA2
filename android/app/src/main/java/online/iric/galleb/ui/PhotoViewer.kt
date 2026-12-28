@@ -100,7 +100,6 @@ import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
-import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.gallery.photoDate
 import online.iric.galleb.ui.theme.palette
@@ -121,6 +120,7 @@ private const val IDLE_MILLIS = 2500L
  * @param faces the people in the photos, or null when the gallery service does not know them.
  * @param message stands above the photo.
  * @param responses what members did with a photo, or null when the gallery service does not know that.
+ * @param edited tells about a photo that is edited.
  * @param menu more to do with the photo.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,6 +143,7 @@ fun PhotoViewer(
     faces: ViewerFaces? = null,
     message: @Composable () -> Unit = {},
     responses: (@Composable (Photo) -> Unit)? = null,
+    edited: @Composable (Photo) -> Unit = {},
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
 ) {
     val slideshow = rememberSaveable(saver = Slideshow.Saver) {
@@ -170,7 +171,10 @@ fun PhotoViewer(
     val photo = pages[position]
     SideEffect { shownId.value = photo.id }
     val loaded = remember { mutableStateMapOf<String, Boolean>() }
-    var showsOriginal by rememberSaveable(photo.id) { mutableStateOf(false) }
+    // An edit takes the user back to what members see.
+    var originalOf by rememberSaveable { mutableStateOf("") }
+    val shownVersion = "${photo.id} ${photo.editVersion}"
+    val showsOriginal = originalOf == shownVersion
     var informationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var isExpanded by rememberSaveable { mutableStateOf(false) }
     val isFullScreen = isExpanded || slideshow.isOn
@@ -250,15 +254,21 @@ fun PhotoViewer(
                         Modifier.fillMaxSize(),
                     ) { page ->
                         val shown = pages[page]
-                        val variant = if (page == position && showsOriginal) PhotoVariant.Original else PhotoVariant.Preview
+                        val variant = when {
+                            page != position || !showsOriginal -> PhotoVariant.Preview
+                            shown.edit == null -> PhotoVariant.Original
+                            // The boxes around faces belong to the picture that members see.
+                            tagging != null -> PhotoVariant.Preview
+                            else -> PhotoVariant.Unedited
+                        }
                         ZoomablePhoto(
-                            image = PhotoImage(album(shown).id, shown.id, variant),
+                            image = shown.image(album(shown).id, variant),
                             name = shown.name,
                             images = images,
                             zoom = if (page == position) zoom else null,
                             onLoaded = { loaded[shown.id] = it },
                             overlay = faces?.controller
-                                ?.takeIf { page == position && showsInformation && it.photoId == shown.id }
+                                ?.takeIf { page == position && showsInformation && it.photoId == shown.id && variant != PhotoVariant.Unedited }
                                 ?.let { controller -> { place, stage -> FaceLayer(controller, place, stage) } },
                         )
                     }
@@ -282,7 +292,7 @@ fun PhotoViewer(
             InformationPanel(
                 photo, album(photo), details(photo.id), images, onDescribe, onEditDate, privacy, faces,
                 onStep = if (pages.size > 1) ::step else null,
-                responses,
+                responses, edited,
                 modifier.onFocusChanged { hasPanelFocus = it.hasFocus },
             )
         }
@@ -313,9 +323,10 @@ fun PhotoViewer(
                             startSlideshow()
                         }
                     }
-                    MenuAction(stringResource(if (showsOriginal) R.string.view_preview else R.string.view_original)) {
+                    val shrunk = if (photo.edit == null) R.string.view_preview else R.string.view_edited
+                    MenuAction(stringResource(if (showsOriginal) shrunk else R.string.view_original)) {
                         close()
-                        showsOriginal = !showsOriginal
+                        originalOf = if (showsOriginal) "" else shownVersion
                     }
                     menu(close)
                 }
@@ -503,7 +514,7 @@ private fun Filmstrip(
                 val isShown = index == position
                 val description = stringResource(R.string.viewer_position, index + 1, photos.size)
                 Thumbnail(
-                    PhotoImage(album(photo).id, photo.id, PhotoVariant.Thumbnail),
+                    photo.image(album(photo).id, PhotoVariant.Thumbnail),
                     images,
                     Modifier
                         .size(FRAME)
@@ -529,12 +540,17 @@ private fun InformationPanel(
     faces: ViewerFaces?,
     onStep: ((Int) -> Unit)?,
     responses: (@Composable (Photo) -> Unit)?,
+    edited: @Composable (Photo) -> Unit,
     modifier: Modifier,
 ) {
     val load by loader.state.collectAsStateWithLifecycle()
     LaunchedEffect(loader) { if (loader.state.value.data == null) loader.refresh() }
     val canTag = photo.description?.canEdit == true
-    if (faces != null) LaunchedEffect(faces.controller, photo.id, canTag) { faces.controller.show(photo.id, canTag) }
+    if (faces != null) {
+        LaunchedEffect(faces.controller, photo.id, canTag, photo.editVersion) {
+            faces.controller.show(photo.id, canTag, photo.editVersion)
+        }
+    }
     val isTagging = faces?.controller?.isTagging == true
     SelectionContainer(modifier.background(palette.surface).windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))) {
         Column(
@@ -550,6 +566,7 @@ private fun InformationPanel(
             }
             photo.description?.let { DescriptionSection(it, onDescribe) }
             if (faces != null) FacesOverview(faces)
+            if (photo.edit != null) edited(photo)
             Heading(stringResource(R.string.properties), 17.6.sp)
             val date = album.details?.let { photoDate(photo, it) }
             Column {

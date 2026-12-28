@@ -1,6 +1,7 @@
 import { drawPerson, faceOf } from "./demo-people.ts";
 import type { Figure } from "./demo-people.ts";
 import { fileDigest } from "./duplicates.ts";
+import { renderInBrowser } from "./edit-canvas.ts";
 import { coordinatesFrom, localToday } from "./overview.ts";
 import { createStore } from "./store.ts";
 import type { Uploader, User } from "./store.ts";
@@ -33,8 +34,8 @@ function todayInEarlierYears(count: number): string[] {
 }
 
 /** The in-memory gallery of the demo, with three albums shared by fictional people and one of film characters. */
-export function createDemoStore(signedInUser: Omit<User, "id">) {
-  const store = createStore(signedInUser);
+export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = renderInBrowser) {
+  const store = createStore(signedInUser, renderEdit);
   const album = store.createAlbum({
     title: "Sample weekend", description: "Drawn pictures from fictional people.", location: "Sampleton", date: "",
   });
