@@ -28,9 +28,10 @@ function mediaStore(service, local = false) {
         },
       });
     },
-    /** Copies all files of a photo within the storage account. The service keeps their content and headers as they are. */
-    async copy(from, to) {
-      const copies = await Promise.allSettled(variants.map(async (variant) => {
+    read: (prefix, variant) => blob(prefix, variant).downloadToBuffer(),
+    /** Copies the files of a photo within the storage account. The service keeps their content and headers as they are. */
+    async copy(from, to, only = variants) {
+      const copies = await Promise.allSettled(only.map(async (variant) => {
         const { url } = await this.link(from, variant);
         const { copyStatus } = await blob(to, variant).syncCopyFromURL(url, { conditions: { ifNoneMatch: "*" } });
         if (copyStatus !== "success") throw new Error("The storage service did not finish a copy.");
