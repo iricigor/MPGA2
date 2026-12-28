@@ -3,6 +3,8 @@ import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
 import type { Place } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
+import { sameEdit } from "./photo-edit.ts";
+import type { EditedPicture, PhotoEdit, Size } from "./photo-edit.ts";
 import { createMemorySearch } from "./photo-search.ts";
 import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
@@ -47,6 +49,15 @@ export interface Photo extends PhotoDates {
   /** As stored, before any rotation the file asks for. */
   readonly width?: number;
   readonly height?: number;
+  /** The steps that turn the original into the picture everybody sees. The file itself never changes. */
+  readonly edit?: PhotoEdit | null;
+  /** Counts the saved edits and reverts, for the same reason as `descriptionVersion`. */
+  readonly editVersion?: number;
+  /** The size of the edited picture. */
+  readonly shownWidth?: number;
+  readonly shownHeight?: number;
+  /** The demo keeps the unedited picture and its upright size here. A gallery service has a media link for it. */
+  readonly unedited?: Size & { readonly url: string };
   /** Bytes of the original file. */
   readonly size?: number;
   /** SHA-256 of the original file; empty for photos stored before it was recorded. */
@@ -90,6 +101,16 @@ export class DescriptionConflict extends Error {
   }
 }
 
+/** Somebody else edited or reverted the photo first; nothing was overwritten. */
+export class EditConflict extends Error {
+  readonly latest: Photo;
+
+  constructor(latest: Photo) {
+    super("Someone else edited this photo.");
+    this.latest = latest;
+  }
+}
+
 export interface BinnedPhoto extends Photo {
   /** ISO timestamps. */
   readonly deletedAt: string;
@@ -115,7 +136,8 @@ export interface MoveResult {
   readonly reason?: "forbidden" | "gone";
 }
 
-export type MediaLink = (variant: "thumbnail" | "preview" | "original", refresh?: boolean) => Promise<string>;
+/** `thumbnail` and `preview` show the edited photo, `unedited` is a preview without the edit. */
+export type MediaLink = (variant: "thumbnail" | "preview" | "unedited" | "original", refresh?: boolean) => Promise<string>;
 export type UploadState = "active" | "succeeded" | "failed";
 export type UploadProgress = (index: number, message: string, state: UploadState, retry?: () => Promise<void>) => void;
 
@@ -148,6 +170,10 @@ export interface Album extends AlbumDetails {
   readonly activityDays?: number;
   /** How many photos can be moved to another album at once; absent when the service cannot move photos. */
   readonly movePhotos?: number;
+  /** Absent when photos cannot be edited. */
+  readonly editPhotos?: boolean;
+  /** Changes when the cover may look different, although it is still the same photo. */
+  readonly coverVersion?: number;
   /** Others did something since this person last looked at the activity. */
   readonly newActivity?: boolean;
   readonly etag?: string;
@@ -208,6 +234,11 @@ export interface GalleryStore extends PhotoSearch {
   setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void | Promise<void>;
   /** Saves the caption and tags over the given version. Throws `DescriptionConflict` when there is a newer one. */
   describePhoto(albumId: string, photoId: string, description: Description, version: number): Photo | Promise<Photo>;
+  /**
+   * Shows everybody the photo with these steps, or as it was added when there are none.
+   * Throws `EditConflict` when somebody else saved an edit after the given version.
+   */
+  editPhoto(albumId: string, photoId: string, edit: PhotoEdit | null, version: number): Promise<Photo>;
   setFavorite(albumId: string, photoId: string, favorite: boolean): void | Promise<void>;
   /** The signed-in person's favorites in every album they can see, as last loaded. */
   favorites(): readonly FavoritePhoto[];
@@ -277,9 +308,13 @@ function cleanDescription({ caption, tags }: Description): Description {
   return { caption: text, tags: tidy };
 }
 
-/** Holds gallery data in memory only; discarding the store discards the data. */
-export function createStore(signedInUser: Omit<User, "id">) {
-
+/**
+ * Holds gallery data in memory only; discarding the store discards the data. Editing photos needs a
+ * browser that creates the edited pictures.
+ */
+export function createStore(
+  signedInUser: Omit<User, "id">, renderEdit?: (photo: Photo, edit: PhotoEdit) => Promise<EditedPicture>,
+) {
   const currentUser: User = { id: createDemoId(), ...signedInUser };
   let albums: Album[] = [];
   let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
@@ -369,6 +404,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         faces: faceOptions,
         activityDays,
         movePhotos: movedAtOnce,
+        editPhotos: Boolean(renderEdit),
       };
       albums = [...albums, album];
       return album;
@@ -387,7 +423,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
       const added = photos.map((photo) => ({
         id: createDemoId(), canDelete: true, canDescribe: true, uploader,
-        caption: "", tags: [], descriptionVersion: 0, favorite: false, ...photo,
+        caption: "", tags: [], descriptionVersion: 0, edit: null, editVersion: 0, favorite: false, ...photo,
       }));
       for (const { id } of added) positions.set(id, positions.size);
       changeAlbum(albumId, {
@@ -509,6 +545,25 @@ export function createStore(signedInUser: Omit<User, "id">) {
         if (photo.descriptionVersion !== version) throw new DescriptionConflict(photo);
         return { ...clean, descriptionVersion: version + 1 };
       });
+    },
+
+    async editPhoto(albumId: string, photoId: string, edit: PhotoEdit | null, version: number): Promise<Photo> {
+      const unchanged = () => {
+        const photo = requireAlbum(albumId).photos.find(({ id }) => id === photoId);
+        if (!photo) throw new Error("Photo not found in this album.");
+        if (photo.editVersion !== version) throw new EditConflict(photo);
+        return photo;
+      };
+      const before = unchanged();
+      const next = sameEdit(edit, null) ? null : edit;
+      const picture = next && renderEdit ? await renderEdit(before, next) : undefined;
+      unchanged();
+      return changePhoto(albumId, photoId, ({ url, unedited }) => ({
+        edit: picture ? next : null, editVersion: version + 1,
+        url: picture?.url ?? unedited?.url ?? url,
+        unedited: picture && { ...picture.unedited, url: unedited?.url ?? url },
+        shownWidth: picture?.shown.width, shownHeight: picture?.shown.height,
+      }));
     },
 
     setFavorite(albumId: string, photoId: string, favorite: boolean): void {

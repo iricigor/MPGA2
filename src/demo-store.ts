@@ -1,6 +1,7 @@
 import { drawPerson, faceOf } from "./demo-people.ts";
 import type { Figure } from "./demo-people.ts";
 import { fileDigest } from "./duplicates.ts";
+import { renderInBrowser } from "./edit-canvas.ts";
 import { createStore } from "./store.ts";
 import type { Uploader, User } from "./store.ts";
 
@@ -25,8 +26,8 @@ function ago(days: number, hours: number, minutes: number): string {
 }
 
 /** The in-memory gallery of the demo, with two albums shared by fictional people. */
-export function createDemoStore(signedInUser: Omit<User, "id">) {
-  const store = createStore(signedInUser);
+export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = renderInBrowser) {
+  const store = createStore(signedInUser, renderEdit);
   const album = store.createAlbum({
     title: "Sample weekend", description: "Drawn pictures from fictional people.", location: "Sampleton", date: "",
   });

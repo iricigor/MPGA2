@@ -1,7 +1,8 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import type { Place } from "./addresses.ts";
-import { DescriptionConflict, ValidationError, roles } from "./store.ts";
+import { DescriptionConflict, EditConflict, ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import { editFrom } from "./photo-edit.ts";
 import { createApiSearch } from "./photo-search.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
@@ -210,13 +211,15 @@ export function createApiStore(
     return { items, canCreate: permission, canViewStorage: storage, favorites, search };
   }
 
-  function media(albumId: string, photoId: string, resource: "photos" | "bin" = "photos"): MediaLink {
+  /** Links are kept until they expire. A new version, after an edit, asks for new ones. */
+  function media(albumId: string, photoId: string, version: string, resource: "photos" | "bin" = "photos"): MediaLink {
     return async (variant, refresh) => {
-      const key = `${path(albumId)}/${resource}/${encodeURIComponent(photoId)}/${variant}`;
+      const address = `${path(albumId)}/${resource}/${encodeURIComponent(photoId)}/${variant}`;
+      const key = `${address}#${version}`;
       const cached = links.get(key);
       if (!refresh && cached && cached.expires > Date.now() + 30_000) return cached.url;
       links.delete(key);
-      const response = await request(key);
+      const response = await request(address);
       if (!object(response)) invalid();
       const url = new URL(string(response.url));
       const expires = Date.parse(string(response.expiresOn));
@@ -274,13 +277,15 @@ export function createApiStore(
     if (value.role === null) return { id, title, role: null, description: "", location: "", date: "", photos: [], users: [] };
     if (!Number.isInteger(value.photoCount) || Number(value.photoCount) < 0 ||
         !(value.coverPhotoId === null || typeof value.coverPhotoId === "string")) invalid();
+    const coverVersion = tally(value.coverVersion);
     return {
       id, title, role: value.role, description: string(value.description), location: string(value.location),
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
-      cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
+      cover: value.coverPhotoId ? media(id, value.coverPhotoId, `cover-${coverVersion}`) : undefined, coverVersion,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
       faces: faceOptionsFrom(value.faces), activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
+      editPhotos: value.editPhotos === true,
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -289,10 +294,12 @@ export function createApiStore(
   function photoFrom(albumId: string, value: unknown): Photo {
     if (!object(value)) invalid();
     const id = string(value.id);
+    const editVersion = tally(value.editVersion);
     return {
-      id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
+      id, name: string(value.name), url: "", media: media(albumId, id, `${editVersion}`), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
       width: pixels(value.width), height: pixels(value.height), size: pixels(value.size), digest: optional(value.digest), ...datesFrom(value),
+      edit: editFrom(value.edit), editVersion, shownWidth: pixels(value.shownWidth), shownHeight: pixels(value.shownHeight),
       uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
       ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
       reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
@@ -320,7 +327,7 @@ export function createApiStore(
     if (!object(value)) invalid();
     const { loadProperties, ...photo } = photoFrom(albumId, value);
     return {
-      ...photo, media: media(albumId, photo.id, "bin"),
+      ...photo, media: media(albumId, photo.id, `${photo.editVersion}`, "bin"),
       deletedAt: string(value.deletedAt), deletedBy: string(value.deletedBy), expiresAt: string(value.expiresAt),
     };
   }
@@ -371,6 +378,22 @@ export function createApiStore(
     for (const key of links.keys()) if (key.startsWith(`${prefix}/`)) links.delete(key);
   }
 
+  /** After somebody else changed the photo. */
+  async function reloadPhoto(albumId: string, photoId: string): Promise<Photo> {
+    const latest = photoFrom(albumId, await request(`${path(albumId)}/photos/${encodeURIComponent(photoId)}`));
+    changePhoto(albumId, photoId, latest);
+    return latest;
+  }
+  /** Takes over the photo and the album returned by a change of the photo. */
+  function applyPhoto(albumId: string, photoId: string, value: unknown): Photo {
+    if (!object(value)) invalid();
+    const photo = photoFrom(albumId, value.photo);
+    const album = albums.find(({ id }) => id === albumId);
+    if (album) replace({ ...albumFrom(value.album), photos: album.photos, users: album.users });
+    changePhoto(albumId, photoId, photo);
+    return photo;
+  }
+
   /** Keeps the counts in the grid in step with what this person sees and changes. */
   function countResponses(albumId: string, photoId: string, counts: (photo: Photo) => Partial<Photo>): void {
     const album = albums.find(({ id }) => id === albumId);
@@ -411,7 +434,7 @@ export function createApiStore(
   const faces = createFacesApi(request, (albumId, value) => {
     const known = albums.find(({ id }) => id === albumId);
     if (known) replace({ ...albumFrom(value), photos: known.photos, users: known.users });
-  });
+  }, reloadPhoto);
 
   return {
     persistent: true, currentUser, responses, faces,
@@ -501,16 +524,22 @@ export function createApiStore(
         result = await request(`${photoPath}/description`, "PUT", { caption, tags, version });
       } catch (error) {
         if (!(error instanceof GalleryApiError && error.code === "description_changed")) throw error;
-        const latest = photoFrom(id, await request(photoPath));
-        changePhoto(id, photoId, latest);
-        throw new DescriptionConflict(latest);
+        throw new DescriptionConflict(await reloadPhoto(id, photoId));
       }
-      if (!object(result)) invalid();
-      const photo = photoFrom(id, result.photo);
-      const album = albums.find((candidate) => candidate.id === id);
-      if (album) replace({ ...albumFrom(result.album), photos: album.photos, users: album.users });
-      changePhoto(id, photoId, photo);
-      return photo;
+      return applyPhoto(id, photoId, result);
+    },
+    async editPhoto(id, photoId, edit, version) {
+      const photoPath = `${path(id)}/photos/${encodeURIComponent(photoId)}`;
+      let result: unknown;
+      try {
+        // The service creates the new pictures before it answers, which takes a while for large photos.
+        result = await request(`${photoPath}/edit`, "PUT", { version, edit }, undefined, 120_000);
+      } catch (error) {
+        if (!(error instanceof GalleryApiError && error.code === "photo_edited")) throw error;
+        throw new EditConflict(await reloadPhoto(id, photoId));
+      }
+      forgetLinks(photoPath);
+      return applyPhoto(id, photoId, result);
     },
     async setFavorite(id, photoId, favorite) {
       await request(`${path(id)}/photos/${encodeURIComponent(photoId)}/favorite`, favorite ? "PUT" : "DELETE");

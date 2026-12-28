@@ -15,6 +15,9 @@ export function faceOptionsFrom(value: unknown): FaceOptions | undefined {
   return typeof nameLength === "number" && nameLength > 0 ? { nameLength } : undefined;
 }
 
+/** Whether a place in a picture was refused, because the photo was edited in the meantime. */
+export const isEdited = (reason: unknown): boolean => reason instanceof Error && "code" in reason && reason.code === "photo_edited";
+
 function areaFrom(value: unknown): FaceArea | null {
   if (value === null || value === undefined) return null;
   const side = (name: string) => {
@@ -38,14 +41,21 @@ const personPhotosFrom = (value: unknown): PersonPhotos =>
   ({ ...personFrom(value), photoIds: list(object(value).photoIds).map(string) });
 
 const tagsFrom = (value: unknown): readonly FaceTag[] => list(object(value).items).map((item) => {
-  const { id, person, area } = object(item);
-  return { id: string(id), person: { id: string(object(person).id), name: string(object(person).name) }, area: areaFrom(area) };
+  const { id, person, area, hidden } = object(item);
+  return {
+    id: string(id), person: { id: string(object(person).id), name: string(object(person).name) }, area: areaFrom(area),
+    ...(hidden === true && { hidden }),
+  };
 });
 
-/** The people in photos as the gallery service keeps them. `takeAlbum` gets the album that every change returns. */
+/**
+ * The people in photos as the gallery service keeps them. `takeAlbum` gets the album that every change
+ * returns. `reloadPhoto` is called when a face was marked on a picture that somebody has edited since.
+ */
 export function createFacesApi(
   request: (path: string, method?: string, input?: unknown) => Promise<unknown>,
   takeAlbum: (albumId: string, value: unknown) => void,
+  reloadPhoto: (albumId: string, photoId: string) => Promise<unknown>,
 ): PhotoFaces {
   const at = (albumId: string, resource: "faces" | "face-tags", ...rest: string[]) =>
     ["/albums", ...[albumId, resource, ...rest].map(encodeURIComponent)].join("/");
@@ -55,6 +65,14 @@ export function createFacesApi(
     const result = read(value);
     takeAlbum(albumId, value.album);
     return result;
+  }
+  async function changeTags(albumId: string, photoId: string, rest: readonly string[], method: string, input?: unknown) {
+    try {
+      return await change(albumId, at(albumId, "face-tags", photoId, ...rest), method, input, tagsFrom);
+    } catch (reason) {
+      if (isEdited(reason)) await reloadPhoto(albumId, photoId);
+      throw reason;
+    }
   }
   const readPerson = ({ person }: ObjectValue) => personPhotosFrom(person);
 
@@ -66,9 +84,9 @@ export function createFacesApi(
     remove: (albumId, personId) => change(albumId, at(albumId, "faces", personId), "DELETE", undefined,
       ({ cleanupPending }) => ({ cleanupPending: cleanupPending === true })),
     tags: async (albumId, photoId) => tagsFrom(await request(at(albumId, "face-tags", photoId))),
-    addTag: (albumId, photoId, name, area, requestId) => change(albumId, at(albumId, "face-tags", photoId), "POST",
-      { name, ...(area && { area }), requestId }, tagsFrom),
-    changeTag: (albumId, photoId, tagId, input) => change(albumId, at(albumId, "face-tags", photoId, tagId), "PATCH", input, tagsFrom),
-    removeTag: (albumId, photoId, tagId) => change(albumId, at(albumId, "face-tags", photoId, tagId), "DELETE", undefined, tagsFrom),
+    addTag: (albumId, photoId, name, area, requestId, editVersion) => changeTags(albumId, photoId, [], "POST",
+      { name, ...(area && { area, editVersion }), requestId }),
+    changeTag: (albumId, photoId, tagId, input) => changeTags(albumId, photoId, [tagId], "PATCH", input),
+    removeTag: (albumId, photoId, tagId) => changeTags(albumId, photoId, [tagId], "DELETE"),
   };
 }

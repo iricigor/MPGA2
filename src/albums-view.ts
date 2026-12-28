@@ -66,10 +66,13 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
   // Covers move between layouts with their loaded image instead of loading again.
   const covers = new Map<string, { album: Album; element: HTMLElement }>();
 
+  /** What the picture depends on. The demo shows the first photo until somebody chooses another one. */
+  const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
+    [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
+
   function coverOf(album: Album): HTMLElement {
     const known = covers.get(album.id);
-    if (known && known.album.coverPhotoId === album.coverPhotoId &&
-      known.album.photos.length === album.photos.length) return known.element;
+    if (known && coverKey(known.album) === coverKey(album)) return known.element;
     const element = cover(album);
     covers.set(album.id, { album, element });
     return element;

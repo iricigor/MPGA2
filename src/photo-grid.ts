@@ -113,7 +113,8 @@ export function createPhotoGrid({
       ratios.set(photo.id, ratio);
       layOutSoon();
     };
-    if (photo.width && photo.height) setRatio(photo.width, photo.height);
+    const [width, height] = [photo.shownWidth ?? photo.width, photo.shownHeight ?? photo.height];
+    if (width && height) setRatio(width, height);
 
     function place(link: MediaLink | undefined, retry: boolean): void {
       const image = el("img", { alt: photo.name });
