@@ -19,6 +19,10 @@
     {
       "route": "/favorites",
       "rewrite": "/index.html"
+    },
+    {
+      "route": "/search",
+      "rewrite": "/index.html"
     }
   ]
 }

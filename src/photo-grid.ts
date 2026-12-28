@@ -254,6 +254,8 @@ export function createPhotoGrid({ photos, dateOf, canEdit, selection, load, onOp
       },
     }, prompt, toolbar, groups, bar),
     reportPeriod,
+    /** Gives the photos their places at once, for a page that then scrolls to one of them. */
+    layOut,
     jump(key: string): void {
       // The last months may be too short to reach the top, so say which one was chosen.
       jumping = performance.now() + 1000;

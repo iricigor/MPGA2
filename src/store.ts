@@ -2,6 +2,8 @@ import { activityDays, createActivityLog } from "./activity.ts";
 import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
+import { createMemorySearch } from "./photo-search.ts";
+import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
 import { createResponses, responseOptions } from "./responses.ts";
 import type { PhotoResponses, ResponseOptions } from "./responses.ts";
@@ -56,6 +58,9 @@ export interface Photo extends PhotoDates {
   readonly favorite?: boolean;
   readonly reactionCount?: number;
   readonly commentCount?: number;
+  /** What the demo searches; a gallery service searches its own records. */
+  readonly camera?: string;
+  readonly hasLocation?: boolean;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -64,7 +69,7 @@ export interface Description {
   readonly tags: readonly string[];
 }
 
-/** A favorite outside its album. */
+/** A favorite or search result outside its album. */
 export interface FavoritePhoto extends Photo {
   readonly albumId: string;
   readonly albumTitle: string;
@@ -165,7 +170,7 @@ export interface StorageUsage {
 
 export type Store = ReturnType<typeof createStore>;
 
-export interface GalleryStore {
+export interface GalleryStore extends PhotoSearch {
   readonly currentUser: User;
   readonly persistent?: boolean;
   readonly responses: PhotoResponses;
@@ -308,6 +313,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
     currentUser,
     responses,
     addSamples,
+    ...createMemorySearch(() => albums),
 
     albums: (): readonly Album[] => albums.map(withDetails),
 

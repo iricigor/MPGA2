@@ -760,6 +760,79 @@ body.gallery-open {
   margin-top: 8px;
 }
 
+/* Search */
+
+.search-form,
+.search-labels,
+.search-status {
+  display: flex;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.search-form {
+  align-items: end;
+  max-width: 720px;
+}
+
+.search-form .field {
+  flex: 1;
+}
+
+.search-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  margin-top: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.search-choices {
+  grid-column: 1 / -1;
+}
+
+.search-choices:has(> p:empty) {
+  display: none;
+}
+
+.search-labels {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+:is(.search-filters, .search-labels)[hidden] {
+  display: none;
+}
+
+.search-status {
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+
+.search-status .is-error {
+  color: var(--error);
+}
+
+.search-albums {
+  margin-bottom: 28px;
+}
+
+.search-albums .button {
+  margin-top: 12px;
+}
+
+.search-results[inert] {
+  opacity: 0.6;
+}
+
+.search-results + .button {
+  margin-top: 24px;
+}
+
 /* Albums */
 
 .album-list {

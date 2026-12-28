@@ -26,16 +26,37 @@ export function albumDateLabel(album: Album): string {
   return best.source === "uploaded" || best.source === "created" ? `Added ${month}` : month;
 }
 
+function openButton(album: Album, className: string, onOpen: (id: string) => void, ...children: Child[]): HTMLElement {
+  const button = el("button", { type: "button", className, onclick: () => onOpen(album.id) }, ...children);
+  button.dataset.albumId = album.id;
+  return button;
+}
+
+const albumText = (album: Album, ...details: (string | undefined)[]) => el("span", { className: "album-text" },
+  el("span", { className: "album-title" }, album.title, ...activityMark(album)),
+  el("span", { className: "album-meta" }, joinDetails(...details)));
+
+/** An album of the signed-in person as one line of a list. */
+export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) => void): HTMLElement =>
+  openButton(album, "album-row", onOpen,
+    cover,
+    albumText(album, albumDateLabel(album), album.location, photoTotal(album)),
+    ...(album.role ? [el("span", { className: "album-role" }, album.role)] : []),
+    icon("next"));
+
 /** The albums page: one collection shown as a list, a grid or a timeline. */
-export function createAlbumsView({ albums, state, canCreate, cover, onOpen, onCreate }: {
+export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, onOpen, onCreate }: {
   albums: () => readonly Album[];
   /** Outlives this page, so a search is still there after visiting an album. */
   state: { query: string };
+  /** The search page finds albums too. Only an older service without it needs a search field here. */
+  hasSearch: boolean;
   canCreate: boolean;
   cover: (album: Album) => HTMLElement;
   onOpen: (id: string) => void;
   onCreate: () => void;
 }) {
+  if (hasSearch) state.query = "";
   const layout = preference("albums-view", layouts, "list");
   const order = preference("albums-sort", sorts, "newest");
   const results = el("div", { className: "album-results" });
@@ -54,27 +75,9 @@ export function createAlbumsView({ albums, state, canCreate, cover, onOpen, onCr
     return element;
   }
 
-  function open(album: Album, className: string, ...children: Child[]): HTMLElement {
-    const button = el("button", { type: "button", className, onclick: () => onOpen(album.id) }, ...children);
-    button.dataset.albumId = album.id;
-    return button;
-  }
-
-  const chevron = () => icon("next");
-  const text = (album: Album, ...details: (string | undefined)[]) => el("span", { className: "album-text" },
-    el("span", { className: "album-title" }, album.title, ...activityMark(album)),
-    el("span", { className: "album-meta" }, joinDetails(...details)));
-
-  function row(album: Album): HTMLElement {
-    return el("li", {}, open(album, "album-row",
-      coverOf(album),
-      text(album, albumDateLabel(album), album.location, photoTotal(album)),
-      ...(album.role ? [el("span", { className: "album-role" }, album.role)] : []),
-      chevron()));
-  }
-
-  const tile = (album: Album) => el("li", {}, open(album, "album-tile", coverOf(album),
-    text(album, albumDateLabel(album), photoTotal(album))));
+  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen));
+  const tile = (album: Album) => el("li", {}, openButton(album, "album-tile", onOpen, coverOf(album),
+    albumText(album, albumDateLabel(album), photoTotal(album))));
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
     const periods = byPeriod(shown, albumDate, newestFirst);
@@ -110,8 +113,8 @@ export function createAlbumsView({ albums, state, canCreate, cover, onOpen, onCr
     if (closed.length) {
       nodes.push(el("section", { className: "closed-albums" },
         el("h2", {}, "Not shared with you"),
-        el("ul", { className: "album-list" }, ...closed.map((album) => el("li", {}, open(album, "album-row is-closed",
-          text(album, "Not a member · title only"), chevron()))))));
+        el("ul", { className: "album-list" }, ...closed.map((album) => el("li", {}, openButton(album, "album-row is-closed", onOpen,
+          albumText(album, "Not a member · title only"), icon("next")))))));
     }
     if (all.length === 0) {
       nodes.push(el("div", { className: "empty-state" },
@@ -166,7 +169,7 @@ export function createAlbumsView({ albums, state, canCreate, cover, onOpen, onCr
   }
 
   const toolbar = el("div", { className: "toolbar", hidden: albums().length === 0 },
-    field("Search albums", search), field("Sort", sortControl), view, jump);
+    ...(hasSearch ? [] : [field("Search albums", search)]), field("Sort", sortControl), view, jump);
   refresh();
   return {
     nodes: [toolbar, found, results] as const,
