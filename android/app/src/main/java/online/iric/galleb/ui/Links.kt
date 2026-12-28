@@ -23,11 +23,12 @@ import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.ui.theme.palette
 
 @Composable
-fun LinkButtons(link: GalleryLink) {
+fun LinkButtons(link: GalleryLink, more: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     FlowRow(Modifier.padding(bottom = 8.dp)) {
         LinkButton(stringResource(R.string.copy_link), { context.copyLink(link) })
         LinkButton(stringResource(R.string.share_link), { context.shareLink(link) })
+        more()
     }
 }
 

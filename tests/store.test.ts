@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createStore, ValidationError } from "../src/store.ts";
+import { createStore, DescriptionConflict, ValidationError } from "../src/store.ts";
 
 const newStore = () =>
   createStore({ name: "Ada", email: "ada@example.com", role: "Admin" });
@@ -178,4 +178,43 @@ test("a chosen cover must belong to the album and survives later uploads", () =>
   store.addPhotos(first.id, [photo("d.png")]);
   assert.equal(store.album(first.id)?.coverPhotoId, chosen);
   assert.deepEqual(store.album(first.id)?.photos.map(({ name }) => name), ["a.png", "b.png", "d.png"]);
+});
+
+test("captions and tags are tidied and limited, and an older version cannot overwrite a newer one", () => {
+  const store = newStore();
+  const { id } = store.createAlbum(details("Trip"));
+  store.addPhotos(id, [photo("a.jpg")]);
+  const { id: photoId, descriptionVersion = -1 } = store.album(id)!.photos[0];
+  const save = (caption: string, tags: string[], version = descriptionVersion) =>
+    store.describePhoto(id, photoId, { caption, tags }, version);
+
+  assert.throws(() => save("x".repeat(501), []), rejects("caption"));
+  assert.throws(() => save("", ["x".repeat(51)]), rejects("tags"));
+  assert.throws(() => save("", Array.from({ length: 21 }, (_, index) => `${index}`)), rejects("tags"));
+  save("  First\nline ", [" Old   town ", "old town", ""]);
+  assert.throws(() => save("Mine", []), (error: unknown) =>
+    error instanceof DescriptionConflict && error.latest.caption === "First\nline");
+  assert.deepEqual(store.album(id)?.photos[0].tags, ["Old town"]);
+  save("", [], descriptionVersion + 1);
+  assert.equal(store.album(id)?.photos[0].caption, "");
+});
+
+test("favorites come from every album, and wait while their photo is in the recycle bin", () => {
+  const store = newStore();
+  const [first, second] = ["Trip", "Garden"].map((title) => {
+    const { id } = store.createAlbum(details(title));
+    store.addPhotos(id, [photo(`${title}.jpg`)]);
+    return { id, photoId: store.album(id)!.photos[0].id };
+  });
+  const names = () => store.favorites().map(({ name, albumTitle }) => `${name} in ${albumTitle}`).sort();
+  store.setFavorite(first.id, first.photoId, true);
+  store.setFavorite(second.id, second.photoId, true);
+  assert.deepEqual(names(), ["Garden.jpg in Garden", "Trip.jpg in Trip"]);
+  store.deletePhoto(first.id, first.photoId);
+  assert.deepEqual(names(), ["Garden.jpg in Garden"]);
+  store.restorePhoto(first.id, first.photoId);
+  store.setFavorite(second.id, second.photoId, false);
+  assert.deepEqual(names(), ["Trip.jpg in Trip"]);
+  store.deleteAlbum(first.id);
+  assert.deepEqual(names(), []);
 });

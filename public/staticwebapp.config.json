@@ -15,6 +15,10 @@
     {
       "route": "/albums/*",
       "rewrite": "/index.html"
+    },
+    {
+      "route": "/favorites",
+      "rewrite": "/index.html"
     }
   ]
 }

@@ -15,6 +15,15 @@ export function placeAt(path: string): Place | undefined {
 export const addressOf = ({ albumId, photoId }: Place): string =>
   `/albums/${albumId}${photoId ? `/photos/${photoId}` : ""}`;
 
+/** The page with the signed-in person's favorites. It has no photo addresses; those belong to the albums. */
+export const favoritesAddress = "/favorites";
+
+const knownAddress = (path: string): string | undefined => {
+  if (path === favoritesAddress) return path;
+  const place = placeAt(path);
+  return place && addressOf(place);
+};
+
 /** Recognisable, and never used again, so an old demo address cannot open newer demo content. */
 export const createDemoId = (): string => `demo-${crypto.randomUUID()}`;
 export const isDemoPlace = ({ albumId }: Place): boolean => /^demo-[\da-f-]{36}$/.test(albumId);
@@ -55,11 +64,11 @@ Promise<{ copied: boolean; message: string }> {
 
 const destinationKey = "galleb.destination";
 
-/** Remembers where to go after a sign-in that leaves this page. Anything but a place is forgotten. */
+/** Remembers where to go after a sign-in that leaves this page. Anything but a known address is forgotten. */
 export function keepDestination(path: string): void {
-  const place = placeAt(path);
+  const address = knownAddress(path);
   try {
-    if (place) sessionStorage.setItem(destinationKey, addressOf(place));
+    if (address) sessionStorage.setItem(destinationKey, address);
     else sessionStorage.removeItem(destinationKey);
   } catch {
     // Without sessionStorage, sign-in leads to the album list.
@@ -69,9 +78,9 @@ export function keepDestination(path: string): void {
 /** Returns the remembered address once, or the start page. */
 export function takeDestination(): string {
   try {
-    const place = placeAt(sessionStorage.getItem(destinationKey) ?? "");
+    const address = knownAddress(sessionStorage.getItem(destinationKey) ?? "");
     sessionStorage.removeItem(destinationKey);
-    if (place) return addressOf(place);
+    if (address) return address;
   } catch {
     // Nothing was remembered.
   }

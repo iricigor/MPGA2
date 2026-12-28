@@ -64,8 +64,8 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity, invitations, reactions and comments in the same
-browser, also without Clerk.
+access" page, links, album activity, invitations, reactions, comments, captions, favorites
+and the slideshow in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -146,6 +146,22 @@ not edit your account or change any role.
   on by default. Touch screens have no hover, so there only **Always** shows uploaders
   in the album. Photos without a known uploader show nothing in the album, and
   "Unknown" in the panel.
+- **Captions and tags** are at the top of the photo information panel, for all members of the
+  album. Admins can edit those of any photo, Contributors those of photos they uploaded. A
+  caption is plain text of up to 500 characters. A photo has up to 20 tags of up to 50
+  characters each; letter case and extra spaces make no difference between two tags, and
+  tags already used in the album are suggested while you type. If someone else saved first,
+  you see their version and choose which one to keep. The original file never changes.
+- **Favorites** are photos you marked with the star in the photo viewer. They are private,
+  follow your account to other devices, and are together on the **Favorites** page, across
+  albums. A photo leaves the page when you lose access to its album or it is deleted, and
+  returns when you get access back or it is restored.
+- **Slideshow** starts from an album or the photo you are looking at and fills the screen.
+  Move the mouse, touch or press a key for its buttons: **Exit slideshow**, previous, pause,
+  next, 3, 5 or 10 seconds per photo, **Shuffle**, **Repeat** and **Captions**. The keys are
+  the arrows, the space bar and Escape. It waits while the tab is in the background, keeps
+  the screen on where the browser can, and has no animation for people who prefer reduced
+  motion.
 - **Reactions and comments** are at the end of the photo information panel, for every
   member including Readers. You have one reaction per photo: the like ❤️ or 😂 😮 👏 🎉 😢.
   Choosing it again removes it, choosing another replaces it, and **Who reacted** lists
@@ -176,8 +192,8 @@ not edit your account or change any role.
   ready-made message with the album link and send it themselves, or cancel the invitation.
   The first sign-in makes them a normal member and adds "joined" to the activity.
 
-This browser remembers the sidebar, view, sorting, thumbnail size and shape, and
-when to show uploaders.
+This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
+show uploaders, and the slideshow settings.
 
 Dates come from the best information available, in this order:
 
@@ -201,6 +217,7 @@ date** removes them. Files uploaded before file dates were kept have none.
 |---|---|
 | An album | `/albums/{albumId}` |
 | A photo in its album | `/albums/{albumId}/photos/{photoId}` |
+| Your own favorites | `/favorites` |
 
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
 **Copy link** in an album and in the photo viewer copies the address.
@@ -208,8 +225,8 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
 - **A link gives no access.** The API checks membership as always. Someone who is not a
   member sees the title of the album and that they have no access.
 - **Signed out:** the sign-in page says what the link needs, and the album or photo opens
-  after sign-in, also after going through Google or Microsoft. Only album and photo
-  addresses of this site are remembered.
+  after sign-in, also after going through Google or Microsoft. Only the addresses above
+  are remembered.
 - **Deleted or missing:** a message says so, with a way back to the album or the albums.
   A photo in the [recycle bin](#browsing-albums-and-photos) counts as deleted for everyone.
 - **Demo:** albums and photos have addresses while the demo is open. They are never used
@@ -250,7 +267,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with one album of drawn pictures, uploaded by several fictional people, with sample activity, reactions and comments, and one pending invitation.
+- It opens with one album of drawn pictures, uploaded by several fictional people, with sample captions, tags, activity, reactions and comments, one favorite and one pending invitation.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -471,6 +488,7 @@ and indexed point lookups for verified email binding. The immutable membership
 ID is returned to clients; email hashes/partition keys stay server-side.
 Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
+Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -488,6 +506,9 @@ The standalone API exposes:
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE moves the photo to the recycle bin |
+| `/api/albums/{albumId}/photos/{photoId}/description` | PUT `{caption,tags,version}` |
+| `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
+| `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
@@ -577,6 +598,26 @@ identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
 only to people who may restore it. Digests that match nothing are not stored.
 
+Photos return `caption`, `tags`, `descriptionVersion` and `canDescribe`, which follows the
+same rule as `canDelete`. PUT on `/description` replaces caption and tags together and
+returns `{photo,album}`. `version` is the `descriptionVersion` the edit started from. If
+someone else has saved since, the response is 412 with `code: "description_changed"`. This
+counter is separate from the row's ETag, which also changes with the date, a favorite or
+the recycle bin; those do not get in the way of a caption. Tags keep the spelling they were
+entered with, and of two that differ only in letter case or spacing the first stays. Both
+values are on the photo row, so they survive the recycle bin and vanish with the photo.
+Clients must show them as text, never as HTML.
+
+`favorite` on a photo is about the person asking, and nothing in the API tells whether
+someone else marked it. The first page of albums returns `favorites: true`; clients that do
+not receive it hide the star and the page. `/api/favorites` returns photos with `albumId`
+and `albumTitle`, and checks on every read that the person is a member of the album and the
+photo is not in the bin. Rows of an album someone no longer belongs to stay, unseen, until
+the photo or album is deleted, so favorites return with the membership. Marking a photo
+writes its row in the same transaction, unchanged, so that a photo being deleted cannot
+leave a favorite behind. Permanent deletion of a photo or album removes the favorites of
+everybody, and the hourly timer finishes interrupted cleanup.
+
 Every member of an album can react to its ready photos and comment on them; for photos in
 the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
 for members: the emoji the API accepts, the like first, and the length limit. Clients that
@@ -622,8 +663,8 @@ which is empty for memberships from before that date was stored.
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches, reactions, comments and memberships
-are removed next, then the marker. The response is 204, or 200 with
+all members at once. Its photos, files, batches, reactions, comments, favorites and
+memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
@@ -724,7 +765,7 @@ For local API development, install Node.js 22 and
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
 Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
-origin and proxies only `/api/health` and `/api/albums` routes to
+origin and proxies only `/api/health`, `/api/albums` and `/api/favorites` routes to
 `http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
@@ -769,7 +810,12 @@ same recycle bin and **Find duplicates** as the website, and chosen files are ch
 for exact copies before they are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet.
 Reactions and comments are in the photo information as on the website. While you write
-with the phone's keyboard open, the photo makes way for the comments.
+with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
+there too and open in a dialog for editing. The star is in the photo viewer and **Favorites**
+in the menu. The slideshow has the same controls as on the website; on a narrow phone, start
+it from the album or the **More** menu of the photo. It keeps the screen on while it plays,
+waits while you touch or enlarge a photo or use another app, and changes photos without
+animation when animations are off in Android's settings. Back leaves it.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.

@@ -92,6 +92,7 @@ fun AlbumScreen(
 
     val place = rememberPhotoPlace()
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
     // Only until it was shown, because a photo that the user then deletes was not a wrong link.
     var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
@@ -120,7 +121,14 @@ fun AlbumScreen(
                 tab = it
                 if (it == AlbumTab.Activity) album.activity.refresh()
             },
-            onOpen = { viewedId = it.id },
+            onOpen = {
+                startsSlideshow = false
+                viewedId = it.id
+            },
+            onSlideshow = {
+                startsSlideshow = true
+                viewedId = photos.first().id
+            },
             onTool = {
                 tool = it
                 linkedId = null
@@ -129,7 +137,7 @@ fun AlbumScreen(
         )
     } else {
         AlbumPhoto(
-            album, gallery, page.album, photos, index,
+            album, gallery, page.album, photos, index, startsSlideshow,
             onShow = {
                 viewedId = it.id
                 linkedId = null
@@ -167,6 +175,7 @@ private fun AlbumPage(
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
+    onSlideshow: () -> Unit,
     onTool: (AlbumTool) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -199,7 +208,7 @@ private fun AlbumPage(
         top = {
             DemoNotice(header)
             LinkButton(stringResource(R.string.all_albums), onBack)
-            if (page != null) Introduction(page)
+            if (page != null) Introduction(page, onSlideshow.takeIf { photos.size > 1 })
             if (album != null && canEdit) {
                 PhoneUploadButton(album, gallery)
                 UploadCheckMessage(gallery.uploadCheck, album.id)
@@ -231,7 +240,7 @@ private fun AlbumPage(
         }
         if (tab == AlbumTab.Photos) place.Follow(lines)
         val content: LazyGridScope.() -> Unit = {
-            if (album != null && tab == AlbumTab.Photos) photos(lines, album, gallery.images, load.attempt, views, selection, onOpen)
+            if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen)
             val known = activity.data
             if (album != null && tab == AlbumTab.Activity && known != null) {
                 activityEntries(known, album, photos, gallery.images, onOpen, onOlder = model::showOlderActivity)
@@ -250,7 +259,7 @@ private fun AlbumPage(
 }
 
 @Composable
-private fun Introduction(page: AlbumPage) {
+private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?) {
     PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
@@ -261,7 +270,9 @@ private fun Introduction(page: AlbumPage) {
     )
     MutedText(facts, Modifier.padding(bottom = 16.dp))
     if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 16.dp))
-    LinkButtons(GalleryLink(page.album.id))
+    LinkButtons(GalleryLink(page.album.id)) {
+        if (onSlideshow != null) LinkButton(stringResource(R.string.slideshow), onSlideshow)
+    }
 }
 
 /** The date of the album, or the best guess from its cover and files. Empty when there is nothing to guess from. */

@@ -27,30 +27,43 @@ fun AlbumPhoto(
     album: Album,
     photos: List<Photo>,
     index: Int,
+    startsSlideshow: Boolean,
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
 ) {
     val photo = photos[index]
     val canEdit = album.details?.role?.canEdit == true
+    var isDescribing by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isDating by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isDeleting by rememberSaveable(photo.id) { mutableStateOf(false) }
     val mutations = model.mutations
     val state by mutations.state.collectAsStateWithLifecycle()
     LaunchedEffect(mutations) { mutations.clear() }
+    val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
+    LaunchedEffect(gallery) { gallery.favorites.forgetProblem() }
 
     DarkSurroundings {
         PhotoViewer(
-            album, photos, index,
+            { album }, photos, index,
             images = gallery.images,
+            views = gallery.views,
             details = model::details,
             onShow, onClose,
+            onDescribe = if (photo.description?.canEdit == true) ({ isDescribing = true }) else null,
             onEditDate = if (canEdit) ({ isDating = true }) else null,
+            favorite = favorites.isFavorite(photo)?.let { isFavorite ->
+                FavoriteMark(isFavorite) { chosen ->
+                    gallery.favorites.mark(album.id, photo, chosen, onDone = { model.showFavorite(photo.id, chosen) })
+                }
+            },
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
+            startsSlideshow = startsSlideshow,
             message = {
+                FavoriteProblem(favorites.problem)
                 val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
                 val problem = state.problem
                 when {
-                    isDating || isDeleting -> Unit
+                    isDescribing || isDating || isDeleting -> Unit
                     problem != null -> MessageBox(problem.text(), palette.error, margin)
                     state.completed && state.cleanupPending -> MessageBox(stringResource(R.string.cleanup_pending), palette.warning, margin)
                 }
@@ -76,6 +89,15 @@ fun AlbumPhoto(
                     isDeleting = true
                 }
             }
+        }
+        if (isDescribing) {
+            DescriptionDialog(
+                model, photo, photos,
+                onClose = {
+                    isDescribing = false
+                    mutations.clear()
+                },
+            )
         }
         if (isDating) {
             DateDialog(

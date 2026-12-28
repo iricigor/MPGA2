@@ -2,6 +2,7 @@ import { activityDays, createActivityLog } from "./activity.ts";
 import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
+import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
 import { createResponses, responseOptions } from "./responses.ts";
 import type { PhotoResponses, ResponseOptions } from "./responses.ts";
 
@@ -45,9 +46,38 @@ export interface Photo extends PhotoDates {
   readonly digest?: string;
   /** Absent when nobody recorded it, as for the oldest photos. */
   readonly uploader?: Uploader;
+  /** What the members wrote about the photo. Absent when the service has no captions and tags. */
+  readonly caption?: string;
+  readonly tags?: readonly string[];
+  /** Counts the saved captions and tags, so that nobody overwrites a version they have not seen. */
+  readonly descriptionVersion?: number;
+  readonly canDescribe?: boolean;
+  /** Marked by the signed-in person, who alone can see it. Absent when the service has no favorites. */
+  readonly favorite?: boolean;
   readonly reactionCount?: number;
   readonly commentCount?: number;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
+}
+
+export interface Description {
+  readonly caption: string;
+  readonly tags: readonly string[];
+}
+
+/** A favorite outside its album. */
+export interface FavoritePhoto extends Photo {
+  readonly albumId: string;
+  readonly albumTitle: string;
+}
+
+/** Somebody else saved the caption or tags first; nothing was overwritten. */
+export class DescriptionConflict extends Error {
+  readonly latest: Photo;
+
+  constructor(latest: Photo) {
+    super("Someone else changed the caption or tags of this photo.");
+    this.latest = latest;
+  }
 }
 
 export interface BinnedPhoto extends Photo {
@@ -100,7 +130,7 @@ export interface Album extends AlbumDetails {
   readonly etag?: string;
 }
 
-export type Field = "title" | "date" | "name" | "email" | "role";
+export type Field = "title" | "date" | "name" | "email" | "role" | "caption" | "tags";
 
 export class ValidationError extends Error {
   readonly field: Field;
@@ -152,6 +182,14 @@ export interface GalleryStore {
   setCover(albumId: string, photoId: string): void | Promise<void>;
   /** Assigns yyyy, yyyy-mm or yyyy-mm-dd, or returns to the automatic date when empty. */
   setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void | Promise<void>;
+  /** Saves the caption and tags over the given version. Throws `DescriptionConflict` when there is a newer one. */
+  describePhoto(albumId: string, photoId: string, description: Description, version: number): Photo | Promise<Photo>;
+  setFavorite(albumId: string, photoId: string, favorite: boolean): void | Promise<void>;
+  /** The signed-in person's favorites in every album they can see, as last loaded. */
+  favorites(): readonly FavoritePhoto[];
+  loadFavorites?(): Promise<void>;
+  /** Whether the service keeps favorites; always true when absent. */
+  hasFavorites?(): boolean;
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
@@ -201,6 +239,15 @@ function cleanDetails(details: AlbumDetails): AlbumDetails {
   };
 }
 
+function cleanDescription({ caption, tags }: Description): Description {
+  const text = caption.trim();
+  if (text.length > captionLimit) throw new ValidationError("caption", `Enter a caption of up to ${captionLimit} characters.`);
+  const tidy = uniqueTags(tags.map(tidyTag).filter(Boolean));
+  if (tidy.some((tag) => tag.length > tagLength)) throw new ValidationError("tags", `Enter tags of up to ${tagLength} characters.`);
+  if (tidy.length > tagLimit) throw new ValidationError("tags", `Use at most ${tagLimit} tags.`);
+  return { caption: text, tags: tidy };
+}
+
 /** Holds gallery data in memory only; discarding the store discards the data. */
 export function createStore(signedInUser: Omit<User, "id">) {
 
@@ -226,10 +273,18 @@ export function createStore(signedInUser: Omit<User, "id">) {
     );
   }
 
-  const { responses, addSamples, forget } = createResponses(currentUser, requireAlbum, (albumId, photoId, changes) =>
-    changeAlbum(albumId, {
-      photos: requireAlbum(albumId).photos.map((photo) => photo.id === photoId ? { ...photo, ...changes } : photo),
-    }));
+  function changePhoto(albumId: string, photoId: string, change: (photo: Photo) => Partial<Photo>): Photo {
+    const { photos } = requireAlbum(albumId);
+    const photo = photos.find(({ id }) => id === photoId);
+    if (!photo) throw new Error("Photo not found in this album.");
+    const changed = { ...photo, ...change(photo) };
+    changeAlbum(albumId, { photos: photos.map((candidate) => candidate === photo ? changed : candidate) });
+    return changed;
+  }
+
+  const { responses, addSamples, forget } = createResponses(currentUser, requireAlbum, (albumId, photoId, changes) => {
+    changePhoto(albumId, photoId, () => changes);
+  });
 
   function forgetBinned(leaving: (photo: (typeof binned)[number]) => boolean): void {
     forget(binned.filter(leaving).map(({ id }) => id));
@@ -286,7 +341,10 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
-      const added = photos.map((photo) => ({ id: createDemoId(), canDelete: true, uploader, ...photo }));
+      const added = photos.map((photo) => ({
+        id: createDemoId(), canDelete: true, canDescribe: true, uploader,
+        caption: "", tags: [], descriptionVersion: 0, favorite: false, ...photo,
+      }));
       for (const { id } of added) positions.set(id, positions.size);
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
@@ -364,6 +422,21 @@ export function createStore(signedInUser: Omit<User, "id">) {
         photos: requireAlbum(albumId).photos.map((photo) => chosen.has(photo.id) ? { ...photo, date } : photo),
       });
     },
+
+    describePhoto(albumId: string, photoId: string, description: Description, version: number): Photo {
+      const clean = cleanDescription(description);
+      return changePhoto(albumId, photoId, (photo) => {
+        if (photo.descriptionVersion !== version) throw new DescriptionConflict(photo);
+        return { ...clean, descriptionVersion: version + 1 };
+      });
+    },
+
+    setFavorite(albumId: string, photoId: string, favorite: boolean): void {
+      changePhoto(albumId, photoId, () => ({ favorite }));
+    },
+
+    favorites: (): readonly FavoritePhoto[] => albums.flatMap(({ id, title, photos }) => photos
+      .filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: id, albumTitle: title }))),
 
     addUser(albumId: string, input: Omit<User, "id">): User {
       const { users } = requireAlbum(albumId);

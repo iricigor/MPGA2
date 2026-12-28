@@ -133,6 +133,9 @@ function listRows(table, filter) {
 }
 const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'`;
 
+/** Everybody's favorites have keys of this form; see favorites.js. */
+const favorites = withPrefix("f!");
+
 async function removeRows(table, filter) {
   const rows = listRows(table, filter);
   await Promise.all(Array.from({ length: 8 }, async () => {
@@ -145,13 +148,14 @@ async function removeRows(table, filter) {
 }
 
 /**
- * Removes a deleted photo's blobs, reactions and comments, then keeps an ID-only tombstone
- * so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
+ * Removes a deleted photo's blobs, reactions, comments and favorites, then keeps an ID-only
+ * tombstone so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
  */
 async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
   if (blobPrefix) await media.remove(blobPrefix);
   await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
+  await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
   await require("./activity").forgetPhoto(table, albumId, id);
   try {
     await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
@@ -204,6 +208,8 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
     await remove(row);
   });
   await each(withPrefix(batchKey(marker.id, "")), remove);
+  // After the photos, because marking one needs its row.
+  await each(`${favorites} and albumId eq '${marker.id}'`, remove);
   // After the photos: whoever responds to one meanwhile checks it again and removes their own row.
   for (const prefix of ["r", "c"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
