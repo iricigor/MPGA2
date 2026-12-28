@@ -48,13 +48,22 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
     LaunchedEffect(model) { model.members.refresh() }
     SectionHeading(stringResource(R.string.people_with_access)) {
         if (canManage) {
-            ActionButton(stringResource(R.string.add_member), { adding = true }, isPrimary = true, enabled = !mutation.busy)
+            // One item of the heading, so that both buttons move below it together.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Narrow enough for a row on a phone that is 360 dp wide.
+                val sidePadding = if (managed.size > 1) 12.dp else 18.dp
+                ActionButton(
+                    stringResource(R.string.add_member), { adding = true },
+                    isPrimary = true, enabled = !mutation.busy, sidePadding = sidePadding,
+                )
+                if (managed.size > 1) {
+                    ActionButton(
+                        stringResource(R.string.add_to_albums), { inviting = true },
+                        enabled = !mutation.busy, sidePadding = sidePadding,
+                    )
+                }
+            }
         }
-    }
-    if (canManage && managed.size > 1) {
-        ActionButton(
-            stringResource(R.string.add_to_albums), { inviting = true }, Modifier.padding(bottom = 8.dp), enabled = !mutation.busy,
-        )
     }
     MutedText(stringResource(R.string.members_notice), Modifier.padding(bottom = 8.dp))
     members.problem?.let {

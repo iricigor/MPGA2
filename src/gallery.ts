@@ -2165,6 +2165,21 @@ export function startGallery(
       return el("li", {}, details, select, copy, remove);
     }
 
+    const managed = canManage ? store.albums().filter((candidate) => !store.persistent || candidate.role === "Admin") : [];
+    const several = el("button", {
+      type: "button", className: "button",
+      onclick: () => openInviteDialog({
+        store, albums: managed, albumId: album.id, openDialog, announce,
+        draft: { name: name.value, email: email.value, role: role.value as Role },
+        onAdded: () => {
+          if (!active || !form.isConnected) return;
+          name.value = "";
+          email.value = "";
+          role.value = "Reader";
+          renderList();
+        },
+      }),
+    }, "Add to several albums…");
     const form = el(
       "form",
       {
@@ -2196,24 +2211,11 @@ export function startGallery(
       field("Email", email),
       field("Name (optional)", name),
       field("Role", role),
-      el("button", { type: "submit", className: "button primary" }, "Give access"),
+      el("div", { className: "user-form-actions" },
+        el("button", { type: "submit", className: "button primary" }, "Give access"),
+        ...(managed.length > 1 ? [several] : [])),
       error,
     );
-    const managed = canManage ? store.albums().filter((candidate) => !store.persistent || candidate.role === "Admin") : [];
-    const several = el("button", {
-      type: "button", className: "button",
-      onclick: () => openInviteDialog({
-        store, albums: managed, albumId: album.id, openDialog, announce,
-        draft: { name: name.value, email: email.value, role: role.value as Role },
-        onAdded: () => {
-          if (!active || !form.isConnected) return;
-          name.value = "";
-          email.value = "";
-          role.value = "Reader";
-          renderList();
-        },
-      }),
-    }, "Add to several albums…");
 
     renderList();
     return [
@@ -2222,8 +2224,7 @@ export function startGallery(
         el("p", { className: "muted" },
           "They get access after signing in with this email address. " +
           "Galleb sends no email and creates no account: copy the message next to their name and send it yourself."),
-        form,
-        ...(managed.length > 1 ? [several] : []))] : []),
+        form)] : []),
       el("section", {},
         el("h2", {}, "People with access"),
         list,

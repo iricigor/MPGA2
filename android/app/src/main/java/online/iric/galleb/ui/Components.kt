@@ -128,7 +128,8 @@ fun ActionButton(
     isPrimary: Boolean = false,
     enabled: Boolean = true,
     @DrawableRes icon: Int? = null,
-) = BorderedButton(text, onClick, modifier, isPrimary, sidePadding = 18.dp, FontWeight.SemiBold, enabled, icon)
+    sidePadding: Dp = 18.dp,
+) = BorderedButton(text, onClick, modifier, isPrimary, sidePadding, FontWeight.SemiBold, enabled, icon)
 
 /** The lighter button of the photo viewer. */
 @Composable

@@ -33,6 +33,35 @@ test("in the demo a person is added with only an email address", async ({ page }
   await expect(ivo.getByText("ivo@example.com")).toHaveCount(1);
   await expect(ivo.getByRole("button", { name: "Cancel invitation for ivo@example.com" })).toBeVisible();
   await expect(page.getByLabel("Email")).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("both buttons for adding a person share a row, and wrap where they do not fit", async ({ page }, testInfo) => {
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await page.locator(".gallery-content").getByRole("button", { name: "Sample weekend" }).click();
+  await openPeople(page);
+  await page.getByLabel("Email").press("Enter");
+  const give = page.getByRole("button", { name: "Give access" });
+  const several = page.getByRole("button", { name: "Add to several albums…" });
+  const alert = page.locator(".user-form").getByRole("alert");
+  await expect(alert).not.toHaveText("");
+
+  for (const [width, textSize, sameRow] of [
+    [1920, 100, true], [1280, 100, true], [960, 100, true], [721, 100, true], [412, 100, true], [320, 100, false], [320, 200, false],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate((size) => { document.documentElement.style.fontSize = `${size}%`; }, textSize);
+    await several.scrollIntoViewIfNeeded();
+    const [first, second, message] = await Promise.all([give, several, alert].map(async (item) => (await item.boundingBox())!));
+    const label = `${width}px, text ${textSize}%`;
+    if (sameRow) expect(second!.y, label).toBe(first!.y);
+    else expect(second!.y, label).toBeGreaterThanOrEqual(first!.y + first!.height);
+    expect(second!.x + second!.width, label).toBeLessThanOrEqual(width);
+    expect(message!.y - second!.y - second!.height, label).toBeLessThanOrEqual(16);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), label).toBe(width);
+    await page.screenshot({ path: testInfo.outputPath(`row-${width}-${textSize}.png`) });
+  }
 });
 
 for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
