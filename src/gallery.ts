@@ -1,4 +1,5 @@
 import "./gallery.css";
+import "./faces.css";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
@@ -7,6 +8,10 @@ import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
+import { createFacePanel } from "./face-panel";
+import { personGone } from "./faces";
+import type { Person, PersonPhotos } from "./faces";
+import { facesView, mergeDialog, photoTotal, removalEffect, renameDialog } from "./faces-view";
 import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { icon } from "./icons";
@@ -32,7 +37,8 @@ type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
   | { name: "users"; albumId: string }
-  | { name: "activity" | "details" | "bin" | "duplicates"; albumId: string }
+  | { name: "activity" | "details" | "bin" | "duplicates" | "faces"; albumId: string }
+  | { name: "face"; albumId: string; personId: string; photoId?: string }
   | { name: "favorites"; photoId?: string }
   | { name: "storage" };
 
@@ -47,7 +53,7 @@ function albumIdOf(view: View): string {
 function addressOfView(view: View): string {
   if (view.name === "favorites") return favoritesAddress;
   const albumId = albumIdOf(view);
-  return albumId ? addressOf({ albumId, photoId: view.name === "album" ? view.photoId : undefined }) : "/";
+  return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }) : "/";
 }
 
 /** The view at the current address. Its history entry knows more, such as which page of the album was open. */
@@ -115,6 +121,12 @@ export function startGallery(
   const commentDrafts = new Map<string, string>();
   /** Which copies to keep, as chosen on the duplicates page. */
   const keptCopies = new Set<string>();
+  /** The people tagged in the album, for its Faces page. */
+  let people: readonly Person[] = [];
+  /** Whose photos are shown. Nobody, if the person is gone. */
+  let person: PersonPhotos | undefined;
+  /** People were tagged in a photo while it was open. */
+  let facesChanged = false;
   /** A month chosen in the sidebar while another page was open. */
   let pendingPeriod: string | undefined;
   /** The address leads to a photo that this album does not have, or not any more. */
@@ -193,6 +205,7 @@ export function startGallery(
   async function show(next: View): Promise<void> {
     const current = ++navigation;
     const sameAlbum = albumIdOf(next) !== "" && albumIdOf(next) === albumIdOf(view) && content.querySelector("h1") !== null;
+    const leftPersonId = sameAlbum && next.name === "faces" && view.name === "face" ? view.personId : "";
     view = next;
     closeDialogs();
     if (store.persistent) {
@@ -214,6 +227,7 @@ export function startGallery(
           const opened = store.album(albumIdOf(next));
           if (next.name === "bin" && opened && mayEdit(opened)) await store.loadBin?.(next.albumId);
           if (next.name === "activity" && opened?.activityDays) await store.loadActivity?.(next.albumId);
+          await loadFaces(next);
         }
       } catch (reason) {
         if (!active || current !== navigation) return;
@@ -232,7 +246,7 @@ export function startGallery(
         );
         return;
       }
-    }
+    } else if (next.name === "faces" || next.name === "face") await loadFaces(next);
     if (!active || current !== navigation) return;
     announce("");
     const album = store.album(albumIdOf(next));
@@ -240,7 +254,9 @@ export function startGallery(
       !album.photos.some(({ id }) => id === next.photoId);
     render();
     const tab = sameAlbum && content.querySelector<HTMLElement>('.tabs [aria-current="page"]');
-    if (tab) tab.focus();
+    const leftPerson = leftPersonId && content.querySelector<HTMLElement>(`[data-person-id="${leftPersonId}"]`);
+    if (leftPerson) leftPerson.focus();
+    else if (tab) tab.focus();
     else {
       window.scrollTo(0, 0);
       content.querySelector<HTMLElement>("h1")?.focus();
@@ -251,6 +267,13 @@ export function startGallery(
       (photoGrid ?? albumsPage)?.jump(period);
     }
     if (next.name === "album" && next.photoId) openViewer(next.id, next.photoId);
+    if (next.name === "face" && next.photoId) {
+      if (person && album && photosOfPerson(album).some(({ id }) => id === next.photoId)) openViewer(next.albumId, next.photoId, false, person);
+      else {
+        view = { name: "face", albumId: next.albumId, personId: next.personId };
+        history.replaceState(view, "", addressOfView(view));
+      }
+    }
     if (next.name === "favorites" && next.photoId) openFavorite(next.photoId);
     if (next.name === "albums" || next.name === "profile") void loadCoverDates();
     if (next.name === "activity" && album?.activityDays) void markActivitySeen(next.albumId);
@@ -278,6 +301,29 @@ export function startGallery(
       if (store.album(id)) throw reason;
     }
   }
+
+  /** Reads what the pages about tagged people show. */
+  async function loadFaces(next: View): Promise<void> {
+    const current = navigation;
+    const album = store.album(albumIdOf(next));
+    if (!album?.faces || album.role === null) return;
+    if (next.name === "faces") {
+      const found = await store.faces.people(next.albumId);
+      if (current === navigation) people = found;
+    } else if (next.name === "face") {
+      const found = await store.faces.person(next.albumId, next.personId).catch((reason: unknown) => {
+        if (reason instanceof Error && reason.message === personGone) return undefined;
+        throw reason;
+      });
+      if (current === navigation) person = found;
+    }
+  }
+
+  const photosOfPerson = (album: Album): readonly Photo[] =>
+    album.photos.filter(({ id }) => person?.photoIds.includes(id));
+
+  /** Whether the page lists photos of this album, which a change of a photo can affect. */
+  const listsPhotosOf = (albumId: string) => (view.name === "album" || view.name === "face") && albumIdOf(view) === albumId;
 
   /** Undated albums take their place in time once the dates of their covers are known. */
   async function loadCoverDates(): Promise<void> {
@@ -370,6 +416,13 @@ export function startGallery(
       setContent(...albumHeader(album, "users"), ...usersView(album));
     } else if (view.name === "activity" && album.activityDays) {
       setContent(...albumHeader(album, "activity"), ...activityPage(album));
+    } else if (view.name === "faces" && album.faces) {
+      setContent(...albumHeader(album, "faces"), ...facesView({
+        photos: album.photos, people, canTag: mayEdit(album), load: thumbnails.add,
+        onOpen: (personId) => navigate({ name: "face", albumId: album.id, personId }),
+      }));
+    } else if (view.name === "face" && album.faces) {
+      showPerson(album);
     } else if (view.name === "bin" && mayEdit(album)) {
       setContent(...binPage(album));
     } else if (view.name === "duplicates" && mayEdit(album)) {
@@ -391,7 +444,7 @@ export function startGallery(
     const album = store.album(albumIdOf(view));
     const member = album && album.role !== null ? album : undefined;
     const albums = memberAlbums();
-    const periods = member ? byPeriod(member.photos, (photo) => photoDate(photo, member))
+    const periods = member ? byPeriod(view.name === "face" ? photosOfPerson(member) : member.photos, (photo) => photoDate(photo, member))
       : view.name === "favorites" ? byPeriod(store.favorites(), favoriteDate)
       : album ? [] : byPeriod(albums, albumDate, true);
     shell.update({
@@ -406,7 +459,7 @@ export function startGallery(
 
   function openPeriod(key: string): void {
     const id = albumIdOf(view);
-    if (id ? view.name === "album" && !photoMissing : view.name === "albums" || view.name === "favorites") {
+    if (id ? view.name === "face" || view.name === "album" && !photoMissing : view.name === "albums" || view.name === "favorites") {
       (photoGrid ?? albumsPage)?.jump(key);
       return;
     }
@@ -710,7 +763,7 @@ export function startGallery(
       const result = await store.deletePhoto(album.id, photo.id);
       if (!active) return;
       // The dialog may already be closed, but the grid must still lose the photo.
-      if (view.name === "album" && view.id === album.id) render();
+      if (listsPhotosOf(album.id)) render();
       announce(album.binDays ? `"${photo.name}" moved to the recycle bin.` : deletedMessage(`"${photo.name}"`, result));
       dialog.close();
       onDeleted();
@@ -878,7 +931,7 @@ export function startGallery(
   }
 
   /** The title, facts and tabs shared by the pages of one album. */
-  function albumHeader(album: Album, page: "album" | "users" | "activity" | "details", ...actions: Child[]): Node[] {
+  function albumHeader(album: Album, page: "album" | "faces" | "users" | "activity" | "details", ...actions: Child[]): Node[] {
     const tab = (label: string, name: typeof page, ...marks: Child[]) => {
       const button = el("button", {
         type: "button",
@@ -890,7 +943,7 @@ export function startGallery(
       return button;
     };
     const tabs = el("nav", { className: "tabs" },
-      tab("Photos", "album"), tab("People", "users"),
+      tab("Photos", "album"), ...(album.faces ? [tab("Faces", "faces")] : []), tab("People", "users"),
       ...(album.activityDays ? [tab("Activity", "activity", ...(page === "activity" ? [] : activityMark(album)))] : []),
       tab("Details", "details"));
     tabs.setAttribute("aria-label", "Album pages");
@@ -1010,6 +1063,131 @@ export function startGallery(
     photoGrid = grid;
   }
 
+  /** The photos of one tagged person. */
+  function showPerson(album: Album): void {
+    const shown = person;
+    if (!shown) {
+      setContent(backButton("Faces", { name: "faces", albumId: album.id }), pageHeader("Person not found"),
+        el("p", { className: "empty-state" }, `${personGone} Their name may have been removed from all photos or merged with another one.`));
+      return;
+    }
+    const photos = photosOfPerson(album);
+    const dateOf = (photo: Photo) => photoDate(photo, album);
+    const open = (photoId: string, slideshow = false) => {
+      view = { name: "face", albumId: album.id, personId: shown.id, photoId };
+      history.pushState(view, "", addressOfView(view));
+      openViewer(album.id, photoId, slideshow, shown);
+    };
+    const action = (label: string, onclick: () => void, danger = false) =>
+      el("button", { type: "button", className: `button${danger ? " danger" : ""}`, onclick }, label);
+    const header = [
+      backButton("Faces", { name: "faces", albumId: album.id }),
+      pageHeader(shown.name, el("div", { className: "page-actions" },
+        ...slideshowButton(byPeriod(photos, dateOf), open),
+        ...(isAdmin(album) ? [
+          action("Rename", () => openDialog(renamePerson(album, shown))),
+          action("Merge", () => void askAboutPerson(album, shown.id, mergePerson)),
+          action("Delete", () => void askAboutPerson(album, shown.id, deletePerson), true),
+        ] : []))),
+      el("p", { className: "muted album-facts" }, joinDetails(photoTotal(photos.length), album.title)),
+    ];
+    if (!photos.length) {
+      setContent(...header, el("p", { className: "empty-state" }, "All photos of this person are in the recycle bin."));
+      return;
+    }
+    const grid = createPhotoGrid({
+      photos,
+      dateOf,
+      canEdit: false,
+      selection: { active: false, ids: new Set(), promptDismissed: true },
+      load: thumbnails.add,
+      onOpen: open,
+      onChangeDate: () => {},
+      onPeriod: (key) => shell.setPeriod(key),
+    });
+    setContent(...header, grid.element);
+    photoGrid = grid;
+  }
+
+  const isPersonPage = (personId: string) => active && view.name === "face" && view.personId === personId;
+
+  function renamePerson(album: Album, { id, name }: PersonPhotos): HTMLDialogElement {
+    const dialog = renameDialog(name, album.faces!.nameLength, async (changed) => {
+      const renamed = await store.faces.rename(album.id, id, changed);
+      if (!isPersonPage(id)) return;
+      person = renamed;
+      render();
+      dialog.close();
+      content.querySelector<HTMLElement>("h1")?.focus();
+      announce(`“${name}” is now called “${renamed.name}”.`);
+    });
+    return dialog;
+  }
+
+  let askingAboutPerson = false;
+  /** Opens a question that has to say how many photos are affected at this moment. */
+  async function askAboutPerson(
+    album: Album, personId: string, question: (album: Album, person: PersonPhotos, others: readonly Person[]) => HTMLDialogElement | undefined,
+  ): Promise<void> {
+    if (askingAboutPerson) return;
+    askingAboutPerson = true;
+    const current = navigation;
+    try {
+      const [found, everybody] = await Promise.all([store.faces.person(album.id, personId), store.faces.people(album.id)]);
+      if (current !== navigation || !isPersonPage(personId)) return;
+      const dialog = question(album, found, everybody.filter(({ id }) => id !== personId));
+      if (dialog) openDialog(dialog);
+      else announce("There is nobody else in the photos of this album.");
+    } catch (reason) {
+      if (current !== navigation || !isPersonPage(personId)) return;
+      if (reason instanceof Error && reason.message === personGone) void show(view);
+      else announce(reason instanceof Error ? reason.message : "The person could not be loaded.", true);
+    } finally {
+      askingAboutPerson = false;
+    }
+  }
+
+  /** The person of this page is gone, so another page takes its place. */
+  async function replacePerson(personId: string, dialog: HTMLDialogElement, next: View, message: string): Promise<void> {
+    dialog.close();
+    if (!isPersonPage(personId)) return;
+    history.replaceState(next, "", addressOfView(next));
+    await show(next);
+    if (active && view === next) announce(message);
+  }
+
+  function mergePerson(album: Album, merged: PersonPhotos, others: readonly Person[]): HTMLDialogElement | undefined {
+    if (!others.length) return undefined;
+    const dialog = mergeDialog({
+      person: merged, others, photos: album.photos, withBin: Boolean(album.binDays), load: thumbnails.add,
+      merge: async (into) => {
+        await store.faces.merge(album.id, merged.id, into.id);
+        await replacePerson(merged.id, dialog, { name: "face", albumId: album.id, personId: into.id }, `“${merged.name}” is now “${into.name}”.`);
+      },
+    });
+    return dialog;
+  }
+
+  const deletePerson = (album: Album, deleted: PersonPhotos): HTMLDialogElement =>
+    deletionDialog("Delete person", el("p", {}, removalEffect(deleted, Boolean(album.binDays))), async (dialog) => {
+      await store.faces.remove(album.id, deleted.id);
+      await replacePerson(deleted.id, dialog, { name: "faces", albumId: album.id }, `“${deleted.name}” was removed from the photos.`);
+    });
+
+  /** Shows a person's page again after people were tagged in the photo that was open. */
+  async function refreshPerson(photoId: string): Promise<void> {
+    const current = navigation;
+    try {
+      await loadFaces(view);
+    } catch (reason) {
+      if (active && current === navigation) announce(reason instanceof Error ? reason.message : "The person could not be loaded.", true);
+      return;
+    }
+    if (!active || current !== navigation || container.querySelector("dialog")) return;
+    render();
+    (content.querySelector<HTMLElement>(`[data-photo-id="${photoId}"]`) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+  }
+
   /** Asks for one date for all given photos. */
   function changeDates(albumId: string, photoIds: readonly string[], onSaved?: () => void): void {
     const album = store.album(albumId);
@@ -1030,7 +1208,7 @@ export function startGallery(
           selection.active = false;
           selection.ids.clear();
         }
-        if (view.name === "album" && view.id === albumId) render();
+        if (listsPhotosOf(albumId)) render();
         dialog.close();
         announce(`${date ? "Date saved" : "Automatic date restored"} for ${count(photos.length, "photo")}.`);
         if (onSaved) onSaved();
@@ -1117,26 +1295,41 @@ export function startGallery(
     if (slideshow) viewer.startSlideshow();
   }
 
-  function openViewer(albumId: string, photoId: string, slideshow = false): void {
-    // The same order as the page behind it.
+  /** Shows the photos of an album, or only those of somebody who is tagged there. */
+  function openViewer(albumId: string, photoId: string, slideshow = false, of?: PersonPhotos): void {
+    // The same order as the page behind it. A photo that loses the person stays until the viewer closes.
     const photos = () => {
       const album = store.album(albumId);
-      return album ? byPeriod(album.photos, (photo) => photoDate(photo, album)).flatMap(({ items }) => items) : [];
+      const listed = album?.photos.filter(({ id }) => !of || of.photoIds.includes(id)) ?? [];
+      return album ? byPeriod(listed, (photo) => photoDate(photo, album)).flatMap(({ items }) => items) : [];
     };
     if (!photos().some((photo) => photo.id === photoId)) {
       return;
     }
     const canEdit = mayEdit(store.album(albumId));
     const responseOptions = store.album(albumId)?.responses;
+    const faceOptions = store.album(albumId)?.faces;
+    facesChanged = false;
     const viewer = createPhotoViewer({
       photos,
-      albumTitle: () => store.album(albumId)?.title ?? "",
+      collection: of && `Photos of ${of.name}`,
+      albumTitle: () => joinDetails(of?.name ?? "", store.album(albumId)?.title ?? ""),
       dateOf: (photo) => {
         const album = store.album(albumId);
         return album && photoDate(photo, album);
       },
       onEditDate: canEdit ? (photo, onSaved) => changeDates(albumId, [photo.id], onSaved) : undefined,
       privacyNote: store.persistent ? "Album members can see the original and its GPS details." : undefined,
+      faces: faceOptions && createFacePanel({
+        options: faceOptions,
+        faces: store.faces,
+        albumId,
+        onOpenPerson: (personId) => {
+          if (personId === of?.id) viewer.dialog.close();
+          else navigate({ name: "face", albumId, personId });
+        },
+        onChange: () => { facesChanged = true; },
+      }),
       responses: responseOptions && createResponsesPanel({
         options: responseOptions,
         responses: store.responses,
@@ -1172,7 +1365,7 @@ export function startGallery(
       knownTags: () => tagsOf(store.album(albumId)?.photos ?? []),
       onDescribe: async ({ id }, description, version) => store.describePhoto(albumId, id, description, version),
       onShow: (shownId) => {
-        view = { name: "album", id: albumId, photoId: shownId };
+        view = of ? { name: "face", albumId, personId: of.id, photoId: shownId } : { name: "album", id: albumId, photoId: shownId };
         history.replaceState(view, "", addressOfView(view));
       },
       onCopyLink: async (shownId) => (await copyLink({ albumId, photoId: shownId })).message,
@@ -1454,6 +1647,7 @@ export function startGallery(
     // The viewer opens over the photos or over the activity, unless a change has replaced that page.
     const behind = content.querySelector(".activity-list") ? "activity" : "album";
     const samePage = view.name === "album" ? next.name === behind && albumIdOf(next) === view.id
+      : view.name === "face" ? next.name === "face" && next.personId === view.personId
       : view.name === "favorites" && next.name === "favorites";
     const closedPhotoId =
       container.querySelector("dialog.viewer") !== null && samePage && "photoId" in view && !("photoId" in next && next.photoId)
@@ -1470,6 +1664,7 @@ export function startGallery(
     if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
     (content.querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`) ??
       content.querySelector<HTMLElement>("h1"))?.focus();
+    if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
   }
 
   const notice = el("p", { className: "session-notice", hidden: true },

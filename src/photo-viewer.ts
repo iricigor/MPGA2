@@ -1,5 +1,6 @@
 import { createDescriptionPanel } from "./description-panel";
 import { el } from "./dom";
+import type { FacePanel } from "./face-panel";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
 import { loadMedia } from "./media";
@@ -42,6 +43,8 @@ interface ViewerOptions {
   onClose: () => void;
   /** Shown under the photo information. */
   privacyNote?: string;
+  /** The people in the photo. Omitted where they cannot be tagged. */
+  faces?: FacePanel;
   /** What members say about the photo, at the end of the panel. `show` gets nothing while the panel is closed. */
   responses?: { element: HTMLElement; show: (photo: Photo | undefined) => void };
 }
@@ -74,6 +77,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
   const { button: slideshowButton } = tool("Slideshow", "slideshow", () => startSlideshow());
   const { button: linkButton } = tool("Copy link", "link", () => void copyLink());
   const { button: informationButton } = tool("Info", "info", () => {
+    if (!panel.hidden && !mayLeaveFaces()) return;
     information.value = panel.hidden ? "open" : "closed";
     showPanel(panel.hidden);
   });
@@ -144,6 +148,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
   const panel = el("aside", { className: "viewer-panel", hidden: true },
     el("h2", {}, "Photo information"),
     description.element,
+    ...(options.faces ? [options.faces.element] : []),
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
@@ -274,8 +279,16 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
 
   /** Keeps an unsaved caption on screen instead of losing it. */
   function mayLeave(): boolean {
-    if (description.release()) return true;
-    showNotice("Save or cancel the caption and tags first.");
+    if (!description.release()) {
+      showNotice("Save or cancel the caption and tags first.");
+      return false;
+    }
+    return mayLeaveFaces();
+  }
+
+  function mayLeaveFaces(): boolean {
+    if (options.faces?.release() ?? true) return true;
+    showNotice("Save or cancel the person first.");
     return false;
   }
 
@@ -354,6 +367,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     else image.src = photo.url;
     slideshow.photoShown(image);
     previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
+    options.faces?.placeOver(image, previous.hidden);
     showCover();
     showStrip();
     void showProperties();
@@ -388,6 +402,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     // A slideshow hides the panel, so nothing is loaded for photos that only pass by.
     const isShown = !panel.hidden && !slideshow.active;
     options.responses?.show(isShown ? photo : undefined);
+    options.faces?.show(isShown ? photo : undefined);
     if (!isShown || !photo) return;
     const outdated = () => read !== latestRead || panel.hidden;
     properties.replaceChildren(el("p", { className: "muted" }, "Reading details…"));
@@ -480,7 +495,8 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     className: "viewer-stage",
     onpointerdown: (event) => {
       const zoomed = (window.visualViewport?.scale ?? 1) > 1;
-      swipe = event.pointerType === "touch" && event.isPrimary && !zoomed ? { x: event.clientX, y: event.clientY } : undefined;
+      const drawing = options.faces?.editing && !immersive;
+      swipe = event.pointerType === "touch" && event.isPrimary && !zoomed && !drawing ? { x: event.clientX, y: event.clientY } : undefined;
     },
     onpointercancel: () => { swipe = undefined; },
     onpointerup: (event) => {
@@ -490,7 +506,7 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
       swipe = undefined;
       if (Math.abs(across) > 50 && Math.abs(across) > 1.5 * Math.abs(down)) move(across < 0 ? 1 : -1);
     },
-  }, image, exitButton, previous, next,
+  }, image, ...(options.faces ? [options.faces.layer] : []), exitButton, previous, next,
   el("div", { className: "viewer-foot" }, stageMessage, notice, showCaption, slideshow.controls));
 
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
@@ -499,28 +515,26 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
   frame.addEventListener("focusin", wake);
 
+  /** Closes what is open inside the viewer, one thing at a time. */
+  function escape(): boolean {
+    if (immersive) leaveFullScreen();
+    else if (description.editing) description.close();
+    else return options.faces?.escape() ?? false;
+    return true;
+  }
+
   const dialog = el(
     "dialog",
     {
       className: "viewer",
       onclose: options.onClose,
-      oncancel: (event) => {
-        if (immersive) {
-          event.preventDefault();
-          leaveFullScreen();
-        } else if (description.editing) {
-          event.preventDefault();
-          description.close();
-        }
-      },
+      oncancel: (event) => { if (escape()) event.preventDefault(); },
       onkeydown: (event) => {
         wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "Escape" && !event.defaultPrevented && (immersive || description.editing)) {
+        if (event.key === "Escape" && !event.defaultPrevented && escape()) {
           event.preventDefault();
-          if (immersive) leaveFullScreen();
-          else description.close();
           return;
         }
         const control = event.target instanceof Element ? event.target.closest("button, input, textarea, select") : null;
@@ -547,7 +561,9 @@ export function createPhotoViewer(options: ViewerOptions): { dialog: HTMLDialogE
     immersive = false;
     thumbnails.clear();
     options.responses?.show(undefined);
+    options.faces?.show(undefined);
   });
+  options.faces?.attach({ stage, mayLeave, move });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
   return { dialog, startSlideshow };
