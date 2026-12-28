@@ -1,5 +1,7 @@
 package online.iric.galleb
 
+import android.content.pm.PackageManager
+import android.system.Os
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -65,6 +67,14 @@ class DeviceRecognitionTest {
         )
         val found = scan(names.map { name -> app.assets.open("sprite-fright/$name.webp").use { it.readBytes() } })
         assertEquals(listOf(2, 1, 1, 1, 5, 3, 2, 3), found.map { it.size })
+    }
+
+    /** ONNX Runtime reports to Microsoft unless both are in place. A new version could change how it starts. */
+    @Test
+    fun theRuntimeReportsNothing() {
+        val providers = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PROVIDERS).providers.orEmpty()
+        assertEquals(emptyList<String>(), providers.map { it.name }.filter { it.startsWith("ai.onnxruntime") })
+        assertEquals("1", Os.getenv("ORT_DISABLE_TELEMETRY"))
     }
 
     private fun scan(pictures: List<ByteArray>): List<List<ScannedFace>> = runBlocking {

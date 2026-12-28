@@ -212,9 +212,9 @@ not edit your account or change any role.
   **Faces** then shows similar faces together, so that one name tags all of them, and marks
   every guess with a question mark, as in **Mira?**. Confirm it, reject it or give another
   name, for a group or for one face; a rejected guess does not come back, and names that
-  people gave are never replaced. Readers see only confirmed names. Turning it off deletes
-  all face data of the album and keeps the names. Without a suitable browser or phone, tagging
-  by hand works as before.
+  people gave are never replaced. Contributors do this in the photos they uploaded, Admins in
+  all. Readers see only confirmed names. Turning it off deletes all face data of the album and
+  keeps the names. Without a suitable browser or phone, tagging by hand works as before.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
   follow your account to other devices, and are together on the **Favorites** page, across
   albums. A photo leaves the page when you lose access to its album or it is deleted, and
@@ -907,8 +907,10 @@ names belong to one album.
 Members' devices find the faces and calculate the face data; the API only stores the results.
 Albums return `recognition`, `{version,on}`, for members, and clients that do not receive it
 hide the feature. Everything else is for Admins and Contributors, checked on every request:
-Readers get 403, and face data is never logged or sent anywhere else. While recognition is off,
-these routes answer 409 with `code: "recognition_off"`.
+Readers get 403, and face data is never logged or sent anywhere else. Contributors get the face
+data of all scanned photos, to recognize the people in theirs, but scan, name and reject faces only
+in photos they uploaded. While recognition is off, these routes answer 409 with
+`code: "recognition_off"`.
 
 - **Rows:** `d!!{albumId}` exists while recognition is on or its data is being deleted.
   `d!{albumId}!{photoId}!scan` marks a scanned photo, and `d!{albumId}!{photoId}!{faceId}` holds
@@ -1189,6 +1191,9 @@ below for production accounts and data.
 Face recognition needs ONNX Runtime, which adds about 14 MB for each processor type. Debug
 builds contain it for `arm64-v8a` and `x86_64`, the emulator's; releases only for `arm64-v8a`. On
 other phones the app says that the device cannot recognize faces, and everything else works.
+ONNX Runtime for Android would report the device and its use to Microsoft. The app prevents that:
+the manifest removes `TelemetryInitializer`, and `DeviceFaces` sets `ORT_DISABLE_TELEMETRY`. Check
+both when you update it; `DeviceRecognitionTest` does too. The website's build has no such reports.
 The unit tests use the models in `public/recognition/` or download them.
 
 Building needs JDK 17 or later and the Android SDK with platform 37.2

@@ -147,6 +147,7 @@ val copyNotices = tasks.register<CopyNotices>("copyNotices") {
 
 tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.layout.projectDirectory.dir("../recognition/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
+    environment("ORT_DISABLE_TELEMETRY", "1")
 }
 
 androidComponents {

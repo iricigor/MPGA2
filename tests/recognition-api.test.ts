@@ -326,7 +326,7 @@ test("an interrupted removal blocks scans until the cleanup has finished it", { 
   await scan(ada, photo, [{ area: left, data: data(1) }]);
   const remove = (name: string) => new Proxy(table, { get: (target, key) => key === "deleteEntity" ||
     (key === "submitTransaction") ? async (changes: any) => {
-      if (key === "submitTransaction" && changes[0][0] !== "delete") return target.submitTransaction(changes);
+      if (key === "submitTransaction" && !changes.some(([kind]: [string]) => kind === "delete")) return target.submitTransaction(changes);
       throw new Error(name);
     } : typeof target[key] === "function" ? target[key].bind(target) : target[key] });
   const answer = await turn(false, { store: remove("offline") });
@@ -344,6 +344,30 @@ test("an interrupted removal blocks scans until the cleanup has finished it", { 
   await sweep(table, media);
   assert.deepEqual((await rows()).map(({ photoId }) => photoId).filter(Boolean), [photo, photo]);
   assert.equal((await read()).items.length, 1);
+});
+
+test("a removal that is still running spares an album that was turned on again", { timeout: 60_000 }, async (t) => {
+  const { table, turn, scan, read, rows } = await gallery(t);
+  for (const step of ["submitTransaction", "deleteEntity"]) {
+    await turn(true);
+    // Without faces, a scan has only the row that the same photo gets again after the next scan.
+    await scan(ada, photo, []);
+    let overtaken = false;
+    const slow = new Proxy(table, { get: (target, key) => key === step ? async (...values: any[]) => {
+      if (!overtaken && (key === "deleteEntity" || values[0].some(([kind]: [string]) => kind === "delete"))) {
+        overtaken = true;
+        await turn(false);
+        assert.equal((await turn(true)).status, 200);
+        assert.equal((await scan(ada, photo, [])).status, 200);
+      }
+      return target[key](...values);
+    } : typeof target[key] === "function" ? target[key].bind(target) : target[key] });
+    const answer = await turn(false, { store: slow });
+    assert.deepEqual([overtaken, answer.jsonBody.album.recognition.on], [true, true], step);
+    assert.deepEqual((await read()).items.map(({ photoId }: any) => photoId), [photo], step);
+    assert.equal((await scan(ada, third, [])).status, 200, step);
+    assert.deepEqual([(await turn(false)).jsonBody.album.recognition.on, await rows()], [false, []], step);
+  }
 });
 
 test("large albums are read in parts that never split a photo", { timeout: 60_000 }, async (t) => {

@@ -4,6 +4,7 @@ import ai.onnxruntime.OrtException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.system.Os
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 import kotlin.math.max
@@ -15,6 +16,11 @@ private const val LONGEST_SIDE = 2048
 
 /** Finds and reads faces on this device. No picture leaves it. */
 class DeviceFaces(private val files: RecognitionFiles) : FaceReading {
+    init {
+        // ONNX Runtime reads this when it loads. Otherwise it may report the device and its use to Microsoft.
+        Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
+    }
+
     override suspend fun isPossible() = withContext(Dispatchers.Default) { hasRuntime() }
 
     override suspend fun missingBytes() = files.missingBytes()

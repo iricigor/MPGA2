@@ -114,11 +114,27 @@ async function removeFaces(table, filter, deadline = Infinity) {
 const readSwitch = (table, albumId) => table.getEntity(partitionKey, switchKey(albumId))
   .catch((error) => { ignore(404)(error); return undefined; });
 
-/** Deletes the face data of an album whose recognition was turned off. Returns false if time ran out. */
-async function finishRemoval(table, albumId, deadline) {
-  if (!await removeFaces(table, withPrefix(albumPrefix(albumId)), deadline)) return false;
-  await table.deleteEntity(partitionKey, switchKey(albumId)).catch(ignore(404));
-  return true;
+/**
+ * Deletes the face data of an album whose recognition was turned off. Returns false if time ran out.
+ * Another request can finish the same removal first and turn recognition on again. Its data must stay,
+ * so every step also requires that the switch is unchanged, as a scan does.
+ */
+async function finishRemoval(table, albumId, deadline = Infinity) {
+  while (Date.now() <= deadline) {
+    const row = await readSwitch(table, albumId);
+    if (row?.state !== "removing") return true;
+    let faces = [];
+    for await (const page of listRows(table, withPrefix(albumPrefix(albumId))).byPage({ maxPageSize: 99 })) {
+      faces = page;
+      if (faces.length) break;
+    }
+    const step = faces.length
+      ? table.submitTransaction([["update", { partitionKey, rowKey: row.rowKey }, "Merge", { etag: row.etag }],
+        ...faces.map(({ rowKey }) => ["delete", { partitionKey, rowKey }])])
+      : table.deleteEntity(partitionKey, row.rowKey, { etag: row.etag });
+    await step.catch(ignore(404, 409, 412));
+  }
+  return false;
 }
 
 /** For photos that are deleted for good or moved to another album. */
