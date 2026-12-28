@@ -29,6 +29,7 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
 
     /**
      * @param message tells what was done, instead of the usual text.
+     * @param messageOf the same for when only the change itself knows it.
      * @param pendingMessage the same for when the service still has something to clean up.
      * @param change returns whether that is so.
      */
@@ -36,6 +37,7 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
         onSuccess: () -> Unit = {},
         message: String? = null,
         pendingMessage: String? = null,
+        messageOf: (() -> String?)? = null,
         change: suspend () -> Boolean,
     ) {
         if (_state.value.busy) return
@@ -44,7 +46,7 @@ class Mutations(private val scope: CoroutineScope, private val refresh: suspend 
             try {
                 val pending = change()
                 refresh()
-                _state.value = MutationState(completed = true, cleanupPending = pending, message = if (pending) pendingMessage else message)
+                _state.value = MutationState(completed = true, cleanupPending = pending, message = if (pending) pendingMessage else messageOf?.invoke() ?: message)
                 onSuccess()
             } catch (e: GalleryException) {
                 _state.value = MutationState(problem = e.problem)

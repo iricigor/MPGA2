@@ -31,6 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,21 +44,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.Person
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role as AlbumRole
 import online.iric.galleb.gallery.byPeriod
+import online.iric.galleb.gallery.canEdit
+import online.iric.galleb.gallery.isSamePerson
 import online.iric.galleb.gallery.photoDate
 import online.iric.galleb.gallery.tidyName
 
-private enum class PersonChange { Rename, Merge, Delete }
+private enum class PersonChange { Rename, Merge, Connect, Separate, Delete, Correct, Untag }
 
 /**
- * The photos of one tagged person, the oldest first.
+ * The photos of one tagged person in all albums that the user can open, the oldest first.
  *
  * @param photos all of the album.
  * @param onPerson shows somebody else instead.
+ * @param onPersonElsewhere the same for somebody of another album.
  */
 @Composable
 fun PersonScreen(
@@ -69,6 +76,7 @@ fun PersonScreen(
     header: Header,
     onOpen: (Photo, PersonPhotos, asSlideshow: Boolean) -> Unit,
     onPerson: (personId: String) -> Unit,
+    onPersonElsewhere: (PersonPlace) -> Unit,
     onBack: () -> Unit,
 ) {
     val loader = remember(model, personId) { model.person(personId) }
@@ -78,14 +86,34 @@ fun PersonScreen(
         onStopOrDispose { }
     }
     BackHandler(onBack = onBack)
-    val person = load.data
+    val person = load.data?.person
+    val parts = remember(person, album) { person?.parts(album).orEmpty() }
+    val name = person?.connected?.name ?: person?.name
     val knownName = remember(model, personId) { model.people.state.value.data?.find { it.id == personId }?.name }
     val isMissing = (load.problem as? Problem.Failed)?.status == 404
-    val periods = remember(person, photos) {
-        val ids = person?.photoIds.orEmpty().toSet()
-        byPeriod(photos.filter { it.id in ids }) { photo -> album.details?.let { photoDate(photo, it) }?.value }
+    val found = remember(load.data, parts, photos, album) {
+        parts.flatMap { part ->
+            val other = load.data?.others?.get(part.albumId)
+            val ids = part.photoIds.toSet()
+            val (home, all) = if (part.albumId == album.id) album to photos else (other?.album ?: album) to other?.photos.orEmpty()
+            all.filter { it.id in ids }.map { Favorite(it, home.id, home.title) to home }
+        }
+    }
+    val places = remember(found) { found.associate { (item, home) -> item.photo.id to home } }
+    val periods = remember(found) {
+        byPeriod(found.map { it.first.photo }, length = 4) { photo -> places[photo.id]?.details?.let { photoDate(photo, it) }?.value }
     }
     val shown = remember(periods) { periods.flatMap { it.items } }
+    val rules = album.details?.faces
+    val role = album.details?.role
+    val canConnect = rules?.connect == true && role?.canEdit == true
+    val canCorrect = rules?.connect == true && shown.isNotEmpty() && parts.any { it.mayChange && it.photoCount > 0 }
+    var chosen by rememberSaveable(personId) { mutableStateOf<Set<String>?>(null) }
+    val selection = remember(chosen, places, canCorrect) {
+        if (canCorrect) Selection(chosen?.intersect(places.keys), onChange = { chosen = it }) else Selection(null, null)
+    }
+    BackHandler(enabled = selection.ids != null) { chosen = null }
+    val context = LocalContext.current
     var change by rememberSaveable(personId) { mutableStateOf<PersonChange?>(null) }
     var isAsking by remember { mutableStateOf(false) }
     var othersProblem by remember(personId) { mutableStateOf<Problem?>(null) }
@@ -112,7 +140,9 @@ fun PersonScreen(
     }
 
     fun open(photo: Photo, asSlideshow: Boolean) {
-        if (person != null) onOpen(photo, PersonPhotos(person.name, shown.map { it.id }.toSet()), asSlideshow)
+        val items = found.associate { (item, _) -> item.photo.id to item }
+        val elsewhere = PhotosElsewhere(shown.map { items.getValue(it.id) }, places).takeIf { places.values.any { it.id != album.id } }
+        if (name != null) onOpen(photo, PersonPhotos(name, places.keys, elsewhere), asSlideshow)
     }
 
     GalleryPage(
@@ -122,24 +152,40 @@ fun PersonScreen(
         },
         state = place.grid,
         isLoaded = person != null,
-        bar = { PageBar(header) },
+        grid = if (canCorrect) Modifier.dragSelection(place, selection) else Modifier,
+        bar = {
+            val ids = selection.ids
+            if (ids == null) {
+                PageBar(header)
+            } else {
+                val actions = SelectionActions(
+                    onCorrect = { change = PersonChange.Correct },
+                    onUntag = { change = PersonChange.Untag },
+                )
+                SelectionBar(ids.size, actions, onDone = { chosen = null })
+            }
+        },
         top = {
             DemoNotice(header)
             LinkButton(stringResource(R.string.faces_back), onBack)
             PageTitle(
-                person?.name ?: if (isMissing) stringResource(R.string.person_missing_title) else knownName ?: stringResource(R.string.tab_faces),
+                name ?: if (isMissing) stringResource(R.string.person_missing_title) else knownName ?: stringResource(R.string.tab_faces),
                 Modifier.padding(top = 8.dp, bottom = 8.dp),
             )
             if (person != null) {
-                MutedText(joinFacts(photoCount(shown.size), album.title))
+                PersonFacts(person, name.orEmpty(), shown.size, places.values.map { it.id }.toSet(), album)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (shown.size > 1) LinkButton(stringResource(R.string.slideshow), { open(shown.first(), asSlideshow = true) })
-                    if (album.details?.role == AlbumRole.Admin) {
-                        LinkButton(stringResource(R.string.person_rename), { change = PersonChange.Rename })
-                        LinkButton(stringResource(R.string.person_merge), { ask(PersonChange.Merge) })
-                        LinkButton(stringResource(R.string.person_delete), { ask(PersonChange.Delete) })
+                    val isAdmin = role == AlbumRole.Admin
+                    if (isAdmin) LinkButton(stringResource(R.string.person_rename), { change = PersonChange.Rename })
+                    if (isAdmin || canConnect) LinkButton(stringResource(R.string.person_merge), { ask(PersonChange.Merge) })
+                    if (canConnect) LinkButton(stringResource(R.string.person_connect), { change = PersonChange.Connect })
+                    if (canConnect && parts.size > 1 && parts.all { it.mayChange }) {
+                        LinkButton(stringResource(R.string.person_separate), { ask(PersonChange.Separate) })
                     }
+                    if (isAdmin) LinkButton(stringResource(R.string.person_delete), { ask(PersonChange.Delete) })
                 }
+                if (canCorrect) PhotoToolbar(periods, gallery.views, selection, onJump = place::showMonth)
             }
             if (change == null) MutationMessage(model.mutations)
             val problem = load.problem ?: othersProblem
@@ -154,7 +200,7 @@ fun PersonScreen(
                     header.onSignOut,
                 )
                 person == null -> EmptyBox(stringResource(R.string.loading_gallery))
-                person.photoCount == 0 -> EmptyState(stringResource(R.string.person_all_in_bin))
+                (person.connected?.photoCount ?: person.photoCount) == 0 -> EmptyState(stringResource(R.string.person_all_in_bin))
             }
         },
     ) { width ->
@@ -166,7 +212,7 @@ fun PersonScreen(
         place.Follow(lines)
         val content: LazyGridScope.() -> Unit = {
             photos(
-                lines, { album }, gallery.images, load.attempt, views, Selection(null, null),
+                lines, { places[it.id] ?: album }, gallery.images, load.attempt, views, selection, byYear = true,
                 onOpen = { open(it, asSlideshow = false) },
             )
         }
@@ -178,6 +224,20 @@ fun PersonScreen(
         change = null
         model.mutations.clear()
     }
+    /** Shows who is left after photos changed, who may have no photos in this album any more. */
+    fun onCorrected(result: CorrectionResult) {
+        chosen = null
+        change = null
+        val next = result.next
+        if (next?.place == PersonPlace(album.id, person.id)) return
+        model.forgetPerson()
+        if (next == null) {
+            onBack()
+            return
+        }
+        model.mutations.state.value.message?.let { context.tell(it) }
+        if (next.albumId == album.id) onPerson(next.id) else onPersonElsewhere(next.place)
+    }
     val withBin = (album.details?.binDays ?: 0) > 0
     when (change) {
         PersonChange.Rename -> RenameDialog(model, person, album.details?.faces?.nameLength ?: Int.MAX_VALUE, ::close, onRenamed = { change = null })
@@ -188,6 +248,12 @@ fun PersonScreen(
                 onPerson(it.id)
             },
         )
+        PersonChange.Connect -> ConnectDialog(model, gallery, album, person, ::close, onConnected = { change = null })
+        PersonChange.Separate -> SeparateDialog(model, gallery, parts, ::close, onSeparated = { change = null })
+        PersonChange.Correct -> CorrectDialog(
+            model, name.orEmpty(), parts, selection.ids.orEmpty(), rules?.nameLength ?: Int.MAX_VALUE, ::close, ::onCorrected,
+        )
+        PersonChange.Untag -> UntagDialog(model, name.orEmpty(), parts, selection.ids.orEmpty(), ::close, ::onCorrected)
         PersonChange.Delete -> {
             val message = stringResource(R.string.person_deleted, person.name)
             LaunchedEffect(model) { model.mutations.clear() }
@@ -214,6 +280,21 @@ fun PersonScreen(
         }
         null -> Unit
     }
+}
+
+/** How many photos there are and in which albums, and what the person is called there. */
+@Composable
+private fun PersonFacts(person: Person, name: String, photoCount: Int, albumIds: Set<String>, album: Album) {
+    val people = person.connected?.people.orEmpty()
+    val titles = people.filter { it.albumId in albumIds }.map { it.albumTitle }.ifEmpty { listOf(album.title) }
+    val others = people.filter { !isSamePerson(it.name, name) }.map { stringResource(R.string.person_in_album, it.name, it.albumTitle) }
+    MutedText(
+        joinFacts(
+            photoCount(photoCount),
+            if (titles.size > 3) pluralStringResource(R.plurals.album_count, titles.size, titles.size) else titles.joinToString(", "),
+            if (others.isEmpty()) null else stringResource(R.string.person_also, others.joinToString(", ")),
+        ),
+    )
 }
 
 @Composable
@@ -261,6 +342,27 @@ private fun RenameDialog(model: AlbumViewModel, person: Person, nameLength: Int,
     )
 }
 
+/** One of several people to choose from. */
+@Composable
+internal fun PersonChoice(
+    name: String, detail: String, isChosen: Boolean, enabled: Boolean, onChoose: () -> Unit, face: @Composable (Modifier) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(isChosen, enabled = enabled, role = Role.RadioButton, onClick = onChoose)
+            .padding(vertical = 4.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        RadioButton(isChosen, onClick = null, Modifier.padding(start = 4.dp))
+        face(Modifier.size(48.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold)
+            MutedText(detail)
+        }
+    }
+}
+
 /** Asks who [person] really is, and tells what that changes. */
 @Composable
 private fun MergeDialog(
@@ -295,20 +397,9 @@ private fun MergeDialog(
                     Text(stringResource(R.string.person_merge_who, person.name))
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup()) {
                         others.forEach { other ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .selectable(other.id == chosenId, enabled = !state.busy, role = Role.RadioButton) { chosenId = other.id }
-                                    .padding(vertical = 4.dp),
-                                Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                            ) {
-                                RadioButton(other.id == chosenId, onClick = null, Modifier.padding(start = 4.dp))
-                                FaceImage(album.id, other.face, gallery.images, people.attempt, Modifier.size(48.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(other.name, fontWeight = FontWeight.SemiBold)
-                                    MutedText(other.presence())
-                                }
-                            }
+                            PersonChoice(
+                                other.name, other.presence(), other.id == chosenId, !state.busy, { chosenId = other.id },
+                            ) { FaceImage(album.id, other.face, gallery.images, people.attempt, it) }
                         }
                     }
                     val count = photoCount(person.photoCount)
@@ -318,7 +409,7 @@ private fun MergeDialog(
                         listOfNotNull(
                             stringResource(R.string.person_merge_text, count, person.name, chosen.name),
                             if (withBin) stringResource(R.string.person_merge_bin) else null,
-                            stringResource(R.string.cannot_be_undone),
+                            stringResource(R.string.person_merge_undo),
                         ).joinToString(" ")
                     }
                     Text(effect, Modifier.announced())

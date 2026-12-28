@@ -40,6 +40,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Period
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoPlace as LinkedPhoto
 import online.iric.galleb.gallery.Problem
@@ -64,7 +65,10 @@ fun AlbumScreen(
     header: Header,
     menu: MenuState,
     linkedPhoto: String?,
+    linkedPerson: String?,
     onPhoto: (LinkedPhoto) -> Unit,
+    onPersonElsewhere: (PersonPlace) -> Unit,
+    onAlbum: (albumId: String, photoId: String) -> Unit,
     onSearch: () -> Unit,
     onMap: () -> Unit,
     onCalendar: () -> Unit,
@@ -79,7 +83,7 @@ fun AlbumScreen(
         if (id != null) gallery.observeAlbum(id) { album.reload() }
         onDispose { if (id != null) gallery.observeAlbum(id, null) }
     }
-    var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
+    var tab by rememberSaveable { mutableStateOf(if (linkedPerson == null) AlbumTab.Photos else AlbumTab.Faces) }
     LifecycleStartEffect(album) {
         album.page.refresh()
         if (tab == AlbumTab.Activity) album.activity.refresh()
@@ -108,7 +112,7 @@ fun AlbumScreen(
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
     // Only until it was shown, because a photo that the user then deletes was not a wrong link.
     var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
-    var personId by rememberSaveable { mutableStateOf<String?>(null) }
+    var personId by rememberSaveable { mutableStateOf(linkedPerson) }
     val personPlace = key(personId) { rememberPhotoPlace() }
     LaunchedEffect(menu.jump) {
         val jump = menu.jump ?: return@LaunchedEffect
@@ -125,6 +129,10 @@ fun AlbumScreen(
     }
     val index = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
     LaunchedEffect(index < 0) { if (index < 0) album.faceTags.close() }
+    // Gone when Android stopped the app meanwhile. The page of the person then shows instead.
+    val elsewhere = personPhotos?.elsewhere
+    val foundPhotos = remember(elsewhere) { elsewhere?.photos.orEmpty().map { it.photo } }
+    val foundIndex = foundPhotos.indexOfFirst { it.id == viewedId }
     val shownPerson = personId.takeIf { page?.album?.details?.faces != null }
     fun showPerson(id: String) {
         viewedId = null
@@ -139,6 +147,19 @@ fun AlbumScreen(
         MissingAlbum(header, gallery.isDemo, album.page::refresh, onBack)
     } else if (page != null && openTool != null) {
         AlbumToolPage(openTool, album, gallery, page, header, onBack = { tool = null })
+    } else if (page != null && elsewhere != null && foundIndex >= 0) {
+        PhotoAcrossAlbums(
+            gallery, elsewhere.photos, foundPhotos, foundIndex, elsewhere.places, startsSlideshow,
+            onShow = { viewedId = it.id },
+            onClose = {
+                personPlace.showPhoto(foundPhotos[foundIndex].id)
+                viewedId = null
+                album.personPhotos = null
+            },
+            onAlbum,
+            onMarked = { photo, isFavorite -> album.showFavorite(photo.id, isFavorite) },
+            personName = personPhotos.name,
+        )
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
         MissingPhoto(
             gallery.api, header, page.album, linkedId.orEmpty(), album.page::refresh,
@@ -153,6 +174,7 @@ fun AlbumScreen(
                 viewedId = photo.id
             },
             onPerson = { personId = it },
+            onPersonElsewhere = onPersonElsewhere,
             onBack = {
                 personId = null
                 album.people.refresh()
@@ -258,8 +280,12 @@ private fun AlbumPage(
     val recognition = model.recognition
     val showsRecognition = tab == AlbumTab.Faces && details?.canRecognize == true
     if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, photos)
-    val bundles by remember(showsRecognition, recognition, photos) {
-        derivedStateOf { if (showsRecognition) recognition.known.bundles(photos) else FaceBundles() }
+    val canNameAll = details?.faces?.connect == true
+    val offers by model.offers.state.collectAsStateWithLifecycle()
+    val needsOffers = showsRecognition && canNameAll && canEdit && recognition.review != null
+    LaunchedEffect(needsOffers) { if (needsOffers) model.offers.refresh() }
+    val bundles by remember(showsRecognition, recognition, photos, canNameAll) {
+        derivedStateOf { if (showsRecognition) recognition.known.bundles(photos, canNameAll) else FaceBundles() }
     }
     var showsOnce by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
@@ -333,7 +359,7 @@ private fun AlbumPage(
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
                         AlbumTab.Faces -> FacesTop(
                             people, canEdit,
-                            isWaiting = showsRecognition && recognition.hasFaces(photos),
+                            isWaiting = showsRecognition && recognition.hasFaces(photos, canNameAll),
                             onRetry = { model.people.refresh() },
                             header.onSignOut,
                         ) { RecognitionTop(model, gallery, album, details, photos, header.onSignOut) }
@@ -361,7 +387,7 @@ private fun AlbumPage(
                     onOpen = recognition::open,
                 )
             }
-            if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen)
+            if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen = onOpen)
             val known = activity.data
             if (album != null && tab == AlbumTab.Activity && known != null) {
                 activityEntries(known, album, photos, gallery.images, onOpen, onOlder = model::showOlderActivity)
@@ -381,6 +407,7 @@ private fun AlbumPage(
     if (showsRecognition && faceRules != null) {
         ReviewDialog(
             recognition, album.id, photos, people.data.orEmpty().map { it.name }, faceRules.nameLength, gallery.images, people.attempt,
+            offers = offers.data.orEmpty(),
         )
         AnswerMessage(recognition)
     }

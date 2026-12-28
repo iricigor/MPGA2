@@ -68,7 +68,7 @@ import online.iric.galleb.ui.theme.palette
 internal data object AlbumsRoute
 
 @Serializable
-internal data class AlbumRoute(val id: String, val photo: String? = null)
+internal data class AlbumRoute(val id: String, val photo: String? = null, val person: String? = null)
 
 @Serializable
 internal data object FavoritesRoute
@@ -334,14 +334,16 @@ private fun Pages(
                 )
             }
             composable<AlbumRoute> { entry ->
-                val (id, photo) = entry.toRoute<AlbumRoute>()
+                val (id, photo, person) = entry.toRoute<AlbumRoute>()
                 val album = viewModel {
                     val known = gallery.albums.state.value.data?.find { it.id == id }
                     AlbumViewModel(gallery.api, id, known, gallery.overview::onChanged)
                 }
                 AlbumScreen(
-                    album, gallery, header, menu, photo,
+                    album, gallery, header, menu, photo, person,
                     onPhoto = { navigation.navigate(AlbumRoute(it.albumId, it.photoId)) { popUpTo(AlbumsRoute) } },
+                    onPersonElsewhere = { navigation.navigate(AlbumRoute(it.albumId, person = it.personId)) { popUpTo(AlbumsRoute) } },
+                    onAlbum = { albumId, photoId -> navigation.navigate(AlbumRoute(albumId, photoId)) },
                     onSearch = { navigation.navigate(SearchRoute(id)) { launchSingleTop = true } },
                     onMap = { navigation.navigate(MapRoute(id)) { launchSingleTop = true } },
                     onCalendar = { navigation.navigate(CalendarRoute(id)) { launchSingleTop = true } },

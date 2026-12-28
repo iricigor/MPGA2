@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.PersonName
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.recognition.FaceRecognition
@@ -22,14 +23,18 @@ import online.iric.galleb.recognition.NamingResult
  *
  * @property isNamed whether the faces are [name], or are not.
  * @property skipped the number of other faces by the reason, which is one of the constants in [FaceRecognition].
+ * @property notConnected why the person was not connected with the one of another album, if the user wanted that.
  */
-class FaceAnswer(val isNamed: Boolean, val name: String, val done: Int, val skipped: Map<String, Int>)
+class FaceAnswer(
+    val isNamed: Boolean, val name: String, val done: Int, val skipped: Map<String, Int>, val notConnected: Problem? = null,
+)
 
 /**
  * The faces of an album that wait for a scan or for a name.
  *
  * @param onTurnedOff is called when an Admin turned recognition off meanwhile.
  * @param onChange gets the latest version of the album after somebody was named.
+ * @param connect connects a person of this album with one of another album.
  */
 @Stable
 class RecognitionController(
@@ -39,6 +44,7 @@ class RecognitionController(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     onTurnedOff: () -> Unit = {},
     private val onChange: (Album) -> Unit,
+    private val connect: suspend (personId: String, other: PersonPlace) -> Unit = { _, _ -> },
 ) {
     val known = KnownFaces(scope, api, albumId, dispatcher, onTurnedOff)
 
@@ -110,8 +116,12 @@ class RecognitionController(
         problem = null
     }
 
-    /** Gives the faces a name. */
-    fun name(faces: List<OpenFace>, name: String) = save(isNamed = true, name) {
+    /**
+     * Gives the faces a name.
+     *
+     * @param join the same human in another album, to connect them.
+     */
+    fun name(faces: List<OpenFace>, name: String, join: PersonPlace? = null) = save(isNamed = true, name, join) {
         api.name(albumId, name, faces.map(OpenFace::key)).also { result ->
             val person = result.person
             if (person != null) known.named(result.done, person)
@@ -123,16 +133,26 @@ class RecognitionController(
         api.reject(albumId, person.id, faces.map(OpenFace::key)).also { known.rejected(it.done, person.id) }
     }
 
-    private fun save(isNamed: Boolean, name: String, request: suspend () -> NamingResult) {
+    private fun save(isNamed: Boolean, name: String, join: PersonPlace? = null, request: suspend () -> NamingResult) {
         if (isSaving) return
         clear()
         isSaving = true
         scope.launch {
             try {
                 val result = request()
+                val person = result.person
+                // The faces keep their name, even if the person can not be connected.
+                val notConnected = if (join == null || person == null) null else try {
+                    connect(person.id, join)
+                    null
+                } catch (e: GalleryException) {
+                    e.problem
+                }
                 review = null
                 // The album may already know the person in another spelling.
-                answer = FaceAnswer(isNamed, result.person?.name ?: name, result.done.size, result.skipped.groupingBy { it.reason }.eachCount())
+                answer = FaceAnswer(
+                    isNamed, person?.name ?: name, result.done.size, result.skipped.groupingBy { it.reason }.eachCount(), notConnected,
+                )
                 onChange(result.album)
                 // Somebody else has changed something.
                 if (result.skipped.isNotEmpty()) known.load(isFresh = true)
@@ -147,9 +167,13 @@ class RecognitionController(
     }
 }
 
-/** Whether recognition has something to ask or to do in these photos. */
-fun RecognitionController.hasFaces(photos: List<Photo>): Boolean =
-    waiting(photos) > 0 || known.bundles(photos).let { it.suggested.isNotEmpty() || it.unnamed.isNotEmpty() || it.once.isNotEmpty() }
+/**
+ * Whether recognition has something to ask or to do in these photos.
+ *
+ * @param isAll whether the user may name the faces in all of them.
+ */
+fun RecognitionController.hasFaces(photos: List<Photo>, isAll: Boolean = false): Boolean =
+    waiting(photos) > 0 || known.bundles(photos, isAll).let { it.suggested.isNotEmpty() || it.unnamed.isNotEmpty() || it.once.isNotEmpty() }
 
 /** How many of these photos the user can still scan. */
 fun RecognitionController.waiting(photos: List<Photo>): Int = pending.orEmpty().let { ids -> photos.count { it.id in ids } }

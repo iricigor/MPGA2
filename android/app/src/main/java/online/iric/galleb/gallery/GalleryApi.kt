@@ -406,20 +406,43 @@ class GalleryApi(
 
         override suspend fun addTag(
             albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
+            join: PersonPlace?,
         ): TagChange {
-            val input = TagInput(name, area, requestId, editVersion.takeIf { area != null })
+            val input = TagInput(name, area, requestId, editVersion.takeIf { area != null }, join)
             return change(url("albums", albumId, "face-tags", photoId), "POST", jsonBody(input), read = ::tagChange)
         }
 
         override suspend fun changeTag(
             albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
+            join: PersonPlace?,
         ): TagChange {
-            val input = TagChangeInput(name, area, editVersion.takeIf { area != null })
+            val input = TagChangeInput(name, area, editVersion.takeIf { area != null }, join)
             return change(url("albums", albumId, "face-tags", photoId, tagId), "PATCH", jsonBody(input), read = ::tagChange)
         }
 
         override suspend fun removeTag(albumId: String, photoId: String, tagId: String): TagChange =
             change(url("albums", albumId, "face-tags", photoId, tagId), "DELETE", read = ::tagChange)
+
+        override suspend fun offers(albumId: String, personId: String?): List<Offer> {
+            val people = url("albums", albumId, "people").newBuilder()
+            if (personId != null) people.addQueryParameter("person", personId)
+            return get(people.build()) { json.decodeFromString<Page<Offer>>(it).items }
+        }
+
+        override suspend fun join(albumId: String, personId: String, other: PersonPlace): Person =
+            change(url("albums", albumId, "faces", personId, "join"), "POST", jsonBody(other)) {
+                json.decodeFromString<PersonJson>(it).person
+            }
+
+        override suspend fun separate(albumId: String, personId: String): Person =
+            change(url("albums", albumId, "faces", personId, "separate"), "POST", "{}".toRequestBody(JSON)) {
+                json.decodeFromString<PersonJson>(it).person
+            }
+
+        override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?): List<Correction> =
+            change(url("albums", albumId, "faces", personId, "correct"), "POST", jsonBody(CorrectionInput(photoIds, to))) {
+                json.decodeFromString<CorrectionsJson>(it).items
+            }
 
         private fun tagChange(body: String): TagChange = json.decodeFromString<TagsJson>(body).run { TagChange(items, album.toAlbum()) }
     }
@@ -744,11 +767,28 @@ private class PersonInput(val name: String)
 private class MergeInput(val into: String)
 
 @Serializable
-private class TagInput(val name: String, val area: FaceArea? = null, val requestId: String, val editVersion: Int? = null)
+private class TagInput(
+    val name: String,
+    val area: FaceArea? = null,
+    val requestId: String,
+    val editVersion: Int? = null,
+    val join: PersonPlace? = null,
+)
 
 /** What is null is left out, and stays as it is. */
 @Serializable
-private class TagChangeInput(val name: String? = null, val area: FaceArea? = null, val editVersion: Int? = null)
+private class TagChangeInput(
+    val name: String? = null,
+    val area: FaceArea? = null,
+    val editVersion: Int? = null,
+    val join: PersonPlace? = null,
+)
+
+@Serializable
+private class CorrectionInput(val photoIds: List<String>, val to: NewName? = null)
+
+@Serializable
+private class CorrectionsJson(val items: List<Correction>)
 
 @Serializable
 private class SwitchInput(val enabled: Boolean, val version: String? = null)

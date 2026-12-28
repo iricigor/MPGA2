@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -15,15 +18,22 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumDownloads
+import online.iric.galleb.gallery.ConnectedPerson
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Description
+import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
+import online.iric.galleb.gallery.NewName
+import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.Person
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
 import online.iric.galleb.gallery.PhotoEdit
+import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.gallery.photoImageLoader
+import online.iric.galleb.gallery.tidyName
 import online.iric.galleb.gallery.UploadCheck
 import online.iric.galleb.gallery.UploadQueue
 import online.iric.galleb.recognition.FaceScans
@@ -112,8 +122,21 @@ class GalleryViewModel(
 /** @property photos null until they are loaded, and always for a user who is not a member of the album. */
 data class AlbumPage(val album: Album, val photos: List<Photo>?)
 
-/** The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags. */
-class PersonPhotos(val name: String, val ids: Set<String>)
+/**
+ * The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags.
+ *
+ * @property elsewhere set when some of them are in other albums.
+ */
+class PersonPhotos(val name: String, val ids: Set<String>, val elsewhere: PhotosElsewhere? = null)
+
+/** @property places the album of each photo, by its ID. */
+class PhotosElsewhere(val photos: List<Favorite>, val places: Map<String, Album>)
+
+/** @property names of people in the same albums. */
+class NameHelp(val names: List<String>, val offers: List<Offer>)
+
+/** @property others the other albums with this person that could be loaded, by ID. */
+class PersonPage(val person: Person, val others: Map<String, AlbumPage>)
 
 /**
  * @param known what the list of albums already told about this album.
@@ -154,22 +177,34 @@ class AlbumViewModel(
     /** Everybody who is tagged in the photos. */
     val people = Loader(viewModelScope) { api.faces.people(albumId) }
 
+    /** People of other albums who may be somebody that gets tagged here. */
+    val offers = Loader(viewModelScope) { api.faces.offers(albumId) }
+
+    /** Whether the user can connect people of this album with others, and name them in all its photos. */
+    private val canConnect get() = page.state.value.data?.album?.details?.let { it.faces?.connect == true && it.role.canEdit } == true
+
     /** Set while the viewer shows the photos of one person. */
     var personPhotos by mutableStateOf<PersonPhotos?>(null)
-    private var openPerson: Pair<String, Loader<Person>>? = null
+    private var openPerson: Pair<String, Loader<PersonPage>>? = null
     val faceTags = FaceTagsController(
         viewModelScope, api.faces, albumId,
         onEdited = { page.reload() },
         onTags = { photoId, version, tags -> recognition.known.tagged(photoId, version, tags) },
+        connects = { canConnect },
     ) { changed ->
         page.update { it.copy(album = changed) }
         reloadPeople()
     }
-    val recognition: RecognitionController = RecognitionController(viewModelScope, api.recognition, albumId, onTurnedOff = { page.reload() }) { changed ->
-        page.update { it.copy(album = changed) }
-        reloadPeople()
-        if (faceTags.photoId != null) faceTags.load()
-    }
+    val recognition: RecognitionController = RecognitionController(
+        viewModelScope, api.recognition, albumId,
+        onTurnedOff = { page.reload() },
+        onChange = { changed ->
+            page.update { it.copy(album = changed) }
+            reloadPeople()
+            if (faceTags.photoId != null) faceTags.load()
+        },
+        connect = { personId, other -> api.faces.join(albumId, personId, other) },
+    )
     val mutations = Mutations(viewModelScope) {
         onChanged()
         reload()
@@ -210,16 +245,65 @@ class AlbumViewModel(
     }
 
     private fun reloadPeople(): List<Job> =
-        listOfNotNull(people, openPerson?.second).filter { it.state.value.data != null }.map { it.reload() }
+        listOfNotNull(people, offers, openPerson?.second).filter { it.state.value.data != null }.map { it.reload() }
 
     /** Only the last person is kept. */
-    fun person(personId: String): Loader<Person> = openPerson?.takeIf { it.first == personId }?.second
-        ?: Loader(viewModelScope) { api.faces.person(albumId, personId) }.also { openPerson = personId to it }
+    fun person(personId: String): Loader<PersonPage> = openPerson?.takeIf { it.first == personId }?.second
+        ?: Loader(viewModelScope) { loadPerson(personId) }.also { openPerson = personId to it }
+
+    private suspend fun loadPerson(personId: String): PersonPage = coroutineScope {
+        val person = api.faces.person(albumId, personId)
+        val others = person.connected?.people.orEmpty().map { it.albumId }.filter { it != albumId }.map { id ->
+            async {
+                try {
+                    val album = async { api.album(id) }
+                    val photos = api.photos(id)
+                    id to AlbumPage(album.await(), photos)
+                } catch (_: GalleryException) {
+                    // The page still shows the photos of the other albums.
+                    null
+                }
+            }
+        }
+        PersonPage(person, others.awaitAll().filterNotNull().toMap())
+    }
 
     suspend fun renamePerson(personId: String, name: String) = api.faces.rename(albumId, personId, name)
 
     suspend fun mergePerson(personId: String, into: String) {
         api.faces.merge(albumId, personId, into)
+        openPerson = null
+    }
+
+    /** People of other albums who may be the same as this one. */
+    fun offersFor(personId: String): Loader<List<Offer>> = Loader(viewModelScope) { api.faces.offers(albumId, personId) }
+
+    suspend fun joinPerson(personId: String, other: PersonPlace) = api.faces.join(albumId, personId, other)
+
+    suspend fun separatePerson(place: PersonPlace) = api.faces.separate(place.albumId, place.personId)
+
+    /** Names that may replace the person of [parts]. What cannot be loaded is left out, because it only helps to type. */
+    suspend fun namesInsteadOf(parts: List<ConnectedPerson>): NameHelp = coroutineScope {
+        val names = parts.map { part -> async { orNone { api.faces.people(part.albumId) }.filter { it.id != part.id }.map { it.name } } }
+        val offers = parts.map { part -> async { orNone { api.faces.offers(part.albumId) } } }
+        NameHelp(
+            names.awaitAll().flatten().distinctBy { tidyName(it).lowercase() },
+            offers.awaitAll().flatten().distinctBy { it.place },
+        )
+    }
+
+    private suspend fun <T> orNone(load: suspend () -> List<T>): List<T> = try {
+        load()
+    } catch (_: GalleryException) {
+        emptyList()
+    }
+
+    /** @param to null when it is nobody in particular. */
+    suspend fun correctPerson(parts: List<ConnectedPerson>, photoIds: Set<String>, to: NewName?): CorrectionResult =
+        correctPhotos(api.faces, parts, photoIds, to)
+
+    /** Somebody without photos is gone, so their page does not load again. */
+    fun forgetPerson() {
         openPerson = null
     }
 

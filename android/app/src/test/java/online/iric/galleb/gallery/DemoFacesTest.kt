@@ -162,15 +162,95 @@ class DemoFacesTest {
         assertTrue(people.none { it.id == nora.id })
     }
 
-    private suspend fun photos(count: Int) =
+    @Test
+    fun `connected people have one page, with the photos of all albums`() = runBlocking {
+        val rome = album("Rome")
+        val (a) = photos(1)
+        val (b, c) = photos(2, rome)
+        tag(a, "Nora", area)
+        tag(b, "mum", larger, rome)
+        tag(c, "mum", null, rome)
+        val offer = faces.offers(album).single()
+        assertEquals(Triple("mum", listOf("Rome"), FacePhoto(b, larger)), Triple(offer.name, offer.albums, offer.face))
+        assertEquals(listOf(offer), faces.offers(album, find("Nora")))
+
+        val connected = faces.join(album, find("Nora"), offer.place).connected!!
+        assertEquals("mum" to 3, connected.name to connected.photoCount)
+        assertEquals(ConnectedFace(rome, b, larger), connected.face)
+        assertEquals(listOf("Split" to listOf(a), "Rome" to listOf(b, c)), connected.people.map { it.albumTitle to it.photoIds })
+        assertEquals(listOf("Rome", "Split"), faces.person(rome, find("mum", rome)).connected?.people?.map { it.albumTitle })
+        assertEquals(emptyList<Offer>(), faces.offers(album) + faces.offers(album, find("Nora")))
+
+        assertEquals(1, faces.separate(album, find("Nora")).connected?.people?.size)
+        assertEquals(1, faces.person(rome, find("mum", rome)).connected?.people?.size)
+        assertEquals(listOf("Nora" to 1), people())
+    }
+
+    @Test
+    fun `nobody becomes two people of one album`() = runBlocking {
+        val rome = album("Rome")
+        val oslo = album("Oslo")
+        val (a) = photos(1)
+        val (b) = photos(1, rome)
+        val (c) = photos(1, oslo)
+        tag(a, "Nora")
+        tag(a, "Ida")
+        tag(b, "Nora", null, rome)
+        tag(c, "Ida", null, oslo)
+        faces.join(album, find("Nora"), PersonPlace(rome, find("Nora", rome)))
+        faces.join(oslo, find("Ida", oslo), PersonPlace(album, find("Ida")))
+        val refused = failure { faces.join(rome, find("Nora", rome), PersonPlace(oslo, find("Ida", oslo))) }
+        assertEquals(409 to PhotoFaces.CONNECT_CONFLICT, refused.status to refused.code)
+        assertTrue(refused.message, "“Split”" in refused.message.orEmpty())
+        // Merging the two in that album connects everybody.
+        faces.merge(album, find("Ida"), find("Nora"))
+        assertEquals(listOf("Oslo", "Rome", "Split"), faces.person(oslo, find("Ida", oslo)).connected?.people?.map { it.albumTitle })
+    }
+
+    @Test
+    fun `tagging can connect at once, also with somebody who has another name here`() = runBlocking {
+        val rome = album("Rome")
+        val (a, b) = photos(2)
+        val (c) = photos(1, rome)
+        tag(c, "mum", null, rome)
+        val mum = PersonPlace(rome, find("mum", rome))
+        faces.addTag(album, a, "Nora", area, "1", join = mum)
+        assertEquals(2, faces.person(album, find("Nora")).connected?.people?.size)
+        faces.addTag(album, b, "mum", area, "2", join = mum)
+        assertEquals(listOf("Nora" to 2), people())
+    }
+
+    @Test
+    fun `corrects who is in several photos`() = runBlocking {
+        val rome = album("Rome")
+        val (a, b, c) = photos(3)
+        val (d) = photos(1, rome)
+        tag(a, "Nora", area)
+        tag(b, "Nora", area)
+        tag(c, "Luka")
+        tag(d, "Ida", null, rome)
+        val nora = find("Nora")
+        assertEquals(400, failure { faces.correct(album, nora, listOf(a), NewName("nora")) }.status)
+        val results = faces.correct(album, nora, listOf(a, c, d), NewName("Ida", PersonPlace(rome, find("Ida", rome))))
+        assertEquals(listOf(null, Correction.UNTAGGED, Correction.GONE), results.map { it.reason })
+        assertEquals(listOf("Ida" to area), shown(faces.tags(album, a)))
+        assertEquals(2, faces.person(album, find("Ida")).connected?.people?.size)
+        faces.correct(album, nora, listOf(b), null)
+        assertEquals(emptyList<FaceTag>(), faces.tags(album, b))
+        assertEquals(404, failure { faces.person(album, nora) }.status)
+    }
+
+    private suspend fun album(title: String) = demo.createAlbum(AlbumInput(title, "", "", "")).id
+
+    private suspend fun photos(count: Int, album: String = this.album) =
         List(count) { demo.addPhoto(album, "batch", it, UploadFile("$it.jpg", byteArrayOf(it.toByte()))) {}.id }
 
-    private suspend fun tag(photo: String, name: String, area: FaceArea? = null) =
+    private suspend fun tag(photo: String, name: String, area: FaceArea? = null, album: String = this.album) =
         faces.addTag(album, photo, name, area, "request ${++requests}").tags
 
     private suspend fun people() = faces.people(album).map { it.name to it.photoCount }
 
-    private suspend fun find(name: String) = faces.people(album).first { it.name == name }.id
+    private suspend fun find(name: String, album: String = this.album) = faces.people(album).first { it.name == name }.id
 
     private fun shown(tags: List<FaceTag>) = tags.map { it.person.name to it.area }
 

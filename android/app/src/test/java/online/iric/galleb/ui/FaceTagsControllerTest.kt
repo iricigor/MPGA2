@@ -9,9 +9,12 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.NewName
+import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.PHOTO_EDITED
 import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.PersonName
+import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.PhotoFaces
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.TagChange
@@ -253,12 +256,60 @@ class FaceTagsControllerTest {
         assertEquals(FaceDraft(null, "Nora", null), faces.draft)
     }
 
+    @Test
+    fun `an offer from another album tags and connects at once`() = runTest {
+        val igor = Offer("summer", "i2", "Igor", listOf("Summer"), null)
+        api.offers = listOf(igor, Offer("winter", "i3", "Nora", listOf("Winter"), null))
+        val faces = FaceTagsController(this, api, "album", connects = { true }) { changes++ }
+        faces.show("p1", canTag = true)
+        advanceUntilIdle()
+        faces.start()
+        advanceUntilIdle()
+        assertEquals("Nobody is offered before the user types", emptyList<Offer>(), faces.suggestedOffers)
+        faces.rename("ig")
+        assertEquals(listOf(igor), faces.suggestedOffers)
+
+        api.losesAnswer = true
+        faces.choose(igor)
+        advanceUntilIdle()
+        assertEquals("Igor", faces.draft?.name)
+        faces.choose(igor)
+        advanceUntilIdle()
+        assertEquals("The same request is sent again", 1, api.requests.distinct().size)
+        faces.rename("Igor")
+        faces.save()
+        advanceUntilIdle()
+        assertEquals("Without the connection it is another request", 2, api.requests.distinct().size)
+        assertEquals(listOf(igor.place, igor.place, null), api.joins)
+
+        // The name of a tag stays, but its person can be connected.
+        api.edits.clear()
+        val tag = faces.tags!!.first()
+        faces.select(tag)
+        assertEquals(emptyList<Offer>(), faces.suggestedOffers)
+        faces.choose(igor)
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<String?, FaceArea?>>("Igor" to null), api.edits)
+        assertEquals(igor.place, api.joins.last())
+    }
+
+    @Test
+    fun `offers fit the typed name`() {
+        val offers = (1..6).map { Offer("a$it", "p$it", if (it == 6) "Nora" else "Igor", listOf("A$it"), null) }
+        assertEquals(emptyList<Offer>(), suggestOffers(offers, " "))
+        assertEquals(emptyList<Offer>(), suggestOffers(offers, "igor", current = "Igor"))
+        assertEquals(offers.take(4), suggestOffers(offers, "igor"))
+        assertEquals(listOf(offers[5]), suggestOffers(offers, "no", current = "Igor"))
+    }
+
     private class FakeFaces : PhotoFaces {
         val people = mutableListOf(PersonName("n", "Nora"), PersonName("l", "Luka"))
         val tags = mutableMapOf<String, List<FaceTag>>()
         val requests = mutableListOf<String>()
         val edits = mutableListOf<Pair<String?, FaceArea?>>()
         var losesAnswer = false
+        var offers = listOf<Offer>()
+        val joins = mutableListOf<PersonPlace?>()
 
         /** How often the photo was edited. */
         var version: Int? = null
@@ -269,16 +320,18 @@ class FaceTagsControllerTest {
         override suspend fun tags(albumId: String, photoId: String) = tags[photoId].orEmpty()
 
         override suspend fun addTag(
-            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
+            albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?, join: PersonPlace?,
         ): TagChange {
             requests += requestId
+            joins += join
             requireVersion(editVersion)
             return change(photoId) { old -> if (old.any { it.id == requestId }) old else old + FaceTag(requestId, named(name), area) }
         }
 
         override suspend fun changeTag(
-            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?,
+            albumId: String, photoId: String, tagId: String, name: String?, area: FaceArea?, editVersion: Int?, join: PersonPlace?,
         ): TagChange {
+            joins += join
             requireVersion(editVersion)
             if (tags[photoId].orEmpty().none { it.id == tagId }) throw GalleryException(Problem.Failed(404, "This tag was removed."))
             edits += name to area
@@ -312,5 +365,9 @@ class FaceTagsControllerTest {
         override suspend fun rename(albumId: String, personId: String, name: String) = error("Not used")
         override suspend fun merge(albumId: String, personId: String, into: String) = error("Not used")
         override suspend fun remove(albumId: String, personId: String) = error("Not used")
+        override suspend fun offers(albumId: String, personId: String?) = offers
+        override suspend fun join(albumId: String, personId: String, other: PersonPlace) = error("Not used")
+        override suspend fun separate(albumId: String, personId: String) = error("Not used")
+        override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?) = error("Not used")
     }
 }
