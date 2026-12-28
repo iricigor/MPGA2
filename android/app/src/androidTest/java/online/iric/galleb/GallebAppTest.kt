@@ -272,7 +272,7 @@ class GallebAppTest {
         compose.onNodeWithText("Album cover", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Photo information").performClick()
         waitFor("43.508133, 16.440193")
-        compose.onNodeWithText("2.4 MB").assertIsDisplayed()
+        compose.onNodeWithText("2.4 MB").performScrollTo().assertIsDisplayed()
         // This gallery service does not know them yet.
         compose.onNodeWithText("Comments").assertDoesNotExist()
 
@@ -408,7 +408,7 @@ class GallebAppTest {
         waitFor("Sample weekend")
         compose.onNodeWithText("Demo session", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Create album").performClick()
-        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Demo album")
+        compose.onNodeWithText("Title").performTextReplacement("Demo album")
         compose.onNodeWithText("Save").performClick()
         waitFor("This album is empty.")
         compose.onNodeWithText("All albums", substring = true).performClick()
@@ -446,7 +446,7 @@ class GallebAppTest {
         waitFor("demo.admin@example.com")
         compose.onNodeWithText("Local demo (no account)").assertExists()
 
-        compose.onNodeWithText("Log out").performClick()
+        compose.onNodeWithText("Log out").performScrollTo().performClick()
         waitFor("Continue as demo admin")
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
         waitFor("Sample weekend")

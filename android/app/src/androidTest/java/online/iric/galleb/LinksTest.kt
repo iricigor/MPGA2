@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -199,7 +200,11 @@ class LinksTest {
     private fun open(link: GalleryLink) {
         compose.waitForIdle()
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(link.address)).addCategory(Intent.CATEGORY_BROWSABLE)
+        val covers = InstrumentationRegistry.getInstrumentation().addMonitor(LinkActivity::class.java.name, null, false)
         app.startActivity(view.setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        checkNotNull(covers.waitForActivityWithTimeout(TIMEOUT))
+        // The app has no content for the test while the link's own activity covers it.
+        compose.waitUntil(TIMEOUT) { compose.activityRule.scenario.state == Lifecycle.State.RESUMED }
     }
 
     private fun copied(): String {
