@@ -29,3 +29,30 @@ export const recognizerFile: RecognitionFile = {
   bytes: 38_696_353,
   sha256: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
 };
+
+/** What the second model answers to `checkInput` on every device, as face data in Base64. */
+const expectedAnswer = "KhsaU8YHqQIf48j7ycRWmkPc1xTarvUx1kkXevYY3RTNAhGn4Tz7ItTbKCDCF7wQAKbt90YEFSjRcgARABPsStY12i/q6tABxhIG" +
+  "5H8OFirnEjTs1zpD7Ryb/SwGTkv+yDIpLQ7nQL/vsAAXTyO0O3fjFBsw1/YNGvioKD72QRw=";
+
+/** A pattern instead of a face, to check a device before it stores any results. */
+export function checkInput(): Float32Array {
+  const input = new Float32Array(3 * 112 * 112);
+  for (let channel = 0, i = 0; channel < 3; channel++) {
+    for (let y = 0; y < 112; y++) {
+      for (let x = 0; x < 112; x++) input[i++] = (x * 7 + y * 13 + channel * 29) % 256;
+    }
+  }
+  return input;
+}
+
+/** Whether a device calculates like all others. */
+export function checkAnswer(data: Int8Array): boolean {
+  const expected = Int8Array.from(atob(expectedAnswer), (character) => character.charCodeAt(0));
+  let [product, a, b] = [0, 0, 0];
+  for (let i = 0; i < 128; i++) {
+    product += data[i] * expected[i];
+    a += data[i] * data[i];
+    b += expected[i] * expected[i];
+  }
+  return product / Math.sqrt(a * b) > 0.999;
+}

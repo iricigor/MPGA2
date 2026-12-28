@@ -1,9 +1,9 @@
 import { photosText } from "./bulk";
 import { el } from "./dom";
-import { icon } from "./icons";
 import { formatBytes } from "./photo-properties";
 import { createPacker, sizeOf, zipName, zipNames, zipParts, ZipWriteError } from "./photo-zip";
 import type { Photo } from "./store";
+import { createTaskPanel } from "./task-panel";
 
 /** Not yet in the DOM types of TypeScript. */
 type SavePicker = (options: {
@@ -56,57 +56,13 @@ function memoryTarget(name: string): Target {
 
 /** Saves photos as ZIP files built in this browser. One download at a time, which continues on every page. */
 export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLDialogElement) => void }) {
-  const title = el("strong");
-  const detail = el("span", { className: "download-detail" });
-  const bar = el("progress");
-  bar.setAttribute("aria-label", "Download progress");
-  const buttons = el("div", { className: "download-buttons" });
-  const panel = el("section", { className: "download-panel", hidden: true },
-    icon("download"), el("div", { className: "download-text", tabIndex: -1 }, title, detail, bar), buttons);
-  panel.setAttribute("aria-label", "Photo download");
-  // Separate from the panel: a live region inside a hidden element is not announced reliably.
-  const announcer = el("p", { className: "visually-hidden" });
-  announcer.setAttribute("role", "status");
+  const panel = createTaskPanel({ label: "Photo download", symbol: "download" });
   let running: AbortController | undefined;
 
-  function show(heading: string, text: string, options: readonly (readonly [label: string, run: () => void, primary?: boolean])[]): void {
-    const hadFocus = buttons.contains(document.activeElement);
-    panel.hidden = false;
-    title.textContent = heading;
-    detail.textContent = text;
-    buttons.replaceChildren(...options.map(([label, onclick, primary]) =>
-      el("button", { type: "button", className: `button${primary ? " primary" : ""}`, onclick }, label)));
-    if (hadFocus) buttons.querySelector("button")?.focus();
-  }
-
-  function hide(): void {
-    const hadFocus = panel.contains(document.activeElement);
-    panel.hidden = true;
-    announcer.textContent = "";
-    if (hadFocus) document.querySelector<HTMLElement>("main h1")?.focus();
-  }
-
-  function finish(heading: string, text = "", isError = false): void {
-    bar.hidden = true;
-    panel.classList.toggle("is-error", isError);
-    show(heading, text, [["Close", hide]]);
-    announcer.textContent = `${heading} ${text}`;
-  }
-
-  /** Waits for a decision. Cancelling rejects. */
-  function ask<T extends string>(
+  const stop = () => running?.abort();
+  const ask = <T extends string>(
     signal: AbortSignal, heading: string, text: string, options: readonly (readonly [T, label: string])[], cancel: string,
-  ): Promise<T> {
-    return new Promise((resolve, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      bar.hidden = true;
-      show(heading, text, [
-        ...options.map(([value, label], index) => [label, () => resolve(value), index === 0] as const),
-        [cancel, () => running?.abort()],
-      ]);
-      announcer.textContent = `${heading} ${text}`;
-    });
-  }
+  ) => panel.ask(signal, heading, text, options, [cancel, stop]);
 
   async function run(name: string, about: string, parts: readonly (readonly Photo[])[], file?: Target): Promise<void> {
     const { signal } = running = new AbortController();
@@ -122,13 +78,13 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
     let shown = 0;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
-    panel.classList.remove("is-error");
+    panel.start();
 
     const progress = (bytes: number, done: number) => {
       const all = savedBytes + bytes;
-      detail.textContent = `${finished + done} of ${photosText(photos.length)} · ${formatBytes(all)}${total ? ` of ${formatBytes(total)}` : ""}`;
-      bar.max = total || photos.length;
-      bar.value = total ? all : finished + done;
+      panel.update(`${finished + done} of ${photosText(photos.length)} · ${formatBytes(all)}${total ? ` of ${formatBytes(total)}` : ""}`);
+      panel.bar.max = total || photos.length;
+      panel.bar.value = total ? all : finished + done;
     };
     const summary = () => [
       ...(savedPhotos ? [`${photosText(savedPhotos)} saved in ${saved.length === 1 ? `"${saved[0]}"` : `${saved.length} ZIP files`}.`] : []),
@@ -155,12 +111,12 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
           },
         });
         const downloading = () => {
-          bar.hidden = false;
-          show(`Downloading ${name}${partText}`, "", [["Cancel", () => running?.abort()]]);
+          panel.bar.hidden = false;
+          panel.show(`Downloading ${name}${partText}`, "", [["Cancel", stop]]);
           progress(0, packer.photos);
         };
         downloading();
-        announcer.textContent = `Downloading ${photosText(photos.length)}.`;
+        panel.announce(`Downloading ${photosText(photos.length)}.`);
         let rest = part;
         for (;;) {
           const result = await packer.add(rest);
@@ -178,7 +134,7 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
           downloading();
         }
         if (packer.photos) {
-          show(`Saving ${target.name}`, "", []);
+          panel.show(`Saving ${target.name}`, "", []);
           await packer.finish();
           await target.close();
           saved.push(target.name);
@@ -188,16 +144,16 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
         finished += part.length;
         savedBytes += sizeOf(part);
       }
-      finish(savedPhotos ? "Download complete." : "Nothing was downloaded.", summary(), missed > 0);
+      panel.finish(savedPhotos ? "Download complete." : "Nothing was downloaded.", summary(), missed > 0);
     } catch (error) {
       await target?.discard().catch(() => {});
       const problem = signal.aborted ? "" : error instanceof ZipWriteError || error instanceof DOMException
         ? `The ZIP file could not be saved. Check the free space, then try again. ${error.message}`
         : error instanceof Error ? error.message : "Please try again.";
-      if (problem || savedPhotos) finish("Download stopped.", [problem, summary()].filter(Boolean).join(" "), Boolean(problem));
+      if (problem || savedPhotos) panel.finish("Download stopped.", [problem, summary()].filter(Boolean).join(" "), Boolean(problem));
       else {
-        hide();
-        announcer.textContent = "Download cancelled.";
+        panel.hide();
+        panel.announce("Download cancelled.");
       }
     } finally {
       window.removeEventListener("beforeunload", warn);
@@ -227,13 +183,12 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
   }
 
   return {
-    elements: [panel, announcer],
+    elements: panel.elements,
 
     /** Asks where to save, where the browser can; onStarted runs once the download begins. */
     async start(name: string, about: string, photos: readonly Photo[], onStarted?: () => void): Promise<void> {
       if (running) {
-        title.parentElement!.focus();
-        announcer.textContent = "Another download is still running. Wait for it or cancel it first.";
+        panel.point("Another download is still running. Wait for it or cancel it first.");
         return;
       }
       const begin = (parts: readonly (readonly Photo[])[], target?: Target) => {
@@ -261,8 +216,8 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
     },
 
     cancel(): void {
-      running?.abort();
-      hide();
+      stop();
+      panel.hide();
     },
   };
 }

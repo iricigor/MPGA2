@@ -2,17 +2,41 @@ import { el } from "./dom";
 import { areaBetween, moveArea, resizeArea, roundArea, sameArea, shownRectangle } from "./face-areas";
 import type { Corner, FaceArea, Point, Size } from "./face-areas";
 import { samePerson, smallestSide, tidyName } from "./faces";
-import type { FaceOptions, FaceTag, PhotoFaces } from "./faces";
+import type { FaceOptions, FaceTag, PersonName, PhotoFaces } from "./faces";
+import { faceImage } from "./faces-view";
 import { field, submitForm } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
+import { loadMedia } from "./media";
 import { ValidationError } from "./store";
 import type { Photo } from "./store";
 import { suggestTags } from "./tags";
 
+/** A face that recognition found in a photo and nobody named. */
+export interface OpenFace {
+  readonly id: string;
+  readonly area: FaceArea;
+  /** Whom it resembles. */
+  readonly person?: PersonName;
+}
+
+/** What recognition knows about the photos of the viewer. */
+export interface FaceFinder {
+  /** Resolves when the faces are known. */
+  load(): Promise<void>;
+  /** Reports the tags that a photo has now. */
+  tagged(photoId: string, tags: readonly FaceTag[]): void;
+  open(photoId: string): readonly OpenFace[];
+  /** Returns all tags of the photo. */
+  confirm(photoId: string, face: OpenFace, person: PersonName): Promise<readonly FaceTag[]>;
+  reject(photoId: string, face: OpenFace, person: PersonName): Promise<void>;
+}
+
 interface FacePanelOptions {
   options: FaceOptions;
   faces: PhotoFaces;
+  /** Only for those who may use recognition in this album. */
+  finder?: FaceFinder;
   albumId: string;
   /** Leads to the photos of a person. */
   onOpenPerson: (personId: string) => void;
@@ -24,6 +48,8 @@ interface FacePanelOptions {
 interface Draft {
   /** The saved tag, unless this is a new one. */
   tag?: FaceTag;
+  /** The face that a new tag is for, if recognition found it. */
+  found?: OpenFace;
   area: FaceArea | null;
 }
 
@@ -51,9 +77,10 @@ function placeBox(box: HTMLElement, area: FaceArea): void {
  * photo when somebody asks for them, and the editor for those who may tag. Nothing is loaded before
  * the first call of `show`.
  */
-export function createFacePanel({ options, faces, albumId, onOpenPerson, onChange }: FacePanelOptions) {
+export function createFacePanel({ options, faces, finder, albumId, onOpenPerson, onChange }: FacePanelOptions) {
   let photo: Photo | undefined;
   let tags: readonly FaceTag[] = [];
+  let open: readonly OpenFace[] = [];
   let loaded = false;
   let reads = 0;
   let image: HTMLImageElement | undefined;
@@ -75,6 +102,8 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
 
   const problem = el("p", { className: "form-error" });
   problem.setAttribute("role", "alert");
+  const guesses = el("ul", { className: "face-guesses" });
+  guesses.setAttribute("aria-label", "Suggestions for this photo");
   const note = el("p", { className: "muted" });
   const names = el("ul", { className: "face-names" });
   names.setAttribute("aria-label", "People in this photo");
@@ -84,7 +113,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   const tagButton = el("button", { type: "button", className: "button", onclick: () => { if (mayLeave()) start(); } }, "Tag people");
   const viewActions = el("div", { className: "description-actions" }, boxesButton, tagButton);
   const overviewHeading = el("h3", { tabIndex: -1 }, "People in this photo");
-  const overview = el("div", { className: "face-overview" }, overviewHeading, names, note, viewActions);
+  const overview = el("div", { className: "face-overview" }, overviewHeading, names, guesses, note, viewActions);
 
   // The editor
 
@@ -170,14 +199,25 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     // Without the editor the names in the panel say the same.
     if (draft) layer.removeAttribute("aria-hidden");
     else layer.setAttribute("aria-hidden", "true");
-    layer.replaceChildren(...tags.filter((tag) => tag.area && tag.id !== draft?.tag?.id).map((tag) => {
-      const name = el("span", { className: "face-box-name" }, tag.person.name);
+    const hadFocus = document.activeElement === draftBox;
+    const boxOf = (area: FaceArea, text: string, className: string, choose: () => void, label = text) => {
+      const name = el("span", { className: "face-box-name" }, text);
       const box = draft
-        ? el("button", { type: "button", className: "face-box", onclick: () => { if (!dragged) select(tag); } }, name)
-        : el("span", { className: "face-box" }, name);
-      placeBox(box, tag.area!);
+        ? el("button", { type: "button", className, onclick: () => { if (!dragged) choose(); } }, name)
+        : el("span", { className }, name);
+      if (draft) box.setAttribute("aria-label", label);
+      placeBox(box, area);
       return box;
-    }), ...(draft?.area ? [draftBox] : []));
+    };
+    layer.replaceChildren(
+      // Without the editor only the suggestions appear, because nobody can act on the other faces there.
+      ...open.filter((face) => face.id !== draft?.found?.id && (draft || face.person)).map((face) => {
+        const text = face.person ? `${face.person.name}?` : "?";
+        return boxOf(face.area, text, "face-box is-open", () => selectFound(face), face.person ? text : "Face without a name");
+      }),
+      ...tags.filter((tag) => tag.area && tag.id !== draft?.tag?.id).map((tag) => boxOf(tag.area!, tag.person.name, "face-box", () => select(tag))),
+      ...(draft?.area ? [draftBox] : []));
+    if (hadFocus && draftBox.isConnected) draftBox.focus({ preventScroll: true });
     layOut();
   }
 
@@ -229,7 +269,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     if (!gesture || !draft || event.pointerId !== gesture.pointerId) return;
     if (!gesture.moving) {
       if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < clickDistance) return;
-      if (gesture.kind === "draw" && draft.tag?.area) {
+      if (gesture.kind === "draw" && (draft.tag?.area || draft.found)) {
         // Another face, unless the chosen one has changes to lose.
         if (!release()) {
           error.textContent = "Save or cancel this change first.";
@@ -253,7 +293,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     const { moving, kind } = gesture;
     if (!moving) {
       gesture = undefined;
-      if (event.target === layer && draft.tag && !changed()) startDraft();
+      if (event.target === layer && (draft.tag || draft.found) && !changed()) startDraft();
       return;
     }
     const { area } = draft;
@@ -275,7 +315,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     gesture = undefined;
     if (!last?.moving || !draft) return;
     if (layer.hasPointerCapture(last.pointerId)) layer.releasePointerCapture(last.pointerId);
-    if (draft.tag?.id === last.before.tag?.id) setArea(last.before.area);
+    if (draft.tag?.id === last.before.tag?.id && draft.found?.id === last.before.found?.id) setArea(last.before.area);
     else setArea(null);
   }
 
@@ -319,7 +359,8 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
 
   function changed(): boolean {
     if (!draft) return false;
-    const { tag, area } = draft;
+    const { tag, area, found } = draft;
+    if (found) return tidyName(input.value) !== (found.person?.name ?? "") || !sameArea(area, found.area);
     return tag ? tidyName(input.value) !== tag.person.name || !sameArea(area && roundArea(area), tag.area)
       : Boolean(area || input.value.trim());
   }
@@ -333,7 +374,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   }
 
   function showActions(): void {
-    const busy = changed() || Boolean(draft?.tag);
+    const busy = changed() || Boolean(draft?.tag || draft?.found);
     cancelButton.hidden = !busy;
     removeButton.hidden = !draft?.tag;
     addBoxButton.hidden = Boolean(draft?.area) || !image?.naturalWidth;
@@ -358,10 +399,10 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     suggestions.hidden = !suggestions.childElementCount;
   }
 
-  /** Makes room for the next person, or opens the tag of somebody. */
-  function startDraft(tag?: FaceTag): void {
-    draft = { tag, area: tag?.area ?? null };
-    input.value = tag?.person.name ?? "";
+  /** Makes room for the next person, or opens the tag of somebody or a face without a name. */
+  function startDraft(tag?: FaceTag, found?: OpenFace): void {
+    draft = { tag, found, area: (tag ?? found)?.area ?? null };
+    input.value = (tag ?? found)?.person?.name ?? "";
     input.removeAttribute("aria-invalid");
     error.textContent = "";
     if (draft.area) placeBox(draftBox, draft.area);
@@ -378,10 +419,23 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     if (tag.area) draftBox.focus({ preventScroll: true });
   }
 
-  function start(): void {
+  function selectFound(face: OpenFace): void {
+    if (saving || draft?.found?.id === face.id) return;
+    if (!release()) {
+      error.textContent = "Save or cancel this change first.";
+      return;
+    }
+    startDraft(undefined, face);
+    draftBox.focus({ preventScroll: true });
+  }
+
+  function start(found?: OpenFace): void {
     if (!photo?.canDescribe) return;
-    startDraft();
-    heading.focus();
+    startDraft(undefined, found);
+    if (found) {
+      input.focus();
+      input.select();
+    } else heading.focus();
     void loadKnown();
   }
 
@@ -440,13 +494,11 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     saving = false;
     const succeeded = !error.textContent;
     if (succeeded) onChange();
+    if (result) take(target, result);
     if (!result || photo?.id !== target) {
       showActions();
       return false;
     }
-    ++reads;
-    tags = result;
-    loaded = true;
     problem.replaceChildren();
     known = [...known, ...tags.map(({ person }) => person.name).filter((name) => !known.some((other) => samePerson(other, name)))];
     if (!succeeded) {
@@ -462,6 +514,54 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   }
 
   const recheck = (photoId: string) => faces.tags(albumId, photoId).catch(() => undefined);
+
+  function take(photoId: string, next: readonly FaceTag[]): void {
+    finder?.tagged(photoId, next);
+    if (photo?.id !== photoId) return;
+    ++reads;
+    tags = next;
+    loaded = true;
+  }
+
+  let deciding = false;
+  /** Answers a suggestion. */
+  async function decide(face: OpenFace, person: PersonName, isRight: boolean): Promise<void> {
+    if (!finder || deciding || !photo) return;
+    const target = photo.id;
+    deciding = true;
+    problem.replaceChildren();
+    let failure = "";
+    let result: readonly FaceTag[] | void;
+    try {
+      result = isRight ? await finder.confirm(target, face, person) : await finder.reject(target, face, person);
+      if (isRight) onChange();
+    } catch (reason) {
+      failure = reason instanceof Error ? reason.message : "The answer could not be saved.";
+      result = await recheck(target);
+    }
+    deciding = false;
+    if (result) take(target, result);
+    if (photo?.id !== target) return;
+    problem.replaceChildren(failure);
+    const row = [...guesses.children].findIndex((item) => item.contains(document.activeElement));
+    render();
+    if (row >= 0) (guesses.children[Math.min(row, guesses.childElementCount - 1)]?.querySelector("button") ?? overviewHeading).focus();
+    if (!failure) announce(isRight ? `${person.name} added.` : `This is not ${person.name}.`);
+  }
+
+  function guessRow(face: OpenFace, person: PersonName): HTMLElement {
+    const answer = (text: string, label: string, run: () => void) => {
+      const button = el("button", { type: "button", className: "button", onclick: run }, text);
+      button.setAttribute("aria-label", label);
+      return button;
+    };
+    return el("li", {},
+      faceImage(photo, face.area, (picture, link, failed) => void loadMedia(picture, link, "thumbnail", failed)),
+      el("span", { className: "face-guess-name" }, `${person.name}?`),
+      answer("Yes", `Yes, this is ${person.name}`, () => void decide(face, person, true)),
+      answer("No", `No, this is not ${person.name}`, () => void decide(face, person, false)),
+      answer("Change", `Change ${person.name} to another name`, () => { if (mayLeave()) start(face); }));
+  }
 
   async function save(): Promise<void> {
     if (!draft) return;
@@ -494,12 +594,15 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
 
   function render(): void {
     const editable = Boolean(photo?.canDescribe && loaded);
+    open = editable && finder && photo ? finder.open(photo.id) : [];
+    const suggested = open.flatMap((face) => face.person ? [{ face, person: face.person }] : []);
+    guesses.hidden = !suggested.length;
     overview.hidden = Boolean(draft);
     editor.hidden = !draft;
     names.hidden = !tags.length;
-    note.hidden = Boolean(tags.length || problem.childNodes.length);
+    note.hidden = Boolean(tags.length || suggested.length || problem.childNodes.length);
     note.textContent = loaded ? "Nobody is tagged yet." : "Loading people…";
-    boxesButton.hidden = !tags.some(({ area }) => area);
+    boxesButton.hidden = !suggested.length && !tags.some(({ area }) => area);
     boxesButton.setAttribute("aria-pressed", String(boxesShown));
     tagButton.hidden = !editable;
     viewActions.hidden = boxesButton.hidden && tagButton.hidden;
@@ -518,6 +621,11 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
       names.replaceChildren(...[...people].map(([id, name]) => el("li", {}, el("button", {
         type: "button", title: `Show the photos of ${name}`, onclick: () => { if (mayLeave()) onOpenPerson(id); },
       }, name))));
+      const key = suggested.map(({ face, person }) => `${face.id} ${person.name}`).join();
+      if (guesses.dataset.key !== key) {
+        guesses.dataset.key = key;
+        guesses.replaceChildren(...suggested.map(({ face, person }) => guessRow(face, person)));
+      }
     }
     element.closest(".viewer-frame")?.classList.toggle("is-tagging", Boolean(draft));
     showBoxes();
@@ -530,8 +638,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     try {
       const found = await faces.tags(albumId, photo.id);
       if (read !== reads) return;
-      tags = found;
-      loaded = true;
+      take(photo.id, found);
     } catch (reason) {
       if (read !== reads) return;
       problem.replaceChildren(reason instanceof Error ? reason.message : "The people could not be loaded.", " ",
@@ -541,6 +648,11 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
   }
 
   render();
+  // Suggestions are an extra: without them, people can still be tagged by hand.
+  finder?.load().then(() => {
+    if (photo && loaded) finder.tagged(photo.id, tags);
+    render();
+  }, () => {});
 
   return {
     element,
@@ -582,7 +694,7 @@ export function createFacePanel({ options, faces, albumId, onOpenPerson, onChang
     escape(): boolean {
       if (!draft) return false;
       if (saving) return true;
-      if (draft.tag || changed()) cancel();
+      if (draft.tag || draft.found || changed()) cancel();
       else stop();
       return true;
     },

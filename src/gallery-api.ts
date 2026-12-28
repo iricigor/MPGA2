@@ -7,6 +7,7 @@ import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
 import { createFacesApi, faceOptionsFrom } from "./faces-api.ts";
+import { createRecognitionApi, recognitionFrom } from "./recognition/recognition-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -80,7 +81,7 @@ function moveFrom(value: unknown): MoveResult {
     : { id, status: "failed" };
 }
 /** Worth another attempt: the service was busy or out of reach. */
-const isTransient = (error: unknown): boolean => error instanceof GalleryApiError
+export const isTransient = (error: unknown): boolean => error instanceof GalleryApiError
   ? error.status >= 500 || [408, 429].includes(error.status)
   : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
 function activityFrom(value: unknown): ActivityEntry {
@@ -280,7 +281,7 @@ export function createApiStore(
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
-      faces: faceOptionsFrom(value.faces), activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
+      faces: faceOptionsFrom(value.faces), recognition: recognitionFrom(value.recognition), activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos),
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -408,13 +409,15 @@ export function createApiStore(
   };
 
   // The answers to changes describe the album without its photos and members.
-  const faces = createFacesApi(request, (albumId, value) => {
+  const takeAlbum = (albumId: string, value: unknown): void => {
     const known = albums.find(({ id }) => id === albumId);
     if (known) replace({ ...albumFrom(value), photos: known.photos, users: known.users });
-  });
+  };
+  const faces = createFacesApi(request, takeAlbum);
+  const recognition = createRecognitionApi(request, takeAlbum);
 
   return {
-    persistent: true, currentUser, responses, faces,
+    persistent: true, currentUser, responses, faces, recognition,
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,

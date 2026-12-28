@@ -23,6 +23,7 @@ import type { PhotoSelection, SelectionAction } from "./photo-grid";
 import { readMetadata } from "./photo-properties";
 import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
+import { createRecognitionPages } from "./recognition/recognition-pages";
 import { binView } from "./recycle-bin";
 import { createShell } from "./shell";
 import { roles, ValidationError } from "./store";
@@ -382,6 +383,7 @@ export function startGallery(
 
   function showNoAccess(): void {
     uploads.clear();
+    recognition.clear();
     announce("");
     profileButton.hidden = true;
     notice.hidden = true;
@@ -465,10 +467,10 @@ export function startGallery(
     } else if (view.name === "activity" && album.activityDays) {
       setContent(...albumHeader(album, "activity"), ...activityPage(album));
     } else if (view.name === "faces" && album.faces) {
-      setContent(...albumHeader(album, "faces"), ...facesView({
-        photos: album.photos, people, canTag: mayEdit(album), load: thumbnails.add,
+      setContent(...albumHeader(album, "faces"), ...recognition.facesPage(album, people, (shown) => facesView({
+        photos: album.photos, people: shown, canTag: mayEdit(album), load: thumbnails.add,
         onOpen: (personId) => navigate({ name: "face", albumId: album.id, personId }),
-      }));
+      })));
     } else if (view.name === "face" && album.faces) {
       showPerson(album);
     } else if (view.name === "bin" && mayEdit(album)) {
@@ -813,6 +815,16 @@ export function startGallery(
     : `will be permanently deleted from "${title}" for all members. This cannot be undone.`;
 
   const download = createAlbumDownload({ openDialog });
+  const recognition = createRecognitionPages({
+    store, isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
+    announce: (message, isError) => { if (active) announce(message, isError); },
+    onOpen: (albumId) => navigate({ name: "faces", albumId }),
+    onSwitched(albumId) {
+      if (!active || (view.name !== "details" && view.name !== "faces") || view.albumId !== albumId) return;
+      render();
+      content.querySelector<HTMLElement>("h1")?.focus();
+    },
+  });
   const bulk = createBulkActions({
     store,
     openDialog,
@@ -1222,6 +1234,7 @@ export function startGallery(
   function renamePerson(album: Album, { id, name }: PersonPhotos): HTMLDialogElement {
     const dialog = renameDialog(name, album.faces!.nameLength, async (changed) => {
       const renamed = await store.faces.rename(album.id, id, changed);
+      recognition.forget();
       if (!isPersonPage(id)) return;
       person = renamed;
       render();
@@ -1270,6 +1283,7 @@ export function startGallery(
       person: merged, others, photos: album.photos, withBin: Boolean(album.binDays), load: thumbnails.add,
       merge: async (into) => {
         await store.faces.merge(album.id, merged.id, into.id);
+        recognition.forget();
         await replacePerson(merged.id, dialog, { name: "face", albumId: album.id, personId: into.id }, `“${merged.name}” is now “${into.name}”.`);
       },
     });
@@ -1279,6 +1293,7 @@ export function startGallery(
   const deletePerson = (album: Album, deleted: PersonPhotos): HTMLDialogElement =>
     deletionDialog("Delete person", el("p", {}, removalEffect(deleted, Boolean(album.binDays))), async (dialog) => {
       await store.faces.remove(album.id, deleted.id);
+      recognition.forget();
       await replacePerson(deleted.id, dialog, { name: "faces", albumId: album.id }, `“${deleted.name}” was removed from the photos.`);
     });
 
@@ -1389,6 +1404,7 @@ export function startGallery(
           : `Photos you added can be restored for ${album.binDays} days after they are deleted.`, "Open recycle bin", "bin")] : []),
         link("Duplicates", "Find photos that were added more than once.", "Find duplicates", "duplicates"),
       ] : []),
+      ...recognition.details(album),
       ...(isAdmin(album) ? [el("section", { className: "danger-section" },
         el("h2", {}, "Delete this album"),
         el("p", { className: "muted" },
@@ -1480,6 +1496,7 @@ export function startGallery(
     const canEdit = mayEdit(store.album(albumId));
     const responseOptions = store.album(albumId)?.responses;
     const faceOptions = store.album(albumId)?.faces;
+    const finder = recognition.finder(store.album(albumId));
     facesChanged = false;
     const viewer = createPhotoViewer({
       photos,
@@ -1494,6 +1511,7 @@ export function startGallery(
       faces: faceOptions && createFacePanel({
         options: faceOptions,
         faces: store.faces,
+        finder,
         albumId,
         onOpenPerson: (personId) => {
           if (personId === of?.id) viewer.dialog.close();
@@ -1853,6 +1871,7 @@ export function startGallery(
     store.dispose?.();
     window.clearTimeout(clearStatus);
     download.cancel();
+    recognition.clear();
     closeDialogs();
     setContent();
     thumbnails.clear();
@@ -1869,7 +1888,7 @@ export function startGallery(
   const logOut = (): void => leave(onLogout);
 
   const main = el("div", { className: "gallery-main" }, notice,
-    el("div", { className: "gallery-notices" }, status, ...download.elements), content, ...uploads.elements);
+    el("div", { className: "gallery-notices" }, status, ...download.elements, ...recognition.elements), content, ...uploads.elements);
   const shell = createShell(container, {
     main,
     foot: [profileButton, healthIndicator],
