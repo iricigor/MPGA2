@@ -69,4 +69,4 @@ function createPeople(clerk, now = Date.now) {
   };
 }
 
-module.exports = { createPeople, describeUploaders, uploaderFields };
+module.exports = { createPeople, describeUploaders, publicName, uploaderFields };

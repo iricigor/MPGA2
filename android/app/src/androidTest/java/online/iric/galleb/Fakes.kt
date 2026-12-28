@@ -86,6 +86,10 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
     val requests = CopyOnWriteArrayList<okhttp3.Request>()
     private val removedPhotos = ConcurrentHashMap.newKeySet<String>()
 
+    /** The photos of the album "split" that are identical, by ID. */
+    @Volatile
+    var identicalPhotos = emptySet<Int>()
+
     /** Nobody was recorded for the other photos. */
     private val uploaders = mapOf(
         1 to """{"id":"u2","name":"Ana Kova","imageUrl":"","isSelf":false}""",
@@ -95,9 +99,9 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1"}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
-            "description":"","photoCount":0,"coverPhotoId":null}""",
+            "description":"","photoCount":0,"coverPhotoId":null,"binDays":30}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
     ))
 
@@ -134,9 +138,14 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
                     val photos = if (album == "split") (1..photoCount).filter { it.toString() !in removedPhotos }.map {
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":${role == "Admin" || role == "Contributor" && it == 1},
                             "contentType":"image/jpeg","date":"${photoDates["$it"].orEmpty()}",
+                            "digest":"${if (it in identicalPhotos) "same" else it}",
                             "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[it]}}"""
                     } else emptyList()
-                    """{"items":[${photos.joinToString()}],"cursor":null}"""
+                    val binned = removedPhotos.filter { album == "split" }.map {
+                        """{"id":"$it","name":"IMG_$it.jpg","canDelete":true,"contentType":"image/jpeg","deletedBy":"Ada",
+                            "deletedAt":"2100-01-01T00:00:00.000Z","expiresAt":"2100-01-31T00:00:00.000Z"}"""
+                    }
+                    """{"items":[${(if (path[2] == "bin") binned else photos).joinToString()}],"cursor":null}"""
                 }
             }
 
@@ -177,6 +186,10 @@ class FakeGallery(private val photoCount: Int = 5, private val role: String = "A
         if (path.getOrNull(2) == "photos" && request.method == "DELETE") {
             removedPhotos += path[3]
             return Answer(200, """{"cleanupPending":false,"album":${albums[albumId]}}""")
+        }
+        if (path.getOrNull(2) == "bin") {
+            if (path.size == 3) removedPhotos.clear() else removedPhotos -= path[3]
+            return Answer(200, """{"cleanupPending":false,"remaining":false,"album":${albums[albumId]}}""")
         }
         if (path.getOrNull(2) == "users" && request.method == "PATCH") {
             val selected = Json.parseToJsonElement(raw!!).jsonObject.getValue("role").jsonPrimitive.content

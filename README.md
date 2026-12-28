@@ -146,6 +146,18 @@ not edit your account or change any role.
   in the album. Photos without a known uploader show nothing in the album, and
   "Unknown" in the panel.
 
+- **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
+  Admins and Contributors open it from **Details**. Admins see all deleted photos,
+  Contributors only their own, and Readers have no bin. **Restore** puts a photo back
+  in its place with its details. **Delete permanently** needs a confirmation, as does
+  **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
+  includes its bin.
+- **Duplicates:** files that are exact copies of a photo in the album, or of another
+  chosen file, are pointed out before they are uploaded. You can skip them, upload them
+  anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
+  groups identical photos and moves extra copies to the bin when you ask it to. Similar
+  photos are not found, and photos from before fingerprints were stored cannot be compared.
+
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, and
 when to show uploaders.
 
@@ -181,6 +193,7 @@ The address bar follows what is open, so Back, Forward, Refresh and a new tab wo
   after sign-in, also after going through Google or Microsoft. Only album and photo
   addresses of this site are remembered.
 - **Deleted or missing:** a message says so, with a way back to the album or the albums.
+  A photo in the [recycle bin](#browsing-albums-and-photos) counts as deleted for everyone.
 - **Demo:** albums and photos have addresses while the demo is open. They are never used
   again, so opening one later explains that demo content is temporary.
 
@@ -194,7 +207,8 @@ The global administrator sees **Storage overview** in the sidebar. It lists
 the originals, previews and thumbnails stored for each album, with search and
 sorting. Files left by deleted albums and awaiting cleanup are shown separately.
 
-- Blob sizes are the exact sizes of all stored files, including unfinished uploads.
+- Blob sizes are the exact sizes of all stored files, including unfinished uploads
+  and photos in the recycle bins.
   Sizes use binary units: 1 GiB = 1,073,741,824 bytes.
 - The size of Table records is an estimate from their contents, for the whole
   application. It is not physical Azure allocation and is not assigned to albums.
@@ -254,7 +268,9 @@ signing out, switching accounts or losing access clears them.
 The API issues read-only links for one blob at a time after checking membership.
 Unlike links to albums and photos, these are bearer credentials: anyone holding one may use it for up to five
 minutes from issue, even after removal. Copies already saved cannot be revoked.
-Deleting a photo removes its files, so its links stop working once cleanup finishes.
+A photo in the recycle bin gets no new links, except for people who may restore it.
+Deleting it permanently removes its files, so all its links stop working once cleanup
+finishes.
 The browser reuses links in memory until 30 seconds before expiry, reauthorizes
 once on image failure, and displays failures rather than falling back to originals.
 
@@ -450,7 +466,12 @@ The standalone API exposes:
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview` or `original` |
-| `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE photo |
+| `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE moves the photo to the recycle bin |
+| `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
+| `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
+| `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
+| `/api/albums/{albumId}/bin/{photoId}/{variant}` | GET `{url,expiresOn}`, as for other photos |
+| `/api/albums/{albumId}/duplicates` | POST `{digests}` to find identical photos (Admin or Contributor) |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 
@@ -504,21 +525,40 @@ is lexical. Records contain `kind=photo`, `albumId`, `id`, `name`, `contentType`
 `[label,value]` pairs for supported persisted EXIF/GPS details. Pending uploads
 are excluded from list/property endpoints. No seed photos are created.
 
-Deletion is permanent. Admins can delete any photo in their album; Contributors
-only photos whose batch they uploaded, reported as `canDelete` on each photo.
-Older photos without a batch are Admin-only. Deleting a photo returns
-`{cleanupPending,album}`. One transaction updates `photoCount`, falls back to the
-first remaining photo if the cover was deleted, and moves the row to
-`state=deleting`. The files are then removed and an ID-only `state=deleted` row
-remains, so a late upload retry gets 410 instead of restoring the photo.
-Repeating the DELETE retries cleanup without changing the count again.
+Admins can delete any photo in their album; Contributors only photos whose batch
+they uploaded, reported as `canDelete` on each photo. Older photos without a batch
+are Admin-only. The same rule decides who sees, restores and permanently deletes a
+photo in the recycle bin. Deleting a photo returns `{cleanupPending,album}`. One
+transaction updates `photoCount`, falls back to the first remaining photo if the
+cover was deleted, and moves the row to `state=binned` with `deletedAt` and
+`deletedBy`, the name of the person or empty if only an email address is known. The
+rest of the row and the files stay. Ordinary photo routes answer 404 for it. Repeating
+the DELETE changes nothing, so app versions from before the bin never delete a photo
+permanently.
+
+The bin lists `deletedAt`, `deletedBy` and `expiresAt` with each photo. Restoring
+returns `{photo,album}` and moves the row back to `ready`, together with the count; a
+repeat does not count twice. A chosen cover is not chosen again. Permanent deletion
+moves the row to `state=deleting` without its details. The files are then removed and
+an ID-only `state=deleted` row remains, so a late upload retry gets 410 instead of
+restoring the photo. The hourly timer does the same with photos that have been in the
+bin for 30 days. Emptying the bin needs `until`, the latest `deletedAt` the person saw,
+so photos deleted since then stay; repeat it while the response has `remaining`.
+Albums return `binDays` for members; clients that do not receive it describe deletion
+as permanent.
+
+Photos return `digest`, the SHA-256 of the original, which clients use to group
+identical photos. POST `/duplicates` takes 1 to 200 digests and returns
+`{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
+only to people who may restore it. Digests that match nothing are not stored.
 
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
 all members at once. Its photos, files, batches and memberships are removed next,
 then the marker. The response is 204, or 200 with `{"cleanupPending":true}` if
-files remain. The hourly timer finishes interrupted photo and album cleanup.
+files remain. Photos in the bin are removed with their album. The hourly timer
+finishes interrupted photo and album cleanup.
 
 Every album/membership mutation updates the album's revision using its current
 ETag in the same Table transaction. This guards authorization against concurrent
@@ -657,7 +697,9 @@ Contributors can delete only photos the server marks as their own; Admins can
 delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
-pending file cleanup separately from removal from the gallery.
+pending file cleanup separately from removal from the gallery. **Details** has the
+same recycle bin and **Find duplicates** as the website, and chosen files are checked
+for exact copies before they are uploaded.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.

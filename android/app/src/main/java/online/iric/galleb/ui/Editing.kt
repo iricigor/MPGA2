@@ -32,7 +32,7 @@ fun MutationMessage(mutations: Mutations) {
         state.busy -> MutedText(stringResource(R.string.saving), Modifier.announced())
         state.problem != null -> MessageBox(state.problem!!.text(), palette.error, Modifier.announced())
         state.completed -> MessageBox(
-            stringResource(if (state.cleanupPending) R.string.cleanup_pending else R.string.saved),
+            if (state.cleanupPending) stringResource(R.string.cleanup_pending) else state.message ?: stringResource(R.string.saved),
             palette.warning, Modifier.announced(),
         )
     }
@@ -66,12 +66,18 @@ fun AlbumEditor(album: Album?, mutations: Mutations, onClose: () -> Unit, onSave
     )
 }
 
+/**
+ * @param text tells more than the [title].
+ * @param isPermanent whether nothing can bring back what is deleted.
+ */
 @Composable
 fun ConfirmDeletion(
     title: String,
     mutations: Mutations,
     onClose: () -> Unit,
     isDemo: Boolean,
+    text: String? = null,
+    isPermanent: Boolean = true,
     onDelete: () -> Unit,
 ) {
     val state by mutations.state.collectAsStateWithLifecycle()
@@ -79,8 +85,9 @@ fun ConfirmDeletion(
         onDismissRequest = { if (!state.busy) onClose() },
         title = { Text(title) },
         text = {
-            Column {
-                Text(stringResource(if (isDemo) R.string.demo_delete_warning else R.string.delete_warning))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                text?.let { Text(it) }
+                if (isPermanent) Text(stringResource(if (isDemo) R.string.demo_delete_warning else R.string.delete_warning))
                 MutationMessage(mutations)
             }
         },

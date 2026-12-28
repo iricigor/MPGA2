@@ -60,13 +60,17 @@ function membershipInput(input) {
   return { name, email, role: input.role };
 }
 
+/** How long deleted photos stay in the recycle bin. */
+const binDays = 30;
+
 function albumDto(album, member) {
   if (!member) return { id: album.id, title: album.title, role: null };
   return {
     id: album.id, title: album.title, description: album.description,
     location: album.location, date: album.date, photoCount: album.photoCount,
     coverPhotoId: album.coverPhotoId || null, role: member.role, etag: album.etag,
-    createdAt: album.createdAt,
+    // Tells clients that deleted photos can be restored, and for how long.
+    createdAt: album.createdAt, binDays,
   };
 }
 
@@ -83,7 +87,7 @@ function photoDto(photo, canDelete) {
     width: photo.width, height: photo.height, properties: JSON.parse(photo.properties || "[]"),
     canDelete, date: photo.date || "", fileDate: photo.fileDate || "",
     // Older photos have no recorded upload date, but nothing rewrote their rows after publication.
-    uploadedAt: photo.uploadedAt || photo.timestamp || "",
+    uploadedAt: photo.uploadedAt || photo.timestamp || "", digest: photo.digest || "",
   };
 }
 
@@ -335,10 +339,15 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         return cleanupPending ? { cleanupPending } : null;
       }
     } else if (resource === "photos" && method === "DELETE" && recordId && !request.params.variant) {
-      const { cleanupPending } = await require("./photos").deletePhoto(request, identity,
-        { table, media, get, access, guard, findPhoto, deletionRule });
+      const { cleanupPending } = await require("./recycle-bin").moveToBin(request, identity,
+        { table, access, guard, findPhoto, deletionRule });
       const { album, member } = await access(albumId, identity);
       return { cleanupPending, album: albumDto(album, member) };
+    } else if (resource === "bin") {
+      return require("./recycle-bin").binRoute(request, identity,
+        { table, media, access, guard, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto });
+    } else if (resource === "duplicates" && method === "POST" && !recordId) {
+      return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover" && method === "PUT" && !recordId) {
       await access(albumId, identity, ["Admin", "Contributor"]);
       const { photoId, ...rest } = await body(request);
@@ -428,4 +437,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, orderedPhotoId };

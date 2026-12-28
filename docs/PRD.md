@@ -25,6 +25,9 @@ This document describes the product as a whole. It does not track what has been 
   | Contributor | Yes | Yes | Own uploads only | No |
   | Reader | Yes | No | No | No |
 
+  Whoever can delete a photo can also see it in the recycle bin, restore it and delete
+  it permanently. Only an Admin can empty the bin.
+
 - **Management pages:** dedicated admin views in each album for assigning and updating user roles (Contributors and Readers).
 - **Album creation:** requires an existing Admin or Contributor membership in an
   album. An operator seeds the first album and Admin membership; there is no
@@ -50,7 +53,9 @@ This document describes the product as a whole. It does not track what has been 
 - **Dates:** every photo and album gets the best date available: set by an editor, recorded by the camera, the album date, the file date, the upload date, or when the album was created. The app says where a date came from. "No date yet" is only for items with none of these.
 - **Date correction:** Admins and Contributors can set a year, month or day for one or many photos. This never changes the original file.
 - **Album management:** albums can be renamed and have a description, location and date.
-- **Deletion:** photos and whole albums can be permanently deleted after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
+- **Deletion:** a deleted photo moves to the recycle bin of its album. Whole albums are permanently deleted, including their recycle bin, after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
+- **Recycle bin:** a deleted photo disappears from the album, its cover and its counts at once, and can be restored for 30 days to the same position with all its details. The bin shows who deleted each photo, when, and when it will be permanently deleted. Permanent deletion on request needs a confirmation. Photos in the bin still take up storage and are part of the storage totals.
+- **Duplicates:** before an upload, people are told which files are exact copies of a photo in the album or of another chosen file. They can skip them, which is the default, restore the copy from the recycle bin if they may, or upload them anyway. A view of the album groups identical photos and lets people move the extra copies to the recycle bin; nothing is removed automatically. The check never reveals anything about other albums.
 - **Album cover:** the album card shows the first photo until an Admin or Contributor chooses another one in the photo viewer.
 - **Large photo view:** a photo opens in a dark viewer with a filmstrip, photo information, and arrows for the next and previous photo. It can be opened full size, or full screen with nothing but the photo.
 - **Web and Android:** both offer the same views, dates and permissions, adapted to each platform.

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { build, createServer, preview, type ViteDevServer } from "vite";
@@ -355,6 +356,176 @@ test("photos and albums are deleted only after confirmation, and only where perm
   await expect(deleteAlbum).toBeHidden();
 });
 
+test("in the demo, deleted photos can be restored and identical files are pointed out", async ({ page }) => {
+  await page.route("**/api/albums**", (route) => route.abort());
+  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await page.getByRole("button", { name: "Create album" }).click();
+  await page.getByLabel("Title").fill("Trip");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const png = readFileSync(new URL("../public/favicon-16.png", import.meta.url));
+  // Bytes after the end of a PNG are ignored, so these are different files that show the same picture.
+  const select = (...files: [name: string, content: string][]) => page.locator('input[type="file"]').setInputFiles(
+    files.map(([name, content]) => ({ name, mimeType: "image/png", buffer: Buffer.concat([png, Buffer.from(content)]) })));
+  const photos = page.locator("[data-photo-id]");
+  const asked = page.getByRole("dialog", { name: /Skip the duplicate/ });
+  const status = page.locator(".gallery-status");
+
+  await select(["A.png", "a"], ["B.png", "b"], ["B copy.png", "b"]);
+  await expect(asked).toContainText('1 of 3 files for "Trip" is an exact copy.');
+  await expect(asked.getByRole("listitem")).toHaveText(['B copy.pngSame as "B.png", which you also chose']);
+  await expect(asked.getByRole("button", { name: "Skip duplicate" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("1 duplicate skipped. 2 photos added.");
+  await expect(photos).toHaveCount(2);
+  await select(["Again.png", "a"]);
+  await expect(asked.getByRole("listitem")).toHaveText(['Again.pngAlready in the album as "A.png"']);
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await expect(photos).toHaveCount(2);
+  await select(["Again.png", "a"]);
+  await asked.getByRole("button", { name: "Upload anyway" }).click();
+  await expect(photos).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Find duplicates" }).click();
+  await expect(page.getByRole("heading", { name: "Duplicates" })).toBeFocused();
+  const group = page.getByRole("group", { name: "2 identical photos" });
+  await expect(group.getByRole("radio", { name: /A\.png/ })).toBeChecked();
+  await group.getByRole("radio", { name: /Again\.png/ }).check();
+  await group.getByRole("button", { name: "Delete the other copy" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete extra copy" }).click();
+  await expect(status).toHaveText("1 extra copy moved to the recycle bin.");
+  await expect(group).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Album details" }).click();
+  await page.getByRole("button", { name: "Open recycle bin" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "A.png" })).toContainText(/Deleted by .+ on .+Removed for good on .+, in 30 days/);
+  await page.getByRole("button", { name: "Restore A.png" }).click();
+  await expect(status).toHaveText('"A.png" restored to "Trip".');
+  await expect(page.getByText("The recycle bin is empty.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Empty recycle bin" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Album details" }).click();
+  await page.getByRole("button", { name: "Photos", exact: true }).click();
+  await expect(photos).toHaveCount(3);
+
+  // Choosing a deleted photo again restores it instead of adding a copy.
+  const remove = async (name: string) => {
+    await page.locator(".photos-view").getByAltText(name, { exact: true }).click();
+    await page.locator("dialog.viewer").getByRole("button", { name: "Delete photo" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete photo?" });
+    await expect(dialog).toContainText(`"${name}" will be moved to the recycle bin of "Trip" and can be restored for 30 days.`);
+    await dialog.getByRole("button", { name: "Delete photo" }).click();
+    await page.locator("dialog.viewer").getByRole("button", { name: "Close" }).click();
+    await expect(status).toHaveText(`"${name}" moved to the recycle bin.`);
+  };
+  await page.locator(".photos-view").getByAltText("B.png", { exact: true }).click();
+  const address = page.url();
+  expect(address).toContain("/photos/demo-");
+  await page.goBack();
+  await remove("B.png");
+  await page.evaluate((url) => {
+    history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, address);
+  await expect(page.getByRole("heading", { name: "Photo not found" })).toBeFocused();
+  await expect(page.getByAltText("B.png")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the album" }).click();
+  await select(["B.png", "b"], ["C.png", "c"]);
+  await expect(asked.getByRole("listitem")).toHaveText(["B.pngIn the recycle bin"]);
+  await expect(asked.getByRole("checkbox", { name: "Restore the photo from the recycle bin" })).toBeChecked();
+  await asked.getByRole("button", { name: "Skip duplicate" }).click();
+  await expect(status).toHaveText('"B.png" restored from the recycle bin. 1 photo added.');
+  await expect(photos).toHaveCount(4);
+
+  for (const name of ["A.png", "B.png", "C.png"]) await remove(name);
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Open recycle bin" }).click();
+  await page.getByRole("button", { name: "Delete B.png permanently" }).click();
+  const permanently = page.getByRole("dialog", { name: "Delete permanently?" });
+  await expect(permanently.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await permanently.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(status).toHaveText('"B.png" deleted.');
+  await page.getByRole("button", { name: "Empty recycle bin" }).click();
+  await expect(page.getByRole("dialog")).toContainText('All 2 photos in the recycle bin of "Trip" will be permanently deleted');
+  await page.getByRole("dialog").getByRole("button", { name: "Empty recycle bin" }).click();
+  await expect(status).toHaveText("2 photos deleted.");
+  await expect(page.getByText("The recycle bin is empty.")).toBeVisible();
+});
+
+test("people see only the recycle bin their role allows, and files are checked before they are sent", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Admin",
+    photoCount: 1, coverPhotoId: "first", etag: "v1", binDays: 30 };
+  const binned = (id: string) => ({ id, name: `${id}-${"long".repeat(20)}.jpg`, canDelete: true, deletedBy: "Ada",
+    deletedAt: "2026-01-02T12:00:00.000Z", expiresAt: "2026-02-01T12:00:00.000Z" });
+  let bin = [binned("second"), binned("third")];
+  let restoring = 403;
+  const calls: string[] = [];
+  await page.route("**/api/albums**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace("/api/albums", "");
+    if (path === "/one/duplicates") {
+      const { digests } = request.postDataJSON();
+      return route.fulfill({ status: 201, json: { items: [{ digest: digests[0], id: "first", name: "Lake.jpg", inBin: false }] } });
+    }
+    if (request.method() !== "GET") {
+      calls.push(`${request.method()} ${path}${url.search}${path === "/one/photos" ? ` ${request.headers()["x-photo-name"]}` : ""}`.replace(/batch=[^ ]+/, "batch"));
+      if (path.endsWith("/restore") && restoring === 403) return route.fulfill({ status: 403, json: { error: "Not allowed any more." } });
+      bin = path === "/one/bin" ? [] : bin.filter(({ id }) => !path.includes(id));
+      return route.fulfill({ status: path === "/one/photos" ? 201 : 200, json: { id: "new", cleanupPending: false, remaining: false, album } });
+    }
+    if (path === "") return route.fulfill({ json: { items: [album], cursor: null, canCreate: true } });
+    if (path === "/one") return route.fulfill({ json: album });
+    if (path === "/one/photos") return route.fulfill({ json: { items: [{ id: "first", name: "Lake.jpg", canDelete: true }], cursor: null } });
+    if (path === "/one/users") return route.fulfill({ json: { items: [], cursor: null } });
+    if (path === "/one/bin") return route.fulfill({ json: { items: bin, cursor: null } });
+    return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await page.route("https://test.blob.core.windows.net/**", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  const open = async () => {
+    await startGallery(page);
+    await openAlbum(page, "Trip").click();
+    await page.getByRole("button", { name: "Details", exact: true }).click();
+  };
+
+  await open();
+  await page.getByRole("button", { name: "Open recycle bin" }).click();
+  await expect(page.locator(".photo-list img").first()).toHaveAttribute("src", /\/one\/bin\/second\/thumbnail$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  const restore = page.getByRole("button", { name: /^Restore second/ });
+  await restore.click();
+  await expect(page.getByText(/was not restored. Not allowed any more/)).toBeVisible();
+  restoring = 200;
+  await restore.click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Deleted by Ada" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Empty recycle bin" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Empty recycle bin" }).click();
+  await expect(page.getByText("The recycle bin is empty.")).toBeVisible();
+
+  album.role = "Contributor";
+  bin = [binned("second")];
+  await open();
+  await page.getByRole("button", { name: "Open recycle bin" }).click();
+  await expect(page.getByText("Trip · Photos you added")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Empty recycle bin" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Delete second.* permanently$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Album details" }).click();
+  await page.getByRole("button", { name: "Photos", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles(["Copy.jpg", "New.jpg"].map((name) =>
+    ({ name, mimeType: "image/jpeg", buffer: Buffer.from(name) })));
+  await page.getByRole("dialog").getByRole("button", { name: "Skip duplicate" }).click();
+  await expect(page.locator(".upload-history summary")).toHaveText("1 succeeded");
+
+  album.role = "Reader";
+  await open();
+  await expect(page.getByRole("button", { name: /recycle bin|duplicates/ })).toHaveCount(0);
+  expect(calls).toEqual(["POST /one/bin/second/restore", "POST /one/bin/second/restore",
+    "DELETE /one/bin?until=2026-01-02T12%3A00%3A00.000Z", "POST /one/photos?batch New.jpg"]);
+});
+
 test("the upload footer counts files once across retries, batches and navigation, then resets", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   const album = (id: string, title: string) => ({ id, title, description: "", location: "", date: "",
@@ -368,6 +539,7 @@ test("the upload footer counts files once across retries, batches and navigation
     const path = new URL(route.request().url()).pathname;
     if (denied) return route.fulfill({ status: 403, json: noMembership });
     if (path.endsWith("/albums")) return route.fulfill({ json: { items: [trip, party], cursor: null, canCreate: true } });
+    if (path.endsWith("/duplicates")) return route.fulfill({ status: 201, json: { items: [] } });
     if (route.request().method() === "POST") {
       const name = decodeURIComponent(route.request().headers()["x-photo-name"]);
       uploads.push(name);
@@ -384,7 +556,7 @@ test("the upload footer counts files once across retries, batches and navigation
   const rows = footer.locator("li");
   const bad = `bad-${"x".repeat(120)}.jpg`;
   const select = (...names: string[]) => page.locator('input[type="file"]').setInputFiles(
-    names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from("mock") })));
+    names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from(name) })));
 
   await startGallery(page);
   await openAlbum(page, "Trip").click();

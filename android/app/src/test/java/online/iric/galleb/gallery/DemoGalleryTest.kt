@@ -117,9 +117,54 @@ class DemoGalleryTest {
         assertEquals(400, failure { add(other, "second.jpg", ByteArray(5)) }.status)
         assertEquals("Broken.", failure { add(album, "broken.jpg") }.message)
         demo.deletePhoto(album, photo.id)
+        assertEquals(400, failure { add(other, "second.jpg", ByteArray(5)) }.status)
+        demo.deletePermanently(album, photo.id)
         add(other, "second.jpg", ByteArray(10))
         assertTrue(demo.photos(album).isEmpty())
         assertEquals(listOf("second.jpg"), demo.photos(other).map { it.name })
+    }
+
+    @Test
+    fun `keeps deleted photos in the recycle bin until they are restored or deleted for good`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val (first, second, third) = listOf("first.jpg", "second.jpg", "third.jpg").map { add(album, it) }
+        demo.setPhotoDate(album, listOf(first.id), "1987-07")
+        demo.deletePhoto(album, first.id)
+        demo.deletePhoto(album, second.id)
+        assertEquals(1, demo.album(album).details?.photoCount)
+        assertEquals(404, failure { demo.photo(album, first.id) }.status)
+        assertEquals(404, failure { demo.photoReader().read(PhotoImage(album, first.id, PhotoVariant.Preview)) }.status)
+        demo.photoReader().read(PhotoImage(album, first.id, PhotoVariant.Preview, isBinned = true)).close()
+        val bin = demo.recycleBin(album)
+        assertEquals(listOf(second.id, first.id), bin.map { it.photo.id })
+        assertEquals("Demo Admin", bin[0].deletedBy)
+        assertEquals(30, bin[0].daysLeft())
+
+        // Where it was, and with the corrected date.
+        demo.restorePhoto(album, first.id)
+        assertEquals(listOf(first.copy(date = "1987-07"), third), demo.photos(album))
+        assertEquals(404, failure { demo.restorePhoto(album, first.id) }.status)
+        assertEquals(404, failure { demo.deletePermanently(album, first.id) }.status)
+
+        demo.emptyBin(album, bin[0].deletedAt)
+        assertTrue(demo.recycleBin(album).isEmpty())
+        assertEquals(404, failure { demo.restorePhoto(album, second.id) }.status)
+        assertEquals(2, demo.photos(album).size)
+    }
+
+    @Test
+    fun `finds identical photos of the same album only`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val other = demo.createAlbum(input()).id
+        val binned = add(album, "binned.jpg", byteArrayOf(1))
+        demo.deletePhoto(album, binned.id)
+        val photo = add(album, "photo.jpg", byteArrayOf(2))
+        add(other, "other.jpg", byteArrayOf(3))
+        val digests = (1..3).map { sha256(byteArrayOf(it.toByte())) }
+        assertEquals(
+            setOf(KnownPhoto(digests[0], binned.id, "binned.jpg", inBin = true), KnownPhoto(digests[1], photo.id, "photo.jpg")),
+            demo.findPhotos(album, digests).toSet(),
+        )
     }
 
     @Test

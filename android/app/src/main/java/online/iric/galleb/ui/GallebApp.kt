@@ -164,12 +164,16 @@ private fun Gallery(
         val gallery = viewModel { GalleryViewModel(source, context) }
         val albums by gallery.albums.state.collectAsStateWithLifecycle()
         LaunchedEffect(albums.problem) {
-            if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) gallery.uploads.clear()
+            if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) {
+                gallery.uploads.clear()
+                gallery.uploadCheck.cancel()
+            }
         }
         if (albums.problem == Problem.NoAccess) {
             NoAccessScreen(gallery, account, onSignOut, onDemo)
         } else {
             Pages(gallery, account, provider, link?.takeIf { it.isDemo == gallery.isDemo }, onLinkDone, onSignOut)
+            DuplicateDialog(gallery.uploadCheck)
         }
         if (link != null && link.isDemo != gallery.isDemo) {
             LinkElsewhereDialog(link, onForget = { onLinkDone(link) }, onLeaveDemo = onSignOut)

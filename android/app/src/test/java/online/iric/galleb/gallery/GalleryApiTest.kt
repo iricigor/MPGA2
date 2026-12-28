@@ -45,11 +45,11 @@ class GalleryApiTest {
     fun `reads what a member may know about an album`() = runBlocking {
         fun album(date: String, cover: String) =
             """{"id":"a","title":"Alps","role":"Contributor","description":"Hiking","location":"Chamonix",
-                "date":"$date","photoCount":3,"coverPhotoId":$cover,"etag":"1"}"""
+                "date":"$date","photoCount":3,"coverPhotoId":$cover,"etag":"1","binDays":30}"""
         reply(album(date = "2026-07-14", cover = "\"p\""))
         reply(album(date = "", cover = "null"))
 
-        val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p", "1")
+        val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p", "1", binDays = 30)
         assertEquals(Album("a", "Alps", details), api.album("a"))
         assertEquals(Album("a", "Alps", details.copy(date = null, coverPhotoId = null)), api.album("a"))
     }
@@ -58,14 +58,14 @@ class GalleryApiTest {
     fun `reads every date and the uploader of a photo`() = runBlocking {
         reply(
             """{"items":[{"id":"p","name":"p.jpg","canDelete":true,"contentType":"image/jpeg","date":"1987-07",
-                "fileDate":"2025-02-03T00:00:00.000Z","uploadedAt":"2026-09-01T00:00:00.000Z","width":4032,"height":3024,
+                "fileDate":"2025-02-03T00:00:00.000Z","uploadedAt":"2026-09-01T00:00:00.000Z","width":4032,"height":3024,"digest":"abc",
                 "properties":[["Camera","X"],["Date taken","2025-01-02 03:04"]],
                 "uploader":{"id":"u1","name":"Ana","imageUrl":"https://img.example.com/ana","isSelf":true}},
                 {"id":"q","name":"q.jpg","uploader":null},{"id":"r","name":"r.jpg"}],"cursor":null}""",
         )
         val photo = Photo(
             "p", "p.jpg", true, "image/jpeg", "1987-07", "2025-01-02 03:04", "2025-02-03T00:00:00.000Z",
-            "2026-09-01T00:00:00.000Z", 4032, 3024, Uploader("u1", "Ana", "https://img.example.com/ana", isSelf = true),
+            "2026-09-01T00:00:00.000Z", 4032, 3024, Uploader("u1", "Ana", "https://img.example.com/ana", isSelf = true), "abc",
         )
         assertEquals(listOf(photo, Photo("q", "q.jpg"), Photo("r", "r.jpg")), api.photos("a"))
     }
@@ -227,6 +227,62 @@ class GalleryApiTest {
         assertEquals(Problem.Failed(412, "The album or membership changed. Reload before retrying."), problem {
             api.updateAlbum(Album("a", "Alps", null), AlbumInput("New", "", "", ""))
         })
+    }
+
+    @Test
+    fun `reads the recycle bin with the latest deletion first`() = runBlocking {
+        fun binned(id: String, deletedAt: String) = """{"id":"$id","name":"$id.jpg","canDelete":true,"date":"1987",
+            "deletedAt":"$deletedAt","deletedBy":"Eva","expiresAt":"2027-01-20T10:00:00.000Z"}"""
+        reply("""{"items":[${binned("p", "2026-12-20T10:00:00.000Z")}],"cursor":"next"}""")
+        reply("""{"items":[${binned("q", "2026-12-21T10:00:00.000Z")}],"cursor":null}""")
+        val bin = api.recycleBin("a")
+        assertEquals(listOf("q", "p"), bin.map { it.photo.id })
+        assertEquals(
+            BinnedPhoto(Photo("p", "p.jpg", true, date = "1987"), "2026-12-20T10:00:00.000Z", "Eva", "2027-01-20T10:00:00.000Z"),
+            bin[1],
+        )
+        assertEquals(listOf("/api/albums/a/bin"), List(2) { server.takeRequest().url.encodedPath }.distinct())
+        val expiry = Instant.parse("2027-01-20T10:00:00Z")
+        assertEquals(listOf(30, 2, 1, 1), listOf(30 * 24L, 25, 24, -5).map { bin[0].daysLeft(expiry.minusSeconds(it * 3600)) })
+
+        reply("""{"items":[${binned("p", "yesterday")}],"cursor":null}""")
+        assertEquals(Problem.InvalidResponse, problem { api.recycleBin("a") })
+        server.takeRequest()
+        reply("""{"url":"https://galleb.blob.core.windows.net/p","expiresOn":"2026-07-14T10:05:00.000Z"}""")
+        api.photoLink(PhotoImage("a", "p", PhotoVariant.Thumbnail, isBinned = true))
+        assertEquals("/api/albums/a/bin/p/thumbnail", server.takeRequest().url.encodedPath)
+    }
+
+    @Test
+    fun `restores and permanently deletes photos of the recycle bin`() = runBlocking {
+        reply("""{"photo":{"id":"p","name":"p.jpg"},"album":{}}""", 201)
+        api.restorePhoto("a", "p")
+        reply("""{"cleanupPending":true,"album":{}}""")
+        assertEquals(Deletion(true), api.deletePermanently("a", "p"))
+        val until = "2026-12-21T10:00:00.000Z"
+        reply("""{"cleanupPending":true,"remaining":true,"album":{}}""")
+        reply("""{"cleanupPending":false,"remaining":false,"album":{}}""")
+        assertEquals(Deletion(true), api.emptyBin("a", until))
+        val requests = List(4) { server.takeRequest() }
+        assertEquals(
+            listOf("POST /api/albums/a/bin/p/restore", "DELETE /api/albums/a/bin/p", "DELETE /api/albums/a/bin", "DELETE /api/albums/a/bin"),
+            requests.map { "${it.method} ${it.url.encodedPath}" },
+        )
+        assertEquals(listOf(until, until), requests.drop(2).map { it.url.queryParameter("until") })
+    }
+
+    @Test
+    fun `looks for identical photos in groups that the API accepts`() = runBlocking {
+        reply("""{"items":[{"digest":"d1","id":"p","name":"p.jpg","inBin":true}]}""", 201)
+        reply("""{"items":[{"digest":"d201","id":"q","name":"q.jpg","inBin":false}]}""", 201)
+        val digests = (1..201).map { "d$it" }
+        assertEquals(
+            listOf(KnownPhoto("d1", "p", "p.jpg", inBin = true), KnownPhoto("d201", "q", "q.jpg")),
+            api.findPhotos("a", digests + digests),
+        )
+        val requests = List(2) { server.takeRequest() }
+        assertEquals(listOf("POST /api/albums/a/duplicates"), requests.map { "${it.method} ${it.url.encodedPath}" }.distinct())
+        assertEquals("""{"digests":["d201"]}""", requests[1].body!!.utf8())
     }
 
     private fun reply(body: String, status: Int = 200) = server.enqueue(MockResponse(code = status, body = body))

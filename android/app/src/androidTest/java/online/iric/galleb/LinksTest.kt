@@ -128,7 +128,7 @@ class LinksTest {
     }
 
     @Test
-    fun aPhotoDeletedFromTheViewerIsNoWrongLink() {
+    fun aPhotoDeletedFromTheViewerIsNoWrongLinkUntilOpenedAgain() {
         waitFor("Albums")
         open(GalleryLink("split", "2"))
         waitForPhoto(2)
@@ -138,6 +138,10 @@ class LinksTest {
         compose.onNodeWithText("Delete", substring = false).performClick()
         compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
         compose.onNodeWithText("Photo not found").assertDoesNotExist()
+
+        // It is in the recycle bin now, where a link does not lead.
+        open(GalleryLink("split", "2"))
+        waitFor("Photo not found")
     }
 
     @Test

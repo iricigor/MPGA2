@@ -15,6 +15,7 @@ import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
 import online.iric.galleb.gallery.photoImageLoader
+import online.iric.galleb.gallery.UploadCheck
 import online.iric.galleb.gallery.UploadQueue
 
 /** Keeps the albums and images of one user, until that user signs out. */
@@ -44,12 +45,10 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
     val uploads = UploadQueue(
         viewModelScope,
         send = { item, file, progress -> api.addPhoto(item.albumId, item.batch, item.index, file, progress) },
-        changed = { id ->
-            albumRefreshers[id]?.invoke()
-            albums.reload().join()
-        },
+        changed = ::onPhotosChanged,
         lostAccess = { albums.reload() },
     )
+    val uploadCheck = UploadCheck(viewModelScope, api, uploads::enqueue, restored = ::onPhotosChanged)
 
     init {
         viewModelScope.launch { albums.state.collect { load -> load.data?.let(covers::find) } }
@@ -59,6 +58,11 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
     fun onDatesChanged(albumId: String) {
         covers.forget(albumId)
         albums.state.value.data?.let(covers::find)
+    }
+
+    private suspend fun onPhotosChanged(albumId: String) {
+        albumRefreshers[albumId]?.invoke()
+        albums.reload().join()
     }
 
     fun observeAlbum(id: String, refresh: (suspend () -> Unit)?) {
@@ -88,9 +92,11 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
 
     private val details = mutableMapOf<String, Loader<PhotoDetails>>()
     val members = Loader(viewModelScope) { api.members(albumId) }
+    val bin = Loader(viewModelScope) { api.recycleBin(albumId) }
     val mutations = Mutations(viewModelScope) {
         page.reload().join()
         if (members.state.value.data != null) members.reload().join()
+        if (bin.state.value.data != null) bin.reload().join()
     }
 
     /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */

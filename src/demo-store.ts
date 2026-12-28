@@ -1,3 +1,4 @@
+import { fileDigest } from "./duplicates.ts";
 import { createStore } from "./store.ts";
 import type { User } from "./store.ts";
 
@@ -40,5 +41,9 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { ...photo("Old postcard.svg", "1998-07", "2026-08-18T07:06:00Z",
       landscape("#e6dcc3", "#f3ecd8", "#a8987a", "#7d6f55", 1100, 800)), uploader: undefined },
   ]);
+  // Hashing is asynchronous, but takes less time than opening the album.
+  for (const sample of store.album(album.id)?.photos ?? []) {
+    if (sample.file) void fileDigest(sample.file).then((digest) => Object.assign(sample, { digest }));
+  }
   return store;
 }

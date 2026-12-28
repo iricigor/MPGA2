@@ -22,6 +22,8 @@ data class AlbumDetails(
     val createdAt: String? = null,
     /** The cover photo, once it is known. It dates an album that has no date of its own. */
     val cover: Photo? = null,
+    /** How long deleted photos can be restored. Zero when the gallery service has no recycle bin yet. */
+    val binDays: Int = 0,
 )
 
 /** The dates are empty when there are none. See [photoDate] for the one to show. */
@@ -43,6 +45,8 @@ data class Photo(
     val height: Int = 0,
     /** Null for older photos, for which nobody was recorded. */
     val uploader: Uploader? = null,
+    /** The SHA-256 of the file. Photos from before it was stored have none. */
+    val digest: String = "",
 )
 
 /**
@@ -85,8 +89,14 @@ enum class PhotoVariant(val path: String) {
 }
 
 /** One image of a photo. */
-data class PhotoImage(val albumId: String, val photoId: String, val variant: PhotoVariant) {
-    /** Identifies the image in the memory cache. */
+data class PhotoImage(
+    val albumId: String,
+    val photoId: String,
+    val variant: PhotoVariant,
+    /** Whether the photo is in the recycle bin of the album. */
+    val isBinned: Boolean = false,
+) {
+    /** Identifies the image in the memory cache. Deleting and restoring a photo does not change its images. */
     val cacheKey: String get() = "$albumId/$photoId/${variant.path}"
 }
 

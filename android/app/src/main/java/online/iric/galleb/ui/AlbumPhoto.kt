@@ -84,6 +84,8 @@ fun AlbumPhoto(
             )
         }
         if (isDeleting) {
+            val binDays = album.details?.binDays ?: 0
+            val moved = if (binDays > 0) stringResource(R.string.bin_moved, photo.name) else null
             ConfirmDeletion(
                 stringResource(R.string.delete_photo_named, photo.name), mutations,
                 onClose = {
@@ -91,8 +93,10 @@ fun AlbumPhoto(
                     mutations.clear()
                 },
                 gallery.isDemo,
+                text = if (binDays > 0) stringResource(R.string.bin_move_text, album.title, binDays) else null,
+                isPermanent = binDays == 0,
             ) {
-                mutations.run(onSuccess = { onClose(); gallery.albums.reload() }) {
+                mutations.run(onSuccess = { onClose(); gallery.albums.reload() }, message = moved) {
                     gallery.api.deletePhoto(album.id, photo.id).cleanupPending
                 }
             }
