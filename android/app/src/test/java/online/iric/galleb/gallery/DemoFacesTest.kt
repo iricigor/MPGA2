@@ -94,7 +94,7 @@ class DemoFacesTest {
     @Test
     fun `the demo starts with fictional people, some of them not tagged yet`() = runBlocking {
         val demo = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val album = demo.albumListing().items.single()
+        val album = demo.albumListing().items.first { it.title == "Sample weekend" }
         assertEquals(DemoFaces.RULES, album.details?.faces)
         val people = demo.faces.people(album.id)
         assertEquals(listOf("Luka" to 3, "Nora" to 3, "Grandma Ida" to 1), people.map { it.name to it.photoCount })
@@ -108,6 +108,11 @@ class DemoFacesTest {
             ),
             tags,
         )
+        // Names belong to one album, so the other album has a Nora of its own.
+        val other = demo.albumListing().items.first { it.title != "Sample weekend" }
+        val nora = demo.faces.people(other.id).single()
+        assertEquals("Nora" to 1, nora.name to nora.photoCount)
+        assertTrue(people.none { it.id == nora.id })
     }
 
     private suspend fun photos(count: Int) =

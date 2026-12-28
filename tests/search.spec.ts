@@ -1,0 +1,287 @@
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite";
+
+let server: ViteDevServer;
+let origin: string;
+
+test.beforeAll(async () => {
+  server = await createServer({
+    configFile: false,
+    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""' },
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls!.local[0]).origin;
+});
+test.afterAll(() => server.close());
+
+// The real gallery and API client, without a live authentication service.
+const signedIn = `<!DOCTYPE html><html lang="en"><head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <link rel="stylesheet" href="/appearance.css"></head><body>
+  <div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div>
+  <script type="module">
+    import { startGallery } from "/src/gallery.ts";
+    import { createApiStore } from "/src/gallery-api.ts";
+    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" };
+    startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => "token"));
+  </script></body></html>`;
+
+const stepSize = 40;
+
+/** Bob is a member of "Trip" and "Garden", with 300 photos in total, which the service searches 40 at a time. */
+async function signIn(page: Page, modern = true) {
+  const titles = { one: "Trip", two: "Garden" };
+  const photos = Array.from({ length: 300 }, (_, index) => ({
+    id: `p${index}`, name: `${index % 2 ? "Lake" : "Hill"} ${index}.jpg`, albumId: index < 200 ? "one" : "two",
+    albumTitle: index < 200 ? titles.one : titles.two, caption: "", tags: index % 4 === 1 ? ["Boat"] : [], favorite: false,
+    dates: { captured: `2025-${String(12 - Math.floor(index / 30)).padStart(2, "0")}-10 10:00` },
+  }));
+  const service = {
+    searches: [] as string[],
+    /** Holds back every step after the first until it is resolved. */
+    gate: undefined as Promise<void> | undefined,
+    fails: false,
+  };
+  const album = (id: "one" | "two") => ({ id, title: titles[id], description: "", location: "", date: "", role: "Reader",
+    photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: null, etag: "v1" });
+  const context = page.context();
+  await context.route((url) => url.origin === origin && (["/", "/search"].includes(url.pathname) || url.pathname.startsWith("/albums/")),
+    (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
+  await context.route("**/api/search**", async (route) => {
+    const { search, searchParams } = new URL(route.request().url());
+    if (searchParams.get("choices")) {
+      return route.fulfill({ json: { tags: ["Boat"], cameras: [], uploaders: [], checked: 300, cursor: null } });
+    }
+    service.searches.push(search);
+    const from = Number(searchParams.get("cursor") ?? 0);
+    if (from && service.gate) await service.gate;
+    if (service.fails) return route.fulfill({ status: 503, json: { error: "The gallery is busy." } });
+    const [q, tag, only] = ["q", "tag", "album"].map((name) => searchParams.get(name) ?? "");
+    const searched = photos.filter(({ albumId }) => !only || albumId === only);
+    await route.fulfill({ json: {
+      items: searched.slice(from, from + stepSize).filter(({ name, tags }) =>
+        name.toLowerCase().includes(q.toLowerCase()) && (!tag || tags.includes(tag))),
+      checked: searched.slice(from, from + stepSize).length,
+      cursor: from + stepSize < searched.length ? String(from + stepSize) : null,
+    } });
+  });
+  await context.route("**/api/albums**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/api/albums".length);
+    if (!path) {
+      return route.fulfill({ json: { items: [album("one"), album("two")], cursor: null, canCreate: true, ...(modern && { search: true }) } });
+    }
+    const [, id, resource, photoId, action] = path.split("/") as [string, "one" | "two", string?, string?, string?];
+    if (!resource) return route.fulfill({ json: album(id) });
+    if (resource === "users") return route.fulfill({ json: { items: [], cursor: null } });
+    if (!photoId) return route.fulfill({ json: { items: photos.filter(({ albumId }) => albumId === id), cursor: null } });
+    if (!action) return route.fulfill({ json: { ...photos.find((photo) => photo.id === photoId), properties: [] } });
+    return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await context.route("https://test.blob.core.windows.net/**", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  return service;
+}
+
+const field = (page: Page) => page.getByRole("searchbox", { name: "Search photos and albums" });
+const status = (page: Page) => page.locator(".search-status");
+/** What the status shows, without its hidden button. */
+const visible = { useInnerText: true };
+const results = (page: Page) => page.locator(".search-results [data-photo-id]");
+const labels = (page: Page) => page.getByRole("list", { name: "Filters in use" }).getByRole("listitem");
+const viewerButton = (page: Page, name: string) => page.locator("dialog.viewer").getByRole("button", { name, exact: true });
+const inViewer = (page: Page) => page.locator("dialog.viewer .viewer-caption");
+
+test("a search goes on in steps, shows that it is still searching and can be continued after a failure", async ({ page }) => {
+  const service = await signIn(page);
+  let open = () => {};
+  service.gate = new Promise((resolve) => { open = resolve; });
+  await page.goto(origin);
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  await page.getByRole("navigation").getByRole("button", { name: "Search" }).click();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("lake");
+  await expect(page).toHaveURL(`${origin}/search?q=lake`);
+  await expect(results(page)).toHaveCount(20);
+  await expect(status(page)).toContainText("Searching…");
+  await expect(status(page)).toContainText("40 of 300 photos checked");
+  await expect(field(page)).toBeFocused();
+
+  service.fails = true;
+  open();
+  await expect(status(page)).toContainText("The search stopped. The gallery is busy.");
+  await expect(results(page)).toHaveCount(20);
+  service.fails = false;
+  await status(page).getByRole("button", { name: "Retry" }).click();
+  await expect(status(page)).toContainText("100 photos from 1 album so far");
+  await page.getByRole("button", { name: "Show more results" }).click();
+  await expect(status(page)).toHaveText("150 photos from 2 albums", visible);
+  await expect(results(page)).toHaveCount(150);
+  await expect(page.getByRole("button", { name: "Show more results" })).toHaveCount(0);
+});
+
+test("filters are labels and part of the address, for Back, a refresh and a search in one album", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`${origin}/albums/two`);
+  await page.getByRole("button", { name: "Search this album" }).click();
+  await expect(page).toHaveURL(`${origin}/search?album=two`);
+  await expect(labels(page)).toHaveText(["Album: Garden"]);
+  await expect(status(page)).toHaveText("100 photos from 1 album", visible);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByLabel("Tag").selectOption("Boat");
+  await expect(status(page)).toHaveText("25 photos from 1 album", visible);
+  await field(page).fill("hill");
+  await expect(page).toHaveURL(`${origin}/search?q=hill&album=two&tag=Boat`);
+  await expect(page.locator(".search-results")).toContainText("Searched for “hill” · Album: Garden · Tag: Boat.");
+
+  await page.reload();
+  await expect(field(page)).toHaveValue("hill");
+  await expect(labels(page)).toHaveText(["Album: Garden", "Tag: Boat"]);
+  await page.getByRole("button", { name: "Remove filter Tag: Boat" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Remove filter Album: Garden" })).toBeFocused();
+  await expect(status(page)).toHaveText("50 photos from 1 album", visible);
+  await page.goBack();
+  await expect(labels(page)).toHaveText(["Album: Garden", "Tag: Boat"]);
+  await page.locator(".empty-state").getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(`${origin}/search?q=hill`);
+  await expect(field(page)).toBeFocused();
+  await expect(labels(page)).toHaveCount(0);
+});
+
+for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 360, height: 640 }]] as const) {
+  test(`the viewer stays within the results and leads back to the same place on a ${size} screen`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const service = await signIn(page);
+    await page.goto(`${origin}/search?q=lake`);
+    await expect(status(page)).toContainText("100 photos from 1 album so far");
+    await page.getByAltText("Lake 171.jpg").scrollIntoViewIfNeeded();
+    const topOf = (name: string) => page.locator(".search-results").getByAltText(name).evaluate((image) => image.getBoundingClientRect().top);
+    await page.getByAltText("Lake 171.jpg").click();
+    await expect(inViewer(page)).toContainText("Lake 171.jpg");
+    await page.keyboard.press("ArrowRight");
+    await expect(inViewer(page)).toContainText("Lake 173.jpg");
+    await page.reload();
+    await expect(inViewer(page)).toContainText("Lake 173.jpg");
+    if (size === "phone") await viewerButton(page, "Info").click();
+    await viewerButton(page, "Show in album").click();
+    await expect(page).toHaveURL(`${origin}/albums/one/photos/p173`);
+    await expect(page.locator('dialog.viewer [aria-label="Photos in this album"]')).toBeAttached();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(`${origin}/albums/one`);
+    await page.goBack();
+    await expect(page).toHaveURL(`${origin}/search?q=lake`);
+    await expect(inViewer(page)).toContainText("Lake 173.jpg");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog.viewer")).toBeHidden();
+    await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
+
+    const before = await topOf("Lake 173.jpg");
+    const searches = service.searches.length;
+    if (size === "phone") await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
+    await expect(page).toHaveURL(`${origin}/`);
+    await page.goBack();
+    await expect(page.getByAltText("Lake 173.jpg")).toBeInViewport();
+    expect(Math.abs(await topOf("Lake 173.jpg") - before)).toBeLessThan(40);
+    expect(service.searches.length, "going back does not search again").toBe(searches);
+  });
+}
+
+test("a service without search keeps the album search of before", async ({ page }) => {
+  const service = await signIn(page, false);
+  await page.goto(origin);
+  await page.getByLabel("Search albums").fill("gar");
+  await expect(page.locator(".gallery-content").getByRole("button", { name: /Garden/ })).toBeVisible();
+  await expect(page.locator(".gallery-content").getByRole("button", { name: /Trip/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+  expect(service.searches).toEqual([]);
+});
+
+test("the person filter names the album, keeps its name after a refresh and goes away with the album", async ({ page }) => {
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Filters" }).click();
+  const person = page.getByLabel("Person in the photo");
+  const album = page.getByRole("combobox", { name: "Album" });
+  await expect(person.locator("option")).toHaveText(
+    ["Any person", "Grandma Ida (Sample weekend)", "Luka (Sample weekend)", "Nora (Autumn in Šarac)", "Nora (Sample weekend)"]);
+  await person.selectOption("Nora (Autumn in Šarac)");
+  await expect(labels(page)).toHaveText(["Person: Nora (Autumn in Šarac)"]);
+  await expect(status(page)).toHaveText("1 photo from 1 album", visible);
+  await album.selectOption("Autumn in Šarac");
+  await expect(labels(page)).toHaveText(["Album: Autumn in Šarac", "Person: Nora"]);
+  await expect(person.locator("option")).toHaveText(["Any person", "Nora"]);
+  await album.selectOption("Sample weekend");
+  await expect(labels(page)).toHaveText(["Album: Sample weekend"]);
+  await expect(person).toHaveValue("");
+});
+
+test("an address with a person gets its name from the service, which older services do not know", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`${origin}/search?person=p1`);
+  await expect(labels(page)).toHaveText(["One person"]);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await expect(page.getByLabel("Added by")).toBeVisible();
+  await expect(page.getByLabel("Person in the photo")).toHaveCount(0);
+  await page.context().route("**/api/search?**choices**", (route) => route.fulfill({ json: {
+    tags: [], cameras: [], uploaders: [], people: [{ id: "p1", name: "Ida", albumId: "two" }], checked: 300, cursor: null,
+  } }));
+  await page.reload();
+  await expect(labels(page)).toHaveText(["Person: Ida (Garden)"]);
+});
+
+test("the demo searches its own albums from the keyboard, without the gallery service", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/api\/(albums|favorites|search)/.test(request.url())) requests.push(request.url());
+  });
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).press("Enter");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("sarac");
+  await expect(status(page)).toHaveText("4 photos from 1 album", visible);
+  await expect(page.locator(".search-albums")).toContainText("Autumn in Šarac");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Filters" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const alone = async (use: () => Promise<unknown>, names: string[]) => {
+    await use();
+    await expect(results(page).locator("img")).toHaveCount(names.length);
+    for (const name of names) await expect(page.locator(".search-results").getByAltText(`${name}.svg`)).toBeVisible();
+    await page.getByRole("list", { name: "Filters in use" }).getByRole("button").first().press("Enter");
+    await expect(labels(page)).toHaveCount(0);
+  };
+  await field(page).fill("");
+  await expect(page).toHaveURL(`${origin}/search`);
+  const fog = "Lake in the fog";
+  await alone(() => page.getByLabel("Tag").selectOption("Lake"), [fog, "Lakeside"]);
+  await alone(() => page.getByLabel("Camera").selectOption("Samplecam One"), ["Road to Šarac", "Chestnut woods"]);
+  await alone(() => page.getByLabel("Added by").selectOption("Luka Sample"), ["Evening walk", "Lakeside", fog]);
+  await alone(() => page.getByLabel("Person in the photo").selectOption("Nora (Sample weekend)"),
+    ["Morning hills", "Pine ridge", "Evening walk"]);
+  await alone(() => page.getByLabel("Taken until").fill("2000-01-01"), ["Old postcard"]);
+  await alone(() => page.getByLabel("Taken from").fill("2026-08-15"), ["Evening walk", "Lakeside", "Way home"]);
+  await alone(() => page.getByLabel("Has a location").check(), ["Road to Šarac", "Chestnut woods"]);
+  await alone(() => page.getByLabel("My favorites").check(), ["Lakeside"]);
+  await alone(() => page.getByRole("combobox", { name: "Album" }).selectOption("Autumn in Šarac"),
+    ["Road to Šarac", "Chestnut woods", fog, "Vineyards"]);
+
+  await page.getByLabel("Added by").selectOption("Luka Sample");
+  await page.getByLabel("Tag").selectOption("Lake");
+  await page.getByLabel("My favorites").check();
+  await field(page).fill("colder");
+  await expect(labels(page)).toHaveText(["Added by Luka Sample", "Tag: Lake", "My favorites"]);
+  await expect(status(page)).toHaveText("1 photo from 1 album", visible);
+  await results(page).press("Enter");
+  await expect(inViewer(page)).toContainText("Lakeside.svg");
+  await viewerButton(page, "Favorite").click();
+  await expect(inViewer(page)).toContainText("Lakeside.svg");
+  await page.keyboard.press("Escape");
+  await expect(status(page)).toHaveText("No photos found", visible);
+  expect(requests).toEqual([]);
+});

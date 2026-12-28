@@ -72,6 +72,8 @@ class DemoFaces(
         return tagsOf(photoId)
     }
 
+    fun peopleIn(photoId: String): List<PersonName> = tagsOf(photoId).map(FaceTag::person).distinct()
+
     override suspend fun addTag(
         albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String,
     ): TagChange {

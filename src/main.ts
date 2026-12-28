@@ -4,7 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { showApiHealth } from "./api-health";
-import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, takeDestination } from "./addresses";
+import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
@@ -131,6 +131,7 @@ async function completeOAuth(): Promise<void> {
 function noteLink(): void {
   const place = placeAt(window.location.pathname);
   setStatusMessage("#link-note", window.location.pathname === favoritesAddress ? "Sign in to see your favorites."
+    : window.location.pathname === searchPath ? "Sign in to search your photos."
     : !place ? ""
     : isDemoPlace(place) ? demoIsTemporary
     : `Sign in to open the linked ${place.photoId ? "photo" : "album"}. Only members of the album can see it.`);
@@ -165,7 +166,7 @@ async function startOAuth(provider: Provider): Promise<void> {
   buttons.forEach((b) => (b.disabled = true));
   setStatusMessage("#login-error", "");
 
-  keepDestination(window.location.pathname);
+  keepDestination(window.location.pathname + window.location.search);
   // Record selected provider for session restoration (non-sensitive)
   try {
     sessionStorage.setItem(PROVIDER_SESSION_KEY, provider);

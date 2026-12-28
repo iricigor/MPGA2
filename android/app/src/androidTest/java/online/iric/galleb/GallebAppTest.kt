@@ -412,6 +412,9 @@ class GallebAppTest {
         compose.onNodeWithText("Save").performClick()
         waitFor("This album is empty.")
         compose.onNodeWithText("All albums", substring = true).performClick()
+        // The list only has the albums on the screen.
+        val albums = compose.onNode(hasScrollToIndexAction())
+        compose.waitUntil(TIMEOUT) { runCatching { albums.performScrollToNode(hasText("Demo album")) }.isSuccess }
         waitFor("No photos", substring = true)
 
         // The system's photo picker is not part of the app, so this adds the photo behind it.
@@ -581,6 +584,14 @@ class GallebAppTest {
         compose.onNodeWithText("Delete album").assertDoesNotExist()
         compose.onNodeWithText("Open recycle bin").assertDoesNotExist()
         compose.onNodeWithText("Find duplicates").assertDoesNotExist()
+    }
+
+    @Test
+    fun filtersAlbumsWhenTheServiceCannotSearchForPhotos() {
+        waitFor("Summer in Split")
+        compose.onNodeWithText("Search photos and albums").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search albums").performScrollTo().performTextInput("weekend")
+        compose.waitUntilDoesNotExist(hasText("Summer in Split"), TIMEOUT)
     }
 
     @Test

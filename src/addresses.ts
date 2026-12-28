@@ -1,3 +1,7 @@
+import { parseSearch, searchAddress, searchPath } from "./search.ts";
+
+export { searchPath };
+
 /** An album or photo that has an address of its own. */
 export interface Place {
   albumId: string;
@@ -18,8 +22,10 @@ export const addressOf = ({ albumId, photoId }: Place): string =>
 /** The page with the signed-in person's favorites. It has no photo addresses; those belong to the albums. */
 export const favoritesAddress = "/favorites";
 
-const knownAddress = (path: string): string | undefined => {
+const knownAddress = (address: string): string | undefined => {
+  const [path, search = ""] = address.split("?", 2);
   if (path === favoritesAddress) return path;
+  if (path === searchPath) return searchAddress(parseSearch(search));
   const place = placeAt(path);
   return place && addressOf(place);
 };

@@ -14,6 +14,8 @@ interface ShellState {
   /** Albums the user belongs to. */
   readonly albums: readonly Album[];
   readonly onAlbumsPage: boolean;
+  readonly hasSearch: boolean;
+  readonly onSearchPage: boolean;
   readonly hasFavorites: boolean;
   readonly onFavoritesPage: boolean;
   readonly albumId: string;
@@ -25,13 +27,14 @@ interface ShellState {
  * The gallery sidebar. On narrow screens it becomes a top bar, and its navigation a drawer.
  * The wider layout can be collapsed to a rail, which this browser remembers.
  */
-export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onFavorites, onAlbum, onPeriod }: {
+export function createShell(container: HTMLElement, { main, foot, storageButton, cover, onAlbums, onSearch, onFavorites, onAlbum, onPeriod }: {
   main: HTMLElement;
   /** Always visible: the profile button and the health indicator. */
   foot: readonly HTMLElement[];
   storageButton: HTMLElement;
   cover: (album: Album) => HTMLElement;
   onAlbums: () => void;
+  onSearch: () => void;
   onFavorites: () => void;
   onAlbum: (id: string) => void;
   onPeriod: (key: string) => void;
@@ -40,7 +43,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const sidebarChoice = preference("sidebar", ["open", "collapsed"], "open");
   let drawerOpen = false;
   let state: ShellState = {
-    albums: [], onAlbumsPage: true, hasFavorites: false, onFavoritesPage: false, albumId: "", timeline: [],
+    albums: [], onAlbumsPage: true, hasSearch: false, onSearchPage: false, hasFavorites: false, onFavoritesPage: false, albumId: "", timeline: [],
   };
   let period = "";
   const yearChoices = new Map<string, boolean>();
@@ -49,6 +52,9 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   menu.setAttribute("aria-label", "Menu");
   menu.setAttribute("aria-controls", "gallery-nav");
 
+  const search = el("button", {
+    type: "button", className: "nav-item", hidden: true, onclick: () => choose(onSearch),
+  }, el("span", { className: "nav-label" }, "Search"), icon("search"));
   const total = el("span", { className: "nav-count" });
   const allAlbums = el("button", {
     type: "button", className: "nav-item", onclick: () => choose(onAlbums),
@@ -62,7 +68,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   const list = el("ul");
   const noMatch = el("p", { className: "nav-empty", hidden: true }, "No match.");
   const albums = el("section", { className: "nav-section" }, el("h2", {}, "Your albums"), filter, list, noMatch);
-  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, allAlbums, favorites, timeline, albums, storageButton);
+  const nav = el("nav", { id: "gallery-nav", className: "gallery-nav" }, search, allAlbums, favorites, timeline, albums, storageButton);
   nav.setAttribute("aria-label", "Gallery");
 
   const footer = el("div", { className: "gallery-foot" }, ...foot);
@@ -93,7 +99,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
       else {
         drawerOpen = true;
         layout();
-        allAlbums.focus();
+        (search.hidden ? allAlbums : search).focus();
       }
       return;
     }
@@ -188,13 +194,17 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
       menu.hidden = false;
       layout();
       total.textContent = String(next.albums.length);
+      search.hidden = !next.hasSearch;
       favorites.hidden = !next.hasFavorites;
-      for (const [button, isOpen] of [[allAlbums, next.onAlbumsPage], [favorites, next.onFavoritesPage]] as const) {
+      for (const [button, isOpen] of [
+        [search, next.onSearchPage], [allAlbums, next.onAlbumsPage], [favorites, next.onFavoritesPage],
+      ] as const) {
         if (isOpen) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");
       }
       albums.hidden = next.albums.length === 0;
-      filter.hidden = next.albums.length < 6;
+      // The search page finds albums too. Only an older service without it needs the filter.
+      filter.hidden = next.hasSearch || next.albums.length < 6;
       renderAlbums();
       renderTimeline();
       if (focused) nav.querySelector<HTMLElement>(`[data-nav="${CSS.escape(focused)}"]`)?.focus();

@@ -5,6 +5,7 @@ import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -47,16 +48,18 @@ class GalleryApi(
         var canCreate = false
         var canViewStorage = false
         var hasFavorites = false
+        var hasSearch = false
         val items = list(url("albums")) {
             val page = json.decodeFromString<Page<AlbumJson>>(it)
             canCreate = canCreate || page.canCreate == true
             hasFavorites = hasFavorites || page.favorites == true
+            hasSearch = hasSearch || page.search == true
             val storage = page.canViewStorage as? JsonPrimitive
             canViewStorage = storage != null && !storage.isString && storage.booleanOrNull == true
             page.map(AlbumJson::toAlbum)
         }.distinctBy(Album::id)
         canCreateAlbums = canCreate
-        return AlbumListing(items, canCreate, canViewStorage, hasFavorites)
+        return AlbumListing(items, canCreate, canViewStorage, hasFavorites, hasSearch)
     }
 
     override suspend fun storage(): StorageUsage =
@@ -205,12 +208,36 @@ class GalleryApi(
     }
 
     override suspend fun favorites(): List<Favorite> =
-        list(url("favorites")) { body ->
-            // Read twice, because a favorite is a photo with a few more fields.
-            val photos = json.decodeFromString<Page<PhotoJson>>(body)
-            val places = json.decodeFromString<Page<FavoriteJson>>(body).items
-            Page(photos.items.zip(places) { photo, place -> Favorite(photo.toPhoto(), place.albumId, place.albumTitle) }, photos.cursor)
-        }.distinctBy { it.photo.id }
+        list(url("favorites"), ::photosOfAlbums).distinctBy { it.photo.id }
+
+    private fun photosOfAlbums(body: String): Page<Favorite> {
+        // Read twice, because such a photo is a photo with a few more fields.
+        val photos = json.decodeFromString<Page<PhotoJson>>(body)
+        val places = json.decodeFromString<Page<FavoriteJson>>(body).items
+        val items = photos.items.zip(places) { photo, place -> Favorite(photo.toPhoto(), place.albumId, place.albumTitle) }
+        return Page(items, photos.cursor, checked = photos.checked)
+    }
+
+    override suspend fun searchPhotos(query: SearchQuery, cursor: String?): SearchStep {
+        val target = url("search").newBuilder().addQueryParameter("zone", ZoneId.systemDefault().id)
+        listOf(
+            "q" to query.text, "album" to query.albumId, "from" to query.from, "to" to query.to, "uploader" to query.uploaderId,
+            "person" to query.personId, "tag" to query.tag, "camera" to query.camera,
+            "location" to if (query.hasLocation) "1" else "", "favorite" to if (query.isFavorite) "1" else "",
+            "cursor" to cursor.orEmpty(),
+        ).forEach { (name, value) -> if (value.isNotEmpty()) target.addQueryParameter(name, value) }
+        return get(target.build()) { body ->
+            val page = photosOfAlbums(body)
+            SearchStep(page.items, requireNotNull(page.checked), page.cursor?.ifEmpty { null })
+        }
+    }
+
+    override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
+        val target = url("search").newBuilder().addQueryParameter("choices", "1")
+        if (albumId.isNotEmpty()) target.addQueryParameter("album", albumId)
+        if (cursor != null) target.addQueryParameter("cursor", cursor)
+        return get(target.build()) { json.decodeFromString<ChoicesJson>(it).toStep() }
+    }
 
     override suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails =
         get(url("albums", albumId, "photos", photoId)) {
@@ -369,6 +396,8 @@ private class Page<T>(
     val canCreate: Boolean? = null,
     val canViewStorage: JsonElement? = null,
     val favorites: Boolean? = null,
+    val search: Boolean? = null,
+    val checked: Int? = null,
 ) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
 }
@@ -443,9 +472,19 @@ private class PhotoJson(
     )
 }
 
-/** What a favorite tells in addition. */
+/** What a photo tells in addition in a list from several albums. */
 @Serializable
 private class FavoriteJson(val albumId: String, val albumTitle: String)
+
+@Serializable
+private class ChoicesJson(
+    val tags: List<String>, val cameras: List<String>, val uploaders: List<Uploader>,
+    // A gallery service that does not know people yet leaves them out.
+    val people: List<AlbumPerson> = emptyList(),
+    val cursor: String? = null,
+) {
+    fun toStep() = ChoicesStep(SearchChoices(tags, cameras, uploaders, people), cursor?.ifEmpty { null })
+}
 
 @Serializable
 private class DescribedJson(val photo: PhotoJson)

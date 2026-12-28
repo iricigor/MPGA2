@@ -198,6 +198,9 @@ export function createFaces(album: (id: string) => Album) {
 
   return {
     faces,
+    /** Who is in a photo, each person once. */
+    peopleIn: (photoId: string): readonly PersonName[] =>
+      people.filter(({ id }) => tags.some((tag) => tag.photoId === photoId && tag.personId === id)).map(({ id, name }) => ({ id, name })),
     /** Marks the fictional people of the demo. */
     addFaceSamples(albumId: string, photoId: string, samples: readonly (readonly [name: string, area: FaceArea | null])[]): void {
       for (const [name, area] of samples) addTag(albumId, photoId, name, area, createDemoId());

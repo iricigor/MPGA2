@@ -21,8 +21,13 @@ private const val ACTIVITY_DAYS = 90
 
 class StoredFile(val details: PhotoDetails, val bytes: ByteArray)
 
-/** @property draw makes the file when somebody first looks at the photo. */
-class SamplePhoto(val photo: Photo, val draw: () -> StoredFile)
+/**
+ * @property properties what the file tells about itself, known before it is drawn.
+ * @property draw makes the file when somebody first looks at the photo.
+ */
+class SamplePhoto(
+    val photo: Photo, val properties: List<Pair<String, String>> = emptyList(), val draw: () -> StoredFile,
+)
 
 /**
  * The gallery of the account-free demo, with the rules of the website's demo. It lives in memory only, and has
@@ -52,7 +57,9 @@ class DemoGallery(
     )
 
     /** @property number tells the position in the album, also after the photo was deleted and restored. */
-    private class StoredPhoto(private val described: Photo, val number: Int, private val file: Lazy<StoredFile>) {
+    private class StoredPhoto(
+        private val described: Photo, val number: Int, val properties: List<Pair<String, String>>, private val file: Lazy<StoredFile>,
+    ) {
         val details get() = file.value.details
         val bytes get() = file.value.bytes
         val digest by lazy { described.digest.ifEmpty { sha256(bytes) } }
@@ -63,7 +70,7 @@ class DemoGallery(
         /** A sample that nobody has looked at yet is not drawn for its digest. It has no copies, so any other text will do. */
         val photo get() = described.copy(digest = if (file.isInitialized()) digest else "sample-$number")
 
-        fun changed(change: (Photo) -> Photo) = StoredPhoto(change(described), number, file)
+        fun changed(change: (Photo) -> Photo) = StoredPhoto(change(described), number, properties, file)
     }
 
     private class DeletedPhoto(val stored: StoredPhoto, val deletedBy: String) {
@@ -92,7 +99,9 @@ class DemoGallery(
 
     override val canCreateAlbums = true
 
-    override suspend fun albumListing() = AlbumListing(albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false, hasFavorites = true)
+    override suspend fun albumListing() = AlbumListing(
+        albums.map { it.toAlbum() }, canCreate = true, canViewStorage = false, hasFavorites = true, hasSearch = true,
+    )
 
     override suspend fun storage(): StorageUsage = throw GalleryException(Problem.Failed(403, null))
 
@@ -106,11 +115,15 @@ class DemoGallery(
      * Adds an album that the demo opens with, shared by fictional [others].
      *
      * @param activity what happened in the album before, the oldest first.
+     * @param isSeen whether the user of the demo knows that already.
      */
-    fun addSample(input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>, activity: List<ActivityEntry>) {
-        val stored = photos.map { StoredPhoto(it.photo, ++addedPhotos, lazy(it.draw)) }
+    fun addSample(
+        input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>, activity: List<ActivityEntry>, isSeen: Boolean = false,
+    ) {
+        val stored = photos.map { StoredPhoto(it.photo, ++addedPhotos, it.properties, lazy(it.draw)) }
         val album = StoredAlbum(newId(), input, listOf(admin()) + others, stored)
         log.replace(album.id, activity)
+        if (isSeen) log.see(album.id, activity.last().at)
         albums += album
     }
 
@@ -238,6 +251,38 @@ class DemoGallery(
         album.photos.map { it.photo }.filter { it.isFavorite == true }.map { Favorite(it, album.id, album.input.title) }
     }
 
+    override suspend fun searchPhotos(query: SearchQuery, cursor: String?): SearchStep {
+        val searched = searched(query.albumId)
+        val found = searched.flatMap { album ->
+            matchingPhotos(query, album.toAlbum(), album.photos.map { it.toSearch() })
+                .map { Favorite(responses.counted(it), album.id, album.input.title) }
+        }
+        return SearchStep(found, searched.sumOf { it.photos.size }, cursor = null)
+    }
+
+    override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
+        val searched = searched(albumId)
+        val photos = searched.flatMap { it.photos }.map { it.toSearch() }
+        val choices = SearchChoices() + SearchChoices(
+            photos.flatMap { it.photo.description?.tags.orEmpty() },
+            photos.map { it.camera }.filter { it.isNotEmpty() },
+            photos.mapNotNull { it.photo.uploader },
+            searched.flatMap { album ->
+                album.photos.flatMap { faces.peopleIn(it.photo.id) }.map { AlbumPerson(it.id, it.name, album.id) }
+            },
+        )
+        return ChoicesStep(choices, cursor = null)
+    }
+
+    private fun searched(albumId: String) = albums.filter { albumId.isEmpty() || it.id == albumId }
+
+    private fun StoredPhoto.toSearch() = SearchablePhoto(
+        photo,
+        camera = properties.find { it.first == CAMERA }?.second.orEmpty(),
+        hasLocation = properties.any { it.first == LOCATION },
+        people = faces.peopleIn(photo.id),
+    )
+
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo {
@@ -258,7 +303,7 @@ class DemoGallery(
             description = Description(canEdit = true),
             isFavorite = false,
         )
-        val stored = StoredPhoto(photo, ++addedPhotos, lazyOf(StoredFile(details, file.bytes)))
+        val stored = StoredPhoto(photo, ++addedPhotos, details.properties, lazyOf(StoredFile(details, file.bytes)))
         change(albumId) { it.copy(photos = it.photos + stored) }
         log.addUpload(albumId, batch, photo.id)
         progress(100)

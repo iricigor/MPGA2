@@ -110,6 +110,23 @@ function visibleTags(rows, people) {
   });
 }
 
+/**
+ * The people of each photo in an album, for the search; only one of them when asked for.
+ * This includes photos that are not on show. The caller checks the membership.
+ */
+async function peopleByPhoto(table, albumId, personId) {
+  const people = await readPeople(table, albumId);
+  const person = people.live(personId);
+  const photos = new Map();
+  if (personId ? !person : !people.list().length) return photos;
+  for (const { row: { photoId }, person: { id, name } } of visibleTags(await readTags(table, albumId), people)) {
+    if (person && person.id !== id) continue;
+    if (!photos.has(photoId)) photos.set(photoId, []);
+    photos.get(photoId).push({ id, name });
+  }
+  return photos;
+}
+
 const removeRow = (table, row) => table.deleteEntity(partitionKey, row.rowKey, { etag: row.etag });
 
 /** People exist only through their tags. The ETag protects a person who is tagged at this moment. */
@@ -400,4 +417,4 @@ async function sweepFaces(table, now, attempt) {
   }
 }
 
-module.exports = { faceOptions, faceRoute, sweepFaces };
+module.exports = { faceOptions, faceRoute, peopleByPhoto, sweepFaces };

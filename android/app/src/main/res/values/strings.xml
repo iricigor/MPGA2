@@ -429,6 +429,56 @@
     <string name="favorites_empty">No favorites yet. Open a photo and choose the star to keep it here.</string>
     <string name="show_in_album">Show in album</string>
 
+    <!-- Search -->
+    <string name="search">Search</string>
+    <string name="search_album">Search this album</string>
+    <string name="search_field">Search photos and albums</string>
+    <string name="search_idle">Type a word or choose a filter. The search covers album titles, file names, captions, tags and cameras in all your albums. Capital letters and accents make no difference.</string>
+    <string name="search_filters">Filters</string>
+    <string name="search_running">Searching…</string>
+    <string name="search_stopped">The search stopped.</string>
+    <string name="search_so_far">%1$s so far</string>
+    <plurals name="search_progress">
+        <item quantity="one">%1$d of %2$d photo checked</item>
+        <item quantity="other">%1$d of %2$d photos checked</item>
+    </plurals>
+    <string name="search_nothing">No photos found</string>
+    <string name="searched_all">Searched all your albums for %1$s.</string>
+    <string name="searched_album">Searched for %1$s.</string>
+    <string name="search_quoted">“%1$s”</string>
+    <string name="search_more">Show more results</string>
+    <string name="search_more_albums">Show all %1$d albums</string>
+    <string name="search_clear">Clear the search</string>
+    <string name="search_clear_filters">Clear filters</string>
+    <string name="search_remove_filter">Remove filter</string>
+    <string name="search_choices_loading">Loading what you can choose…</string>
+    <string name="search_choices_problem">Some choices are missing. %1$s</string>
+    <string name="filter_album">Album</string>
+    <string name="filter_album_any">All albums</string>
+    <string name="filter_album_missing">Album not found</string>
+    <string name="filter_album_label">Album: %1$s</string>
+    <string name="filter_from">Taken from</string>
+    <string name="filter_to">Taken until</string>
+    <string name="filter_day_any">Any day</string>
+    <string name="filter_period_label">From %1$s to %2$s</string>
+    <string name="filter_from_label">From %1$s</string>
+    <string name="filter_to_label">Until %1$s</string>
+    <string name="filter_uploader_any">Anyone</string>
+    <string name="filter_uploader_missing">One person</string>
+    <string name="filter_person">Person in the photo</string>
+    <string name="filter_person_any">Any person</string>
+    <string name="filter_person_missing">One person</string>
+    <string name="filter_person_label">Person: %1$s</string>
+    <string name="filter_person_in_album">%1$s (%2$s)</string>
+    <string name="filter_tag">Tag</string>
+    <string name="filter_tag_any">Any tag</string>
+    <string name="filter_tag_label">Tag: %1$s</string>
+    <string name="filter_camera">Camera</string>
+    <string name="filter_camera_any">Any camera</string>
+    <string name="filter_camera_label">Camera: %1$s</string>
+    <string name="filter_location">Has a location</string>
+    <string name="filter_favorite">My favorites</string>
+
     <!-- Slideshow -->
     <string name="slideshow">Slideshow</string>
     <string name="exit_slideshow">Exit slideshow</string>

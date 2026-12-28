@@ -1,6 +1,7 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import { DescriptionConflict, ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
+import { createApiSearch } from "./photo-search.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
@@ -119,6 +120,7 @@ export function createApiStore(
   let canCreate = false;
   let canViewStorage = false;
   let hasFavorites = false;
+  let hasSearch = false;
   let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
   let queue = Promise.resolve();
@@ -160,13 +162,14 @@ export function createApiStore(
     return value;
   }
 
-  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean }> {
+  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean; search: boolean }> {
     const items: unknown[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
     let permission: boolean | undefined;
     let storage = false;
     let favorites = false;
+    let search = false;
     do {
       const value = await request(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       if (!object(value) || !Array.isArray(value.items) ||
@@ -175,11 +178,12 @@ export function createApiStore(
       if (typeof value.canCreate === "boolean") permission = value.canCreate;
       storage = value.canViewStorage === true;
       favorites = value.favorites === true;
+      search = value.search === true;
       cursor = value.cursor;
       if (cursor && seen.has(cursor)) invalid();
       if (cursor) seen.add(cursor);
     } while (cursor);
-    return { items, canCreate: permission, canViewStorage: storage, favorites };
+    return { items, canCreate: permission, canViewStorage: storage, favorites, search };
   }
 
   function media(albumId: string, photoId: string, resource: "photos" | "bin" = "photos"): MediaLink {
@@ -280,6 +284,7 @@ export function createApiStore(
     albums = albums.map((album) => album.id !== albumId ? album
       : { ...album, photos: album.photos.map((photo) => photo.id === photoId ? { ...photo, ...change } : photo) });
     favorites = favorites.map((photo) => photo.albumId === albumId && photo.id === photoId ? { ...photo, ...change } : photo);
+    search.changePhoto(albumId, photoId, change);
   }
 
   function favoriteFrom(value: unknown): FavoritePhoto {
@@ -287,6 +292,8 @@ export function createApiStore(
     const albumId = string(value.albumId);
     return { ...photoFrom(albumId, value), albumId, albumTitle: string(value.albumTitle) };
   }
+
+  const search = createApiSearch({ request, photoFrom: favoriteFrom, personFrom: uploaderFrom });
 
   function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
     if (!object(value)) invalid();
@@ -416,6 +423,7 @@ export function createApiStore(
       canCreate = result.canCreate;
       canViewStorage = result.canViewStorage;
       hasFavorites = result.favorites;
+      hasSearch = result.search;
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));
@@ -459,6 +467,7 @@ export function createApiStore(
         }));
         for (const [photoId, value] of dates) {
           if (coverDates.has(`${id}/${photoId}`)) coverDates.set(`${id}/${photoId}`, value);
+          search.changePhoto(id, photoId, value);
         }
         const { photos, users } = requireAlbum(id);
         replace({ ...albumFrom(result.album), users, photos: photos.map((photo) => ({ ...photo, ...dates.get(photo.id) })) });
@@ -488,6 +497,10 @@ export function createApiStore(
     },
     favorites: () => favorites.filter(({ favorite }) => favorite),
     hasFavorites: () => hasFavorites,
+    hasSearch: () => hasSearch,
+    found: search.found,
+    search: search.search,
+    searchChoices: search.searchChoices,
     async loadFavorites() {
       favorites = (await all("/favorites")).items.map(favoriteFrom);
     },
@@ -515,6 +528,7 @@ export function createApiStore(
       const album = albumFrom(result.album);
       deletedPhotos.add(`${id}/${photoId}`);
       favorites = favorites.filter((photo) => photo.id !== photoId);
+      search.forget(id, photoId);
       forgetLinks(photoPath);
       const previous = requireAlbum(id);
       replace({ ...album, photos: previous.photos.filter((photo) => photo.id !== photoId), users: previous.users });
@@ -570,10 +584,11 @@ export function createApiStore(
       albums = albums.filter((album) => album.id !== id);
       bins.delete(id);
       activities.delete(id);
+      search.forget(id);
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); favorites = []; },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); favorites = []; },
     activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
     async loadActivity(id, older = false) {
       const known = older ? activities.get(id) : undefined;

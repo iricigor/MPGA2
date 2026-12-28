@@ -3,9 +3,13 @@ package online.iric.galleb.gallery
 import java.time.Instant
 import kotlinx.serialization.Serializable
 
-/** @property hasFavorites false when the gallery service has none yet. */
+/**
+ * @property hasFavorites false when the gallery service has none yet.
+ * @property hasSearch false when the gallery service cannot search yet.
+ */
 data class AlbumListing(
-    val items: List<Album>, val canCreate: Boolean, val canViewStorage: Boolean, val hasFavorites: Boolean = false,
+    val items: List<Album>, val canCreate: Boolean, val canViewStorage: Boolean,
+    val hasFavorites: Boolean = false, val hasSearch: Boolean = false,
 )
 
 @Serializable

@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -57,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -241,9 +244,19 @@ fun IconAction(
     IconButton(onClick, modifier.size(48.dp)) { AppSymbol(icon, description) }
 }
 
-/** @param label is shown until the user writes something. */
+/**
+ * @param label is shown until the user writes something.
+ * @param onSearch is called by the search key of the keyboard.
+ */
 @Composable
-fun SearchField(query: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
+fun SearchField(
+    query: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    onSearch: (() -> Unit)? = null,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
     val shape = RoundedCornerShape(8.dp)
     BasicTextField(
         query,
@@ -253,6 +266,12 @@ fun SearchField(query: String, onChange: (String) -> Unit, label: String, modifi
         singleLine = true,
         cursorBrush = SolidColor(palette.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(
+            onSearch = {
+                keyboard?.hide()
+                onSearch?.invoke()
+            },
+        ),
     ) { field ->
         Row(
             Modifier.background(palette.surface, shape).border(1.dp, palette.controlBorder, shape).padding(start = 12.dp),
@@ -266,6 +285,28 @@ fun SearchField(query: String, onChange: (String) -> Unit, label: String, modifi
                 field()
             }
             if (query.isNotEmpty()) IconAction(R.drawable.close, stringResource(R.string.clear_search), { onChange("") })
+        }
+    }
+}
+
+/** Looks like a [SearchField], and opens the page that has one. */
+@Composable
+fun SearchOpener(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(palette.surface)
+            .border(1.dp, palette.controlBorder, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides palette.muted) {
+            AppSymbol(R.drawable.search, size = 20.dp)
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

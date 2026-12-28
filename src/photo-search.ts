@@ -1,0 +1,138 @@
+import { choicesOf, joinChoices, matchingPhotos, noResults, searchParams } from "./search.ts";
+import type { AlbumPerson, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
+import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
+
+/** The part of a gallery store that finds photos in all albums of the signed-in person. */
+export interface PhotoSearch {
+  /** Whether the service can search; always true when absent. */
+  hasSearch?(): boolean;
+  /** What the latest search found so far. */
+  found(): SearchResults;
+  /** Starts a search, or continues the latest one when there is no query. Each call looks at a part of the photos. */
+  search(query?: SearchQuery): void | Promise<void>;
+  /** What the filters can be set to in one album, or in every album when empty; more complete each time. */
+  searchChoices(albumId: string): Iterable<SearchChoices> | AsyncIterable<SearchChoices>;
+}
+
+/** Searches the albums of a store that holds everything in memory. */
+export function createMemorySearch(albums: () => readonly Album[], peopleIn?: PeopleIn): PhotoSearch {
+  let latest: { query: SearchQuery; ids: ReadonlySet<string>; checked: number } | undefined;
+  const chosen = (id: string) => albums().filter((album) => !id || album.id === id);
+
+  return {
+    found() {
+      if (!latest) return noResults;
+      const { query, ids, checked } = latest;
+      // Read again each time, so that later changes of a photo show in the results.
+      const photos = albums().flatMap(({ id, title, photos }) => photos
+        .filter((photo) => ids.has(photo.id) && (photo.favorite || !query.favorite))
+        .map((photo) => ({ ...photo, albumId: id, albumTitle: title })));
+      return { photos, checked, isComplete: true };
+    },
+    search(query) {
+      if (!query) return;
+      const searched = chosen(query.album);
+      latest = {
+        query, checked: searched.reduce((sum, { photos }) => sum + photos.length, 0),
+        ids: new Set(searched.flatMap((album) => matchingPhotos(query, album, peopleIn)).map(({ id }) => id)),
+      };
+    },
+    searchChoices: (albumId) => [choicesOf(chosen(albumId), peopleIn)],
+  };
+}
+
+interface Service {
+  readonly request: (path: string) => Promise<unknown>;
+  readonly photoFrom: (value: unknown) => FavoritePhoto;
+  readonly personFrom: (value: unknown) => Uploader | undefined;
+}
+
+interface Search {
+  readonly query: SearchQuery;
+  results: SearchResults;
+  cursor: string | null;
+  running?: Promise<void>;
+}
+
+const invalid = (): never => { throw new Error("The gallery API returned an invalid response."); };
+const texts = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item: unknown) => typeof item === "string") : invalid();
+
+function taggedPeople(value: unknown): AlbumPerson[] {
+  // A gallery service that does not know people yet leaves them out.
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return invalid();
+  return value.flatMap((item: Partial<Record<keyof AlbumPerson, unknown>> | null) => {
+    const { id, name, albumId } = item ?? {};
+    return typeof id === "string" && typeof name === "string" && typeof albumId === "string" ? [{ id, name, albumId }] : [];
+  });
+}
+
+/** Lets the gallery service search, which answers in steps so that no request takes long. */
+export function createApiSearch({ request, photoFrom, personFrom }: Service) {
+  let latest: Search | undefined;
+
+  async function step(params: URLSearchParams, cursor: string | null): Promise<Record<string, unknown> & { cursor: string | null }> {
+    if (cursor) params.set("cursor", cursor);
+    const value = await request(`/search?${params}`);
+    if (typeof value !== "object" || value === null || !("cursor" in value)) return invalid();
+    if (value.cursor !== null && (typeof value.cursor !== "string" || value.cursor === cursor)) return invalid();
+    return { ...value, cursor: value.cursor };
+  }
+
+  async function continueWith(search: Search): Promise<void> {
+    const params = searchParams(search.query);
+    params.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const { items, checked, cursor } = await step(params, search.cursor);
+    if (!Array.isArray(items) || typeof checked !== "number") return invalid();
+    // An album that moved in the order of the search meanwhile can come twice.
+    const known = new Set(search.results.photos.map(({ id }) => id));
+    search.results = {
+      photos: [...search.results.photos, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
+      checked: search.results.checked + checked, isComplete: cursor === null,
+    };
+    search.cursor = cursor;
+  }
+
+  function change(update: (photos: readonly FavoritePhoto[]) => readonly FavoritePhoto[]): void {
+    if (latest) latest.results = { ...latest.results, photos: update(latest.results.photos) };
+  }
+
+  return {
+    found(): SearchResults {
+      if (!latest) return noResults;
+      const { query, results } = latest;
+      return query.favorite ? { ...results, photos: results.photos.filter(({ favorite }) => favorite) } : results;
+    },
+    /** A failed step keeps what was found, and the next call repeats it. */
+    async search(query?: SearchQuery): Promise<void> {
+      if (query) latest = { query, results: noResults, cursor: null };
+      const search = latest;
+      if (!search || search.results.isComplete) return;
+      search.running ??= continueWith(search).finally(() => { search.running = undefined; });
+      await search.running;
+    },
+    async *searchChoices(albumId: string): AsyncGenerator<SearchChoices> {
+      let known: SearchChoices = joinChoices();
+      let cursor: string | null = null;
+      do {
+        const value = await step(new URLSearchParams({ choices: "1", ...(albumId && { album: albumId }) }), cursor);
+        if (!Array.isArray(value.uploaders)) return invalid();
+        known = joinChoices(known, {
+          tags: texts(value.tags), cameras: texts(value.cameras),
+          uploaders: value.uploaders.flatMap((person: unknown) => personFrom(person) ?? []),
+          people: taggedPeople(value.people),
+        });
+        yield known;
+        cursor = value.cursor;
+      } while (cursor);
+    },
+    /** Takes over what changed in a photo after it was found. */
+    changePhoto: (albumId: string, photoId: string, changes: Partial<Photo>): void => change((photos) =>
+      photos.map((photo) => photo.albumId === albumId && photo.id === photoId ? { ...photo, ...changes } : photo)),
+    /** Forgets one photo, or every photo of an album. */
+    forget: (albumId: string, photoId?: string): void => change((photos) =>
+      photos.filter((photo) => photo.albumId !== albumId || (photoId !== undefined && photo.id !== photoId))),
+    clear(): void { latest = undefined; },
+  };
+}

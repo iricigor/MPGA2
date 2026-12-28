@@ -155,9 +155,12 @@ fun PhotoViewer(
     val currentPhotos by rememberUpdatedState(pages)
     val currentOnShow by rememberUpdatedState(onShow)
     val shownId = remember { Ref<String>().apply { value = photos[index].id } }
-    // In another order the same photo is on another page.
-    val pager = remember(seed) {
-        PagerState(pages.indexOfFirst { it.id == shownId.value }.coerceAtLeast(0)) { currentPhotos.size }
+    // In another order, or with more photos before it, the same photo is on another page.
+    val known = remember { Ref<Pair<List<Photo>, PagerState>>() }
+    val pager = remember(pages) {
+        val page = pages.indexOfFirst { it.id == shownId.value }
+        val before = known.value?.takeIf { (photos, _) -> page < 0 || photos.getOrNull(page)?.id == shownId.value }
+        (before?.second ?: PagerState(page.coerceAtLeast(0)) { currentPhotos.size }).also { known.value = pages to it }
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page -> currentPhotos.getOrNull(page)?.let(currentOnShow) }
