@@ -51,7 +51,8 @@ class AlbumActivityTest {
         show("You added Mira Sample as Reader").assertIsDisplayed()
         show("Nora Sample renamed the album from “Weekend” to “Sample weekend”").assertIsDisplayed()
         show("Luka Sample added 2 photos").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Open Evening walk.jpg").performClick()
+        // The text can be on screen while the pictures below it are not.
+        compose.onNodeWithContentDescription("Open Evening walk.jpg").performScrollTo().performClick()
         waitFor("Photo 4 of 6", substring = true)
         back()
         waitFor("Luka Sample added 2 photos")
