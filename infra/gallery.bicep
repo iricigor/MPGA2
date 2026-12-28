@@ -11,6 +11,7 @@ param clerkSecret string
 param clerkWebhookSigningSecret string = ''
 param policyApproved bool = false
 param allowNative bool = false
+param photoSearch bool = false
 @secure()
 param globalAdminEmail string = ''
 
@@ -191,6 +192,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'CLERK_ISSUER', value: clerkIssuer }
         { name: 'CLERK_AUTHORIZED_PARTIES', value: join(origins, ',') }
         { name: 'CLERK_ALLOW_NATIVE', value: allowNative ? 'true' : 'false' }
+        { name: 'GALLERY_PHOTO_SEARCH', value: photoSearch ? 'true' : 'false' }
         { name: 'GALLERY_GLOBAL_ADMIN_EMAIL', value: globalAdminEmail }
       ]
     }

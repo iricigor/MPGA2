@@ -1523,6 +1523,7 @@ test("fails closed for wrong-environment storage and authentication configuratio
   assert.deepEqual(parameters(input).origins.value, [input.ORIGINS]);
   for (const [value, allowed] of [[undefined, false], ["", false], ["false", false], ["true", true]]) {
     assert.equal(parameters({ ...input, CLERK_ALLOW_NATIVE: value }).allowNative.value, allowed);
+    assert.equal(parameters({ ...input, GALLERY_PHOTO_SEARCH: value }).photoSearch.value, allowed);
   }
   assert.equal(parameters(input).globalAdminEmail.value, "");
   assert.equal(parameters({ ...input, GALLERY_GLOBAL_ADMIN_EMAIL: "a@example.com" }).globalAdminEmail.value, "a@example.com");

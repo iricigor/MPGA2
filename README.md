@@ -656,6 +656,7 @@ Set `AZURE_*` as repository variables and the other variables per environment:
 | `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
 | `CLERK_ALLOW_NATIVE` | `true` to accept sign-ins from the mobile app; off when unset or `false`. Development only until the owner approves production |
+| `GALLERY_PHOTO_SEARCH` | `true` turns on the server part of [photo search](#photo-search); off when unset. Development only |
 | `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
 
 In Clerk Dashboard -> PhotoGalleryApp -> select the matching instance -> API
@@ -1088,6 +1089,42 @@ To change a model or a step, change it on both platforms together with the versi
 `recognition/tests/expected.json`. Every album then needs a new scan; confirmed names and
 rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
 `src/recognition/models.ts`, and `npm run models` fails until they are there.
+
+#### Photo search
+
+In development, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
+search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. Nothing in
+the website uses this yet.
+
+`GALLERY_PHOTO_SEARCH` is the only setting. Unless it is `true`, the API has no queue trigger, loads no model and
+its package has neither the model library nor the queue extension. `api/photo-search.js` has the queue and the
+fingerprint format, `api/photo-search-model.js` the model.
+
+- **Model:** [SigLIP 2 base](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)
+  (Apache 2.0). Its files are in the private `models` container of the storage account of the Functions host, not in the
+  repository or the package. The API checks their SHA-256 each time it loads them. `describePhoto` takes the stored 2048 px
+  copy of a photo and `describeText` a search text; compare the two with a dot product.
+- **Queue:** `queuePhoto(albumId, photoId)` puts `{"version":1,"albumId":…,"photoId":…}` on the queue `photo-search` as
+  Base64. Each server takes one message at a time, and after five failed attempts a message goes to
+  `photo-search-poison`. A message can arrive more than once.
+- **Fingerprint:** 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
+  `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new
+  version, and every photo then has to be processed again.
+
+**Setup of an environment.** An operator does this once, before turning the setting on. The person who
+uploads the model also needs the role Storage Blob Data Contributor on that account.
+
+```sh
+az deployment group create --resource-group <group> --template-file infra/photo-search.bicep --parameters mode=development
+node scripts/photo-search-models.mjs --upload <gallebhost account>
+gh variable set GALLERY_PHOTO_SEARCH --env development --body true
+```
+
+Then run the Gallery API workflow and leave its reset field blank.
+
+**Locally:** `node scripts/photo-search-models.mjs` downloads the model (412 MB) into `api/models/`, which Git
+ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
+`api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
 
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,

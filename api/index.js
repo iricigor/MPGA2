@@ -2,6 +2,7 @@ const { app } = require("@azure/functions");
 const { health } = require("./health");
 const { gallery, cleanupPhotos } = require("./gallery-runtime");
 const { providerBadgeWebhook } = require("./provider-badges");
+const { registerPhotoSearch } = require("./photo-search");
 
 app.http("providerBadges", {
   methods: ["POST"],
@@ -11,6 +12,8 @@ app.http("providerBadges", {
 });
 
 app.timer("cleanupPhotos", { schedule: "0 0 * * * *", handler: cleanupPhotos });
+
+registerPhotoSearch(app);
 
 app.http("health", {
   methods: ["GET"],

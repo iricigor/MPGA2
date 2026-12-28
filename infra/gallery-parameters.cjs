@@ -18,6 +18,7 @@ function parameters(env) {
     clerkWebhookSigningSecret: env.CLERK_WEBHOOK_SIGNING_SECRET ?? "",
     policyApproved: env.GALLERY_POLICY_APPROVED === "true",
     allowNative: env.CLERK_ALLOW_NATIVE === "true",
+    photoSearch: env.GALLERY_PHOTO_SEARCH === "true",
     globalAdminEmail: env.GALLERY_GLOBAL_ADMIN_EMAIL ?? "",
   };
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
