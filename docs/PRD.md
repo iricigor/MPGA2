@@ -20,14 +20,15 @@ This document describes the product as a whole. It does not track what has been 
 - **Pending invitations:** a member who has not signed in since being added is shown as invited, with the date. The gallery sends no email and says so; an Admin can copy a ready-made message with the album link to send it personally, or cancel the invitation. The first sign-in turns the invitation into a normal membership.
 - **Role-based permissions:** a restrictive access model.
 
-  | Role | View albums | Create or add albums | Delete photos | Delete the album |
+  | Role | View and download albums | Create or add albums | Delete photos | Delete the album |
   |---|---|---|---|---|
   | Admin | Yes | Yes | Any photo | Yes |
   | Contributor | Yes | Yes | Own uploads only | No |
   | Reader | Yes | No | No | No |
 
   Whoever can delete a photo can also see it in the recycle bin, restore it and delete
-  it permanently. Only an Admin can empty the bin.
+  it permanently. Only an Admin can empty the bin. Moving a photo to another album needs
+  the right to delete it in the first and to add photos to the second.
 
 - **Management pages:** dedicated admin views in each album for assigning and updating user roles (Contributors and Readers).
 - **Album creation:** requires an existing Admin or Contributor membership in an
@@ -56,6 +57,9 @@ This document describes the product as a whole. It does not track what has been 
 - **Album management:** albums can be renamed and have a description, location and date.
 - **Deletion:** a deleted photo moves to the recycle bin of its album. Whole albums are permanently deleted, including their recycle bin, after a confirmation that names what will be lost. The last album in the gallery cannot be deleted, because nobody could then enter or create another.
 - **Recycle bin:** a deleted photo disappears from the album, its cover and its counts at once, and can be restored for 30 days to the same position with all its details. The bin shows who deleted each photo, when, and when it will be permanently deleted. Permanent deletion on request needs a confirmation. Photos in the bin still take up storage and are part of the storage totals.
+- **Selecting photos:** people select photos one by one, as a range, or all at once: with Shift or the keyboard on the web, and by touching, holding and dragging on Android. The selection can be downloaded, moved, deleted and tagged, or given another date. Each action offers only what the person may do, has one confirmation at most, says how many photos were left out and why, and lets them retry what failed.
+- **Download:** every member can download selected photos or a whole album as one ZIP file with the unchanged originals. Photos with the same name get distinct names. Progress is shown and the download can be cancelled. The file is put together on the person's device. A browser that cannot handle its size says so before it starts and offers smaller parts. On Android people choose where the file goes, and the download continues in the background.
+- **Moving photos:** a photo can move to another album, where all members then see it. It keeps the original file, dates, caption, tags, uploader and upload time; reactions, comments and favorites stay behind and are removed, which the confirmation says. A photo is never in both albums or in none, also when a move is interrupted. Photos that the other album already has are left out by default. Nobody learns the name of an album through a move without being a member of it. A photo cannot be in two albums.
 - **Duplicates:** before an upload, people are told which files are exact copies of a photo in the album or of another chosen file. They can skip them, which is the default, restore the copy from the recycle bin if they may, or upload them anyway. A view of the album groups identical photos and lets people move the extra copies to the recycle bin; nothing is removed automatically. The check never reveals anything about other albums.
 - **Album cover:** the album card shows the first photo until an Admin or Contributor chooses another one in the photo viewer.
 - **Large photo view:** a photo opens in a dark viewer with a filmstrip, photo information, and arrows for the next and previous photo. It can be opened full size, or full screen with nothing but the photo.
@@ -65,7 +69,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Favorites:** every member can mark any photo they can see as a personal favorite. The mark is a star, unlike the shared like, which is a heart. Nobody else can see it, it follows the account between web and Android, and a page collects the favorites of all albums. A photo leaves that page when the person loses access to the album or the photo is deleted, and returns with the access or when it is restored.
 - **Slideshow:** starts from an album or the current photo and fills the screen. People can pause, go back and forth, choose 3, 5 or 10 seconds per photo, shuffle, repeat, and show or hide captions; the choices are remembered on the device. It works with mouse, touch and keyboard and always shows a way out. It waits while the tab or app is in the background, keeps the screen on while playing, and has no animation for people who prefer reduced motion. There is no music, video export or casting.
 - **Reactions and comments:** every member of an album, including Readers, can give a photo one reaction, a like or one of a few fixed emoji, and write comments of up to 1,000 characters. Choosing the same reaction again removes it. Members see the totals and who reacted. Comments are plain text in one list, oldest first. People can edit and delete their own comments, and an edited comment says so. Admins can delete any comment but not change it. Both are in the photo information; the album shows only small totals on photos that have any, and full screen stays free of them. They stay with a photo in the recycle bin and return when it is restored. Comments and reactions of people who left the album stay with their name.
-- **Album activity:** members see what happened in an album in the last 90 days, newest first: photos added, deleted or restored, people added, joined, removed or given another role, and changes of the album's title or date. A whole upload is one entry with a few thumbnails. Entries never show a photo that the reader cannot see, nor anybody's email address. Albums are marked when others did something since the person last looked. There are no notifications and no list across albums.
+- **Album activity:** members see what happened in an album in the last 90 days, newest first: photos added, deleted, restored or moved between albums, people added, joined, removed or given another role, and changes of the album's title or date. A whole upload is one entry with a few thumbnails. Entries never show a photo that the reader cannot see, nor anybody's email address. Albums are marked when others did something since the person last looked. There are no notifications and no list across albums.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 
 ## Planned for a future version (v2+)
