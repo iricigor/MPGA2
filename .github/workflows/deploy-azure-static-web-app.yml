@@ -11,6 +11,8 @@ on:
       - index.html
       - assets/**
       - public/**
+      - recognition/**
+      - scripts/recognition-models.mjs
       - src/**
       - api/**
       - infra/**
@@ -28,6 +30,8 @@ on:
       - index.html
       - assets/**
       - public/**
+      - recognition/**
+      - scripts/recognition-models.mjs
       - src/**
       - package.json
       - package-lock.json
@@ -247,7 +251,7 @@ jobs:
           set -euo pipefail
           workflow=.github/workflows/deploy-azure-static-web-app.yml
           # Keep these lists in sync with the push paths above.
-          site_paths=(index.html assets public src package.json package-lock.json tsconfig.json vite.config.ts)
+          site_paths=(index.html assets public recognition scripts/recognition-models.mjs src package.json package-lock.json tsconfig.json vite.config.ts)
 
           finish() {
             echo "infra=$1" >> "$GITHUB_OUTPUT"
