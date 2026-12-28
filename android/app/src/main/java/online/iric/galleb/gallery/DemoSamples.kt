@@ -242,7 +242,8 @@ private fun ago(days: Long, hour: Int, minute: Int): String =
 private fun member(name: String, email: String, role: Role, addedAt: String) =
     Member(UUID.randomUUID().toString(), name, email, role, isSelf = false, etag = "", addedAt = addedAt)
 
-internal fun Member.asUploader() = Uploader(id, name)
+/** Activity never shows an email address. */
+internal fun Member.asUploader() = Uploader(id, knownName.orEmpty())
 
 /** A drawn picture, so that the demo needs neither real photos nor the network. */
 private class Landscape(

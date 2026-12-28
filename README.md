@@ -275,6 +275,13 @@ not edit your account or change any role.
   **Invited**, with the date where it is known. Galleb sends no email. Admins can copy a
   ready-made message with the album link and send it themselves, or cancel the invitation.
   The first sign-in makes them a normal member and adds "joined" to the activity.
+  Only an email address and a role are needed. Without a name, the email address is shown
+  until the first sign-in brings the name of the account; a name that an Admin typed stays.
+- **Several albums at once:** Admins of more than one album can use **Add to several albums…**
+  in **People** to give one person the same role in some or all of them. The gallery asks for
+  confirmation, then shows what happened in each album and can retry the ones that failed.
+  Where the person already has access, nothing changes, including the role. Albums created
+  later are not included.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
 show uploaders, the slideshow settings, whether you want the map, and whether **On this day**
@@ -678,7 +685,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
 | `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
 | `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces}` to say who they are not |
-| `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
+| `/api/albums/{albumId}/users` | GET paginated memberships; POST `{email,role,name}` to add, where `name` is optional |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
 
@@ -1002,7 +1009,11 @@ The hourly timer removes entries after 90 days; permanently deleting a photo or 
 removes its entries at once.
 
 Memberships return `pending`, which is true until a Clerk account is bound, and `addedAt`,
-which is empty for memberships from before that date was stored.
+which is empty for memberships from before that date was stored. A membership without a name
+returns its email address as `name`, so that older apps can show it. The first sign-in stores
+the name of the account when none was given. Activity calls people without a name "someone",
+because it never shows an email address. Adding someone to several albums is one request per
+album; there is no permission beyond the single album.
 
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
@@ -1015,7 +1026,8 @@ finishes interrupted photo and album cleanup.
 Every album/membership mutation updates the album's revision using its current
 ETag in the same Table transaction. This guards authorization against concurrent
 demotion/removal. Album PATCH/DELETE and membership PATCH/DELETE require the record's
-ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409.
+ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409
+(`already_member`) and leave the existing membership and role as they are.
 Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and
 future ingestion tools must also honor the album guard when editing memberships.
@@ -1155,7 +1167,8 @@ reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery. **Details** has the
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
 for exact copies before they are uploaded. **Activity** and pending invitations work as
-on the website; the invitation message can also be sent with Android's share sheet.
+on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
+one person can be added to several albums at once there too.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
 there too and open in a dialog for editing. **Edit photo** in the **More** menu of a photo has

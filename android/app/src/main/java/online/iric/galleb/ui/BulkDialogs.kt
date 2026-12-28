@@ -135,7 +135,7 @@ private val BulkAction.none
 
 /** @param isSafe whether nothing is lost when the user taps beside the dialog. */
 @Composable
-private fun QuestionDialog(
+internal fun QuestionDialog(
     title: String,
     confirm: String,
     onConfirm: () -> Unit,
@@ -224,7 +224,7 @@ private fun MoveDialog(
             Modifier.fillMaxWidth(),
         )
         if (target != null && duplicates > 0) {
-            CheckRow(pluralStringResource(R.plurals.move_leave_out, duplicates, duplicates, target.title), leavesOut) { leavesOut = it }
+            WideCheckRow(pluralStringResource(R.plurals.move_leave_out, duplicates, duplicates, target.title), leavesOut) { leavesOut = it }
         }
         Text(
             if (target == null) stringResource(R.string.move_visible_other, album.title)
@@ -236,7 +236,7 @@ private fun MoveDialog(
 }
 
 @Composable
-private fun CheckRow(text: String, isOn: Boolean, onChange: (Boolean) -> Unit) = Row(
+internal fun WideCheckRow(text: String, isOn: Boolean, onChange: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(isOn, role = Role.Checkbox, onValueChange = onChange),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,

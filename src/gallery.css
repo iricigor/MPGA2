@@ -2352,6 +2352,38 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   grid-column: 1 / -1;
 }
 
+.user-form + .button {
+  margin-top: 12px;
+}
+
+.invite-albums {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.invite-albums legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+#gallery .invite-list {
+  max-height: 35vh;
+  margin: 0;
+  padding: 4px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  list-style: none;
+}
+
+.invite-list li {
+  display: grid;
+  padding: 6px 0;
+}
+
 .user-list {
   max-width: 1000px;
 }

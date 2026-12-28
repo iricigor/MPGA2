@@ -33,7 +33,7 @@ async function describeUploaders(photos, identity, { uploadedBy, listMembers, pe
     if (!subject) return null;
     const member = current.get(subject);
     const account = accounts.get(subject);
-    const name = member?.name || photo.uploaderName || publicName(account?.name);
+    const name = member?.name || photo.uploaderName || publicName(account?.name) || member?.email;
     if (!name) return null;
     return {
       id: uploaderId(subject), name,
