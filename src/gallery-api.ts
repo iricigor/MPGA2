@@ -1,6 +1,6 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import type { Place } from "./addresses.ts";
-import { DescriptionConflict, EditConflict, ValidationError, roles } from "./store.ts";
+import { AlreadyMember, DescriptionConflict, EditConflict, ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, StorageCurrency, StoragePricing, UploadProgress, Uploader, User } from "./store.ts";
 import { editFrom } from "./photo-edit.ts";
 import { coordinatesFrom, createApiOverview } from "./overview.ts";
@@ -206,6 +206,7 @@ export function createApiStore(
     const value: unknown = await response.json();
     if (!response.ok) {
       const message = object(value) && typeof value.error === "string" ? value.error : "The gallery request failed.";
+      if (object(value) && value.code === "already_member") throw new AlreadyMember(message);
       if (object(value) && fields.some((field) => field === value.field)) {
         throw new ValidationError(value.field as Field, message);
       }

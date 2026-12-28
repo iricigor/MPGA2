@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -17,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
@@ -117,24 +120,37 @@ fun MemberEditor(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(if (isDemo) R.string.demo_members_add_notice else R.string.members_add_notice))
-                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.profile_name)) }, enabled = !state.busy)
-                OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.profile_email)) }, enabled = !state.busy)
-                ChoiceField(
-                    stringResource(R.string.member_role),
-                    Role.entries.reversed().map { Option(it, it.label()) },
-                    role,
-                    onSelect = { role = it },
-                    enabled = !state.busy,
-                )
-                MutedText(role.meaning())
+                MemberFields(email, { email = it }, name, { name = it }, role, { role = it }, enabled = !state.busy)
                 MutationMessage(mutations)
             }
         },
         confirmButton = {
-            Button(enabled = !state.busy && name.isNotBlank() && email.isNotBlank(), onClick = { onSave(MemberInput(name, email, role), onClose) }) {
+            Button(enabled = !state.busy && email.isNotBlank(), onClick = { onSave(MemberInput(name, email, role), onClose) }) {
                 Text(stringResource(R.string.give_access))
             }
         },
         dismissButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/** Who gets access, and what they can do with it. */
+@Composable
+fun MemberFields(
+    email: String,
+    onEmail: (String) -> Unit,
+    name: String,
+    onName: (String) -> Unit,
+    role: Role,
+    onRole: (Role) -> Unit,
+    enabled: Boolean = true,
+) {
+    OutlinedTextField(
+        email, onEmail, label = { Text(stringResource(R.string.profile_email)) }, enabled = enabled, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+    )
+    OutlinedTextField(
+        name, onName, label = { Text(stringResource(R.string.member_name)) }, enabled = enabled, singleLine = true,
+    )
+    ChoiceField(stringResource(R.string.member_role), Role.entries.reversed().map { Option(it, it.label()) }, role, onRole, enabled = enabled)
+    MutedText(role.meaning())
 }

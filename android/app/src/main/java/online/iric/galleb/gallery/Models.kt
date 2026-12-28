@@ -124,6 +124,10 @@ data class Member(
     val addedAt: String = "",
 )
 
+/** Null for someone who was invited without a name: the email address then stands in for it. */
+val Member.knownName: String? get() = name.takeIf { it.isNotBlank() && !it.equals(email, ignoreCase = true) }
+
+/** @property name may be empty. The name of the account then follows with the first sign-in. */
 @Serializable
 data class MemberInput(val name: String, val email: String, val role: Role)
 

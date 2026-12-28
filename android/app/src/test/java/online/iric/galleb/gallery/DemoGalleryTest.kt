@@ -54,17 +54,27 @@ class DemoGalleryTest {
         assertEquals(Role.Contributor, demo.setRole(album, eva, Role.Contributor).role)
 
         for (invalid in listOf(
-            MemberInput("", "new@example.com", Role.Reader),
             MemberInput("New", "", Role.Reader),
             MemberInput("New", "new@example", Role.Reader),
-            MemberInput("New", "EVA@example.com", Role.Reader),
-            MemberInput("New", "Demo.Admin@example.com", Role.Reader),
         )) assertEquals(400, failure { demo.addMember(album, invalid) }.status)
+        for (known in listOf("EVA@example.com", "Demo.Admin@example.com")) {
+            assertEquals(ALREADY_MEMBER, failure { demo.addMember(album, MemberInput("New", known, Role.Admin)) }.code)
+        }
+        assertEquals(Role.Contributor, demo.members(album).first { it.id == eva.id }.role)
         assertEquals(400, failure { demo.setRole(album, self, Role.Reader) }.status)
         assertEquals(400, failure { demo.removeMember(album, self) }.status)
 
         demo.removeMember(album, eva)
         assertEquals(listOf(self), demo.members(album))
+    }
+
+    @Test
+    fun `adds a member by email only, whom activity does not name`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val member = demo.addMember(album, MemberInput(" ", "new@example.com", Role.Reader))
+        assertEquals("new@example.com", member.name)
+        assertEquals(null, member.knownName)
+        assertEquals("", demo.activity(album).entries.first { it.type == ActivityType.MemberAdded }.person?.name)
     }
 
     @Test

@@ -1091,6 +1091,56 @@ test("activity lists each event once with its person and time, for members only"
   assert.deepEqual(outside, { id: "a", title: "Trip", role: null });
 });
 
+test("people can be added without a name, and only once per album", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, call, send, upload } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  await addAlbum("b", [[ada, "Admin"]]);
+  type Listed = { id: string; name: string; email: string; role: string; pending: boolean; etag: string };
+  const add = (albumId: string, body: unknown, identity = ada) => send(identity, "POST", albumId, "users", { body });
+  const listed = async (albumId: string, email: string) => ((await send(ada, "GET", albumId, "users")).jsonBody.items as Listed[])
+    .find((member) => member.email === email)!;
+  const email = "carol@example.com";
+  const stored = (albumId: string) => table.getEntity(partitionKey, memberKey(albumId, email));
+
+  // Without a name, clients get the email address, because older ones expect a name.
+  const invited = await add("a", { email, role: "Contributor" });
+  assert.deepEqual([invited.status, invited.jsonBody.name, invited.jsonBody.pending], [201, email, true]);
+  assert.equal((await stored("a")).name, "");
+  assert.equal((await add("a", { name: " ", email: "dora@example.com", role: "Reader" })).jsonBody.name, "dora@example.com");
+  assert.equal((await add("a", { name: 1, email: "eva@example.com", role: "Reader" })).jsonBody.field, "name");
+  assert.equal((await add("b", { name: "Aunt Caz", email, role: "Reader" })).jsonBody.name, "Aunt Caz");
+
+  // Adding somebody again changes nothing, and says so.
+  const before = await listed("a", email);
+  const again = await add("a", { name: "Other", email: "CAROL@example.com", role: "Admin" });
+  assert.deepEqual([again.status, again.jsonBody.code, again.jsonBody.field], [409, "already_member", "email"]);
+  assert.deepEqual(await listed("a", email), before);
+  const together = await Promise.all(["Reader", "Admin"].map((role) => add("b", { email: "eva@example.com", role })));
+  assert.equal(together.filter(({ status }) => status === 201).length, 1);
+
+  // Every album checks the role of whoever adds people, and nobody adds themselves.
+  assert.equal((await add("a", { email: "fay@example.com", role: "Reader" }, bob)).status, 403);
+  assert.equal((await add("b", { email: "fay@example.com", role: "Reader" }, bob)).status, 403);
+  assert.equal((await add("b", { email: ada.emails[0], role: "Reader" })).jsonBody.field, "email");
+
+  // The account names people at their first sign-in, unless an Admin did.
+  for (const albumId of ["a", "b"]) assert.equal((await call(carol, "GET", albumId, "")).status, 200);
+  assert.deepEqual([(await listed("a", email)).name, (await listed("a", email)).pending], ["Carol", false]);
+  assert.equal((await listed("b", email)).name, "Aunt Caz");
+  assert.equal((await stored("a")).subject, carol.subject);
+
+  // An account without a name is known by its email address, but only while it is a member.
+  const dora = { subject: "user_dora", name: "dora@example.com", emails: ["dora@example.com"] };
+  assert.equal((await call(dora, "GET", "a", "")).status, 200);
+  assert.equal((await table.getEntity(partitionKey, memberKey("a", dora.emails[0]!))).name, "");
+  await table.updateEntity({ partitionKey, rowKey: memberKey("a", dora.emails[0]!), role: "Contributor" }, "Merge");
+  const id = (await upload(dora, "a", crypto.randomUUID())).jsonBody.id;
+  const uploader = async () => (await call(ada, "GET", "a", id)).jsonBody.uploader;
+  assert.equal((await uploader()).name, "dora@example.com");
+  await table.deleteEntity(partitionKey, memberKey("a", dora.emails[0]!));
+  assert.equal(await uploader(), null);
+});
+
 test("new activity is remembered per person, and never counts what they did themselves", { timeout: 60_000 }, async (t) => {
   const { table, addAlbum, call, send, upload, sweep, media, rows } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);

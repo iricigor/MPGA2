@@ -12,7 +12,7 @@ import okio.source
 import online.iric.galleb.recognition.FaceModels
 import online.iric.galleb.recognition.RecognitionRules
 
-private val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
+internal val EMAIL = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
 private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
 
 /** The gallery service keeps deleted photos for as many days. */
@@ -209,13 +209,14 @@ class DemoGallery(
     override suspend fun members(albumId: String): List<Member> = find(albumId).members
 
     override suspend fun addMember(albumId: String, input: MemberInput): Member {
-        val name = input.name.trim()
         val email = input.email.trim()
-        if (name.isEmpty()) reject("Enter a name.")
+        val name = input.name.trim().ifEmpty { email }
         if (email.isEmpty()) reject("Enter an email address.")
         if (!EMAIL.matches(email)) reject("Enter a valid email address, such as name@example.com.")
         if (find(albumId).members.any { it.email.equals(email, ignoreCase = true) }) {
-            reject("This album already has a user with this email address.")
+            throw GalleryException(
+                Problem.Failed(409, "This person already has access to this album. Their role was not changed.", ALREADY_MEMBER),
+            )
         }
         val member = Member(
             newId(), name, email, input.role, isSelf = false, etag = "", isPending = true, addedAt = Instant.now().toString(),

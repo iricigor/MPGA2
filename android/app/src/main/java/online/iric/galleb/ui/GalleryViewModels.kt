@@ -176,6 +176,13 @@ class AlbumViewModel(
         if (bin.state.value.data != null) bin.reload().join()
     }
 
+    /** Gives one person access to several albums, of which this is usually one. */
+    val invitations = InvitationsController(viewModelScope, { id, input -> api.addMember(id, input) }) {
+        onChanged()
+        reload()
+        members.reload().join()
+    }
+
     /** The photo whose edit was just saved, until its editor is gone. */
     var editedPhotoId by mutableStateOf<String?>(null)
 
