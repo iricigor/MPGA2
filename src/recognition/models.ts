@@ -30,6 +30,32 @@ export const recognizerFile: RecognitionFile = {
   sha256: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
 };
 
+/** What runs the models in a browser: ONNX Runtime Web, MIT licence. The Android app brings its own. */
+export interface RuntimeFile extends RecognitionFile {
+  /** Its name in onnxruntime-web/dist. */
+  readonly source: string;
+  /** About how much is downloaded. The hosting does not compress such files, so they are published compressed. */
+  readonly packedBytes: number;
+}
+
+/** A new version of onnxruntime-web needs new values here, or `npm run models` fails. */
+export const runtimeFiles: Readonly<Record<"cpu" | "gpu", RuntimeFile>> = {
+  cpu: {
+    name: "onnxruntime-1.31.1-4b884c20.wasm.gzip",
+    source: "ort-wasm-simd-threaded.wasm",
+    bytes: 14_848_852,
+    packedBytes: 3_830_000,
+    sha256: "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+  },
+  gpu: {
+    name: "onnxruntime-1.31.1-ca319e95.wasm.gzip",
+    source: "ort-wasm-simd-threaded.asyncify.wasm",
+    bytes: 28_747_738,
+    packedBytes: 7_130_000,
+    sha256: "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec",
+  },
+};
+
 /** What the second model answers to `checkInput` on every device, as face data in Base64. */
 const expectedAnswer = "KhsaU8YHqQIf48j7ycRWmkPc1xTarvUx1kkXevYY3RTNAhGn4Tz7ItTbKCDCF7wQAKbt90YEFSjRcgARABPsStY12i/q6tABxhIG" +
   "5H8OFirnEjTs1zpD7Ryb/SwGTkv+yDIpLQ7nQL/vsAAXTyO0O3fjFBsw1/YNGvioKD72QRw=";

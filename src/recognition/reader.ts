@@ -23,7 +23,7 @@ type WithGpu = { gpu?: { requestAdapter(): Promise<unknown> } };
 /** What this browser can do; undefined when it cannot recognize faces. Downloads nothing. */
 export async function checkDevice(): Promise<DeviceCheck | undefined> {
   const suitable = typeof Worker === "function" && typeof OffscreenCanvas === "function" && typeof caches === "object" &&
-    typeof WebAssembly === "object" && WebAssembly.validate(simdModule) && Boolean(crypto.subtle);
+    typeof DecompressionStream === "function" && typeof WebAssembly === "object" && WebAssembly.validate(simdModule) && Boolean(crypto.subtle);
   if (!suitable) return undefined;
   const gpu = Boolean(await (navigator as WithGpu).gpu?.requestAdapter().catch(() => null));
   return { gpu, download: await downloadSize(gpu) };

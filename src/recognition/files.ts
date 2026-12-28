@@ -1,36 +1,25 @@
 /** Loads what recognition needs into this browser, once for all albums. */
-import gpuRuntime from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
-import cpuRuntime from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { detectorFile, recognizerFile } from "./models";
+import { detectorFile, recognizerFile, runtimeFiles } from "./models";
 import type { RecognitionFile } from "./models";
 
-interface DeviceFile {
-  readonly address: string;
-  readonly bytes: number;
-  /** About how much of it is transferred: the hosting compresses the runtime, but models hardly get smaller. */
-  readonly transfer: number;
-  /** Known for the models only. The runtime belongs to this version of the page. */
-  readonly sha256?: string;
+interface DeviceFile extends RecognitionFile {
+  /** Only the runtime is published compressed. Models hardly get smaller. */
+  readonly packedBytes?: number;
 }
 
-const model = ({ name, bytes, sha256 }: RecognitionFile): DeviceFile =>
-  ({ address: `/recognition/${name}`, bytes, transfer: bytes, sha256 });
-
-const detector = model(detectorFile);
-const recognizer = model(recognizerFile);
-const cpu: DeviceFile = { address: cpuRuntime, bytes: 14_848_852, transfer: 3_900_000 };
-const gpu: DeviceFile = { address: gpuRuntime, bytes: 28_747_738, transfer: 7_300_000 };
+const { cpu, gpu } = runtimeFiles;
 
 const storeName = "galleb-recognition";
 /** Without it, for example in some private windows, every scan downloads the files again. */
 const openStore = (): Promise<Cache | undefined> => caches.open(storeName).catch(() => undefined);
-const absolute = (address: string) => new URL(address, location.origin).href;
+const addressOf = ({ name }: DeviceFile) => new URL(`/recognition/${name}`, location.origin).href;
+const transferOf = ({ bytes, packedBytes }: DeviceFile) => packedBytes ?? bytes;
 
 /** How many bytes a scan would have to download first. */
 export async function downloadSize(withGpu: boolean): Promise<number> {
   const store = await openStore();
-  const sizes = await Promise.all([detector, recognizer, withGpu ? gpu : cpu].map(async ({ address, transfer }) =>
-    await store?.match(absolute(address)) ? 0 : transfer));
+  const files: DeviceFile[] = [detectorFile, recognizerFile, withGpu ? gpu : cpu];
+  const sizes = await Promise.all(files.map(async (file) => await store?.match(addressOf(file)) ? 0 : transferOf(file)));
   return sizes.reduce((total, size) => total + size, 0);
 }
 
@@ -43,11 +32,11 @@ export interface LoadedFiles {
 /** Reports downloaded bytes on the scale of `downloadSize`. */
 export async function loadFiles(withGpu: boolean, onProgress: (bytes: number) => void): Promise<LoadedFiles> {
   const store = await openStore();
-  const files = [withGpu ? gpu : cpu, detector, recognizer];
+  const files: DeviceFile[] = [withGpu ? gpu : cpu, detectorFile, recognizerFile];
   const received = files.map(() => 0);
 
   async function load(file: DeviceFile, index: number): Promise<Uint8Array<ArrayBuffer>> {
-    const address = absolute(file.address);
+    const address = addressOf(file);
     const stored = await store?.match(address);
     if (stored) {
       const data = new Uint8Array(await stored.arrayBuffer());
@@ -55,7 +44,7 @@ export async function loadFiles(withGpu: boolean, onProgress: (bytes: number) =>
       await store!.delete(address);
     }
     const data = await download(address, file, (bytes) => {
-      received[index] = bytes / file.bytes * file.transfer;
+      received[index] = bytes / file.bytes * transferOf(file);
       onProgress(received.reduce((total, value) => total + value, 0));
     });
     if (!await isIntact(file, data)) throw new Error("A recognition file is not the expected one. Reload the page, then try again.");
@@ -64,19 +53,18 @@ export async function loadFiles(withGpu: boolean, onProgress: (bytes: number) =>
     return data;
   }
 
-  const [runtime, detectorData, recognizerData] = await Promise.all(files.map(load));
+  const [runtime, detector, recognizer] = await Promise.all(files.map(load));
   await forgetOthers(store);
-  return { runtime, detector: detectorData, recognizer: recognizerData };
+  return { runtime, detector, recognizer };
 }
 
 async function isIntact({ bytes, sha256 }: DeviceFile, data: Uint8Array<ArrayBuffer>): Promise<boolean> {
   if (data.length !== bytes) return false;
-  if (!sha256) return true;
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("") === sha256;
 }
 
-async function download(address: string, { bytes }: DeviceFile, onProgress: (bytes: number) => void): Promise<Uint8Array<ArrayBuffer>> {
+async function download(address: string, { bytes, packedBytes }: DeviceFile, onProgress: (bytes: number) => void): Promise<Uint8Array<ArrayBuffer>> {
   const request = new AbortController();
   let timer = 0;
   const waiting = () => {
@@ -90,7 +78,7 @@ async function download(address: string, { bytes }: DeviceFile, onProgress: (byt
     if (!response.ok || !response.body) throw new Error("The recognition files could not be downloaded. Please try again later.");
     const data = new Uint8Array(bytes);
     let received = 0;
-    const reader = response.body.getReader();
+    const reader = (packedBytes ? response.body.pipeThrough(new DecompressionStream("gzip")) : response.body).getReader();
     for (let next = await reader.read(); !next.done; next = await reader.read()) {
       waiting();
       if (received + next.value.length > bytes) return new Uint8Array();
@@ -108,6 +96,6 @@ async function download(address: string, { bytes }: DeviceFile, onProgress: (byt
 
 /** Removes files of earlier versions. The other runtime stays, because a graphics card can fail now and then. */
 async function forgetOthers(store: Cache | undefined): Promise<void> {
-  const current = new Set([detector, recognizer, cpu, gpu].map(({ address }) => absolute(address)));
+  const current = new Set([detectorFile, recognizerFile, cpu, gpu].map(addressOf));
   for (const { url } of await store?.keys() ?? []) if (!current.has(url)) await store!.delete(url);
 }
