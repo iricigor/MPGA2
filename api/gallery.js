@@ -86,6 +86,8 @@ function albumDto(album, member) {
     activityDays,
     // Tells clients that people can be tagged in photos, and how long their names may be.
     faces: require("./faces").faceOptions,
+    // Tells clients which version of face recognition is supported, and whether the album uses it.
+    recognition: require("./recognition").describeRecognition(album),
     // Tells clients that photos can be moved to another album, and how many at once.
     movePhotos: require("./moves").maxPhotos,
   };
@@ -133,9 +135,9 @@ function requireMatch(request, entity) {
   if (etag !== entity.etag) throw new ApiError(412, "This record changed. Reload it before trying again.");
 }
 
-async function body(request) {
+async function body(request, limit = 16_384) {
   const raw = await request.text();
-  if (Buffer.byteLength(raw) > 16_384) throw new ApiError(413, "The request body is too large.");
+  if (Buffer.byteLength(raw) > limit) throw new ApiError(413, "The request body is too large.");
   let value;
   try { value = JSON.parse(raw); } catch { throw new ApiError(400, "Supply a JSON object."); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ApiError(400, "Supply a JSON object.");
@@ -426,6 +428,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "faces" || resource === "face-tags") {
       return require("./faces").faceRoute(request, identity,
         { table, get, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
+    } else if (resource === "recognition") {
+      return require("./recognition").recognitionRoute(request, identity,
+        { table, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, liveAlbum, memberFor, findPhoto, page, body, albumDto });
     } else if (resource === "move" && method === "POST" && !recordId) {

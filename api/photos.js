@@ -149,7 +149,7 @@ async function removeRows(table, filter, onRemoved = () => {}) {
 }
 
 /**
- * Removes a deleted photo's blobs, reactions, comments, face tags and favorites, then keeps an ID-only
+ * Removes a deleted photo's blobs, reactions, comments, face tags, face data and favorites, then keeps an ID-only
  * tombstone so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
  * `people` receives who was tagged in the photo, for removeUnused in faces.js; the hourly cleanup does without.
  */
@@ -158,6 +158,7 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, move
   await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
   await removeRows(table, withPrefix(faceTagPrefix(albumId, id)), ({ personId }) => people.add(personId));
+  await require("./recognition").forgetPhoto(table, albumId, id);
   await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
   await require("./activity").forgetPhoto(table, albumId, id);
   try {
@@ -231,6 +232,7 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
   // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
   for (const prefix of ["r", "c", "t", "n"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
+  if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
@@ -292,6 +294,7 @@ async function sweep(table, media, now = Date.now()) {
   }
   await attempt(() => require("./activity").sweepActivity(table, now, attempt));
   await attempt(() => require("./faces").sweepFaces(table, now, attempt));
+  await attempt(() => require("./recognition").sweepRecognition(table, attempt));
   if (failure) throw failure;
 }
 

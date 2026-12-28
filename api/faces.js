@@ -14,8 +14,8 @@ const { listRows, withPrefix, retryConflict } = require("./photos");
  * EXIF data: x and y are the left and top edge, and all four values are fractions between 0 and 1
  * of the shown width or height. Cropping or rotating a photo therefore has to convert its areas.
  *
- * `source` and `state` leave room for faces that are found automatically. Everything here writes
- * "manual" and "confirmed", and reads skip tags that are not confirmed or have no person.
+ * `source` is "manual", or "recognition" if somebody confirmed a suggestion; see recognition.js. Every
+ * tag here is "confirmed", and reads skip tags that are not confirmed or have no person.
  */
 
 /** What the album announces to clients. */
@@ -147,12 +147,15 @@ async function removeUnused(table, albumId, personIds) {
 /** Removes the tags of a person who is marked as deleted, then the person. Returns false if time ran out. */
 async function finishPerson(table, albumId, personId, deadline) {
   const people = await readPeople(table, albumId);
-  const tags = (await readTags(table, albumId)).filter((tag) => tag.personId && people.resolve(tag.personId)?.id === personId);
+  const all = await readTags(table, albumId);
+  const tags = all.filter((tag) => tag.personId && people.resolve(tag.personId)?.id === personId);
   let complete = true;
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (tags.length) {
       if (Date.now() > deadline) { complete = false; return; }
-      await removeRow(table, tags.pop()).catch(ignore(404, 412));
+      const tag = tags.pop();
+      await require("./recognition").forgetTagged(table, tag, all);
+      await removeRow(table, tag).catch(ignore(404, 412));
     }
   }));
   if (!complete) return false;
@@ -372,20 +375,23 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
           return;
         }
         previous.add(row.personId);
+        const tags = album.recognition && person ? await readTags(table, albumId, photoId) : [];
         await assign(album, people, name, (personId) => change({ personId }));
+        if (tags.length) await require("./recognition").rejectTagged(table, row, tags, person.id);
       });
       await removeUnused(table, albumId, previous);
       return { ...await tagList(), album: await currentAlbum() };
     }
 
     if (method === "DELETE" && variant) {
-      await authorize();
+      const album = await authorize();
       const [people, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId)]);
       const row = rows.find(({ id }) => id === variant);
       if (row) {
         const person = people.resolve(row.personId);
         // Mentions without an area are hidden behind this tag and would appear once it is gone.
         const hidden = rows.filter((other) => person && !areaOf(other) && people.resolve(other.personId)?.id === person.id);
+        if (album.recognition && person) await require("./recognition").rejectTagged(table, row, rows, person.id);
         for (const { rowKey } of new Set([...hidden, row])) await table.deleteEntity(partitionKey, rowKey).catch(ignore(404));
         await removeUnused(table, albumId, new Set([row.personId]));
       }
@@ -409,7 +415,8 @@ async function sweepFaces(table, now, attempt) {
     if (people.live(tag.personId)) {
       for (let id = tag.personId; id && !used.has(id); id = people.all.get(id)?.mergedInto) used.add(id);
     } else {
-      await attempt(() => removeRow(table, tag).catch((error) => { failed ||= error.statusCode !== 404; throw error; }));
+      await attempt(() => require("./recognition").forgetTagged(table, tag, tags).then(() => removeRow(table, tag))
+        .catch((error) => { failed ||= error.statusCode !== 404; throw error; }));
     }
   }
   for (const person of people.all.values()) {
@@ -420,4 +427,7 @@ async function sweepFaces(table, now, attempt) {
   }
 }
 
-module.exports = { faceOptions, faceRoute, peopleByPhoto, removeUnused, sweepFaces };
+module.exports = {
+  areaInput, areaOf, collect, conflict, faceOptions, faceRoute, ignore, isUuid, maxTags, nameInput, peopleByPhoto, readPeople, readTags,
+  removeUnused, sweepFaces, visibleTags,
+};
