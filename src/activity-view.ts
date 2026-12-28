@@ -1,15 +1,13 @@
 import { describeActivity } from "./activity";
 import type { AlbumActivity } from "./activity";
 import { el } from "./dom";
-import { formatDate, localDay } from "./photo-dates";
+import { formatMoment } from "./photo-dates";
 import type { Album, MediaLink, Photo } from "./store";
 import { listThumbnail } from "./thumbnails";
 import { avatar } from "./uploader";
 
 function timeOf(at: string): HTMLElement {
-  const time = new Date(at);
-  return el("time", { className: "muted", dateTime: at },
-    `${formatDate(localDay(at))}, ${time.toLocaleTimeString(undefined, { timeStyle: "short" })}`);
+  return el("time", { className: "muted", dateTime: at }, formatMoment(at));
 }
 
 /** What happened in one album. The caller supplies the page heading. */

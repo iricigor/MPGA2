@@ -94,6 +94,9 @@ internal data object ProfileRoute
 @Serializable
 internal data object StorageRoute
 
+@Serializable
+internal data object SettingsRoute
+
 @Composable
 fun GallebApp(services: Services) {
     val session by services.signIn.state.collectAsStateWithLifecycle()
@@ -222,6 +225,8 @@ private fun Pages(
     val menu = remember { MenuState() }
     val scope = rememberCoroutineScope()
     val openProfile = { navigation.navigate(ProfileRoute) { launchSingleTop = true } }
+    val openSettings = { navigation.navigate(SettingsRoute) { launchSingleTop = true } }
+    val openStorage = { navigation.navigate(StorageRoute) { launchSingleTop = true } }
     val header = Header(
         account,
         gallery.images,
@@ -296,8 +301,8 @@ private fun Pages(
                                     menu.jump = Jump(key)
                                 }()
                             },
-                            onStorage = closing { navigation.navigate(StorageRoute) { launchSingleTop = true } }
-                                .takeIf { storage.allowed },
+                            onStorage = closing(openStorage).takeIf { storage.allowed },
+                            onSettings = closing(openSettings),
                             onProfile = closing(openProfile),
                             onSignOut = onSignOut,
                         ),
@@ -382,7 +387,16 @@ private fun Pages(
                 )
             }
             composable<ProfileRoute> {
-                ProfileScreen(gallery, header, provider, onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) })
+                ProfileScreen(
+                    gallery, header, provider, openSettings,
+                    onBack = { navigation.popBackStack<ProfileRoute>(inclusive = true) },
+                )
+            }
+            composable<SettingsRoute> {
+                SettingsScreen(
+                    gallery, header, openStorage,
+                    onBack = { navigation.popBackStack<SettingsRoute>(inclusive = true) },
+                )
             }
             composable<StorageRoute> {
                 StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
@@ -407,6 +421,7 @@ private fun NavDestination.place(): MenuPlace? = when {
     hasRoute<CalendarRoute>() -> MenuPlace.Calendar
     hasRoute<AlbumRoute>() -> MenuPlace.Album
     hasRoute<StorageRoute>() -> MenuPlace.Storage
+    hasRoute<SettingsRoute>() -> MenuPlace.Settings
     hasRoute<ProfileRoute>() -> MenuPlace.Profile
     else -> null
 }

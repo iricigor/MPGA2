@@ -181,10 +181,10 @@ test("the demo calendar shows each day with photos, and those without a day next
   await menu(page, "Calendar").click();
   await expect(page.getByRole("table", { name: "August 2026" })).toBeVisible();
   await expect(page.locator(".calendar button")).toHaveCount(3);
-  const day = page.getByRole("button", { name: "August 15, 2026, 2 photos" });
+  const day = page.getByRole("button", { name: "15.08.2026, 2 photos" });
   await day.press("Enter");
   await expect(page).toHaveURL(`${origin}/calendar?month=2026-08&date=2026-08-15`);
-  await expect(title(page)).toHaveText("August 15, 2026");
+  await expect(title(page)).toHaveText("15.08.2026");
   await expect(photos(page)).toHaveCount(2);
   await page.goBack();
   await expect(day).toBeFocused();
@@ -219,12 +219,12 @@ test("the start page of the demo looks back, until the person hides that", async
   await expect(title(page)).toBeFocused();
 
   const again = page.getByLabel("Show photos from the same day in earlier years on the start page");
-  await page.getByRole("button", { name: "Profile" }).first().click();
+  await menu(page, "Settings").click();
   await expect(again).not.toBeChecked();
   await menu(page, "All albums").click();
   await expect(title(page)).toHaveText("Albums");
   await expect(memories(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Profile" }).first().click();
+  await menu(page, "Settings").click();
   await again.check();
   await menu(page, "All albums").click();
   await expect(memories(page)).toBeVisible();
@@ -271,7 +271,7 @@ test("an album has its own map and calendar, and an account asks for this day on
   await expect(page.getByText("no location")).toBeHidden();
   await page.getByRole("button", { name: "← Trip" }).click();
   await page.getByRole("main").getByRole("button", { name: "Calendar", exact: true }).click();
-  await page.getByRole("button", { name: "June 14, 2025, 3 photos" }).click();
+  await page.getByRole("button", { name: "14.06.2025, 3 photos" }).click();
   await expect(page.getByText("3 photos in Trip")).toBeVisible();
   await expect(photos(page)).toHaveCount(3);
   await page.reload();

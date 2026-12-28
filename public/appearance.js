@@ -10,6 +10,12 @@
     console.warn("Could not read appearance preference.", error);
   }
   root.dataset.appearance = preference;
+  try {
+    const accent = localStorage.getItem("galleb.accent");
+    if (["teal", "green", "amber", "rose", "violet"].includes(accent)) root.dataset.accent = accent;
+  } catch {
+    // The default accent stays.
+  }
   const savePreference = () => {
     try {
       localStorage.setItem(key, preference);

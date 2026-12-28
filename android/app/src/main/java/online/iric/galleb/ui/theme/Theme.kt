@@ -15,15 +15,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** The colors of the website, from public/appearance.css. They are neutral, so that the photos bring the color. */
+/** The colors of the website, from src/gallery.css. They are nearly neutral, so that the photos bring the color. */
 @Immutable
-class Palette(
+data class Palette(
+    val isDark: Boolean,
     val page: Color,
     val surface: Color,
     val subtle: Color,
@@ -42,13 +47,14 @@ class Palette(
 class Tint(val background: Color, val border: Color, val text: Color)
 
 private val light = Palette(
-    page = Color(0xFFF6F6F6),
+    isDark = false,
+    page = Color(0xFFF5F5F4),
     surface = Color(0xFFFFFFFF),
-    subtle = Color(0xFFE4E4E4),
-    text = Color(0xFF1F1F1F),
-    muted = Color(0xFF595959),
-    border = Color(0xFFDCDCDC),
-    controlBorder = Color(0xFF767676),
+    subtle = Color(0xFFE3E3E2),
+    text = Color(0xFF1D1E20),
+    muted = Color(0xFF57595D),
+    border = Color(0xFFDCDCDA),
+    controlBorder = Color(0xFF75777B),
     accent = Color(0xFF0B5CAD),
     onAccent = Color(0xFFFFFFFF),
     warning = Tint(Color(0xFFFFF8E1), Color(0xFFE0C060), Color(0xFF242424)),
@@ -56,13 +62,14 @@ private val light = Palette(
 )
 
 private val dark = Palette(
-    page = Color(0xFF161616),
-    surface = Color(0xFF1F1F1F),
-    subtle = Color(0xFF333333),
-    text = Color(0xFFF2F2F2),
-    muted = Color(0xFFB5B5B5),
-    border = Color(0xFF363636),
-    controlBorder = Color(0xFF7D7D7D),
+    isDark = true,
+    page = Color(0xFF101114),
+    surface = Color(0xFF17191D),
+    subtle = Color(0xFF2A2E35),
+    text = Color(0xFFF1F2F4),
+    muted = Color(0xFFB1B5BC),
+    border = Color(0xFF2C3037),
+    controlBorder = Color(0xFF7B818B),
     accent = Color(0xFF7DB8F5),
     onAccent = Color(0xFF0E1C2B),
     warning = Tint(Color(0xFF392E16), Color(0xFFAB8738), Color(0xFFF3F6FA)),
@@ -96,7 +103,7 @@ fun GallebTheme(appearance: Appearance, content: @Composable () -> Unit) {
 /** Shows the [content] in the dark colors, whatever the rest of the app looks like. */
 @Composable
 fun DarkSurroundings(content: @Composable () -> Unit) {
-    val wasDark = LocalPalette.current === dark
+    val wasDark = LocalPalette.current.isDark
     val activity = LocalActivity.current as? ComponentActivity
     DisposableEffect(activity, wasDark) {
         activity?.styleSystemBars(isDark = true)
@@ -112,7 +119,11 @@ private fun ComponentActivity.styleSystemBars(isDark: Boolean) = enableEdgeToEdg
 
 @Composable
 private fun Colors(isDark: Boolean, content: @Composable () -> Unit) {
-    val colors = if (isDark) dark else light
+    val accent = LocalAppearance.current?.accent ?: Accent.Blue
+    val colors = remember(isDark, accent) {
+        if (isDark) dark.copy(accent = accent.color(true), onAccent = Color(accent.onDark))
+        else light.copy(accent = accent.color(false))
+    }
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     MaterialTheme(
         colorScheme = base.copy(
@@ -140,5 +151,11 @@ private fun Colors(isDark: Boolean, content: @Composable () -> Unit) {
     }
 }
 
+/** The page color with a hint of the accent in a corner, so that it does not look flat. */
 @Composable
-fun Modifier.pageBackground(): Modifier = background(palette.page)
+fun Modifier.pageBackground(): Modifier {
+    val glow = palette.accent.copy(alpha = 0.06f)
+    return background(palette.page).drawBehind {
+        drawRect(Brush.radialGradient(listOf(glow, Color.Transparent), Offset(size.width, 0f), size.maxDimension * 0.6f))
+    }
+}

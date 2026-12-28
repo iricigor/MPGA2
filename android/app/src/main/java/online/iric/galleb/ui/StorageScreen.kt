@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -25,10 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.NumberFormat
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.MediaUsage
 import online.iric.galleb.gallery.Problem
@@ -66,8 +63,7 @@ fun StorageScreen(gallery: GalleryViewModel, header: Header, onBack: () -> Unit)
             }
             if (state.allowed) ActionButton(stringResource(R.string.storage_refresh), { gallery.storage.refresh() })
             state.data?.let { usage ->
-                val measured = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                    .withZone(ZoneId.systemDefault()).format(Instant.parse(usage.measuredAt))
+                val measured = LocalResources.current.formatMoment(usage.measuredAt).orEmpty()
                 MutedText(stringResource(R.string.storage_measured, measured))
                 MutedText(stringResource(R.string.storage_bins))
                 Usage(stringResource(R.string.storage_files), usage.blobs)

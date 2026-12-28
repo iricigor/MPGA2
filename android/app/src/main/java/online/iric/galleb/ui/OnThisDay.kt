@@ -84,5 +84,4 @@ internal fun OnThisDaySetting(gallery: GalleryViewModel) {
         stringResource(R.string.on_this_day_setting),
         Modifier.toggleable(views.showsOnThisDay, role = Role.Checkbox) { views.showsOnThisDay = it },
     ) { Checkbox(views.showsOnThisDay, onCheckedChange = null) }
-    MutedText(stringResource(R.string.on_this_day_note), Modifier.padding(top = 4.dp))
 }

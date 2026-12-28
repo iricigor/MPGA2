@@ -1,0 +1,382 @@
+/* Accent colors. public/appearance.js puts the saved one on the root before the first paint. */
+.accent-swatch[data-accent="blue"] {
+  --accent: light-dark(#0b5cad, #7db8f5);
+  --accent-hover: light-dark(#084480, #a3cffb);
+  --on-accent: light-dark(#ffffff, #0e1c2b);
+}
+
+:root[data-accent="teal"] body.gallery-open,
+.accent-swatch[data-accent="teal"] {
+  --accent: light-dark(#0a6668, #6fcfc8);
+  --accent-hover: light-dark(#074a4c, #9be0db);
+  --on-accent: light-dark(#ffffff, #062322);
+}
+
+:root[data-accent="green"] body.gallery-open,
+.accent-swatch[data-accent="green"] {
+  --accent: light-dark(#2a6a34, #8dcf8f);
+  --accent-hover: light-dark(#1d4c25, #b0e0b1);
+  --on-accent: light-dark(#ffffff, #0c2410);
+}
+
+:root[data-accent="amber"] body.gallery-open,
+.accent-swatch[data-accent="amber"] {
+  --accent: light-dark(#874a00, #efb561);
+  --accent-hover: light-dark(#633600, #f6cd90);
+  --on-accent: light-dark(#ffffff, #2b1a00);
+}
+
+:root[data-accent="rose"] body.gallery-open,
+.accent-swatch[data-accent="rose"] {
+  --accent: light-dark(#a52a55, #f49bb4);
+  --accent-hover: light-dark(#7c1d3e, #f9bfd0);
+  --on-accent: light-dark(#ffffff, #330d1b);
+}
+
+:root[data-accent="violet"] body.gallery-open,
+.accent-swatch[data-accent="violet"] {
+  --accent: light-dark(#6640b2, #bfa9f4);
+  --accent-hover: light-dark(#4b2d87, #d6c8f9);
+  --on-accent: light-dark(#ffffff, #1f1239);
+}
+
+/* Two very faint pools of light keep the page from looking flat. */
+body.gallery-open::before {
+  position: fixed;
+  z-index: -2;
+  inset: 0;
+  background:
+    radial-gradient(80vw 60vh at 85% -10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent),
+    radial-gradient(70vw 60vh at 25% 115%, light-dark(rgb(120 90 60 / 6%), rgb(190 150 120 / 5%)), transparent);
+  content: "";
+  pointer-events: none;
+}
+
+/* The cover of the open album, blurred beyond recognition and fading into the page. */
+.album-imprint {
+  position: fixed;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 75vh;
+  overflow: hidden;
+  opacity: 0.22;
+  mask-image: linear-gradient(#000 20%, transparent);
+  pointer-events: none;
+}
+
+.album-imprint img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(56px) saturate(1.15);
+  opacity: 0;
+  transform: scale(1.25);
+  transition: opacity 600ms ease-out;
+}
+
+.album-imprint img.is-loaded {
+  opacity: 1;
+}
+
+.greeting {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 1.0625rem;
+}
+
+/* Albums as small piles of photos */
+
+.album-pile {
+  position: relative;
+  display: block;
+}
+
+.album-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--subtle);
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 7%)), 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.album-frame .album-cover {
+  border-radius: 0;
+}
+
+/* Edges of the photos underneath. */
+.album-pile:is(.is-pair, .is-deep)::before,
+.album-pile.is-deep::after {
+  position: absolute;
+  z-index: -1;
+  top: -5px;
+  right: 5%;
+  left: 5%;
+  height: 24px;
+  background: light-dark(#cfd0d1, #3a3e46);
+  border-radius: 9px 9px 0 0;
+  content: "";
+}
+
+.album-pile.is-deep::after {
+  z-index: -2;
+  top: -10px;
+  right: 10%;
+  left: 10%;
+  background: light-dark(#dfdfdf, #282b31);
+}
+
+.album-tile,
+.album-row > .album-pile {
+  isolation: isolate;
+}
+
+.album-tile {
+  border-radius: 10px;
+}
+
+.album-tile .album-text {
+  margin-top: 12px;
+  padding-inline: 2px;
+}
+
+.album-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(144px, 19vw, 270px)), 1fr));
+  gap: clamp(28px, 3vw, 44px) clamp(14px, 2vw, 28px);
+  padding-top: 10px;
+}
+
+.album-grid > li {
+  position: relative;
+  min-width: 0;
+}
+
+.album-row {
+  gap: 18px;
+  padding: 14px 10px;
+  border-radius: 10px;
+}
+
+.album-row > .album-pile {
+  flex: none;
+  width: 112px;
+}
+
+.album-row .album-frame {
+  border-radius: 7px;
+}
+
+.album-row .album-cover {
+  width: 100%;
+}
+
+.album-row .album-pile:is(.is-pair, .is-deep)::before {
+  top: -3px;
+  border-radius: 6px 6px 0 0;
+}
+
+.album-row .album-pile.is-deep::after {
+  top: -6px;
+  border-radius: 6px 6px 0 0;
+}
+
+.album-action {
+  position: absolute;
+  top: 18px;
+  right: 8px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #fff;
+  background: rgb(16 17 20 / 72%);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  place-items: center;
+}
+
+.album-action:hover {
+  background: rgb(16 17 20 / 90%);
+}
+
+@media (hover: hover) {
+  .album-action {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+
+  .album-grid > li:is(:hover, :focus-within) .album-action {
+    opacity: 1;
+  }
+
+  .album-frame .album-cover {
+    transition: transform 260ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  :is(.album-tile, .album-row):hover .album-frame .album-cover {
+    transform: scale(1.03);
+  }
+}
+
+/* Loading: nothing extra appears unless it takes noticeably long. */
+
+.album-skeletons {
+  animation: skeletons-in 240ms 500ms ease-out both;
+}
+
+.album-skeletons li {
+  display: grid;
+  gap: 12px;
+}
+
+.album-skeletons.album-list li {
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 14px 10px;
+}
+
+.album-skeletons span {
+  height: 16px;
+  background: var(--subtle);
+  border-radius: 6px;
+  animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
+}
+
+.album-skeletons span:first-child {
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+}
+
+.album-skeletons span:last-child {
+  width: 60%;
+}
+
+@keyframes skeletons-in {
+  from { opacity: 0; }
+}
+
+@keyframes skeleton-pulse {
+  to { opacity: 0.55; }
+}
+
+/* Settings */
+
+.settings-group {
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.gallery-content > .settings-group {
+  max-width: 720px;
+  margin-top: 20px;
+}
+
+.settings-group .account-section {
+  padding-top: 18px;
+}
+
+.settings-group .account-section + .account-section {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-group h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.settings-group .account-appearance h3 {
+  margin: 0;
+}
+
+.settings-group .segmented {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.settings-group .segmented + .muted {
+  margin-top: 10px;
+}
+
+.accent-swatch {
+  width: 16px;
+  height: 16px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.account-version dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+}
+
+.account-version dt {
+  color: var(--muted);
+}
+
+.account-version dl + p {
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .album-row {
+    gap: 14px;
+    padding: 14px 0;
+  }
+
+  .album-row > .album-pile {
+    width: 92px;
+  }
+
+  .album-skeletons.album-list li {
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 14px;
+    padding-inline: 0;
+  }
+
+  .settings-group {
+    padding: 16px;
+  }
+}
+
+@media (forced-colors: active) {
+  .album-imprint,
+  body.gallery-open::before {
+    display: none;
+  }
+
+  .accent-swatch {
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-action,
+  .album-imprint img,
+  .album-frame .album-cover {
+    transition: none;
+  }
+
+  :is(.album-tile, .album-row):hover .album-frame .album-cover {
+    transform: none;
+  }
+
+  .album-skeletons span {
+    animation: none;
+  }
+}
+
+/* An imprint would make the page harder to read for people who ask for more contrast. */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .album-imprint {
+    display: none;
+  }
+}

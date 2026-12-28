@@ -32,7 +32,7 @@
     <string name="storage_table">Gallery Table records: ~%1$s estimated, application-wide. Separate from file usage; not billed storage.</string>
     <string name="app_name">Galleb</string>
     <string name="updates_title">App updates</string>
-    <string name="updates_installed">Installed version: %1$s</string>
+    <string name="updates_installed">Installed version: %1$s (build %2$d)</string>
     <string name="updates_debug">In-app updates are available only in signed release builds. Development builds use a different signing key.</string>
     <string name="updates_check">Check for updates</string>
     <string name="updates_checking">Checking for updates…</string>
@@ -581,7 +581,6 @@
     <string name="on_this_day">On this day</string>
     <string name="on_this_day_hide">Hide</string>
     <string name="on_this_day_setting">Show photos from the same day in earlier years on the start page</string>
-    <string name="on_this_day_note">Saved on this phone only.</string>
     <plurals name="years_ago">
         <item quantity="one">%1$d year ago</item>
         <item quantity="other">%1$d years ago</item>
@@ -899,6 +898,33 @@
     <string name="photo_missing">This photo is not in “%1$s”. It may have been deleted, or the link may be incomplete.</string>
     <string name="open_the_album">Open the album</string>
 
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_open">Open settings</string>
+    <string name="settings_scope">Every choice here is saved on this phone only.</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_accent">Accent color</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_green">Green</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_violet">Violet</string>
+    <string name="settings_dates">Date format</string>
+    <string name="dates_european">31.12.2026</string>
+    <string name="dates_iso">2026-12-31</string>
+    <string name="dates_phone">Like this phone</string>
+    <string name="dates_note">Dates known only by month or year stay that way.</string>
+    <string name="settings_greeting">Greeting</string>
+    <string name="greeting_varied">Surprise me</string>
+    <string name="greeting_off">Off</string>
+    <string name="greeting_hello">Hello</string>
+    <string name="greeting_welcome_back">Welcome back</string>
+    <string name="greeting_morning">Good morning</string>
+    <string name="settings_storage">Open storage overview</string>
+
     <!-- Profile -->
     <string name="return_to_gallery">← Return to gallery</string>
     <string name="profile_title">Your profile</string>
@@ -921,7 +947,7 @@
     <string name="uploader_always">Always</string>
     <string name="uploader_never">Never</string>
     <string name="uploader_others_only">Only for other people\'s photos</string>
-    <string name="uploader_note">Saved on this phone only. When you use touch, the first choice shows the uploader only in the photo\'s information.</string>
+    <string name="uploader_note">When you use touch, the first choice shows the uploader only in the photo\'s information.</string>
 
     <plurals name="activity_notice">
         <item quantity="one">What happened in this album in the last %1$d day.</item>

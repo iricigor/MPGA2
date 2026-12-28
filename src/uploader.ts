@@ -1,10 +1,11 @@
 import { el } from "./dom";
 import { segmented } from "./forms";
 import { icon } from "./icons";
+import { formatMoment } from "./photo-dates";
 import { preference } from "./preferences";
 import type { Photo, Uploader } from "./store";
 
-// Shared by the account page and the photos, so a choice applies even where the browser cannot keep it.
+// Shared by the settings page and the photos, so a choice applies even where the browser cannot keep it.
 const shown = preference("uploader", ["hover", "always", "never"], "hover");
 const othersOnly = preference("uploader-others-only", ["on", "off"], "on");
 
@@ -40,13 +41,11 @@ export function uploaderBadge({ uploader }: Photo): HTMLElement[] {
 
 /** Who added the photo and when, whatever the settings say. */
 export function uploadDetails({ uploader, uploadedAt }: Photo): HTMLElement[] {
-  const time = new Date(uploadedAt ?? "");
   return [
     el("dt", {}, "Uploaded by"),
     el("dd", { className: "uploader" }, ...(uploader ? person(uploader) : ["Unknown"])),
     el("dt", {}, "Uploaded"),
-    el("dd", {}, Number.isNaN(time.getTime()) ? "Unknown"
-      : time.toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })),
+    el("dd", {}, formatMoment(uploadedAt) || "Unknown"),
   ];
 }
 
@@ -57,12 +56,12 @@ export function uploaderSettings(): HTMLElement {
     onchange: () => { othersOnly.value = others.checked ? "on" : "off"; },
   });
   return el("section", { className: "account-section account-uploader" },
-    el("h2", {}, title),
+    el("h3", {}, title),
     segmented(title, [["hover", "On hover or focus"], ["always", "Always"], ["never", "Never"]], shown.value, (next) => {
       shown.value = next;
       others.disabled = next === "never";
     }),
     el("label", { className: "check-field" }, others, "Only for other people's photos"),
     el("p", { className: "muted" },
-      "Saved in this browser only. Touch screens have no hover, so there the first choice shows the uploader only in the photo's information."));
+      "Touch screens have no hover, so there the first choice shows the uploader only in the photo's information."));
 }
