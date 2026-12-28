@@ -64,8 +64,8 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity, invitations, reactions, comments, captions, favorites
-and the slideshow in the same browser, also without Clerk.
+access" page, links, album activity, invitations, reactions, comments, captions, favorites,
+tagged people and the slideshow in the same browser, also without Clerk.
 
 ## Favicon
 
@@ -152,6 +152,18 @@ not edit your account or change any role.
   characters each; letter case and extra spaces make no difference between two tags, and
   tags already used in the album are suggested while you type. If someone else saved first,
   you see their version and choose which one to keep. The original file never changes.
+- **People in photos** are tagged by hand; Galleb does not recognize anybody. **Tag people**
+  in the photo information panel lets you draw a box around a face and name it, or enter a
+  name without a box. Admins can tag in any photo, Contributors in photos they uploaded, and
+  everybody in the album sees the names. The boxes stay hidden until you choose
+  **Show boxes**. People already named in the album are suggested while you type. With the
+  keyboard, **Add a box** makes a box that the arrow keys move; Shift and an arrow key change
+  its size, Ctrl makes small steps, and Enter goes to the name.
+- **Faces** in an album shows everybody tagged there, with a face, the name and the number of
+  photos. Open a person for their photos. Admins can rename a person, merge two people who are
+  the same, and delete a person from all photos; the last two say first how many photos
+  change. A name belongs to one album and is not connected to any account or member, so the
+  same name in two albums is two people. A person without any tag left disappears.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
   follow your account to other devices, and are together on the **Favorites** page, across
   albums. A photo leaves the page when you lose access to its album or it is deleted, and
@@ -267,7 +279,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with one album of drawn pictures, uploaded by several fictional people, with sample captions, tags, activity, reactions and comments, one favorite and one pending invitation.
+- It opens with one album of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -489,6 +501,8 @@ ID is returned to clients; email hashes/partition keys stay server-side.
 Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
+People tagged in an album are `n!{albumId}!{personId}` and their tags
+`t!{albumId}!{photoId}!{tagId}`.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -517,6 +531,11 @@ The standalone API exposes:
 | `/api/albums/{albumId}/reactions/{photoId}` | GET who reacted; PUT `{reaction}`; DELETE your own |
 | `/api/albums/{albumId}/comments/{photoId}` | GET paginated comments, oldest first; POST `{text,requestId}` |
 | `/api/albums/{albumId}/comments/{photoId}/{commentId}` | PATCH `{text}` (author); DELETE (author or Admin) |
+| `/api/albums/{albumId}/faces` | GET the people tagged in the album |
+| `/api/albums/{albumId}/faces/{personId}` | GET a person with `photoIds`; PATCH `{name}` (Admin); DELETE (Admin) |
+| `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin) |
+| `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId}` |
+| `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area}`; DELETE |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -641,6 +660,33 @@ Reactions and comments stay in place while a photo is in the bin. Permanent dele
 photo or album removes them with the files, and the hourly timer finishes interrupted
 cleanup. A write that meets a deletion is taken back and answers 404.
 
+Members can read who is tagged in an album's ready photos. Writing tags follows `canDescribe`
+of the photo; renaming, merging and deleting people is for Admins. Albums return `faces`,
+`{nameLength}`, for members; clients that do not receive it hide everything about it. Nothing
+about people is on the photo row. The people routes return `{id,name,photoCount,face}`, where
+`face` is `{photoId,area}` with the largest box of the person, for clients to cut the face out
+of the thumbnail or preview they may see anyway. The tag routes return
+`{items:[{id,person,area}]}`, and writes also the `album`. `requestId` is a UUID that becomes
+the tag's ID, so a repeated POST adds nothing.
+
+An `area` is `{x,y,width,height}` in fractions of the photo as it is shown, that is after its
+EXIF rotation, from the top left corner; it is `null` for a name without a box. A change of
+the picture itself, such as a crop, has to convert the areas. A tag row also has
+`source=manual` and `state=confirmed`. Reads skip tags that are not confirmed or have no
+person, which leaves room for suggestions later.
+
+A name is unique in its album, regardless of letter case and extra spaces: tagging with a
+known name uses that person, and renaming to one answers 409 with `code: "name_taken"`.
+Merging changes one row: the first person's row then points to the second, and reads follow
+it, so a merge is never half done, however many photos it affects. Deleting a person hides
+the name at once and then removes the tags; the response has `cleanupPending` if some remain,
+and the hourly timer removes those.
+
+Tags stay in place while a photo is in the bin, but are not returned or counted. A person
+whose photos are all in the bin is listed for Admins only, with 0 photos, so that the name can
+still be removed. Permanent deletion of a photo or album removes the tags with the files, and
+people nobody is tagged as any more; the hourly timer finishes interrupted cleanup.
+
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
 `title`, `previousTitle`, `date`, `count` and `photoIds`. People
@@ -663,8 +709,8 @@ which is empty for memberships from before that date was stored.
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches, reactions, comments, favorites and
-memberships are removed next, then the marker. The response is 204, or 200 with
+all members at once. Its photos, files, batches, reactions, comments, favorites, tagged
+people and memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
@@ -811,7 +857,10 @@ for exact copies before they are uploaded. **Activity** and pending invitations 
 on the website; the invitation message can also be sent with Android's share sheet.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
-there too and open in a dialog for editing. The star is in the photo viewer and **Favorites**
+there too and open in a dialog for editing. **Faces** and **Tag people** work as on the
+website: draw the box with a finger, mouse or stylus, or choose **Add a box** and move it with
+a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
+photo, and the arrows next to **Done** lead to other photos. The star is in the photo viewer and **Favorites**
 in the menu. The slideshow has the same controls as on the website; on a narrow phone, start
 it from the album or the **More** menu of the photo. It keeps the screen on while it plays,
 waits while you touch or enlarge a photo or use another app, and changes photos without
