@@ -221,7 +221,7 @@ class AlbumViewModel(
     }
 
     /** Gives one person access to several albums, of which this is usually one. */
-    val invitations = InvitationsController(viewModelScope, { id, input -> api.addMember(id, input) }) {
+    val invitations = InvitationsController(viewModelScope, api::members, { id, input -> api.addMember(id, input) }) {
         onChanged()
         reload()
         members.reload().join()

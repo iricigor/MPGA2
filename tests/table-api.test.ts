@@ -1091,10 +1091,11 @@ test("activity lists each event once with its person and time, for members only"
   assert.deepEqual(outside, { id: "a", title: "Trip", role: null });
 });
 
-test("people can be added without a name, and only once per album", { timeout: 60_000 }, async (t) => {
+test("people can be added without a name, and adding them again changes their role", { timeout: 60_000 }, async (t) => {
   const { table, addAlbum, call, send, upload } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
   await addAlbum("b", [[ada, "Admin"]]);
+  await addAlbum("c", [[ada, "Admin"]]);
   type Listed = { id: string; name: string; email: string; role: string; pending: boolean; etag: string };
   const add = (albumId: string, body: unknown, identity = ada) => send(identity, "POST", albumId, "users", { body });
   const listed = async (albumId: string, email: string) => ((await send(ada, "GET", albumId, "users")).jsonBody.items as Listed[])
@@ -1107,26 +1108,47 @@ test("people can be added without a name, and only once per album", { timeout: 6
   assert.deepEqual([invited.status, invited.jsonBody.name, invited.jsonBody.pending], [201, email, true]);
   assert.equal((await stored("a")).name, "");
   assert.equal((await add("a", { name: " ", email: "dora@example.com", role: "Reader" })).jsonBody.name, "dora@example.com");
+  assert.equal((await add("c", { email, role: "Reader" })).status, 201);
   assert.equal((await add("a", { name: 1, email: "eva@example.com", role: "Reader" })).jsonBody.field, "name");
   assert.equal((await add("b", { name: "Aunt Caz", email, role: "Reader" })).jsonBody.name, "Aunt Caz");
 
-  // Adding somebody again changes nothing, and says so.
+  // Adding somebody again gives them the new role, also a lower one, and keeps their membership and name.
   const before = await listed("a", email);
-  const again = await add("a", { name: "Other", email: "CAROL@example.com", role: "Admin" });
-  assert.deepEqual([again.status, again.jsonBody.code, again.jsonBody.field], [409, "already_member", "email"]);
+  const roleChanges = async (albumId: string) => ((await send(ada, "GET", albumId, "activity")).jsonBody.items as
+    { type: string; role?: string; previousRole?: string }[]).map(({ type, role, previousRole }) => [type, role, previousRole]);
+  const activity = await roleChanges("a");
+  const known = await add("a", { email, role: "Contributor" });
+  assert.deepEqual([known.status, known.jsonBody.code, known.jsonBody.field], [409, "already_member", "email"]);
   assert.deepEqual(await listed("a", email), before);
+  const raised = await add("a", { name: "Caz", email: "CAROL@example.com", role: "Admin" });
+  assert.deepEqual([raised.status, raised.jsonBody.id, raised.jsonBody.previousRole], [201, before.id, "Contributor"]);
+  const lowered = await add("a", { name: " ", email, role: "Reader" });
+  assert.deepEqual([lowered.status, lowered.jsonBody.previousRole], [201, "Admin"]);
+  assert.deepEqual(await listed("a", email), { ...before, name: "Caz", role: "Reader", etag: lowered.jsonBody.etag });
+  assert.deepEqual(await roleChanges("a"), [["member-role", "Reader", "Admin"], ["member-role", "Admin", "Contributor"], ...activity]);
+  const renamed = await add("a", { name: "Carol C.", email, role: "Reader" });
+  assert.deepEqual([renamed.status, renamed.jsonBody.name, renamed.jsonBody.previousRole], [201, "Carol C.", "Reader"]);
+  assert.equal((await roleChanges("a")).length, activity.length + 2, "a new name is not a new role");
   const together = await Promise.all(["Reader", "Admin"].map((role) => add("b", { email: "eva@example.com", role })));
-  assert.equal(together.filter(({ status }) => status === 201).length, 1);
+  assert.deepEqual(together.map(({ status }) => status), [201, 201]);
+  const last = together.find(({ jsonBody }) => jsonBody.previousRole)!.jsonBody;
+  const evas = ((await send(ada, "GET", "b", "users")).jsonBody.items as Listed[]).filter((member) => member.email === "eva@example.com");
+  assert.deepEqual(evas.map(({ role }) => role), [last.role], "the later role applies, and there is one membership");
 
   // Every album checks the role of whoever adds people, and nobody adds themselves.
   assert.equal((await add("a", { email: "fay@example.com", role: "Reader" }, bob)).status, 403);
+  assert.equal((await add("a", { email, role: "Admin" }, bob)).status, 403);
   assert.equal((await add("b", { email: "fay@example.com", role: "Reader" }, bob)).status, 403);
   assert.equal((await add("b", { email: ada.emails[0], role: "Reader" })).jsonBody.field, "email");
+  const own = await add("b", { email: ada.emails[0], role: "Reader" }, { ...ada, emails: ["ada@new.example.com"] });
+  assert.deepEqual([own.status, own.jsonBody.field], [400, "email"], "also not after the email address of the account changed");
 
   // The account names people at their first sign-in, unless an Admin did.
-  for (const albumId of ["a", "b"]) assert.equal((await call(carol, "GET", albumId, "")).status, 200);
-  assert.deepEqual([(await listed("a", email)).name, (await listed("a", email)).pending], ["Carol", false]);
+  for (const albumId of ["a", "b", "c"]) assert.equal((await call(carol, "GET", albumId, "")).status, 200);
+  assert.deepEqual([(await listed("c", email)).name, (await listed("c", email)).pending], ["Carol", false]);
+  assert.equal((await listed("a", email)).name, "Carol C.");
   assert.equal((await listed("b", email)).name, "Aunt Caz");
+  assert.equal((await add("a", { email, role: "Contributor" })).jsonBody.pending, false, "who signed in stays signed in");
   assert.equal((await stored("a")).subject, carol.subject);
 
   // An account without a name is known by its email address, but only while it is a member.
