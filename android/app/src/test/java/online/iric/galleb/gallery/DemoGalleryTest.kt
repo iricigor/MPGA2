@@ -173,7 +173,7 @@ class DemoGalleryTest {
         val album = samples.albumListing().items.single().id
         val uploaders = samples.photos(album).map { it.uploader?.name }
         assertEquals(setOf("Nora Sample", "Luka Sample", "Demo Admin", null), uploaders.toSet())
-        assertEquals(samples.members(album).map { it.name }.toSet(), uploaders.filterNotNull().toSet())
+        assertEquals(samples.members(album).filter { !it.isPending }.map { it.name }.toSet(), uploaders.filterNotNull().toSet())
         assertEquals(listOf(samples.self), samples.photos(album).mapNotNull { it.uploader }.filter { it.isSelf })
     }
 

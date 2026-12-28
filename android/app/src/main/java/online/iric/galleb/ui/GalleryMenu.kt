@@ -126,6 +126,7 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
                 { actions.onAlbum(album) },
                 isSelected = place == MenuPlace.Album && album.id == open?.id,
                 count = album.details?.photoCount,
+                isNew = album.details?.newActivity == true,
             ) {
                 val cover = album.details?.coverPhotoId?.let { PhotoImage(album.id, it, PhotoVariant.Thumbnail) }
                 Thumbnail(cover, images, Modifier.size(32.dp).clip(RoundedCornerShape(4.dp)))
@@ -188,6 +189,7 @@ private fun MenuItem(
     @DrawableRes icon: Int? = null,
     isSelected: Boolean = false,
     count: Int? = null,
+    isNew: Boolean = false,
     image: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -211,6 +213,7 @@ private fun MenuItem(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (isNew) ActivityMark()
         if (count != null) Text(count.toString(), color = palette.muted, fontSize = 13.sp)
     }
 }
