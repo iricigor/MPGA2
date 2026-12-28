@@ -93,8 +93,9 @@ export interface Period<T> {
   readonly items: readonly T[];
 }
 
-/** Groups by month. Items keep their given order when their dates are equal. */
-export function byPeriod<T>(items: readonly T[], dateOf: (item: T) => BestDate | undefined, newestFirst = false): Period<T>[] {
+/** Groups by month or year. Items keep their given order when their dates are equal. */
+export function byPeriod<T>(items: readonly T[], dateOf: (item: T) => BestDate | undefined, newestFirst = false,
+  unit: "month" | "year" = "month"): Period<T>[] {
   const direction = newestFirst ? -1 : 1;
   const dated = items.map((item) => ({ item, value: dateOf(item)?.value ?? "" }));
   dated.sort((a, b) => !a.value || !b.value
@@ -102,7 +103,7 @@ export function byPeriod<T>(items: readonly T[], dateOf: (item: T) => BestDate |
     : a.value === b.value ? 0 : a.value < b.value ? -direction : direction);
   const periods: { key: string; label: string; items: T[] }[] = [];
   for (const { item, value } of dated) {
-    const key = value.slice(0, 7);
+    const key = value.slice(0, unit === "year" ? 4 : 7);
     const last = periods[periods.length - 1];
     if (last?.key === key) last.items.push(item);
     else periods.push({ key, label: key ? formatDate(key) : "No date yet", items: [item] });

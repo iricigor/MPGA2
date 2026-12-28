@@ -2047,6 +2047,15 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   content: "+ " / "";
 }
 
+.tag-suggestion[aria-pressed="true"] {
+  background: var(--selected);
+  border-style: solid;
+}
+
+.tag-suggestion[aria-pressed="true"]::before {
+  content: "✓ " / "";
+}
+
 .viewer-description form > :not([hidden]) ~ :not([hidden]) {
   margin-top: 12px;
 }

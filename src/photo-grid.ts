@@ -30,12 +30,14 @@ export interface SelectionAction {
   readonly run: (photoIds: readonly string[]) => void;
 }
 
-/** Photos by month, with display options and a selection. */
+/** Photos by month or year, with display options and a selection. */
 export function createPhotoGrid({
-  photos, dateOf, canEdit, actions = [], selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
+  photos, dateOf, byYear = false, canEdit, actions = [], selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
 }: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
+  /** For photos that span many years. */
+  byYear?: boolean;
   /** Whether dates can be corrected. */
   canEdit: boolean;
   /** What else can be done with selected photos. */
@@ -47,12 +49,13 @@ export function createPhotoGrid({
   ratios?: Map<string, number>;
   onOpen: (photoId: string) => void;
   onChangeDate: (photoIds: readonly string[]) => void;
-  /** Reports the month being looked at. */
+  /** Reports the period being looked at. */
   onPeriod: (key: string) => void;
 }) {
   const size = preference("photo-size", sizes, "200");
   const shape = preference("photo-shape", ["fit", "fill"], "fit");
-  const periods = byPeriod(photos, dateOf);
+  const unit = byYear ? "year" : "month";
+  const periods = byPeriod(photos, dateOf, false, unit);
   const buttons = new Map<string, HTMLButtonElement>();
   const known = new Set(photos.map(({ id }) => id));
   for (const id of selection.ids) if (!known.has(id)) selection.ids.delete(id);
@@ -165,8 +168,8 @@ export function createPhotoGrid({
         }
         showSelection();
       },
-    }, "Select month");
-    all.setAttribute("aria-label", `Select month: ${label}`);
+    }, `Select ${unit}`);
+    all.setAttribute("aria-label", `Select ${unit}: ${label}`);
     const hint = key ? dateHint(items) : "";
     const section = el("section", { className: "photo-period" },
       el("div", { className: "period-header" },
@@ -269,7 +272,7 @@ export function createPhotoGrid({
   });
   const toolbar = el("div", { className: "toolbar" },
     field("Thumbnail size", range),
-    ...periodJump(groups, periods),
+    ...periodJump(groups, periods, unit),
     segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
       (next) => { shape.value = next; display(); }),
     ...(canSelect ? [start] : []));

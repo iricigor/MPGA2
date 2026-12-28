@@ -21,12 +21,13 @@ const photoIds = batches.map((batch, index) => `${String(index + 1).padStart(12,
 const [photo, bobs, third] = photoIds;
 const face: Area = { x: 0.1, y: 0.2, width: 0.25, height: 0.3 };
 
-async function gallery(t: TestContext) {
+async function gallery(t: TestContext, more: [string, Identity, string][] = []) {
   const table = TableClient.fromConnectionString(await azurite(t, "table"), "Gallery", { allowInsecureConnection: true });
   await table.createTable();
   const media = { remove: async (_prefix: string) => {} };
-  const members: [string, Identity, string][] = [["a", ada, "Admin"], ["a", bob, "Contributor"], ["a", carol, "Reader"], ["b", outsider, "Admin"], ["b", ada, "Admin"]];
-  for (const id of ["a", "b"]) {
+  const members: [string, Identity, string][] = [["a", ada, "Admin"], ["a", bob, "Contributor"], ["a", carol, "Reader"], ["b", outsider, "Admin"], ["b", ada, "Admin"], ...more];
+  const albums = [...new Set(members.map(([id]) => id))];
+  for (const id of albums) {
     await table.createEntity({ partitionKey, rowKey: albumKey(id), id, kind: "album", title: id, photoCount: 3, coverPhotoId: "", revision: 0 });
   }
   for (const [albumId, { subject, name, emails: [email] }, role] of members) {
@@ -35,16 +36,16 @@ async function gallery(t: TestContext) {
   for (const [index, id] of photoIds.entries()) {
     const { subject } = index === 1 ? bob : ada;
     await table.createEntity({ partitionKey, rowKey: batchKey("a", batches[index]), kind: "batch", subject });
-    for (const albumId of ["a", "b"]) {
+    for (const albumId of albums) {
       await table.createEntity({ partitionKey, rowKey: photoKey(albumId, id), albumId, id, kind: "photo", state: "ready",
         name: "photo.jpg", blobPrefix: `${albumId}/${id}/x`, uploadedBy: subject, uploaderName: "Someone" });
     }
   }
-  type Options = { recordId?: string; variant?: string; body?: unknown; albumId?: string; store?: unknown };
-  const send = async (identity: Identity, method: string, resource: string, { recordId, variant, body, albumId = "a", store = table }: Options = {}) =>
+  type Options = { recordId?: string; variant?: string; body?: unknown; albumId?: string; store?: unknown; query?: string };
+  const send = async (identity: Identity, method: string, resource: string, { recordId, variant, body, albumId = "a", store = table, query = "" }: Options = {}) =>
     createGalleryApi({ table: store, media, authenticate: async () => identity })({
       method, params: { albumId, resource, recordId, variant }, headers: new Headers(),
-      url: `http://localhost/api/albums/${albumId}/${resource}`, text: async () => JSON.stringify(body),
+      url: `http://localhost/api/albums/${albumId}/${resource}${query}`, text: async () => JSON.stringify(body),
     });
   const tag = (identity: Identity, recordId: string, name: unknown, area?: unknown, options: Options & { requestId?: string } = {}) =>
     send(identity, "POST", "face-tags", { recordId, body: { name, area, requestId: options.requestId ?? crypto.randomUUID() }, ...options });
@@ -140,7 +141,8 @@ test("roles decide who tags and who changes people, and outsiders learn nothing"
     ["DELETE", "faces", { recordId: nora.id }],
   ] as const;
   for (const identity of [bob, carol, outsider]) {
-    for (const [method, resource, options] of attempts) {
+    // Contributors do everything but rename and delete people.
+    for (const [method, resource, options] of identity === bob ? [attempts[3], attempts[5]] : attempts) {
       assert.equal((await send(identity, method, resource, options)).status, 403, `${identity.name}: ${method} ${resource}`);
     }
   }
@@ -360,4 +362,202 @@ test("deleting an album deletes its people and tags", { timeout: 60_000 }, async
   });
   assert.equal(deleted.status, 204);
   assert.deepEqual((await rows()).map((row: any) => row.albumId), ["b", "b"]);
+});
+
+/** Tags one photo and returns the person's ID. */
+type Tagger = Awaited<ReturnType<typeof gallery>>["tag"];
+async function tagged(tag: Tagger, identity: Identity, albumId: string, recordId: string, name: string, area?: Area): Promise<string> {
+  const { jsonBody } = await tag(identity, recordId, name, area, { albumId });
+  return jsonBody.items.find((item: any) => item.person.name === name).person.id;
+}
+const names = ({ jsonBody }: any) => jsonBody.person.connected.people.map((item: any) => `${item.name} in ${item.albumTitle} ${item.photoCount}`);
+
+test("Contributors tag, correct and merge in photos of others", { timeout: 60_000 }, async (t) => {
+  const { send, tag, people, person, tags } = await gallery(t);
+  await tag(ada, photo, "Nora", face);
+  assert.equal((await tag(bob, photo, "Norah")).status, 201);
+  const [nora, norah] = [await person("Nora"), await person("Norah")];
+  assert.equal((await send(bob, "POST", "faces", { recordId: norah.id, variant: "merge", body: { into: nora.id } })).status, 201);
+  assert.deepEqual(await people(), ["Nora 1"]);
+  const [{ id }] = (await send(bob, "GET", "face-tags", { recordId: photo })).jsonBody.items;
+  assert.equal((await send(bob, "PATCH", "face-tags", { recordId: photo, variant: id, body: { name: "Luka" } })).status, 200);
+  assert.deepEqual(await tags(photo), ["Luka marked", "Nora"]);
+});
+
+test("people of several albums are joined in all three ways, and separated again", { timeout: 60_000 }, async (t) => {
+  const { send, tag, rows } = await gallery(t, [["c", ada, "Contributor"], ["d", ada, "Contributor"]]);
+  const a = await tagged(tag, ada, "a", photo, "Mum", face);
+  const b = await tagged(tag, ada, "b", photo, "Anna");
+  await tag(ada, bobs, "Anna", face, { albumId: "b" });
+  const c = await tagged(tag, ada, "c", photo, "Anna");
+  const d = await tagged(tag, ada, "d", photo, "Anna B");
+  const plain = (row: any) => { const { etag, timestamp, ...rest } = row; return rest; };
+  const before = (await rows()).map(plain);
+  const join = (albumId: string, recordId: string, other: string, personId: string) =>
+    send(ada, "POST", "faces", { albumId, recordId, variant: "join", body: { albumId: other, personId } });
+  const shared = async () => Object.fromEntries((await rows(/^n!/)).map((row: any) => [row.albumId, row.sharedId]));
+
+  const alone = await send(ada, "GET", "faces", { recordId: a });
+  assert.deepEqual([alone.jsonBody.name, alone.jsonBody.connected.name, alone.jsonBody.connected.people.length], ["Mum", "Mum", 1]);
+
+  // Neither, one and both of them are connected already.
+  const first = await join("a", a, "b", b);
+  assert.equal(first.status, 201);
+  assert.deepEqual(names(first), ["Mum in a 1", "Anna in b 2"]);
+  assert.deepEqual([first.jsonBody.person.name, first.jsonBody.person.connected.name, first.jsonBody.person.connected.photoCount], ["Mum", "Anna", 3],
+    "the name on most photos is the title");
+  assert.deepEqual(first.jsonBody.person.connected.face, { albumId: "a", photoId: photo, area: face });
+  await join("c", c, "d", d);
+  let ids = await shared();
+  assert.ok(ids.a && ids.a === ids.b && ids.c && ids.c === ids.d && ids.a !== ids.c);
+  assert.deepEqual(names(await join("c", c, "a", a)), ["Anna in c 1", "Mum in a 1", "Anna in b 2", "Anna B in d 1"]);
+  assert.equal(new Set(Object.values(await shared())).size, 1);
+  assert.equal((await join("d", d, "b", b)).status, 201, "a repeated join changes nothing");
+
+  const separated = await send(ada, "POST", "faces", { albumId: "d", recordId: d, variant: "separate" });
+  assert.deepEqual(names(separated), ["Anna B in d 1"]);
+  assert.equal((await send(ada, "POST", "faces", { albumId: "d", recordId: d, variant: "separate" })).status, 201);
+  assert.equal((await shared()).d, undefined);
+  assert.deepEqual(names(await join("d", d, "a", a)), ["Anna B in d 1", "Mum in a 1", "Anna in b 2", "Anna in c 1"], "one has the ID");
+  for (const [albumId, recordId] of [["a", a], ["b", b], ["c", c]]) await send(ada, "POST", "faces", { albumId, recordId, variant: "separate" });
+  assert.deepEqual((await rows()).map(plain), before, "separating everybody restores what was there");
+  assert.equal((await send(ada, "POST", "faces", { recordId: a, variant: "join", body: { albumId: "a", personId: b } })).status, 400);
+});
+
+test("a join is refused for two people of one album and without rights in every album", { timeout: 60_000 }, async (t) => {
+  const { table, send, tag, rows } = await gallery(t, [["c", bob, "Contributor"], ["c", ada, "Reader"], ["d", bob, "Admin"], ["d", ada, "Admin"]]);
+  const a = await tagged(tag, ada, "a", photo, "Nora");
+  const second = await tagged(tag, ada, "a", photo, "Norah");
+  const b = await tagged(tag, ada, "b", photo, "Nora");
+  const c = await tagged(tag, bob, "c", photo, "Nora");
+  const d = await tagged(tag, bob, "d", photo, "Nora");
+  const join = (identity: Identity, recordId: string, albumId: string, personId: string, own = "a") =>
+    send(identity, "POST", "faces", { albumId: own, recordId, variant: "join", body: { albumId, personId } });
+  await join(ada, a, "b", b);
+
+  const twice = await join(ada, second, "b", b);
+  assert.deepEqual([twice.status, twice.jsonBody.code], [409, "connect_conflict"]);
+  assert.match(twice.jsonBody.error, /“Norah” and “Nora”.*“a”.*merge/);
+
+  const before = await rows(/^n!/);
+  // Bob cannot open b. An album he cannot open, one that does not exist and a hidden connection look the same.
+  const refusals = [await join(bob, a, "b", b), await join(bob, a, "b", crypto.randomUUID()), await join(bob, a, "nowhere", b),
+    await join(bob, a, "c", c), await join(bob, c, "a", a, "c")];
+  for (const { status, jsonBody } of refusals) assert.deepEqual([status, jsonBody], [403, refusals[0].jsonBody]);
+  assert.equal((await join(ada, a, "c", c)).status, 403, "a Reader cannot join");
+  assert.equal((await join(carol, a, "b", b)).status, 403);
+  assert.equal((await join(ada, a, "d", crypto.randomUUID())).status, 404);
+  assert.deepEqual(await rows(/^n!/), before);
+
+  // Merging would connect the people of a and b with the one of d.
+  const joined = await join(bob, second, "d", d);
+  assert.equal(joined.status, 201);
+  const merge = (identity: Identity) => send(identity, "POST", "faces", { recordId: second, variant: "merge", body: { into: a } });
+  const refused = await merge(bob);
+  assert.equal(refused.status, 403);
+  assert.doesNotMatch(JSON.stringify(refused.jsonBody), /album|connect/);
+  assert.equal((await merge(ada)).status, 201);
+  const page = await send(ada, "GET", "faces", { recordId: a });
+  assert.deepEqual(names({ jsonBody: { person: page.jsonBody } }), ["Nora in a 1", "Nora in b 1", "Nora in d 1"]);
+
+  // Losing access to one album hides its people at once.
+  await table.deleteEntity(partitionKey, memberKey("b", ada.emails[0]));
+  const less = await send(ada, "GET", "faces", { recordId: a });
+  assert.deepEqual(names({ jsonBody: { person: less.jsonBody } }), ["Nora in a 1", "Nora in d 1"]);
+  assert.doesNotMatch(JSON.stringify(less.jsonBody), /"b"/);
+  assert.equal((await send(ada, "POST", "faces", { recordId: a, variant: "separate" })).status, 403);
+});
+
+test("a merged person keeps the connection of either", { timeout: 60_000 }, async (t) => {
+  const { send, tag } = await gallery(t);
+  const a = await tagged(tag, ada, "a", photo, "Nora");
+  const second = await tagged(tag, ada, "a", third, "Norah");
+  const b = await tagged(tag, ada, "b", photo, "Nora");
+  await send(ada, "POST", "faces", { recordId: second, variant: "join", body: { albumId: "b", personId: b } });
+  // Bob does not see the other album, and learns nothing about it.
+  const merged = await send(bob, "POST", "faces", { recordId: second, variant: "merge", body: { into: a } });
+  assert.equal(merged.status, 201);
+  const page = await send(ada, "GET", "faces", { recordId: a });
+  assert.deepEqual(names({ jsonBody: { person: page.jsonBody } }), ["Nora in a 2", "Nora in b 1"]);
+});
+
+test("a member of only one album sees no sign of a connection", { timeout: 60_000 }, async (t) => {
+  const { send, tag, person } = await gallery(t, [["c", bob, "Contributor"]]);
+  const a = await tagged(tag, ada, "a", photo, "Nora");
+  const b = await tagged(tag, ada, "b", photo, "Nora");
+  const lone = await tagged(tag, bob, "c", photo, "Nora");
+  const answers = async (identity: Identity) => {
+    const list = [
+      await send(identity, "GET", "faces"), await send(identity, "GET", "faces", { recordId: a }),
+      await send(identity, "GET", "face-tags", { recordId: photo }),
+    ];
+    // Bob's own separation of a person whose connection he does not see does nothing.
+    if (identity === bob) list.push(await send(bob, "POST", "faces", { recordId: a, variant: "separate" }));
+    return list.map(({ status, jsonBody }) => ({ status, jsonBody: { ...jsonBody, album: undefined } }));
+  };
+  const before = [await answers(bob), await answers(carol)];
+  const joined = await send(ada, "POST", "faces", { recordId: a, variant: "join", body: { albumId: "b", personId: b } });
+  assert.equal(joined.status, 201);
+  assert.deepEqual([await answers(bob), await answers(carol)], before);
+  assert.equal((await send(ada, "GET", "faces", { recordId: a })).jsonBody.connected.people.length, 2, "Bob did not separate them");
+  assert.equal((await person("Nora")).sharedId, undefined);
+  // A join that must fail is not offered.
+  assert.deepEqual((await send(bob, "GET", "people", { query: `?person=${a}` })).jsonBody, { items: [] });
+  assert.deepEqual((await send(bob, "GET", "people", { albumId: "c", query: `?person=${lone}` })).jsonBody, { items: [] });
+});
+
+test("tagging with somebody of another album tags and joins in one go", { timeout: 60_000 }, async (t) => {
+  const { send, tag, tags, rows } = await gallery(t);
+  const b = await tagged(tag, ada, "b", photo, "Igor", face);
+  const offers = await send(ada, "GET", "people");
+  assert.deepEqual(offers.jsonBody.items, [{ albumId: "b", personId: b, name: "Igor", albums: ["b"], face: { photoId: photo, area: face } }]);
+  assert.equal((await send(carol, "GET", "people")).status, 403);
+
+  // Typing the same name does not join.
+  await tag(ada, photo, "Igor");
+  assert.equal((await rows(/^n!/)).filter((row: any) => row.sharedId).length, 0);
+  assert.equal((await send(ada, "GET", "people")).jsonBody.items.length, 1, "an unconnected namesake can still be joined");
+  const join = { albumId: "b", personId: b };
+  const body = { name: "Igor", requestId: crypto.randomUUID(), join };
+  assert.equal((await send(bob, "POST", "face-tags", { recordId: third, body })).status, 403);
+  assert.equal((await send(ada, "POST", "face-tags", { recordId: third, body })).status, 201);
+  const found = await rows(/^n!/);
+  assert.ok(found.length === 2 && found[0].sharedId && found[0].sharedId === found[1].sharedId);
+  assert.deepEqual((await send(ada, "GET", "people")).jsonBody.items, []);
+
+  // Whoever is connected already is meant, no matter what they are called here.
+  await send(ada, "POST", "face-tags", { recordId: bobs, body: { ...body, name: "Uncle", requestId: crypto.randomUUID() } });
+  assert.deepEqual(await tags(bobs), ["Igor"]);
+
+  // Correcting a tag can join, too, also with a person who is new in the album.
+  const eva = await tagged(tag, ada, "b", photo, "Eva");
+  const [{ id }] = (await send(ada, "GET", "face-tags", { recordId: bobs })).jsonBody.items;
+  await send(ada, "PATCH", "face-tags", { recordId: bobs, variant: id, body: { name: "Eva", join: { albumId: "b", personId: eva } } });
+  assert.deepEqual(await tags(bobs), ["Eva"]);
+  const evas = (await rows(/^n!/)).filter((row: any) => row.name === "Eva");
+  assert.ok(evas.length === 2 && evas[0].sharedId && evas[0].sharedId === evas[1].sharedId);
+});
+
+test("several photos are corrected at once and say what was skipped", { timeout: 60_000 }, async (t) => {
+  const { send, tag, tags, people } = await gallery(t);
+  const nora = await tagged(tag, ada, "a", photo, "Nora", face);
+  await tag(ada, bobs, "Nora", face);
+  const luka = await tagged(tag, ada, "a", third, "Luka");
+  const correct = (body: unknown, identity = bob) => send(identity, "POST", "faces", { recordId: nora, variant: "correct", body });
+  assert.equal((await correct({ photoIds: [photo] }, carol)).status, 403);
+  assert.equal((await correct({ photoIds: [] })).status, 400);
+  assert.equal((await correct({ photoIds: [photo], to: { name: "nora" } })).status, 400);
+
+  const changed = await correct({ photoIds: [photo, third, "missing"], to: { name: "Luka" } });
+  assert.deepEqual([changed.status, changed.jsonBody.items], [201, [{ photoId: photo, status: "changed" },
+    { photoId: third, status: "skipped", reason: "untagged" }, { photoId: "missing", status: "skipped", reason: "gone" }]]);
+  assert.deepEqual(await tags(photo), ["Luka marked"], "the marked face stays");
+  assert.deepEqual(await people(), ["Luka 2", "Nora 1"]);
+
+  assert.deepEqual((await correct({ photoIds: [bobs] })).jsonBody.items, [{ photoId: bobs, status: "changed" }]);
+  assert.deepEqual(await people(), ["Luka 2"], "nobody is left as Nora");
+  assert.equal((await correct({ photoIds: [bobs] })).status, 404);
+  const fresh = await send(ada, "POST", "faces", { recordId: luka, variant: "correct", body: { photoIds: [photo, third], to: { name: "Mira" } } });
+  assert.equal(fresh.status, 201);
+  assert.deepEqual(await people(), ["Mira 2"]);
 });

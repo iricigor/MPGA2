@@ -173,7 +173,7 @@ test("faces are named, rejected and corrected without touching names given by ha
 
   // One name for a group of faces: a free one, one with a name, and one in a photo of somebody else.
   const all = [...await refs(photo), ...await refs(bobs)];
-  const named = await name(ada, " nora ", all);
+  const named = await name(bob, " nora ", all);
   assert.equal(named.status, 201);
   assert.deepEqual(named.jsonBody.items.map(({ status, reason }: any) => reason ?? status), ["named", "taken", "named"]);
   assert.equal(named.jsonBody.person.name, "Nora");
@@ -184,24 +184,22 @@ test("faces are named, rejected and corrected without touching names given by ha
   assert.deepEqual((await name(ada, "Nora", all)).jsonBody.items.map(({ status }: any) => status), ["named", "skipped", "named"], "a repeated request");
   assert.equal((await rows(/^t!/)).length, 3);
 
-  // Contributors correct only their own photos.
   await scan(ada, third, [{ area: left, data: data(1) }]);
   const [face] = await refs(third);
-  assert.deepEqual((await name(bob, "Mira", [face])).jsonBody.items[0].reason, "forbidden");
+  assert.equal((await name(ada, "Mira", [{ photoId: third, id: crypto.randomUUID() }])).jsonBody.items[0].reason, "gone");
   assert.deepEqual((await read()).people.map((person: any) => person.name).sort(), ["Luka", "Nora"], "a name nobody got is not added");
   const nora = (await read()).people.find((person: any) => person.name === "Nora").id;
   const reject = (identity: Identity, faces: unknown, personId = nora) =>
     send(identity, "POST", "recognition", { variant: "rejections", body: { personId, faces } });
-  assert.equal((await reject(bob, [face])).jsonBody.items[0].reason, "forbidden");
+  assert.equal((await reject(carol, [face])).status, 403);
   assert.deepEqual(await faces(third), ["-"]);
-  assert.equal((await reject(ada, [face])).jsonBody.items[0].status, "rejected");
+  assert.equal((await reject(bob, [face])).jsonBody.items[0].status, "rejected", "Contributors correct the photos of others, too");
   await reject(ada, [face]);
   assert.deepEqual(await faces(third), ["- (Nora)"]);
   assert.equal((await reject(ada, [face], crypto.randomUUID())).status, 404);
   assert.equal((await reject(ada, [])).status, 400);
   assert.equal((await reject(ada, [face, face])).status, 400);
   assert.equal((await name(ada, "", [face])).status, 400);
-  assert.equal((await name(ada, "Mira", [{ photoId: third, id: crypto.randomUUID() }])).jsonBody.items[0].reason, "gone");
 
   // Whoever removes or changes a name must not get it suggested again. Merged people stay the same person.
   const tagOf = async (recordId: string, person: string) => (await tags(recordId)).find((item: any) => item.person.name === person).id;

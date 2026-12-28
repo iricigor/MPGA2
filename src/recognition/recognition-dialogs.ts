@@ -1,11 +1,7 @@
 import { el } from "../dom";
-import { samePerson, tidyName } from "../faces";
-import type { PersonName } from "../faces";
-import { faceImage, formDialog } from "../faces-view";
-import { field } from "../forms";
+import type { NewName, Offer, PersonName } from "../faces";
+import { faceImage, formDialog, nameInput } from "../faces-view";
 import type { Album, Photo } from "../store";
-import { ValidationError } from "../store";
-import { suggestTags } from "../tags";
 import type { LoadThumbnail } from "../thumbnails";
 import type { FoundFace } from "./match";
 import type { NamingResult } from "./recognition";
@@ -43,16 +39,18 @@ export function turnOffDialog(album: Album, turnOff: () => Promise<void>): HTMLD
 }
 
 /** Asks who the faces show. The actions close the dialog. */
-export function reviewDialog({ faces, suggested, known, nameLength, photos, load, name, reject }: {
+export function reviewDialog({ faces, suggested, known, offers, nameLength, photos, load, name, reject }: {
   faces: readonly FoundFace[];
   /** Whom the faces resemble. */
   suggested?: PersonName;
   /** Names of the album, most used first. */
   known: readonly string[];
+  /** People of other albums who can be connected with somebody here. */
+  offers?: Promise<readonly Offer[]>;
   nameLength: number;
   photos: ReadonlyMap<string, Photo>;
   load: LoadThumbnail;
-  name: (name: string, faces: readonly FoundFace[]) => Promise<void>;
+  name: (to: NewName, faces: readonly FoundFace[]) => Promise<void>;
   reject: (faces: readonly FoundFace[]) => Promise<void>;
 }): HTMLDialogElement {
   const chosen = new Set(faces);
@@ -96,22 +94,7 @@ export function reviewDialog({ faces, suggested, known, nameLength, photos, load
     el("div", { className: "face-choices-head" }, total, all),
     el("div", { className: "face-choice-grid" }, ...boxes.map(({ item }) => item)));
 
-  const input = el("input", {
-    type: "text", autocomplete: "off", enterKeyHint: "done", maxLength: nameLength, value: suggested?.name ?? "",
-    autofocus: !suggested, oninput: () => suggest(),
-  });
-  const suggestions = el("div", { className: "tag-suggestions" });
-  suggestions.setAttribute("role", "group");
-  suggestions.setAttribute("aria-label", "People already tagged in this album");
-  function suggest(): void {
-    const typed = input.value;
-    const names = suggestTags(known, known.filter((other) => samePerson(other, typed)), samePerson(typed, suggested?.name ?? "") ? "" : typed);
-    suggestions.replaceChildren(...names.map((other) => el("button", {
-      type: "button", className: "tag-suggestion", onclick: () => { input.value = other; suggest(); input.focus(); },
-    }, other)));
-    suggestions.hidden = !names.length;
-  }
-  suggest();
+  const { input, nodes, read } = nameInput({ known, offers, nameLength, suggested: suggested?.name });
 
   const selected = (): readonly FoundFace[] => {
     if (!chosen.size) throw new Error("Select at least one face.");
@@ -122,12 +105,11 @@ export function reviewDialog({ faces, suggested, known, nameLength, photos, load
     label: suggested ? "Confirm" : "Save", inputs: { name: input },
     content: [
       ...(suggested ? [el("p", {}, "This is only a guess from similar faces. Change the name if it is somebody else.")] : []),
-      choice, field("Name", input), suggestions,
+      choice, ...nodes,
     ],
     action: async () => {
-      const text = tidyName(input.value);
-      if (!text) throw new ValidationError("name", "Enter a name.");
-      await name(text, selected());
+      const to = read();
+      await name(to, selected());
     },
     ...(suggested && { other: [`Not ${suggested.name}`, async () => reject(selected())] as const }),
   });

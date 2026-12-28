@@ -1,5 +1,5 @@
 import type { FaceArea } from "./face-areas.ts";
-import type { FaceOptions, FaceTag, Person, PersonPhotos, PhotoFaces } from "./faces.ts";
+import type { Connected, Correction, FaceOptions, FaceTag, Offer, Person, PersonPhotos, PhotoFaces } from "./faces.ts";
 
 type ObjectValue = Record<string, unknown>;
 
@@ -12,7 +12,8 @@ const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? valu
 /** Absent from services that do not know people in photos. */
 export function faceOptionsFrom(value: unknown): FaceOptions | undefined {
   const nameLength = typeof value === "object" && value !== null && "nameLength" in value ? value.nameLength : undefined;
-  return typeof nameLength === "number" && nameLength > 0 ? { nameLength } : undefined;
+  if (typeof nameLength !== "number" || nameLength <= 0) return undefined;
+  return { nameLength, ...((value as ObjectValue).connect === true && { connect: true }) };
 }
 
 /** Whether a place in a picture was refused, because the photo was edited in the meantime. */
@@ -27,18 +28,46 @@ function areaFrom(value: unknown): FaceArea | null {
   return { x: side("x"), y: side("y"), width: side("width"), height: side("height") };
 }
 
+const faceFrom = (value: unknown): Person["face"] => value === null || value === undefined ? null
+  : { photoId: string(object(value).photoId), area: areaFrom(object(value).area) };
+
 function personFrom(value: unknown): Person {
   const { id, name, photoCount, face } = object(value);
   if (!Number.isSafeInteger(photoCount) || Number(photoCount) < 0) invalid();
+  return { id: string(id), name: string(name), photoCount: Number(photoCount), face: faceFrom(face) };
+}
+
+function connectedFrom(value: unknown): Connected {
+  const { name, photoCount, face, people } = object(value);
+  if (!Number.isSafeInteger(photoCount) || !list(people).length) invalid();
+  const shown = faceFrom(face);
   return {
-    id: string(id), name: string(name), photoCount: Number(photoCount),
-    face: face === null || face === undefined ? null
-      : { photoId: string(object(face).photoId), area: areaFrom(object(face).area) },
+    name: string(name), photoCount: Number(photoCount), face: shown && { ...shown, albumId: string(object(face).albumId) },
+    people: list(people).map((item) => {
+      const { albumId, albumTitle, photoIds, mayChange } = object(item);
+      return {
+        ...personFrom(item), albumId: string(albumId), albumTitle: string(albumTitle), photoIds: list(photoIds).map(string),
+        mayChange: mayChange === true,
+      };
+    }),
   };
 }
 
-const personPhotosFrom = (value: unknown): PersonPhotos =>
-  ({ ...personFrom(value), photoIds: list(object(value).photoIds).map(string) });
+function personPhotosFrom(value: unknown): PersonPhotos {
+  const { photoIds, connected } = object(value);
+  return { ...personFrom(value), photoIds: list(photoIds).map(string), ...(connected !== undefined && { connected: connectedFrom(connected) }) };
+}
+
+function offerFrom(value: unknown): Offer {
+  const { albumId, personId, name, albums, face } = object(value);
+  return { albumId: string(albumId), personId: string(personId), name: string(name), albums: list(albums).map(string), face: faceFrom(face) };
+}
+
+function correctionFrom(value: unknown): Correction {
+  const { photoId, status, reason } = object(value);
+  if (status !== "changed" && status !== "skipped") invalid();
+  return { photoId: string(photoId), status, ...((reason === "gone" || reason === "untagged") && { reason }) };
+}
 
 const tagsFrom = (value: unknown): readonly FaceTag[] => list(object(value).items).map((item) => {
   const { id, person, area, hidden } = object(item);
@@ -57,7 +86,7 @@ export function createFacesApi(
   takeAlbum: (albumId: string, value: unknown) => void,
   reloadPhoto: (albumId: string, photoId: string) => Promise<unknown>,
 ): PhotoFaces {
-  const at = (albumId: string, resource: "faces" | "face-tags", ...rest: string[]) =>
+  const at = (albumId: string, resource: "faces" | "face-tags" | "people", ...rest: string[]) =>
     ["/albums", ...[albumId, resource, ...rest].map(encodeURIComponent)].join("/");
 
   async function change<T>(albumId: string, path: string, method: string, input: unknown, read: (value: ObjectValue) => T): Promise<T> {
@@ -84,9 +113,16 @@ export function createFacesApi(
     remove: (albumId, personId) => change(albumId, at(albumId, "faces", personId), "DELETE", undefined,
       ({ cleanupPending }) => ({ cleanupPending: cleanupPending === true })),
     tags: async (albumId, photoId) => tagsFrom(await request(at(albumId, "face-tags", photoId))),
-    addTag: (albumId, photoId, name, area, requestId, editVersion) => changeTags(albumId, photoId, [], "POST",
-      { name, ...(area && { area, editVersion }), requestId }),
+    addTag: (albumId, photoId, name, area, requestId, editVersion, join) => changeTags(albumId, photoId, [], "POST",
+      { name, ...(area && { area, editVersion }), requestId, ...(join && { join }) }),
     changeTag: (albumId, photoId, tagId, input) => changeTags(albumId, photoId, [tagId], "PATCH", input),
     removeTag: (albumId, photoId, tagId) => changeTags(albumId, photoId, [tagId], "DELETE"),
+    join: (albumId, personId, other) => change(albumId, at(albumId, "faces", personId, "join"), "POST",
+      { albumId: other.albumId, personId: other.personId }, readPerson),
+    separate: (albumId, personId) => change(albumId, at(albumId, "faces", personId, "separate"), "POST", undefined, readPerson),
+    offers: async (albumId, personId) => list(object(await request(
+      `${at(albumId, "people")}${personId ? `?person=${encodeURIComponent(personId)}` : ""}`)).items).map(offerFrom),
+    correct: (albumId, personId, photoIds, to) => change(albumId, at(albumId, "faces", personId, "correct"), "POST",
+      { photoIds, ...(to && { to }) }, ({ items }) => list(items).map(correctionFrom)),
   };
 }

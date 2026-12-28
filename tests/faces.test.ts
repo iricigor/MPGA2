@@ -111,7 +111,7 @@ test("a photo that moves to another album leaves its people behind", async () =>
 test("the demo starts with fictional people, some of them not tagged yet", async () => {
   const store = createDemoStore(ada);
   const [{ id, photos, faces }] = store.albums();
-  assert.deepEqual(faces, { nameLength: 80 });
+  assert.deepEqual(faces, { nameLength: 80, connect: true });
   assert.deepEqual((await store.faces.people(id)).map(({ name, photoCount, face }) => [name, photoCount, Boolean(face?.area)]),
     [["Luka", 3, true], ["Nora", 3, true], ["Grandma Ida", 1, true]]);
   const tags = await Promise.all(photos.map(async (photo) => [photo.name, (await store.faces.tags(id, photo.id)).map(({ person }) => person.name)]));
@@ -174,6 +174,10 @@ test("people in photos are read and changed through the service, and the album s
     if (path.startsWith("/albums?") || path === "/albums") return Response.json({ items: [{ ...row, faces: { nameLength: 80 } }], cursor: null, canCreate: false });
     if (path.endsWith("/faces")) return Response.json({ items: [person] });
     if (path.includes("/face-tags/")) return Response.json(method === "GET" ? tags : { ...tags, album: changed });
+    if (path.includes("/people?")) return Response.json({ items: [{ albumId: "two", personId: "p9", name: "Mum", albums: ["Two"], face: null }] });
+    if (path.endsWith("/correct")) {
+      return Response.json({ items: [{ photoId: "a", status: "changed" }, { photoId: "b", status: "skipped", reason: "gone" }], album: changed });
+    }
     if (method === "GET") return Response.json(person);
     return Response.json(method === "DELETE" ? { cleanupPending: true, album: changed } : { person, album: changed });
   });
@@ -204,6 +208,99 @@ test("people in photos are read and changed through the service, and the album s
     "DELETE /albums/one/faces/p%201",
   ]);
   assert.equal(store.album("one")?.etag, `v${etag}`);
+
+  calls.length = 0;
+  const other = { albumId: "two", personId: "p9" };
+  await store.faces.join("one", "p 1", { ...other });
+  await store.faces.separate("one", "p 1");
+  await store.faces.addTag("one", "a", "Nora", null, "r3", undefined, other);
+  assert.deepEqual(await store.faces.offers("one", "p 1"), [{ ...other, name: "Mum", albums: ["Two"], face: null }]);
+  assert.deepEqual(await store.faces.correct("one", "p 1", ["a", "b"], { name: "Mum", join: other }),
+    [{ photoId: "a", status: "changed" }, { photoId: "b", status: "skipped", reason: "gone" }]);
+  assert.deepEqual(calls, [
+    'POST /albums/one/faces/p%201/join {"albumId":"two","personId":"p9"}',
+    "POST /albums/one/faces/p%201/separate",
+    'POST /albums/one/face-tags/a {"name":"Nora","requestId":"r3","join":{"albumId":"two","personId":"p9"}}',
+    "GET /albums/one/people?person=p%201",
+    'POST /albums/one/faces/p%201/correct {"photoIds":["a","b"],"to":{"name":"Mum","join":{"albumId":"two","personId":"p9"}}}',
+  ]);
   refuse = true;
   await assert.rejects(store.faces.rename("one", "p 1", "Luka"), ValidationError);
+});
+
+/** Nora in two photos of one album and in one photo of each of two others. */
+async function threeAlbums() {
+  const first = album("a.png", "b.png");
+  const { store, id, create, tag, photos: [a, b] } = first;
+  await tag(a, "Nora", area);
+  await tag(b, "Nora");
+  const add = async (title: string, name: string) => {
+    const albumId = create(title);
+    store.addPhotos(albumId, [{ name: "x.png", url: "blob:x", file: new File([], "x.png") }]);
+    const photoId = store.album(albumId)!.photos[0].id;
+    const [{ person }] = await store.faces.addTag(albumId, photoId, name, larger, `${title}-1`);
+    return { albumId, photoId, personId: person.id };
+  };
+  const nora = (await store.faces.people(id))[0].id;
+  return { ...first, a, b, nora, second: await add("Second", "Mum"), third: await add("Third", "nora"), faces: store.faces };
+}
+
+test("joined people share a page under the most used name, and separating restores what was there", async () => {
+  const { id, nora, second, third, faces } = await threeAlbums();
+  const before = await Promise.all([faces.person(id, nora), faces.person(second.albumId, second.personId)]);
+  await faces.join(id, nora, second);
+  // Whoever joins one of them joins everybody.
+  await faces.join(third.albumId, third.personId, second);
+  const { connected, name, photoCount } = await faces.person(second.albumId, second.personId);
+  assert.deepEqual([name, photoCount, connected!.photoCount], ["Mum", 1, 4]);
+  assert.equal(connected!.name.toLowerCase(), "nora");
+  assert.deepEqual(connected!.people.map(({ albumTitle }) => albumTitle), ["Second", "First", "Third"]);
+
+  await faces.separate(third.albumId, third.personId);
+  assert.equal((await faces.person(id, nora)).connected!.people.length, 2);
+  await faces.separate(id, nora);
+  assert.deepEqual(await Promise.all([faces.person(id, nora), faces.person(second.albumId, second.personId)]), before);
+});
+
+test("two people of one album are never the same human, and merging keeps the connection", async () => {
+  const { id, tag, b, nora, second, third, faces } = await threeAlbums();
+  await tag(b, "Ida");
+  const ida = (await faces.people(id)).find(({ name }) => name === "Ida")!.id;
+  await faces.join(id, nora, second);
+  await faces.join(id, ida, third);
+  await assert.rejects(faces.join(second.albumId, second.personId, third), /“Nora” and “Ida” in the album “First”.*merge them there first/);
+  await faces.merge(id, nora, ida);
+  assert.deepEqual((await faces.person(id, ida)).connected!.people.map(({ albumTitle }) => albumTitle), ["First", "Second", "Third"]);
+});
+
+test("a name is offered from other albums, and only choosing it connects", async () => {
+  const { store, id, create, nora, second, faces } = await threeAlbums();
+  const fresh = create("Fourth");
+  store.addPhotos(fresh, ["d", "e"].map((name) => ({ name, url: `blob:${name}`, file: new File([], name) })));
+  const [d, e] = store.album(fresh)!.photos.map((photo) => photo.id);
+  await faces.addTag(fresh, d, "Mum", null, "typed");
+  const mum = (await faces.people(fresh))[0].id;
+  assert.equal((await faces.person(fresh, mum)).connected!.people.length, 1);
+
+  await faces.join(id, nora, second);
+  assert.deepEqual((await faces.offers(fresh)).map(({ name, albums }) => [name, albums]), [["Mum", ["Second"]], ["nora", ["Third"]], ["Nora", ["First"]]]);
+  await faces.addTag(fresh, e, "Mum", area, "chosen", undefined, second);
+  assert.equal((await faces.person(fresh, mum)).connected!.people.length, 3);
+  // Whoever is connected already is not offered again.
+  assert.deepEqual((await faces.offers(fresh)).map(({ name }) => name), ["nora"]);
+});
+
+test("several photos are corrected at once and keep the marked faces", async () => {
+  const { id, tag, a, b, nora, second, people, faces } = await threeAlbums();
+  assert.deepEqual(await faces.correct(id, nora, [a, "gone"], { name: "Ida" }),
+    [{ photoId: a, status: "changed" }, { photoId: "gone", status: "skipped", reason: "gone" }]);
+  assert.deepEqual(shown(await faces.tags(id, a)), [["Ida", area]]);
+  await assert.rejects(faces.correct(id, nora, [b], { name: "nora" }), ValidationError);
+  assert.deepEqual(await faces.correct(id, nora, [a]), [{ photoId: a, status: "skipped", reason: "untagged" }]);
+  await tag(a, "Nora");
+  await faces.correct(id, nora, [b], { name: "Mum", join: second });
+  const mum = (await faces.people(id)).find(({ name }) => name === "Mum")!;
+  assert.equal((await faces.person(id, mum.id)).connected!.people.length, 2);
+  await faces.correct(id, nora, [a]);
+  assert.deepEqual(await people(), [["Ida", 1], ["Mum", 1]]);
 });

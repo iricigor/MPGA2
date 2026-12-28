@@ -1,10 +1,13 @@
 import { el } from "./dom";
 import { faceCrop } from "./face-areas";
 import type { FaceArea } from "./face-areas";
-import type { Person, PersonPhotos } from "./faces";
+import { samePerson, tidyName } from "./faces";
+import type { ConnectedPerson, NewName, Offer, Person, PersonPhotos } from "./faces";
 import { field, submitForm } from "./forms";
 import { icon } from "./icons";
+import { ValidationError } from "./store";
 import type { Field, MediaLink, Photo } from "./store";
+import { suggestTags } from "./tags";
 import type { LoadThumbnail } from "./thumbnails";
 
 export const photoTotal = (total: number): string => `${total} photo${total === 1 ? "" : "s"}`;
@@ -53,7 +56,7 @@ export function facesView({ photos, people, canTag, load, onOpen }: {
   }
   const byId = new Map(photos.map((photo) => [photo.id, photo]));
   return [
-    el("p", { className: "muted" }, "People tagged in the photos. These are only names in this album, not members or accounts."),
+    el("p", { className: "muted" }, "People tagged in the photos. These are only names, not members or accounts."),
     el("ul", { className: "face-grid" }, ...people.map((person) => {
       const button = el("button", { type: "button", className: "face-card", onclick: () => onOpen(person.id) },
         faceImage(byId.get(person.face?.photoId ?? ""), person.face?.area, load),
@@ -110,6 +113,165 @@ export function renameDialog(name: string, nameLength: number, save: (name: stri
   });
 }
 
+const quoted = (name: string): string => `“${name}”`;
+const listed = (texts: readonly string[]): string =>
+  texts.length < 2 ? texts.join("") : `${texts.slice(0, -1).join(", ")} and ${texts[texts.length - 1]}`;
+
+/** How somebody of another album appears among the suggestions for a name. */
+export const offerText = ({ name, albums }: Offer): string =>
+  `${name}, also in ${albums.length > 2 ? `${albums[0]} and ${albums.length - 1} other albums` : listed(albums)}`;
+
+/** People of other albums whose names fit what is being typed, best first. */
+export function fittingOffers(offers: readonly Offer[], typed: string): readonly Offer[] {
+  if (!typed.trim()) return [];
+  const names = suggestTags([...new Set(offers.map(({ name }) => name))], [], typed);
+  return names.flatMap((name) => offers.filter((offer) => offer.name === name)).slice(0, 4);
+}
+
+/** A field for the name of a person, with suggestions. Only choosing somebody of another album connects the two. */
+export function nameInput({ known, offers, nameLength, suggested = "" }: {
+  /** Names of the album, most used first. */
+  known: readonly string[];
+  offers?: Promise<readonly Offer[]>;
+  nameLength: number;
+  suggested?: string;
+}) {
+  let others: readonly Offer[] = [];
+  let chosen: Offer | undefined;
+  const input = el("input", {
+    type: "text", autocomplete: "off", enterKeyHint: "done", maxLength: nameLength, value: suggested,
+    autofocus: !suggested, oninput: () => { chosen = undefined; suggest(); },
+  });
+  const suggestions = el("div", { className: "tag-suggestions" });
+  suggestions.setAttribute("role", "group");
+  suggestions.setAttribute("aria-label", "People already tagged");
+  function suggest(): void {
+    const typed = suggested && samePerson(input.value, suggested) ? "" : input.value;
+    const choice = (text: string, name: string, offer?: Offer) => {
+      const button = el("button", {
+        type: "button", className: "tag-suggestion",
+        onclick: () => { chosen = offer; input.value = name; suggest(); input.focus(); },
+      }, text);
+      if (offer) button.setAttribute("aria-pressed", String(offer === chosen));
+      return button;
+    };
+    suggestions.replaceChildren(
+      ...suggestTags(known, known.filter((other) => samePerson(other, input.value)), typed).map((name) => choice(name, name)),
+      ...fittingOffers(others, typed).map((offer) => choice(offerText(offer), offer.name, offer)));
+    suggestions.hidden = !suggestions.childElementCount;
+  }
+  suggest();
+  // Without an answer, names can still be typed.
+  offers?.then((found) => { others = found; suggest(); }, () => {});
+  return {
+    input,
+    nodes: [field("Name", input), suggestions] as readonly Node[],
+    read(): NewName {
+      const name = tidyName(input.value);
+      if (!name) throw new ValidationError("name", "Enter a name.");
+      return { name, ...(chosen && { join: { albumId: chosen.albumId, personId: chosen.personId } }) };
+    },
+  };
+}
+
+/** One of several people to choose from. */
+const personChoice = (group: string, image: Node, name: string, detail: string, onchange: () => void): HTMLLabelElement =>
+  el("label", { className: "choice" }, el("input", { type: "radio", name: group, onchange }), image,
+    el("span", { className: "merge-name" }, name, el("span", { className: "muted" }, detail)));
+
+/** Asks who of another album is the same human. `connect` closes the dialog. */
+export function connectDialog({ name, albumTitle, offers, photos, load, connect }: {
+  name: string;
+  albumTitle: string;
+  offers: readonly Offer[];
+  /** The photos with the faces of the others. */
+  photos: readonly Photo[];
+  load: LoadThumbnail;
+  connect: (other: Offer) => Promise<void>;
+}): HTMLDialogElement {
+  const byId = new Map(photos.map((photo) => [photo.id, photo]));
+  let chosen: Offer | undefined;
+  // Whoever has the same name is the most likely one.
+  const sorted = [...offers].sort((a, b) => Number(samePerson(b.name, name)) - Number(samePerson(a.name, name)));
+  const choices = sorted.map((offer) => ({
+    offer,
+    element: personChoice("connect-with", faceImage(byId.get(offer.face?.photoId ?? ""), offer.face?.area, load),
+      offer.name, listed(offer.albums), () => { chosen = offer; }),
+  }));
+  const filter = el("input", {
+    type: "search", autocomplete: "off",
+    oninput: () => {
+      const text = tidyName(filter.value).toLowerCase();
+      for (const { offer, element } of choices) {
+        element.hidden = offer !== chosen && ![offer.name, ...offer.albums].some((other) => other.toLowerCase().includes(text));
+      }
+    },
+  });
+  return formDialog({
+    title: "Connect with another album", label: "Connect", inputs: {},
+    content: [
+      el("p", {}, `Choose who is the same person as ${quoted(name)} in “${albumTitle}”. ` +
+        "Their photos then appear on one page. Everybody still sees only photos from albums they can open, and each album keeps its own name."),
+      ...(choices.length > 8 ? [field("Find a person or an album", filter)] : []),
+      el("fieldset", { className: "merge-people" }, el("legend", {}, "People in other albums"), ...choices.map(({ element }) => element)),
+    ],
+    action: async () => {
+      if (!chosen) throw new Error("Choose the other person first.");
+      await connect(chosen);
+    },
+  });
+}
+
+/** Asks who does not belong to the others. `separate` closes the dialog. */
+export function separateDialog({ people, imageOf, separate }: {
+  /** Everybody who is connected; the person of the page comes first. */
+  people: readonly ConnectedPerson[];
+  imageOf: (person: ConnectedPerson) => Node;
+  separate: (person: ConnectedPerson) => Promise<void>;
+}): HTMLDialogElement {
+  let chosen = people.length > 2 ? undefined : people[0];
+  return formDialog({
+    title: "Not the same person", label: "Separate", danger: true, inputs: {},
+    content: [
+      people.length > 2
+        ? el("fieldset", { className: "merge-people" }, el("legend", {}, "Who is somebody else?"),
+          ...people.map((person) => personChoice("separate", imageOf(person), person.name, person.albumTitle, () => { chosen = person; })))
+        : el("p", {}, `${listed(people.map(({ name, albumTitle }) => `${quoted(name)} in “${albumTitle}”`))} will no longer be connected.`),
+      el("p", {}, "Names and tags stay as they are. You can connect them again later."),
+    ],
+    action: async () => {
+      if (!chosen) throw new Error("Choose a person first.");
+      await separate(chosen);
+    },
+  });
+}
+
+/** Asks who is really in the chosen photos. `save` closes the dialog. */
+export function correctDialog({ name, total, save, ...names }: {
+  name: string;
+  total: number;
+  known: readonly string[];
+  offers: Promise<readonly Offer[]>;
+  nameLength: number;
+  save: (to: NewName) => Promise<void>;
+}): HTMLDialogElement {
+  const { input, nodes, read } = nameInput(names);
+  return formDialog({
+    title: "This is someone else", label: "Save", inputs: { name: input },
+    content: [
+      el("p", {}, `Who is in ${total === 1 ? "this photo" : `these ${photoTotal(total)}`} instead of ${quoted(name)}? Marked faces keep their places.`),
+      ...nodes,
+    ],
+    action: () => save(read()),
+  });
+}
+
+/** Asks before somebody is taken off the chosen photos. `remove` closes the dialog. */
+export const removeFromPhotosDialog = (name: string, total: number, remove: () => Promise<void>): HTMLDialogElement => formDialog({
+  title: "Remove from this person", label: "Remove", danger: true, inputs: {}, action: remove,
+  content: [el("p", {}, `${quoted(name)} will no longer be tagged in ${photoTotal(total)}. The photos stay where they are.`)],
+});
+
 /** Asks who somebody really is. `merge` closes the dialog. */
 export function mergeDialog({ person, others, photos, withBin, load, merge }: {
   person: PersonPhotos;
@@ -131,7 +293,8 @@ export function mergeDialog({ person, others, photos, withBin, load, merge }: {
         onchange: () => {
           chosen = other;
           effect.textContent = `${photoTotal(person.photoCount)} of “${person.name}” will show “${other.name}” instead, and ` +
-            `“${person.name}” will be gone from this album.${withBin ? " Photos in the recycle bin change too." : ""} This cannot be undone.`;
+            `“${person.name}” will be gone from this album.${withBin ? " Photos in the recycle bin change too." : ""} ` +
+            "This cannot be undone in one step: to separate them again, every photo has to be corrected.";
         },
       }),
       faceImage(byId.get(other.face?.photoId ?? ""), other.face?.area, load),

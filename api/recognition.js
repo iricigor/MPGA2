@@ -344,12 +344,10 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
   }
 
   /** Reads the chosen faces with their photos. The result of each face says why it was skipped. */
-  async function readSelection(selection, member, results) {
-    const mayTag = deletionRule(albumId, member, identity);
+  async function readSelection(selection, results) {
     const photos = new Map(await mapSome([...new Set(selection.map(({ photoId }) => photoId))], async (photoId) => {
       const photo = await readyPhoto(albumId, photoId);
       if (!photo) return [photoId, { reason: "gone" }];
-      if (!await mayTag(photo)) return [photoId, { reason: "forbidden" }];
       const [faces, tags] = await Promise.all([readFaces(table, albumId, photoId), readTags(table, albumId, photoId)]);
       return [photoId, { faces: faces.filter((row) => isFace(row) && row.version === version), tags }];
     }));
@@ -377,9 +375,9 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     const created = new Map();
     let personId;
     await retryConflict(async () => {
-      const { album, member } = await authorize();
+      const { album } = await authorize();
       const people = await readPeople(table, albumId);
-      const found = await readSelection(selection, member, results);
+      const found = await readSelection(selection, results);
       created.clear();
       const person = people.named(name);
       personId = person?.id ?? randomUUID();
@@ -433,10 +431,10 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     const selection = selectionInput(faces);
     const results = new Map();
     await retryConflict(async () => {
-      const { member } = await authorize();
+      await authorize();
       const person = (await readPeople(table, albumId)).live(personId);
       if (!person) throw new ApiError(404, "This person is no longer in the album.");
-      const found = await readSelection(selection, member, results);
+      const found = await readSelection(selection, results);
       for (const { face } of found) results.set(face.id, { status: "rejected" });
       if (found.length) {
         await table.submitTransaction(found.map(({ face }) =>

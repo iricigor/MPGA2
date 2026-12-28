@@ -194,16 +194,26 @@ not edit your account or change any role.
   someone else edited the photo meanwhile, you choose whose version to keep.
 - **People in photos** are named by people, never automatically. **Tag people**
   in the photo information panel lets you draw a box around a face and name it, or enter a
-  name without a box. Admins can tag in any photo, Contributors in photos they uploaded, and
+  name without a box. Admins and Contributors can tag in any photo of the album, and
   everybody in the album sees the names. The boxes stay hidden until you choose
   **Show boxes**. People already named in the album are suggested while you type. With the
   keyboard, **Add a box** makes a box that the arrow keys move; Shift and an arrow key change
   its size, Ctrl makes small steps, and Enter goes to the name.
 - **Faces** in an album shows everybody tagged there, with a face, the name and the number of
-  photos. Open a person for their photos. Admins can rename a person, merge two people who are
-  the same, and delete a person from all photos; the last two say first how many photos
-  change. A name belongs to one album and is not connected to any account or member, so the
-  same name in two albums is two people. A person without any tag left disappears.
+  photos. Open a person for their photos. Admins can rename a person and delete one from all photos.
+  Admins and Contributors can merge two people who are the same. Merging and deleting say
+  first how many photos change, and a merge cannot be undone in one step. If a photo shows
+  somebody else, **Select** it on the page of the person, alone or with others, and choose
+  **This is someone else** or **Remove from this person**. A name belongs to one album and is
+  not connected to any account or member. A person without any tag left disappears.
+- **The same person in several albums** can be connected with **Connect with another album** on
+  the page of the person, or while tagging, by choosing a suggestion such as "Igor, also in A1".
+  Typing the same name does not connect anybody. You need to be a Contributor or an Admin in
+  every connected album. The page then shows the photos from all connected albums that you can
+  open, by year, under the name used on most of them. Each album keeps its own name.
+  Everybody sees only what is in their own albums, and nothing hints at others. **Not the same
+  person** separates them again and changes no names or tags. Two people in the same album
+  have to be merged first.
 - **Face recognition** can help with that. It is off until an Admin turns it on for an album,
   under **Details**, where Galleb first explains what is calculated and stored and who can see
   it. Admins and Contributors then choose **Scan photos** on the **Faces** page; Contributors
@@ -214,8 +224,8 @@ not edit your account or change any role.
   **Faces** then shows similar faces together, so that one name tags all of them, and marks
   every guess with a question mark, as in **Mira?**. Confirm it, reject it or give another
   name, for a group or for one face; a rejected guess does not come back, and names that
-  people gave are never replaced. Contributors do this in the photos they uploaded, Admins in
-  all. Readers see only confirmed names. Turning it off deletes all face data of the album and
+  people gave are never replaced. Admins and Contributors do this in
+  all photos. Readers see only confirmed names. Turning it off deletes all face data of the album and
   keeps the names. Without a suitable browser or phone, tagging by hand works as before.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
   follow your account to other devices, and are together on the **Favorites** page, across
@@ -686,8 +696,8 @@ ID is returned to clients; email hashes/partition keys stay server-side.
 Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
-People tagged in an album are `n!{albumId}!{personId}` and their tags
-`t!{albumId}!{photoId}!{tagId}`. [Face recognition](#face-recognition) uses `d!!{albumId}`,
+People tagged in an album are `n!{albumId}!{personId}`, with the same `sharedId` for the same
+human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. [Face recognition](#face-recognition) uses `d!!{albumId}`,
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
 `l!{albumId}!photos` is the list of dates and places that the
 [map and the calendar](#overview-of-dates-and-places) read.
@@ -724,10 +734,14 @@ The standalone API exposes:
 | `/api/albums/{albumId}/comments/{photoId}` | GET paginated comments, oldest first; POST `{text,requestId}` |
 | `/api/albums/{albumId}/comments/{photoId}/{commentId}` | PATCH `{text}` (author); DELETE (author or Admin) |
 | `/api/albums/{albumId}/faces` | GET the people tagged in the album |
-| `/api/albums/{albumId}/faces/{personId}` | GET a person with `photoIds`; PATCH `{name}` (Admin); DELETE (Admin) |
-| `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin) |
-| `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId}` |
-| `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area}`; DELETE |
+| `/api/albums/{albumId}/people` | GET people of other albums who can be connected with somebody here, or with `?person={personId}` (Admin or Contributor) |
+| `/api/albums/{albumId}/faces/{personId}` | GET a person with `photoIds` and `connected`; PATCH `{name}` (Admin); DELETE (Admin) |
+| `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin or Contributor) |
+| `/api/albums/{albumId}/faces/{personId}/join` | POST `{albumId,personId}` of the same human in another album (Contributor in every connected album) |
+| `/api/albums/{albumId}/faces/{personId}/separate` | POST to separate the person from other albums (the same right) |
+| `/api/albums/{albumId}/faces/{personId}/correct` | POST `{photoIds,to}` for up to 50 photos, where `to` is `{name,join}` or absent to remove the person (Admin or Contributor) |
+| `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId,join}` |
+| `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area,join}`; DELETE |
 | `/api/albums/{albumId}/recognition` | PUT `{enabled,version}` to turn face recognition on or off (Admin); GET scanned photos with face data, in pages with `?after={photoId}` (Admin or Contributor) |
 | `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet |
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
@@ -952,9 +966,10 @@ Reactions and comments stay in place while a photo is in the bin. Permanent dele
 photo or album removes them with the files, and the hourly timer finishes interrupted
 cleanup. A write that meets a deletion is taken back and answers 404.
 
-Members can read who is tagged in an album's ready photos. Writing tags follows `canDescribe`
-of the photo; renaming, merging and deleting people is for Admins. Albums return `faces`,
-`{nameLength}`, for members; clients that do not receive it hide everything about it. Nothing
+Members can read who is tagged in an album's ready photos. Admins and
+Contributors write tags in every photo and merge people; renaming and deleting people is for Admins.
+Albums return `faces`, `{nameLength,connect}`, for members; clients that do not receive it hide
+everything about it. `connect` says that the service knows these rights and people in several albums. Nothing
 about people is on the photo row. The people routes return `{id,name,photoCount,face}`, where
 `face` is `{photoId,area}` with the largest box of the person, for clients to cut the face out
 of the thumbnail or preview they may see anyway. The tag routes return
@@ -979,6 +994,25 @@ it, so a merge is never half done, however many photos it affects. Deleting a pe
 the name at once and then removes the tags; the response has `cleanupPending` if some remain,
 and the hourly timer removes those.
 
+**In several albums.** The rows of the same human have the same random `sharedId`; nothing else
+connects them. IDs, names, tags and face data stay per album, so separating restores what was
+there. Joining and separating change the rows of all connected albums in one transaction, which
+limits a human to 45 albums, and need at least Contributor in each of them. Otherwise the answer is
+403 with `code: "connect_refused"`, whatever the reason; it never names an album. If a human would be
+two people of one album, the answer is 409 with `code: "connect_conflict"`. Merging keeps the
+connections of both people. `join`, `{albumId,personId}`, does the same while tagging or correcting:
+the tag goes to whoever is connected with that person in this album, or else to the given name, who
+is then connected. A name without `join` never connects.
+
+`connected` is `{name,photoCount,face,people}` for the human as the caller may see them: `people` has
+an entry with `albumId`, `albumTitle`, `photoIds` and `mayChange` for each album the caller is a
+member of, `name` is the one on most of these photos, and `face` has an `albumId`. It is there for
+everybody, also for somebody who is not connected, so that it gives no hint of an album the caller
+cannot open.
+
+Corrections answer with `items`, `{photoId,status,reason}`: `changed`, or `skipped` because the photo
+is `gone` or the person is `untagged` there. A corrected face is remembered as not being the person.
+
 Tags stay in place while a photo is in the bin, but are not returned or counted. A person
 whose photos are all in the bin is listed for Admins only, with 0 photos, so that the name can
 still be removed. Permanent deletion of a photo or album removes the tags with the files, and
@@ -992,8 +1026,8 @@ Members' devices find the faces and calculate the face data; the API only stores
 Albums return `recognition`, `{version,on}`, for members, and clients that do not receive it
 hide the feature. Everything else is for Admins and Contributors, checked on every request:
 Readers get 403, and face data is never logged or sent anywhere else. Contributors get the face
-data of all scanned photos, to recognize the people in theirs, but scan, name and reject faces only
-in photos they uploaded. While recognition is off, these routes answer 409 with
+data of all scanned photos, to recognize the people in theirs, name and reject faces in all of them, but scan
+only photos they uploaded. While recognition is off, these routes answer 409 with
 `code: "recognition_off"`.
 
 - **Rows:** `d!!{albumId}` exists while recognition is on or its data is being deleted.
