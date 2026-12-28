@@ -66,6 +66,9 @@ function membershipInput(input) {
 /** How long deleted photos stay in the recycle bin. */
 const binDays = 30;
 
+/** How long entries stay in the activity of an album. */
+const activityDays = 90;
+
 function albumDto(album, member) {
   if (!member) return { id: album.id, title: album.title, role: null };
   return {
@@ -76,6 +79,8 @@ function albumDto(album, member) {
     createdAt: album.createdAt, binDays,
     // Tells clients that members can react and comment, with which emoji and how long a comment may be.
     responses: require("./responses").responseOptions,
+    // Tells clients that the album has a list of activity, and for how long.
+    activityDays,
   };
 }
 
@@ -83,6 +88,8 @@ function memberDto(member, identity) {
   return {
     id: member.id, name: member.name, email: member.email, role: member.role,
     isSelf: member.subject === identity.subject, etag: member.etag,
+    // Nobody signed in with this membership yet. When older members were added is unknown.
+    pending: !member.subject, addedAt: member.addedAt || "",
   };
 }
 
@@ -171,6 +178,11 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
 
   const guard = (album) => ["update", { ...album, revision: (album.revision || 0) + 1 }, "Replace", { etag: album.etag }];
 
+  const activity = () => require("./activity");
+
+  /** Stores changes together with the activity entries they cause; see activity.js. */
+  const record = (album, changes, actor, entries) => activity().record({ table, guard }, album, changes, actor, entries);
+
   /** Application access: membership in any album, bound to this identity or claimable by it. */
   async function requireAnyMembership(identity) {
     const usable = (member) => member.subject === identity.subject ||
@@ -195,7 +207,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (!member || (member.subject && member.subject !== identity.subject)) continue;
       if (!member.subject) {
         // Bind once to a verified Clerk subject, never to an email supplied by the browser.
-        await transact([guard(album), ["update", { ...member, subject: identity.subject }, "Replace", { etag: member.etag }]]);
+        // The first sign-in is also when the person joins, which only the request that binds them records.
+        await record(album, [["update", {
+          ...member, subject: identity.subject, joinedAt: new Date().toISOString(),
+        }, "Replace", { etag: member.etag }]], { member, identity }, [{ type: "member-joined" }]);
         // Read the guard before the membership: a later demotion/removal must
         // invalidate the guard, not pair stale privileges with a newer ETag.
         const current = await liveAlbum(album.id);
@@ -319,7 +334,12 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
         const items = [];
-        for (const album of result.items) items.push(albumDto(album, await memberFor(album, identity)));
+        const { lastSeen, withNews } = activity();
+        const seen = await lastSeen(table, identity);
+        for (const album of result.items) {
+          const member = await memberFor(album, identity);
+          items.push(withNews(albumDto(album, member), album, member, identity, seen));
+        }
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity) };
       }
       if (method === "POST") {
@@ -332,6 +352,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
           partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership",
           albumId: id, id: randomUUID(), subject: identity.subject,
           name: identity.name, email: identity.emails[0], role: "Admin",
+          addedAt: album.createdAt, joinedAt: album.createdAt,
         };
         await transact([guard(eligible.album), ["create", album], ["create", member]]);
         return albumDto(await get(album.rowKey), member);
@@ -340,13 +361,16 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         const album = await liveAlbum(albumId);
         if (!album) throw new ApiError(404, "Album not found.");
-        return albumDto(album, await memberFor(album, identity));
+        const member = await memberFor(album, identity);
+        if (!member) return albumDto(album);
+        const { lastSeen, withNews } = activity();
+        return withNews(albumDto(album, member), album, member, identity, await lastSeen(table, identity));
       }
       if (method === "PATCH") {
         const { album, member } = await access(albumId, identity, ["Admin", "Contributor"]);
         requireMatch(request, album);
         const changes = details(await body(request), true);
-        await transact([["update", { ...album, ...changes, revision: album.revision + 1 }, "Replace", { etag: album.etag }]]);
+        await record({ ...album, ...changes }, [], { member, identity }, activity().detailEntries(album, changes));
         return albumDto(await get(album.rowKey), member);
       }
       if (method === "DELETE") {
@@ -364,6 +388,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "reactions" || resource === "comments") {
       return require("./responses").responseRoute(request, identity,
         { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
+    } else if (resource === "activity") {
+      return activity().activityRoute(request, identity, { table, people, access, findPhoto, page, body, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover" && method === "PUT" && !recordId) {
@@ -396,7 +422,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (!photo) throw new ApiError(404, "Photo not found.");
       return variant ? media.link(photo.blobPrefix, variant) : (await photoDtos(albumId, [photo], member, identity))[0];
     } else if (resource === "users") {
-      const { album } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
+      const { album, member: admin } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
+      const { forgetSeen, memberFields } = activity();
       if (method === "GET" && !recordId) {
         const result = await page(request, `users:${albumId}`, `kind eq 'membership' and albumId eq ${quote(albumId)}`);
         return { items: result.items.map((member) => memberDto(member, identity)), cursor: result.cursor };
@@ -404,8 +431,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "POST" && !recordId) {
         const input = membershipInput(await body(request));
         if (identity.emails.includes(input.email)) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
-        const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input };
-        await transact([guard(album), ["create", member]]);
+        const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
+        await record(album, [["create", member]], { member: admin, identity },
+          [{ type: "member-added", ...memberFields(member), role: member.role }]);
         return memberDto(await get(member.rowKey), identity);
       }
       if (recordId && ["PATCH", "DELETE"].includes(method)) {
@@ -422,12 +450,16 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         if (method === "PATCH") {
           const input = await body(request);
           if (Object.keys(input).length !== 1 || !roles.includes(input.role)) throw new ApiError(400, "Supply only a valid role.", "role");
-          await transact([guard(album), ["update", { ...target, role: input.role }, "Replace", { etag: target.etag }]]);
+          await record(album, [["update", { ...target, role: input.role }, "Replace", { etag: target.etag }]],
+            { member: admin, identity }, input.role === target.role ? [] :
+              [{ type: "member-role", ...memberFields(target), role: input.role, previousRole: target.role }]);
           return memberDto(await get(target.rowKey), identity);
         }
         // SDK batch deletes are unconditional; the album ETag guards every
         // membership write in this same transaction, including this delete.
-        await transact([guard(album), ["delete", target]]);
+        await record(album, [["delete", target]], { member: admin, identity },
+          [{ type: "member-removed", ...memberFields(target), invited: !target.subject }]);
+        await forgetSeen(table, albumId, target.subject);
         return null;
       }
     }
@@ -455,4 +487,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, orderedPhotoId };

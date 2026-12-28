@@ -1,5 +1,6 @@
 import { el } from "./dom";
 import { segmented } from "./forms";
+import { icon } from "./icons";
 import { preference } from "./preferences";
 import type { Photo, Uploader } from "./store";
 
@@ -12,19 +13,23 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]).join("").toUpperCase();
 }
 
-/** The picture or initials of somebody with the name. */
-export function person({ name, imageUrl, isSelf }: Uploader): HTMLElement[] {
-  const avatar = el("span", { className: "uploader-avatar" }, initials(name));
-  avatar.setAttribute("aria-hidden", "true");
+/** A picture of the person over their initials. The name belongs in the text next to it. */
+export function avatar({ name, imageUrl }: Uploader): HTMLElement {
+  const frame = el("span", { className: "uploader-avatar" }, initials(name) || icon("person"));
+  frame.setAttribute("aria-hidden", "true");
   if (imageUrl) {
     // Covers the initials, which show again when the picture cannot be loaded.
     const image = el("img", {
       alt: "", referrerPolicy: "no-referrer", loading: "lazy", onerror: () => image.remove(), src: imageUrl,
     });
-    avatar.append(image);
+    frame.append(image);
   }
-  return [avatar, el("span", { className: "uploader-name" }, isSelf ? "You" : name)];
+  return frame;
 }
+
+/** Somebody's picture and name. */
+export const person = (uploader: Uploader): HTMLElement[] =>
+  [avatar(uploader), el("span", { className: "uploader-name" }, uploader.isSelf ? "You" : uploader.name)];
 
 /** The uploader on a photo in the grid, or nothing where the settings or missing records leave it out. */
 export function uploaderBadge({ uploader }: Photo): HTMLElement[] {

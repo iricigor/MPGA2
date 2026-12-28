@@ -1,5 +1,6 @@
 import "./gallery.css";
-import { addressOf, copyLink, demoIsTemporary, isDemoPlace, placeAt } from "./addresses";
+import { activityMark, activityView } from "./activity-view";
+import { addressOf, copyInvitation, copyLink, demoIsTemporary, isDemoPlace, placeAt } from "./addresses";
 import { albumDateLabel, createAlbumsView } from "./albums-view";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
@@ -30,7 +31,7 @@ type GalleryView =
   | { name: "albums" }
   | { name: "album"; id: string; photoId?: string }
   | { name: "users"; albumId: string }
-  | { name: "details" | "bin" | "duplicates"; albumId: string }
+  | { name: "activity" | "details" | "bin" | "duplicates"; albumId: string }
   | { name: "storage" };
 
 type View = GalleryView | { name: "profile"; returnTo: GalleryView };
@@ -205,6 +206,7 @@ export function startGallery(
           await loadAlbum(albumIdOf(next));
           const opened = store.album(albumIdOf(next));
           if (next.name === "bin" && opened && mayEdit(opened)) await store.loadBin?.(next.albumId);
+          if (next.name === "activity" && opened?.activityDays) await store.loadActivity?.(next.albumId);
         }
       } catch (reason) {
         if (!active || current !== navigation) return;
@@ -245,6 +247,17 @@ export function startGallery(
       openViewer(next.id, next.photoId);
     }
     if (next.name === "albums" || next.name === "profile") void loadCoverDates();
+    if (next.name === "activity" && album?.activityDays) void markActivitySeen(next.albumId);
+  }
+
+  /** The page keeps its mark until the next visit; it is only a hint, so a failure needs no message. */
+  async function markActivitySeen(albumId: string): Promise<void> {
+    try {
+      await store.markActivitySeen(albumId);
+    } catch {
+      return;
+    }
+    if (active && view.name === "activity" && view.albumId === albumId) updateShell();
   }
 
   /** A link can lead to an album that is not in the list yet, or not any more. */
@@ -346,6 +359,8 @@ export function startGallery(
       );
     } else if (view.name === "users") {
       setContent(...albumHeader(album, "users"), ...usersView(album));
+    } else if (view.name === "activity" && album.activityDays) {
+      setContent(...albumHeader(album, "activity"), ...activityPage(album));
     } else if (view.name === "bin" && mayEdit(album)) {
       setContent(...binPage(album));
     } else if (view.name === "duplicates" && mayEdit(album)) {
@@ -743,6 +758,31 @@ export function startGallery(
     ];
   }
 
+  function activityPage(album: Album): Node[] {
+    return activityView({
+      album, activity: store.activity(album.id), load: thumbnails.add,
+      onOpen: (photoId) => {
+        view = { name: "album", id: album.id, photoId };
+        history.pushState(view, "", addressOfView(view));
+        openViewer(album.id, photoId);
+      },
+      onOlder: async () => {
+        const page = view;
+        const rows = () => content.querySelectorAll<HTMLElement>(".activity-list > li");
+        const shown = rows().length;
+        try {
+          await store.loadActivity?.(album.id, true);
+        } catch (reason) {
+          if (active && view === page) announce(reason instanceof Error ? reason.message : "Older activity could not be loaded.", true);
+          return;
+        }
+        if (!active || view !== page) return;
+        render();
+        (rows()[shown] ?? content.querySelector<HTMLElement>("h1"))?.focus();
+      },
+    });
+  }
+
   function duplicatesPage(album: Album): Node[] {
     return [
       backButton("Album details", { name: "details", albumId: album.id }),
@@ -826,19 +866,21 @@ export function startGallery(
   }
 
   /** The title, facts and tabs shared by the pages of one album. */
-  function albumHeader(album: Album, page: "album" | "users" | "details", ...actions: Child[]): Node[] {
-    const tab = (label: string, name: typeof page) => {
+  function albumHeader(album: Album, page: "album" | "users" | "activity" | "details", ...actions: Child[]): Node[] {
+    const tab = (label: string, name: typeof page, ...marks: Child[]) => {
       const button = el("button", {
         type: "button",
         onclick: () => {
           if (page !== name) navigate(name === "album" ? { name, id: album.id } : { name, albumId: album.id });
         },
-      }, label);
+      }, label, ...marks);
       if (page === name) button.setAttribute("aria-current", "page");
       return button;
     };
     const tabs = el("nav", { className: "tabs" },
-      tab("Photos", "album"), tab("People", "users"), tab("Details", "details"));
+      tab("Photos", "album"), tab("People", "users"),
+      ...(album.activityDays ? [tab("Activity", "activity", ...(page === "activity" ? [] : activityMark(album)))] : []),
+      tab("Details", "details"));
     tabs.setAttribute("aria-label", "Album pages");
     return [
       backButton("All albums", { name: "albums" }),
@@ -1185,6 +1227,8 @@ export function startGallery(
         { className: "user-details" },
         el("strong", {}, isSelf ? `${user.name} (you)` : user.name),
         el("span", { className: "muted" }, user.email),
+        ...(user.pending ? [el("span", { className: "invited" }, el("strong", {}, "Invited"),
+          user.addedAt ? ` on ${formatDate(localDay(user.addedAt))}` : "")] : []),
       );
       if (isSelf || !canManage) {
         return el("li", {}, details, el("span", {}, user.role));
@@ -1216,19 +1260,29 @@ export function startGallery(
               await store.removeUser(album.id, user.id);
               if (!active || !list.isConnected) return;
               renderList();
-              announce(`${user.name} removed.`);
+              announce(user.pending ? `Invitation for ${user.name} cancelled.` : `${user.name} removed.`);
               content.querySelector<HTMLElement>("h1")?.focus();
             } catch (reason) {
-              if (active && list.isConnected) announce(reason instanceof Error ? reason.message : "The user could not be removed.", true);
+              if (active && list.isConnected) announce(reason instanceof Error ? reason.message : user.pending ? "The invitation could not be cancelled." : "The user could not be removed.", true);
             } finally {
               remove.disabled = false;
             }
           },
         },
-        "Remove",
+        user.pending ? "Cancel invitation" : "Remove",
       );
-      remove.setAttribute("aria-label", `Remove ${user.name}`);
-      return el("li", {}, details, select, remove);
+      remove.setAttribute("aria-label", user.pending ? `Cancel invitation for ${user.name}` : `Remove ${user.name}`);
+      if (!user.pending) return el("li", {}, details, select, remove);
+      const copy = el("button", {
+        type: "button", className: "button",
+        onclick: async () => {
+          const title = store.album(album.id)?.title ?? album.title;
+          const { copied, message } = await copyInvitation({ albumId: album.id }, title, user);
+          if (active && list.isConnected) announce(message, !copied);
+        },
+      }, "Copy message");
+      copy.setAttribute("aria-label", `Copy message for ${user.name}`);
+      return el("li", {}, details, select, copy, remove);
     }
 
     const form = el(
@@ -1252,7 +1306,8 @@ export function startGallery(
             email.value = "";
             role.value = "Reader";
             renderList();
-            announce(`${user.name} added.`);
+            announce(user.pending
+              ? `${user.name} added. Galleb sends no email: copy the message and send it yourself.` : `${user.name} added.`);
             name.focus();
           });
           submit.disabled = false;
@@ -1271,12 +1326,14 @@ export function startGallery(
         el("h2", {}, "Add a person"),
         el("p", { className: "muted" },
           "They get access to this album only, after signing in with this email address. " +
-          "Adding someone does not send an invitation or create an account, so let them know yourself."),
+          "Galleb sends no email and creates no account: copy the message next to their name and send it yourself."),
         form)] : []),
       el("section", {},
         el("h2", {}, "People with access"),
         list,
         el("dl", { className: "facts role-help" },
+          ...(store.album(album.id)?.users.some(({ pending }) => pending) ? [
+            el("dt", {}, "Invited"), el("dd", {}, "Has access, but has not signed in to Galleb since being added.")] : []),
           el("dt", {}, "Reader"), el("dd", {}, "Sees the photos, including originals and GPS details."),
           el("dt", {}, "Contributor"), el("dd", {}, "Also adds photos, edits details and dates, and deletes or restores photos they added."),
           el("dt", {}, "Admin"), el("dd", {}, "Also manages people, deletes or restores any photo, and deletes the album."))),
@@ -1285,19 +1342,21 @@ export function startGallery(
 
   function onPopState(): void {
     const next = viewHere();
+    // The viewer opens over the photos or over the activity, unless a change has replaced that page.
+    const behind = content.querySelector(".activity-list") ? "activity" : "album";
     const closedPhotoId =
       container.querySelector("dialog.viewer") !== null &&
       view.name === "album" &&
-      next.name === "album" &&
-      next.id === view.id &&
-      !next.photoId
+      next.name === behind &&
+      albumIdOf(next) === view.id &&
+      !("photoId" in next && next.photoId)
         ? view.photoId
         : undefined;
     if (!closedPhotoId) {
       void show(next);
       return;
     }
-    // Only the viewer closed: keep the album as it was, including scrolling.
+    // Only the viewer closed: keep the page as it was, including scrolling.
     view = next;
     closeDialogs();
     (content.querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`) ??

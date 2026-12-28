@@ -3,6 +3,7 @@ package online.iric.galleb.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -60,6 +61,11 @@ class GalleryViewModel(val api: GallerySource, context: Context) : ViewModel() {
         albums.state.value.data?.let(covers::find)
     }
 
+    /** Takes the mark for new activity away in every list of albums. */
+    fun onActivitySeen(seen: Album) = albums.update { all ->
+        all.map { if (it.id == seen.id) it.copy(details = it.details?.copy(newActivity = seen.details?.newActivity == true)) else it }
+    }
+
     private suspend fun onPhotosChanged(albumId: String) {
         albumRefreshers[albumId]?.invoke()
         albums.reload().join()
@@ -94,10 +100,39 @@ class AlbumViewModel(private val api: GallerySource, private val albumId: String
     private val responses = mutableMapOf<String, ResponsesController>()
     val members = Loader(viewModelScope) { api.members(albumId) }
     val bin = Loader(viewModelScope) { api.recycleBin(albumId) }
+
+    /** What happened in the album, as far back as the user went. */
+    val activity = Loader(viewModelScope) {
+        var known = api.activity(albumId)
+        repeat(olderActivityPages) {
+            val older = api.activity(albumId, known.cursor ?: return@Loader known)
+            known = older.copy(entries = (known.entries + older.entries).distinctBy { it.id }, latest = known.latest)
+        }
+        known
+    }
+    private var olderActivityPages = 0
     val mutations = Mutations(viewModelScope) {
-        page.reload().join()
+        reload()
         if (members.state.value.data != null) members.reload().join()
         if (bin.state.value.data != null) bin.reload().join()
+    }
+
+    /** Loads the album again, and its activity if the user has looked at that. */
+    suspend fun reload() {
+        page.reload().join()
+        if (activity.state.value.data != null) activity.reload().join()
+    }
+
+    fun showOlderActivity(): Job {
+        olderActivityPages++
+        return activity.reload()
+    }
+
+    /** @return the album without its mark, or null when that failed. The next visit then tries again. */
+    suspend fun markActivitySeen(latest: String): Album? = try {
+        api.markActivitySeen(albumId, latest).also { seen -> page.update { it.copy(album = seen) } }
+    } catch (_: GalleryException) {
+        null
     }
 
     /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */

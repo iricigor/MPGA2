@@ -1,3 +1,5 @@
+import { activityDays, createActivityLog } from "./activity.ts";
+import type { AlbumActivity, SampleEntry } from "./activity.ts";
 import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { createResponses, responseOptions } from "./responses.ts";
@@ -12,6 +14,10 @@ export interface User {
   readonly email: string;
   readonly role: Role;
   readonly isSelf?: boolean;
+  /** Added to the album, but has not signed in since. */
+  readonly pending?: boolean;
+  /** ISO timestamp; absent when nobody recorded it. */
+  readonly addedAt?: string;
   readonly etag?: string;
 }
 
@@ -87,6 +93,10 @@ export interface Album extends AlbumDetails {
   readonly binDays?: number;
   /** Absent when the service does not know reactions and comments. */
   readonly responses?: ResponseOptions;
+  /** How long activity is kept; absent when the service does not record any. */
+  readonly activityDays?: number;
+  /** Others did something since this person last looked at the activity. */
+  readonly newActivity?: boolean;
   readonly etag?: string;
 }
 
@@ -162,6 +172,12 @@ export interface GalleryStore {
   addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
   removeUser(albumId: string, userId: string): void | Promise<void>;
+  /** What happened in the album, as last loaded. */
+  activity(albumId: string): AlbumActivity;
+  /** Loads the latest activity, or adds older entries to it. */
+  loadActivity?(albumId: string, older?: boolean): Promise<void>;
+  /** Remembers that this person has seen what `activity` returns. */
+  markActivitySeen(albumId: string): void | Promise<void>;
 }
 
 const binDays = 30;
@@ -193,6 +209,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
   let binned: (BinnedPhoto & { readonly albumId: string })[] = [];
   /** The order in which photos were added, so that a restored one returns to its place. */
   const positions = new Map<string, number>();
+  const uploader: Uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
+  const log = createActivityLog(uploader);
 
   function requireAlbum(id: string): Album {
     const album = albums.find((candidate) => candidate.id === id);
@@ -218,10 +236,12 @@ export function createStore(signedInUser: Omit<User, "id">) {
     binned = binned.filter((photo) => !leaving(photo));
   }
 
-  function withCoverDates(album: Album): Album {
+  function withDetails(album: Album): Album {
     const cover = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
-    return cover ? { ...album, coverDates: cover } : album;
+    return { ...album, ...(cover && { coverDates: cover }), newActivity: log.isNew(album.id) };
   }
+
+  const personOf = ({ id, name }: User): Uploader => ({ id, name, isSelf: id === currentUser.id });
 
   function requireOtherUser(id: string, message: string): void {
     if (id === currentUser.id) {
@@ -234,10 +254,10 @@ export function createStore(signedInUser: Omit<User, "id">) {
     responses,
     addSamples,
 
-    albums: (): readonly Album[] => albums.map(withCoverDates),
+    albums: (): readonly Album[] => albums.map(withDetails),
 
     album: (id: string): Album | undefined =>
-      albums.filter((album) => album.id === id).map(withCoverDates)[0],
+      albums.filter((album) => album.id === id).map(withDetails)[0],
 
     /** Creates an album with the signed-in user as its first user. */
     createAlbum(details: AlbumDetails): Album {
@@ -249,22 +269,29 @@ export function createStore(signedInUser: Omit<User, "id">) {
         createdAt: new Date().toISOString(),
         binDays,
         responses: responseOptions,
+        activityDays,
       };
       albums = [...albums, album];
       return album;
     },
 
     updateAlbum(albumId: string, details: AlbumDetails): void {
-      changeAlbum(albumId, cleanDetails(details));
+      const previous = requireAlbum(albumId);
+      const next = cleanDetails(details);
+      changeAlbum(albumId, next);
+      if (next.title !== previous.title) {
+        log.add(albumId, { type: "album-renamed", title: next.title, previousTitle: previous.title });
+      }
+      if (next.date !== previous.date) log.add(albumId, { type: "album-date", date: next.date });
     },
 
     addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
-      const uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
       const added = photos.map((photo) => ({ id: createDemoId(), canDelete: true, uploader, ...photo }));
       for (const { id } of added) positions.set(id, positions.size);
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
+      if (added.length) log.add(albumId, { type: "photos-added", photoIds: added.map(({ id }) => id) });
     },
 
     deletePhoto(albumId: string, photoId: string): Deletion {
@@ -276,6 +303,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
           ...photo, albumId, deletedBy: currentUser.name, deletedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + binDays * 86_400_000).toISOString(),
         }, ...binned];
+        log.add(albumId, { type: "photos-binned", photoIds: [photoId] });
       }
       changeAlbum(albumId, {
         photos: photos.filter(({ id }) => id !== photoId),
@@ -294,6 +322,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, photo].sort((a, b) => positions.get(a.id)! - positions.get(b.id)!),
       });
+      log.add(albumId, { type: "photos-restored", photoIds: [photoId] });
     },
 
     deletePermanently(albumId: string, photoId: string): Deletion {
@@ -318,6 +347,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
       forget(requireAlbum(albumId).photos.map(({ id }) => id));
       albums = albums.filter(({ id }) => id !== albumId);
       forgetBinned((photo) => photo.albumId === albumId);
+      log.remove(albumId);
       return { cleanupPending: false };
     },
 
@@ -353,13 +383,21 @@ export function createStore(signedInUser: Omit<User, "id">) {
           "This album already has a user with this email address.",
         );
       }
-      const user: User = { id: createDemoId(), name, email, role: input.role };
+      const user: User = {
+        id: createDemoId(), name, email, role: input.role,
+        pending: input.pending ?? true, addedAt: input.addedAt ?? new Date().toISOString(),
+      };
       changeAlbum(albumId, { users: [...users, user] });
+      log.add(albumId, { type: "member-added", person: personOf(user), role: user.role });
       return user;
     },
 
     setRole(albumId: string, userId: string, role: Role): void {
       requireOtherUser(userId, "You cannot change your own role.");
+      const user = requireAlbum(albumId).users.find(({ id }) => id === userId);
+      if (user && user.role !== role) {
+        log.add(albumId, { type: "member-role", person: personOf(user), role, previousRole: user.role });
+      }
       changeAlbum(albumId, {
         users: requireAlbum(albumId).users.map((user) =>
           user.id === userId ? { ...user, role } : user,
@@ -369,9 +407,18 @@ export function createStore(signedInUser: Omit<User, "id">) {
 
     removeUser(albumId: string, userId: string): void {
       requireOtherUser(userId, "You cannot remove yourself.");
-      changeAlbum(albumId, {
-        users: requireAlbum(albumId).users.filter((user) => user.id !== userId),
-      });
+      const { users } = requireAlbum(albumId);
+      const user = users.find(({ id }) => id === userId);
+      if (user) log.add(albumId, { type: "member-removed", person: personOf(user), invited: user.pending });
+      changeAlbum(albumId, { users: users.filter((candidate) => candidate !== user) });
     },
+
+    activity: (albumId: string): AlbumActivity =>
+      log.read(albumId, requireAlbum(albumId).photos, binned.filter((photo) => photo.albumId === albumId)),
+
+    markActivitySeen: (albumId: string): void => log.see(albumId),
+
+    /** Replaces what was recorded while the album was prepared. Oldest first. */
+    setActivity: (albumId: string, entries: readonly SampleEntry[]): void => log.replace(albumId, entries),
   };
 }

@@ -1,3 +1,4 @@
+import { activityMark } from "./activity-view";
 import { el } from "./dom";
 import { icon } from "./icons";
 import { formatMonth } from "./photo-dates";
@@ -119,7 +120,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
     list.replaceChildren(...shown.map((album) => {
       const item = el("button", {
         type: "button", className: "nav-item", onclick: () => choose(() => onAlbum(album.id)),
-      }, cover(album), el("span", { className: "nav-label" }, album.title),
+      }, cover(album), el("span", { className: "nav-label" }, album.title), ...activityMark(album),
       el("span", { className: "nav-count" }, String(album.photoCount ?? album.photos.length)));
       item.dataset.nav = `album-${album.id}`;
       if (album.id === state.albumId) item.setAttribute("aria-current", "page");

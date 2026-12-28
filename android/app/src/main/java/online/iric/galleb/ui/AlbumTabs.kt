@@ -3,7 +3,6 @@ package online.iric.galleb.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +39,7 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
     val canManage = album.details?.role == Role.Admin
     var adding by rememberSaveable { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val resources = LocalResources.current
     LaunchedEffect(model) { model.members.refresh() }
     SectionHeading(stringResource(R.string.people_with_access)) {
         if (canManage) {
@@ -59,21 +59,48 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
             enabled = !mutation.busy,
             onRole = { role -> model.mutations.run { gallery.api.setRole(album.id, member, role); false } },
             onRemove = { removing = member.id },
-        )
+        ) {
+            if (member.isPending) InvitationButtons(album, member, enabled = !mutation.busy)
+        }
     }
+    if (members.data.orEmpty().any { it.isPending }) Fact(stringResource(R.string.invited), stringResource(R.string.invited_meaning))
     Role.entries.reversed().forEach { Fact(it.label(), it.meaning()) }
 
     if (adding) MemberEditor(model.mutations, gallery.isDemo, onClose = { adding = false }) { input, close ->
-        model.mutations.run(onSuccess = close) { gallery.api.addMember(album.id, input); false }
+        model.mutations.run(onSuccess = close, message = resources.getString(R.string.member_added, input.name.trim())) {
+            gallery.api.addMember(album.id, input)
+            false
+        }
     }
     val target = members.data?.find { it.id == removing }
-    if (target != null) ConfirmDeletion(stringResource(R.string.remove_member_named, target.name), model.mutations, { removing = null }, gallery.isDemo) {
-        model.mutations.run(onSuccess = { removing = null }) { gallery.api.removeMember(album.id, target); false }
+    val remove = { message: String? ->
+        if (target != null) model.mutations.run(onSuccess = { removing = null }, message) {
+            gallery.api.removeMember(album.id, target)
+            false
+        }
     }
+    if (target?.isPending == true) ConfirmDeletion(
+        stringResource(R.string.invitation_cancel_question, target.name), model.mutations, { removing = null }, gallery.isDemo,
+        text = stringResource(R.string.invitation_cancel_text),
+        isPermanent = false,
+        confirm = R.string.invitation_cancel,
+        dismiss = R.string.invitation_keep,
+    ) { remove(resources.getString(R.string.invitation_cancelled, target.name)) }
+    else if (target != null) ConfirmDeletion(
+        stringResource(R.string.remove_member_named, target.name), model.mutations, { removing = null }, gallery.isDemo,
+    ) { remove(null) }
 }
 
+/** @param actions stand between the role and the button that takes the access away. */
 @Composable
-private fun Person(member: Member, canManage: Boolean, enabled: Boolean, onRole: (Role) -> Unit, onRemove: () -> Unit) {
+private fun Person(
+    member: Member,
+    canManage: Boolean,
+    enabled: Boolean,
+    onRole: (Role) -> Unit,
+    onRemove: () -> Unit,
+    actions: @Composable () -> Unit,
+) {
     FlowRow(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -82,9 +109,13 @@ private fun Person(member: Member, canManage: Boolean, enabled: Boolean, onRole:
         Column(Modifier.padding(end = 16.dp)) {
             Text(joinFacts(member.name, if (member.isSelf) stringResource(R.string.current_user) else null), fontWeight = FontWeight.SemiBold)
             MutedText(member.email)
+            if (member.isPending) {
+                val date = localDay(member.addedAt)?.let { LocalResources.current.formatDate(it) }
+                Text(if (date == null) stringResource(R.string.invited) else stringResource(R.string.invited_on, date), fontSize = 14.sp)
+            }
         }
         if (canManage) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
                 val role = stringResource(R.string.role_named, member.name, member.role.label())
                 Dropdown(
                     member.role.label(),
@@ -94,9 +125,12 @@ private fun Person(member: Member, canManage: Boolean, enabled: Boolean, onRole:
                     description = role,
                     enabled = enabled,
                 )
-                val remove = stringResource(R.string.remove_member_action, member.name)
+                actions()
+                val remove = stringResource(
+                    if (member.isPending) R.string.invitation_cancel_named else R.string.remove_member_action, member.name,
+                )
                 QuietButton(
-                    stringResource(R.string.remove_member),
+                    stringResource(if (member.isPending) R.string.invitation_cancel else R.string.remove_member),
                     onRemove,
                     Modifier.semantics { contentDescription = remove },
                     enabled,
@@ -172,7 +206,7 @@ fun AlbumFacts(
 }
 
 @Composable
-private fun SectionHeading(text: String, action: @Composable () -> Unit) {
+fun SectionHeading(text: String, action: @Composable () -> Unit = { }) {
     FlowRow(
         Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

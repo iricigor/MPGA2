@@ -16,6 +16,9 @@ private val DATE = Regex("""[0-9]{4}(-[0-9]{2}){0,2}""")
 /** The gallery service keeps deleted photos for as many days. */
 private const val BIN_DAYS = 30
 
+/** The gallery service keeps the activity for as many days. */
+private const val ACTIVITY_DAYS = 90
+
 class StoredFile(val details: PhotoDetails, val bytes: ByteArray)
 
 /** @property draw makes the file when somebody first looks at the photo. */
@@ -78,6 +81,7 @@ class DemoGallery(
     @Volatile
     private var albums = emptyList<StoredAlbum>()
     private var addedPhotos = 0
+    private val log = ActivityLog(self)
 
     override val canCreateAlbums = true
 
@@ -91,10 +95,16 @@ class DemoGallery(
         return album.toAlbum()
     }
 
-    /** Adds an album that the demo opens with, shared by fictional [others]. */
-    fun addSample(input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>) {
+    /**
+     * Adds an album that the demo opens with, shared by fictional [others].
+     *
+     * @param activity what happened in the album before, the oldest first.
+     */
+    fun addSample(input: AlbumInput, others: List<Member>, photos: List<SamplePhoto>, activity: List<ActivityEntry>) {
         val stored = photos.map { StoredPhoto(it.photo, ++addedPhotos, lazy(it.draw)) }
-        albums += StoredAlbum(newId(), input, listOf(admin()) + others, stored)
+        val album = StoredAlbum(newId(), input, listOf(admin()) + others, stored)
+        log.replace(album.id, activity)
+        albums += album
     }
 
     /** Adds what fictional people think about a photo of a sample. */
@@ -105,7 +115,13 @@ class DemoGallery(
 
     override suspend fun updateAlbum(album: Album, input: AlbumInput): Album {
         val checked = input.checked()
-        return change(album.id) { it.copy(input = checked) }.toAlbum()
+        val previous = find(album.id).input
+        val changed = change(album.id) { it.copy(input = checked) }
+        if (checked.title != previous.title) {
+            record(album.id, ActivityType.AlbumRenamed) { it.copy(title = checked.title, previousTitle = previous.title) }
+        }
+        if (checked.date != previous.date) record(album.id, ActivityType.AlbumDate) { it.copy(date = checked.date) }
+        return changed.toAlbum()
     }
 
     override suspend fun setCover(albumId: String, photoId: String): Album {
@@ -116,6 +132,7 @@ class DemoGallery(
     override suspend fun deleteAlbum(album: Album): Deletion {
         albums.find { it.id == album.id }?.run { responses.forget((photos + bin.map { it.stored }).map { it.photo.id }) }
         albums = albums.filter { it.id != album.id }
+        log.remove(album.id)
         return Deletion()
     }
 
@@ -132,22 +149,41 @@ class DemoGallery(
         if (find(albumId).members.any { it.email.equals(email, ignoreCase = true) }) {
             reject("This album already has a user with this email address.")
         }
-        val member = Member(newId(), name, email, input.role, isSelf = false, etag = "")
+        val member = Member(
+            newId(), name, email, input.role, isSelf = false, etag = "", isPending = true, addedAt = Instant.now().toString(),
+        )
         change(albumId) { it.copy(members = it.members + member) }
+        record(albumId, ActivityType.MemberAdded) { it.copy(person = member.asUploader(), role = member.role) }
         return member
     }
 
     override suspend fun setRole(albumId: String, member: Member, role: Role): Member {
-        if (member(albumId, member.id).isSelf) reject("You cannot change your own role.")
+        val previous = member(albumId, member.id)
+        if (previous.isSelf) reject("You cannot change your own role.")
         val changed = change(albumId) { album ->
             album.copy(members = album.members.map { if (it.id == member.id) it.copy(role = role) else it })
+        }
+        if (role != previous.role) record(albumId, ActivityType.MemberRole) {
+            it.copy(person = previous.asUploader(), role = role, previousRole = previous.role)
         }
         return changed.members.first { it.id == member.id }
     }
 
     override suspend fun removeMember(albumId: String, member: Member) {
-        if (member(albumId, member.id).isSelf) reject("You cannot remove yourself.")
+        val removed = member(albumId, member.id)
+        if (removed.isSelf) reject("You cannot remove yourself.")
         change(albumId) { album -> album.copy(members = album.members.filter { it.id != member.id }) }
+        record(albumId, ActivityType.MemberRemoved) { it.copy(person = removed.asUploader(), wasInvited = removed.isPending) }
+    }
+
+    override suspend fun activity(albumId: String, cursor: String?): ActivityPage {
+        val album = find(albumId)
+        return log.read(albumId, album.photos.map { it.photo.id }.toSet(), album.bin.map { it.stored.photo.id }.toSet())
+    }
+
+    override suspend fun markActivitySeen(albumId: String, latest: String): Album {
+        log.see(albumId, latest)
+        return find(albumId).toAlbum()
     }
 
     override suspend fun photos(albumId: String): List<Photo> = find(albumId).photos.map { responses.counted(it.photo) }
@@ -187,11 +223,13 @@ class DemoGallery(
         )
         val stored = StoredPhoto(photo, ++addedPhotos, lazyOf(StoredFile(details, file.bytes)))
         change(albumId) { it.copy(photos = it.photos + stored) }
+        log.addUpload(albumId, batch, photo.id)
         progress(100)
         return stored.photo
     }
 
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {
+        val wasShown = find(albumId).photos.any { it.photo.id == photoId }
         change(albumId) { album ->
             val deleted = album.photos.filter { it.photo.id == photoId }.map { DeletedPhoto(it, name) }
             album.copy(
@@ -200,6 +238,7 @@ class DemoGallery(
                 coverPhotoId = album.coverPhotoId.takeIf { it != photoId },
             )
         }
+        if (wasShown) record(albumId, ActivityType.PhotosBinned) { it.copy(photoIds = listOf(photoId)) }
         return Deletion()
     }
 
@@ -210,6 +249,7 @@ class DemoGallery(
         change(albumId) { album ->
             album.copy(photos = (album.photos + restored).sortedBy { it.number }, bin = album.bin.without(photoId))
         }
+        record(albumId, ActivityType.PhotosRestored) { it.copy(photoIds = listOf(photoId)) }
     }
 
     override suspend fun deletePermanently(albumId: String, photoId: String): Deletion {
@@ -260,6 +300,11 @@ class DemoGallery(
         find(albumId).members.find { it.id == memberId }
             ?: throw GalleryException(Problem.Failed(404, "This user is no longer in the album."))
 
+    /** Adds what the user just did to the activity of the album. */
+    private fun record(albumId: String, type: ActivityType, describe: (ActivityEntry) -> ActivityEntry) {
+        log.add(albumId, describe(ActivityEntry(type, self)))
+    }
+
     private fun change(albumId: String, change: (StoredAlbum) -> StoredAlbum): StoredAlbum {
         val changed = change(find(albumId))
         albums = albums.map { if (it.id == albumId) changed else it }
@@ -281,6 +326,8 @@ class DemoGallery(
                 createdAt = createdAt,
                 binDays = BIN_DAYS,
                 responses = DemoResponses.RULES,
+                activityDays = ACTIVITY_DAYS,
+                newActivity = log.isNew(id),
             ),
         )
     }

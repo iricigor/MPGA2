@@ -857,6 +857,193 @@ test("photos name their uploader to members only, also after that person left th
     "a deleted photo keeps nothing about its uploader");
 });
 
+test("activity lists each event once with its person and time, for members only", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, call, send, upload, album, rows } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  await addAlbum("b", [[outsider, "Admin"]]);
+  type Entry = { id: string; type: string; at: string; actor: { name: string; isSelf: boolean }; person?: { name: string };
+    count?: number; photoIds?: string[]; [field: string]: unknown };
+  const read = async (identity = ada, query = ""): Promise<{ items: Entry[]; cursor: string | null; latest: string }> => {
+    const response = await send(identity, "GET", "a", "activity", { query });
+    assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+    return response.jsonBody;
+  };
+  const change = (identity: typeof ada, method: string, params: object, body: unknown, etag: string) =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method, params: { albumId: "a", ...params }, headers: new Headers({ "If-Match": etag }),
+      url: "http://localhost/api/albums/a", text: async () => JSON.stringify(body),
+    });
+  assert.deepEqual(await read(), { items: [], cursor: null, latest: "" });
+
+  // The photos of one upload are published by separate requests, some of them repeated.
+  const batch = crypto.randomUUID();
+  const uploads = await Promise.all([0, 1, 2, 3, 4].map((index) => upload(bob, "a", batch, index)));
+  assert.deepEqual(uploads.map(({ status }) => status), [201, 201, 201, 201, 201]);
+  assert.ok([200, 201].includes((await upload(bob, "a", batch, 0)).status));
+  const ids: string[] = uploads.map(({ jsonBody }) => jsonBody.id);
+  const [uploaded, ...none] = (await read()).items;
+  assert.equal(none.length, 0);
+  assert.deepEqual([uploaded!.type, uploaded!.actor.name, uploaded!.actor.isSelf, uploaded!.count, uploaded!.photoIds],
+    ["photos-added", "Bob", false, 5, ids.slice(0, 4)]);
+  assert.ok(Math.abs(Date.parse(uploaded!.at) - Date.now()) < 60_000);
+  assert.equal((await read(bob)).items[0]!.actor.isSelf, true);
+
+  // Neither a repeated request nor one that changes nothing adds an entry.
+  for (const id of [ids[0]!, ids[0]!, ids[1]!]) assert.equal((await call(ada, "DELETE", "a", id)).status, 200);
+  const restore = (recordId: string) => send(ada, "POST", "a", "bin", { recordId, variant: "restore" });
+  for (let i = 0; i < 2; i++) assert.equal((await restore(ids[1]!)).status, 201);
+  for (const date of ["", "2024-05-01", "2024-05-01"]) {
+    const body = { title: "Trip", description: "", location: "", date };
+    assert.equal((await change(ada, "PATCH", {}, body, (await album("a")).etag)).status, 200);
+  }
+  const added = (await send(ada, "POST", "a", "users", { body: { name: "Caz", email: "carol@example.com", role: "Reader" } })).jsonBody;
+  assert.deepEqual([added.pending, Math.abs(Date.parse(added.addedAt) - Date.now()) < 60_000], [true, true]);
+  const person = { resource: "users", recordId: added.id };
+  const same = await change(ada, "PATCH", person, { role: "Reader" }, added.etag);
+  assert.equal((await change(ada, "PATCH", person, { role: "Contributor" }, same.jsonBody.etag)).status, 200);
+  // The first sign-in joins, even when the app sends several requests at once.
+  const first = await Promise.all([call(carol, "GET", "a"), call(carol, "GET", "a", ""), send(carol, "GET", "a", "users")]);
+  assert.ok(first.some(({ status }) => status === 200) && first.every(({ status }) => [200, 412].includes(status)));
+  const joined = (await send(ada, "GET", "a", "users")).jsonBody.items.find(({ id }: { id: string }) => id === added.id);
+  assert.deepEqual([joined.pending, joined.addedAt], [false, added.addedAt]);
+  assert.equal((await change(ada, "DELETE", person, undefined, joined.etag)).status, 204);
+  const invited = (await send(ada, "POST", "a", "users", { body: { name: "dora@example.com", email: "dora@example.com", role: "Reader" } })).jsonBody;
+  assert.equal((await change(ada, "DELETE", { ...person, recordId: invited.id }, undefined, invited.etag)).status, 204);
+
+  const { items, latest } = await read();
+  assert.deepEqual(items.map(({ type, actor, person: about, count, photoIds, id: _, at: __, ...rest }) =>
+    [type, actor.name, about?.name, count, photoIds, rest]), [
+    ["member-removed", "Ada", "", undefined, undefined, { invited: true }],
+    ["member-added", "Ada", "", undefined, undefined, { role: "Reader" }],
+    ["member-removed", "Ada", "Caz", undefined, undefined, { invited: false }],
+    ["member-joined", "Caz", undefined, undefined, undefined, {}],
+    ["member-role", "Ada", "Caz", undefined, undefined, { role: "Contributor", previousRole: "Reader" }],
+    ["member-added", "Ada", "Caz", undefined, undefined, { role: "Reader" }],
+    ["album-date", "Ada", undefined, undefined, undefined, { date: "2024-05-01" }],
+    ["album-renamed", "Ada", undefined, undefined, undefined, { title: "Trip", previousTitle: "a" }],
+    ["photos-restored", "Ada", undefined, 1, [ids[1]], {}],
+    ["photos-binned", "Ada", undefined, 2, [ids[1]], {}],
+    ["photos-added", "Bob", undefined, 5, ids.slice(1), {}],
+  ], "a photo in the recycle bin counts, but is not shown");
+  assert.equal(latest, items[0]!.at);
+  const times = items.map(({ at }) => at);
+  assert.deepEqual(times, [...times].sort().reverse());
+  const entries = (await rows()).filter(({ rowKey }: { rowKey?: string }) => rowKey?.startsWith("e!"));
+  for (const text of [JSON.stringify(items), JSON.stringify(entries)]) assert.doesNotMatch(text, /@/);
+  assert.doesNotMatch(JSON.stringify(items), /user_/, "account IDs stay in the API");
+
+  const pages = [await read(ada, "?limit=8")];
+  pages.push(await read(ada, `?limit=8&cursor=${encodeURIComponent(pages[0]!.cursor!)}`));
+  assert.deepEqual(pages.flatMap((page) => page.items.map(({ type }) => type)), items.map(({ type }) => type));
+
+  for (const identity of [outsider, carol]) {
+    for (const method of ["GET", "PUT"]) {
+      const denied = await send(identity, method, "a", "activity", { body: { seen: latest } });
+      assert.equal(denied.status, 403);
+      assert.equal(denied.jsonBody.items, undefined);
+    }
+  }
+  const outside = (await call(outsider, "GET", "a")).jsonBody;
+  assert.deepEqual(outside, { id: "a", title: "Trip", role: null });
+});
+
+test("new activity is remembered per person, and never counts what they did themselves", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, call, send, upload, sweep, media, rows } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  const news = async (identity: typeof ada) => {
+    const [listed] = (await createGalleryApi({ table, media, authenticate: async () => identity })({
+      method: "GET", params: {}, headers: new Headers(), url: "http://localhost/api/albums",
+    })).jsonBody.items;
+    assert.equal((await call(identity, "GET", "a")).jsonBody.newActivity, listed.newActivity);
+    return listed.newActivity;
+  };
+  const see = async (identity: typeof ada, seen?: unknown) => send(identity, "PUT", "a", "activity",
+    { body: { seen: seen ?? (await send(identity, "GET", "a", "activity")).jsonBody.latest } });
+  assert.deepEqual([await news(ada), await news(bob)], [false, false]);
+
+  const batch = crypto.randomUUID();
+  await upload(bob, "a", batch, 0);
+  assert.deepEqual([await news(ada), await news(bob)], [true, false]);
+  assert.equal((await see(ada)).jsonBody.newActivity, false);
+  assert.deepEqual([await news(ada), await news(bob)], [false, false]);
+  await upload(bob, "a", batch, 1);
+  assert.equal(await news(ada), true, "more photos of the same upload are new again");
+
+  // An own action must not hide that somebody else did something before it.
+  const photo = (await upload(ada, "a", crypto.randomUUID())).jsonBody.id;
+  assert.deepEqual([await news(ada), await news(bob)], [true, true]);
+  const { latest } = (await send(ada, "GET", "a", "activity")).jsonBody;
+  await call(bob, "DELETE", "a", (await call(ada, "GET", "a", "")).jsonBody.items.find(({ id }: { id: string }) => id !== photo).id);
+  assert.equal((await see(ada, latest)).jsonBody.newActivity, true, "what happened after the list was read stays new");
+  assert.equal((await see(ada, "2999-01-01T00:00:00.000Z")).jsonBody.newActivity, false);
+  await see(ada, "2020-01-01T00:00:00.000Z");
+  assert.equal(await news(ada), false, "an older time does not bring the mark back");
+  await call(ada, "DELETE", "a", photo);
+  assert.deepEqual([await news(ada), await news(bob)], [false, true]);
+  for (const seen of ["yesterday", 5, "2020-01-01"]) assert.equal((await see(ada, seen)).status, 400);
+
+  // Nothing from before they joined is news to new members.
+  await send(ada, "POST", "a", "users", { body: { name: "Carol", email: carol.emails[0], role: "Reader" } });
+  assert.deepEqual([await news(carol), await news(ada)], [false, true]);
+
+  const seenRows = async () => (await rows()).filter(({ rowKey }: { rowKey?: string }) => rowKey?.startsWith("s!"));
+  await see(carol);
+  assert.ok((await seenRows()).every((row: object) => !/@|user_/.test(JSON.stringify(row))));
+  const before = (await seenRows()).length;
+  await table.deleteEntity(partitionKey, memberKey("a", carol.emails[0]!));
+  await sweep(table, media);
+  assert.equal((await seenRows()).length, before - 1, "nothing is remembered for people who left");
+  await sweep(table, media, Date.now() + 91 * 86_400_000);
+  assert.deepEqual((await send(ada, "GET", "a", "activity")).jsonBody.items, []);
+  assert.ok(!(await rows()).some(({ rowKey }: { rowKey?: string }) => rowKey?.startsWith("e!")));
+});
+
+test("activity forgets photos and albums that are deleted for good, and never stops an action", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, call, send, upload, sweep, rows } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
+  await addAlbum("b", [[ada, "Admin"], [bob, "Contributor"]]);
+  // A membership from before this feature has no date, and its owner has not signed in.
+  await table.createEntity({ partitionKey, rowKey: memberKey("a", carol.emails[0]!), kind: "membership", id: "old", name: "Carol",
+    subject: "", email: carol.emails[0], albumId: "a", role: "Reader" });
+  const older = (await send(ada, "GET", "a", "users")).jsonBody.items.find(({ id }: { id: string }) => id === "old");
+  assert.deepEqual([older.pending, older.addedAt], [true, ""]);
+
+  const entries = async (albumId = "a") => (await send(ada, "GET", albumId, "activity")).jsonBody.items
+    .map(({ type, count }: { type: string; count?: number }) => [type, count]);
+  const mentions = async (id: string) => (await rows()).filter((row: { rowKey?: string }) =>
+    row.rowKey?.startsWith("e!a!") && JSON.stringify(row).includes(id.slice(0, 12))).length;
+  const batch = crypto.randomUUID();
+  const ids = [(await upload(bob, "a", batch, 0)).jsonBody.id, (await upload(bob, "a", batch, 1)).jsonBody.id];
+  await upload(bob, "b", crypto.randomUUID());
+  await call(ada, "DELETE", "a", ids[0]);
+  await call(ada, "DELETE", "a", ids[1]);
+  assert.deepEqual(await entries(), [["photos-binned", 2], ["photos-added", 2]]);
+  assert.equal((await send(ada, "DELETE", "a", "bin", { recordId: ids[0] })).status, 200);
+  assert.deepEqual(await entries(), [["photos-binned", 1], ["photos-added", 1]]);
+  await sweep(table, media, Date.now() + 31 * 86_400_000);
+  assert.deepEqual(await entries(), [], "the recycle bin was emptied");
+  assert.equal(await mentions(ids[1]), 0);
+
+  const working = table.submitTransaction.bind(table);
+  table.submitTransaction = async (actions: [string, { rowKey: string }][]) => {
+    if (actions.some(([, { rowKey }]) => rowKey.startsWith("e!"))) throw Object.assign(new Error("No room"), { statusCode: 500 });
+    return working(actions);
+  };
+  const next = await upload(bob, "a", crypto.randomUUID());
+  assert.equal(next.status, 201);
+  assert.equal((await call(ada, "DELETE", "a", next.jsonBody.id)).status, 200);
+  assert.equal((await send(ada, "POST", "a", "bin", { recordId: next.jsonBody.id, variant: "restore" })).status, 201);
+  assert.equal((await send(ada, "POST", "a", "users", { body: { name: "Dora", email: "dora@example.com", role: "Reader" } })).status, 201);
+  assert.equal((await call(carol, "GET", "a")).status, 200);
+  assert.deepEqual(await entries(), []);
+  table.submitTransaction = working;
+
+  await call(ada, "DELETE", "a", next.jsonBody.id);
+  await send(bob, "PUT", "a", "activity", { body: { seen: (await send(bob, "GET", "a", "activity")).jsonBody.latest } });
+  assert.equal((await call(ada, "DELETE", "a", undefined, (await call(ada, "GET", "a")).jsonBody.etag)).status, 204);
+  assert.ok(!(await rows()).some(({ rowKey = "", albumId }: { rowKey?: string; albumId?: string }) => /^[es]!/.test(rowKey) && albumId === "a"));
+  assert.deepEqual(await entries("b"), [["photos-added", 1]]);
+});
 test("deleting a chosen cover returns the album to an automatic cover", { timeout: 60_000 }, async (t) => {
   const { addAlbum, call, upload, choose, album } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"]]);
