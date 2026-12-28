@@ -41,6 +41,16 @@ export function createDemoStore(signedInUser: Omit<User, "id">) {
     { ...photo("Old postcard.svg", "1998-07", "2026-08-18T07:06:00Z",
       landscape("#e6dcc3", "#f3ecd8", "#a8987a", "#7d6f55", 1100, 800)), uploader: undefined },
   ]);
+  const [hills, , walk, lakeside, home] = store.album(album.id)!.photos;
+  store.addSamples(album.id, hills.id, { reactions: [[luka, "❤️"], [nora, "🎉"]], comments: [
+    [luka, "The colors were exactly like this. Was it really only six o'clock?", "2026-08-16T10:02:00Z"],
+    [nora, "Ten past six. You were still asleep in the tent!", "2026-08-16T10:15:00Z"],
+  ] });
+  store.addSamples(album.id, walk.id, { reactions: [[nora, "😮"]] });
+  store.addSamples(album.id, lakeside.id, { reactions: [[nora, "❤️"]], comments: [
+    [nora, "Let's go back there next summer.", "2026-08-18T20:31:00Z"],
+  ] });
+  store.addSamples(album.id, home.id, { reactions: [[luka, "😢"]] });
   // Hashing is asynchronous, but takes less time than opening the album.
   for (const sample of store.album(album.id)?.photos ?? []) {
     if (sample.file) void fileDigest(sample.file).then((digest) => Object.assign(sample, { digest }));

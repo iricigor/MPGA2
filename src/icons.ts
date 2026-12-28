@@ -14,6 +14,8 @@ const paths = {
   download: "M12 4v11m0 0 4-4m-4 4-4-4M5 20h14",
   close: "M6 6l12 12M18 6 6 18",
   link: "M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1.3 1.3M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.3-1.3",
+  smile: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01",
+  comment: "M4 5h16v11H11l-5 4v-4H4z",
 } as const;
 
 export type IconName = keyof typeof paths;

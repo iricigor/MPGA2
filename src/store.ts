@@ -1,5 +1,7 @@
 import { createDemoId } from "./addresses.ts";
 import type { PhotoDates } from "./photo-dates.ts";
+import { createResponses, responseOptions } from "./responses.ts";
+import type { PhotoResponses, ResponseOptions } from "./responses.ts";
 
 export const roles = ["Admin", "Contributor", "Reader"] as const;
 export type Role = (typeof roles)[number];
@@ -37,6 +39,8 @@ export interface Photo extends PhotoDates {
   readonly digest?: string;
   /** Absent when nobody recorded it, as for the oldest photos. */
   readonly uploader?: Uploader;
+  readonly reactionCount?: number;
+  readonly commentCount?: number;
   readonly loadProperties?: () => Promise<readonly (readonly [string, string])[]>;
 }
 
@@ -81,6 +85,8 @@ export interface Album extends AlbumDetails {
   readonly coverDates?: PhotoDates;
   /** How long deleted photos can be restored; absent when the service deletes them at once. */
   readonly binDays?: number;
+  /** Absent when the service does not know reactions and comments. */
+  readonly responses?: ResponseOptions;
   readonly etag?: string;
 }
 
@@ -122,6 +128,7 @@ export type Store = ReturnType<typeof createStore>;
 export interface GalleryStore {
   readonly currentUser: User;
   readonly persistent?: boolean;
+  readonly responses: PhotoResponses;
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;
@@ -201,6 +208,16 @@ export function createStore(signedInUser: Omit<User, "id">) {
     );
   }
 
+  const { responses, addSamples, forget } = createResponses(currentUser, requireAlbum, (albumId, photoId, changes) =>
+    changeAlbum(albumId, {
+      photos: requireAlbum(albumId).photos.map((photo) => photo.id === photoId ? { ...photo, ...changes } : photo),
+    }));
+
+  function forgetBinned(leaving: (photo: (typeof binned)[number]) => boolean): void {
+    forget(binned.filter(leaving).map(({ id }) => id));
+    binned = binned.filter((photo) => !leaving(photo));
+  }
+
   function withCoverDates(album: Album): Album {
     const cover = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
     return cover ? { ...album, coverDates: cover } : album;
@@ -214,6 +231,8 @@ export function createStore(signedInUser: Omit<User, "id">) {
 
   return {
     currentUser,
+    responses,
+    addSamples,
 
     albums: (): readonly Album[] => albums.map(withCoverDates),
 
@@ -229,6 +248,7 @@ export function createStore(signedInUser: Omit<User, "id">) {
         users: [currentUser],
         createdAt: new Date().toISOString(),
         binDays,
+        responses: responseOptions,
       };
       albums = [...albums, album];
       return album;
@@ -277,12 +297,12 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deletePermanently(albumId: string, photoId: string): Deletion {
-      binned = binned.filter((photo) => photo.albumId !== albumId || photo.id !== photoId);
+      forgetBinned((photo) => photo.albumId === albumId && photo.id === photoId);
       return { cleanupPending: false };
     },
 
     emptyBin(albumId: string): Deletion {
-      binned = binned.filter((photo) => photo.albumId !== albumId);
+      forgetBinned((photo) => photo.albumId === albumId);
       return { cleanupPending: false };
     },
 
@@ -295,9 +315,9 @@ export function createStore(signedInUser: Omit<User, "id">) {
     },
 
     deleteAlbum(albumId: string): Deletion {
-      requireAlbum(albumId);
+      forget(requireAlbum(albumId).photos.map(({ id }) => id));
       albums = albums.filter(({ id }) => id !== albumId);
-      binned = binned.filter((photo) => photo.albumId !== albumId);
+      forgetBinned((photo) => photo.albumId === albumId);
       return { cleanupPending: false };
     },
 

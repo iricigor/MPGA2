@@ -12,7 +12,8 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]).join("").toUpperCase();
 }
 
-function person({ name, imageUrl, isSelf }: Uploader): HTMLElement[] {
+/** The picture or initials of somebody with the name. */
+export function person({ name, imageUrl, isSelf }: Uploader): HTMLElement[] {
   const avatar = el("span", { className: "uploader-avatar" }, initials(name));
   avatar.setAttribute("aria-hidden", "true");
   if (imageUrl) {
