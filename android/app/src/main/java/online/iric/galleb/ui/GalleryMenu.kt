@@ -66,12 +66,13 @@ class MenuState {
     var jump by mutableStateOf<Jump?>(null)
 }
 
-enum class MenuPlace { Search, Albums, Favorites, Map, Calendar, Album, Storage, Settings, Profile }
+enum class MenuPlace { Search, Albums, Favorites, Map, Calendar, Album, Access, Storage, Settings, Profile }
 
 /**
  * @property onSearch null when the gallery service cannot search. The menu then has a field that filters its albums.
  * @property onFavorites null when the gallery service has no favorites.
  * @property onMap null when the gallery service cannot tell the dates and places of all photos, as for [onCalendar].
+ * @property onAccess null for users who can only read.
  * @property onStorage null for users who may not see the storage.
  */
 class MenuActions(
@@ -82,6 +83,7 @@ class MenuActions(
     val onCalendar: (() -> Unit)?,
     val onAlbum: (Album) -> Unit,
     val onJump: (key: String?) -> Unit,
+    val onAccess: (() -> Unit)?,
     val onStorage: (() -> Unit)?,
     val onSettings: () -> Unit,
     val onProfile: () -> Unit,
@@ -162,6 +164,11 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
             }
         }
         item(key = "line") { HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.border) }
+        actions.onAccess?.let { onAccess ->
+            item(key = "access") {
+                MenuItem(stringResource(R.string.access_title), onAccess, isSelected = place == MenuPlace.Access)
+            }
+        }
         actions.onStorage?.let { onStorage ->
             item(key = "storage") {
                 MenuItem(stringResource(R.string.storage_title), onStorage, isSelected = place == MenuPlace.Storage)

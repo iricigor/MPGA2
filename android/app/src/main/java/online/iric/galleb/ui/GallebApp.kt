@@ -55,6 +55,7 @@ import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.withVisibleAccess
 import online.iric.galleb.R
 import online.iric.galleb.recognition.FaceScans
 import online.iric.galleb.Services
@@ -67,8 +68,14 @@ import online.iric.galleb.ui.theme.palette
 @Serializable
 internal data object AlbumsRoute
 
+/** @property showsPeople whether to begin with the people who have access. */
 @Serializable
-internal data class AlbumRoute(val id: String, val photo: String? = null, val person: String? = null)
+internal data class AlbumRoute(
+    val id: String,
+    val photo: String? = null,
+    val person: String? = null,
+    val showsPeople: Boolean = false,
+)
 
 @Serializable
 internal data object FavoritesRoute
@@ -90,6 +97,9 @@ internal data class CalendarRoute(val album: String? = null, val date: String? =
 
 @Serializable
 internal data object ProfileRoute
+
+@Serializable
+internal data object AccessRoute
 
 @Serializable
 internal data object StorageRoute
@@ -301,6 +311,12 @@ private fun Pages(
                                     menu.jump = Jump(key)
                                 }()
                             },
+                            onAccess = closing {
+                                navigation.navigate(AccessRoute) {
+                                    popUpTo(AlbumsRoute)
+                                    launchSingleTop = true
+                                }
+                            }.takeIf { listing.data.orEmpty().withVisibleAccess().isNotEmpty() },
                             onStorage = closing(openStorage).takeIf { storage.allowed },
                             onSettings = closing(openSettings),
                             onProfile = closing(openProfile),
@@ -334,13 +350,18 @@ private fun Pages(
                 )
             }
             composable<AlbumRoute> { entry ->
-                val (id, photo, person) = entry.toRoute<AlbumRoute>()
+                val (id, photo, person, showsPeople) = entry.toRoute<AlbumRoute>()
                 val album = viewModel {
                     val known = gallery.albums.state.value.data?.find { it.id == id }
                     AlbumViewModel(gallery.api, id, known, gallery.overview::onChanged)
                 }
                 AlbumScreen(
                     album, gallery, header, menu, photo, person,
+                    startTab = when {
+                        showsPeople -> AlbumTab.People
+                        person != null -> AlbumTab.Faces
+                        else -> AlbumTab.Photos
+                    },
                     onPhoto = { navigation.navigate(AlbumRoute(it.albumId, it.photoId)) { popUpTo(AlbumsRoute) } },
                     onPersonElsewhere = { navigation.navigate(AlbumRoute(it.albumId, person = it.personId)) { popUpTo(AlbumsRoute) } },
                     onAlbum = { albumId, photoId -> navigation.navigate(AlbumRoute(albumId, photoId)) },
@@ -400,6 +421,18 @@ private fun Pages(
                     onBack = { navigation.popBackStack<SettingsRoute>(inclusive = true) },
                 )
             }
+            composable<AccessRoute> { entry ->
+                AccessScreen(
+                    gallery,
+                    header,
+                    onAlbum = { id ->
+                        if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                            navigation.navigate(AlbumRoute(id, showsPeople = true))
+                        }
+                    },
+                    onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
+                )
+            }
             composable<StorageRoute> {
                 StorageScreen(gallery, header, onBack = { navigation.popBackStack<StorageRoute>(inclusive = true) })
             }
@@ -422,6 +455,7 @@ private fun NavDestination.place(): MenuPlace? = when {
     hasRoute<MapRoute>() -> MenuPlace.Map
     hasRoute<CalendarRoute>() -> MenuPlace.Calendar
     hasRoute<AlbumRoute>() -> MenuPlace.Album
+    hasRoute<AccessRoute>() -> MenuPlace.Access
     hasRoute<StorageRoute>() -> MenuPlace.Storage
     hasRoute<SettingsRoute>() -> MenuPlace.Settings
     hasRoute<ProfileRoute>() -> MenuPlace.Profile

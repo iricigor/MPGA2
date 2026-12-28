@@ -515,6 +515,9 @@ export function createApiStore(
       const loadedPhotos = photos.items.map((value) => photoFrom(id, value));
       replace({ ...album, photos: loadedPhotos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`)), users: users.items.map(userFrom) });
     },
+    async loadUsers(id) {
+      return (await all(`${path(id)}/users`)).items.map(userFrom);
+    },
     async createAlbum(details) {
       const album = albumFrom(await request("/albums", "POST", details));
       albums = [...albums, album];

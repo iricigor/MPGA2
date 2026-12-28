@@ -3,6 +3,8 @@ import "./faces.css";
 import "./photo-editor.css";
 import "./overview.css";
 import "./look.css";
+import { noFilter, seesAccess } from "./access";
+import { accessView } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
@@ -71,6 +73,7 @@ type GalleryView =
   // Without an album they are about all of them.
   | { name: "map"; photoId?: string } & MapQuery
   | { name: "calendar"; photoId?: string } & CalendarQuery
+  | { name: "access" }
   | { name: "storage" };
 
 type View = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
@@ -193,6 +196,7 @@ export function startGallery(
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
   const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
+  const accessState = { filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** Comments that were not sent yet. */
   const commentDrafts = new Map<string, string>();
@@ -246,6 +250,12 @@ export function startGallery(
   }
   labelProfile();
 
+  const accessButton = el("button", {
+    type: "button",
+    className: "nav-item",
+    hidden: true,
+    onclick: () => { if (view.name !== "access") navigate({ name: "access" }); },
+  }, el("span", { className: "nav-label" }, "Who has access"), icon("people"));
   const storageButton = el("button", {
     type: "button",
     className: "nav-item",
@@ -297,7 +307,7 @@ export function startGallery(
   const isOverview = (candidate: View) => candidate.name === "map" || candidate.name === "calendar";
   /** Whether the list of albums is all that a page needs before it can be shown. */
   const needsAlbumsOnly = (candidate: View) =>
-    ["albums", "profile", "settings", "search"].includes(candidate.name) || (isOverview(candidate) && !albumIdOf(candidate));
+    ["albums", "profile", "settings", "search", "access"].includes(candidate.name) || (isOverview(candidate) && !albumIdOf(candidate));
 
   /** Going back to a search leads to the results as they were; everything else is always current. */
   async function show(next: View, isReturn = false): Promise<void> {
@@ -524,6 +534,18 @@ export function startGallery(
           onStorage: store.canViewStorage?.() ? () => navigate({ name: "storage" }) : undefined,
         }),
       );
+    } else if (view.name === "access") {
+      setContent(
+        backButton("All albums", { name: "albums" }),
+        pageHeader("Who has access"),
+        ...accessView({
+          albums: accessAlbums(),
+          state: accessState,
+          load: async (id) => await store.loadUsers?.(id) ??
+            (store.album(id)?.users ?? []).map((user) => ({ ...user, isSelf: user.id === store.currentUser.id })),
+          onAlbum: (albumId) => navigate({ name: "users", albumId }),
+        }),
+      );
     } else if (view.name === "storage" && usage) {
       setContent(
         backButton("All albums", { name: "albums" }),
@@ -603,12 +625,16 @@ export function startGallery(
 
   const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
   const mayEdit = (album: Album | undefined) => !store.persistent || (album?.role !== "Reader" && album?.role !== null);
+  const accessAlbums = () => store.albums().filter((album) => seesAccess(roleIn(album)));
   const isAdmin = (album: Album) => !store.persistent || album.role === "Admin";
 
   function updateShell(): void {
     const album = store.album(albumIdOf(view));
     const member = album && album.role !== null ? album : undefined;
     const albums = memberAlbums();
+    accessButton.hidden = !accessAlbums().length;
+    if (view.name === "access") accessButton.setAttribute("aria-current", "page");
+    else accessButton.removeAttribute("aria-current");
     const periods = member ? (view.name === "face" ? byPeriod(photosOfPerson(member), favoriteDate, false, "year") : byPeriod(member.photos, (photo) => photoDate(photo, member)))
       : view.name === "favorites" ? byPeriod(store.favorites(), favoriteDate)
       : view.name === "search" ? byPeriod(searchPage?.photos() ?? [], favoriteDate)
@@ -2312,6 +2338,7 @@ export function startGallery(
   const shell = createShell(container, {
     main,
     foot: [profileButton, healthIndicator],
+    accessButton,
     storageButton,
     settingsButton,
     cover: sidebarCover,
@@ -2328,7 +2355,7 @@ export function startGallery(
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
   const opened = viewHere();
-  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || isOverview(opened)) view = opened;
+  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || opened.name === "access" || isOverview(opened)) view = opened;
   if (view.name === "album" && view.photoId && !history.state) {
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };
