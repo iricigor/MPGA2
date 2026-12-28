@@ -92,7 +92,7 @@ class DemoResponsesTest {
     @Test
     fun `shows what fictional people think about the sample photos`() = runBlocking {
         val sample = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val details = sample.albumListing().items.single { it.title == "Sample weekend" }
+        val details = sample.albumListing().items.first { it.title == "Sample weekend" }
         assertEquals(listOf("\u2764\uFE0F", "😂", "😮", "👏", "🎉", "😢"), details.details?.responses?.reactions)
         val photos = sample.photos(details.id)
         assertTrue(photos.any { it.reactionCount == 0 && it.commentCount == 0 })

@@ -79,24 +79,44 @@ fun sampleGallery(name: String, email: String) = DemoGallery(name, email).apply 
         listOf(SampleComment(nora.asUploader(), "Let's go back there next summer.", ago(4, 20, 31))),
     )
     addSampleResponses("Way home.jpg", listOf(Reaction("😢", luka.asUploader())))
-    addSampleGarden()
+    addAutumnAlbum(nora, luka)
 }
 
-/** A second album, so that photos can move from one to the other. */
-private fun DemoGallery.addSampleGarden() {
-    val added = ago(20, 10, 0)
-    val photoAdded = ago(20, 10, 30)
-    val iva = member("Iva Sample", "iva@example.com", Role.Reader, added)
-    val photo = Landscape(1100, 800, sky = 0xFFD8ECC8, sun = 0xFFFFF3C4, hills = 0xFF7FA36B, ground = 0xFF54783F)
-        .photo("Behind the house.jpg", "2025-06-21", photoAdded, self)
+/** A second album, so that there is something to search through, and a place to move photos to. */
+private fun DemoGallery.addAutumnAlbum(nora: Member, luka: Member) {
+    val added = ago(20, 18, 30)
+    val noraAdded = ago(19, 20, 25)
+    val lukaAdded = ago(18, 9, 40)
+    val selfAdded = ago(18, 21, 15)
+    val hills = "10.00000, -30.00000"
+    val photos = listOf(
+        Landscape(1200, 800, sky = 0xFFD9E4EC, sun = 0xFFFFF3C9, hills = 0xFFB07A4A, ground = 0xFF7A5A3A)
+            .photo(
+                "Road to Šarac.jpg", "", noraAdded, nora.asUploader(), tags = listOf("Hills", "Road"),
+                captured = "2025-10-11 09:24", camera = "Samplecam One", location = hills,
+            ),
+        Landscape(800, 1100, sky = 0xFFF3D9A4, sun = 0xFFFFF6DD, hills = 0xFFA3562F, ground = 0xFF5E3A24)
+            .photo(
+                "Chestnut woods.jpg", "", noraAdded, nora.asUploader(), "We came home with full pockets.", listOf("Woods"),
+                captured = "2025-10-11 15:05", camera = "Samplecam One", location = hills,
+            ),
+        Landscape(1200, 700, sky = 0xFFCDD3D6, sun = 0xFFEEF0EE, hills = 0xFF94A3A6, ground = 0xFF6F8790)
+            .photo(
+                "Lake in the fog.jpg", "", lukaAdded, luka.asUploader(), "Somewhere behind this is the other shore.",
+                listOf("Lake", "Fog"), captured = "2025-10-12 07:40", camera = "Samplecam Pocket",
+            ),
+        Landscape(1200, 800, sky = 0xFFF0C9A0, sun = 0xFFFFE2AD, hills = 0xFF8C5A4A, ground = 0xFF6D7A3C)
+            .photo("Vineyards.jpg", "2025-10-12", selfAdded, self, tags = listOf("Hills")),
+    )
+    fun added(person: Uploader, at: String) = ActivityEntry(
+        ActivityType.PhotosAdded, person, at, photoIds = photos.map { it.photo }.filter { it.uploader == person }.map { it.id },
+    )
     addSample(
-        AlbumInput("Sample garden", "A small album with other members.", "Sampleton", "2025-06-21"),
-        others = listOf(iva),
-        listOf(photo),
-        activity = listOf(
-            ActivityEntry(ActivityType.MemberAdded, self, added, person = iva.asUploader(), role = Role.Reader),
-            ActivityEntry(ActivityType.PhotosAdded, self, photoAdded, photoIds = listOf(photo.photo.id)),
-        ),
+        AlbumInput("Autumn in Šarac", "More drawn pictures, from a fictional town.", "Šarac", ""),
+        others = listOf(nora, luka).map { it.copy(addedAt = added) },
+        photos,
+        activity = listOf(added(nora.asUploader(), noraAdded), added(luka.asUploader(), lukaAdded), added(self, selfAdded)),
+        isSeen = true,
     )
 }
 
@@ -121,15 +141,17 @@ private class Landscape(
     fun photo(
         name: String, date: String, uploadedAt: String, uploader: Uploader?,
         caption: String = "", tags: List<String> = emptyList(), isFavorite: Boolean = false,
+        captured: String = "", camera: String = "", location: String = "",
     ): SamplePhoto {
+        val properties = listOf(DATE_TAKEN to captured, CAMERA to camera, LOCATION to location).filter { it.second.isNotEmpty() }
         val photo = Photo(
             UUID.randomUUID().toString(), name, canDelete = true, contentType = "image/jpeg",
-            date = date, uploadedAt = uploadedAt, width = width, height = height, uploader = uploader,
+            date = date, captured = captured.asCaptured(), uploadedAt = uploadedAt, width = width, height = height, uploader = uploader,
             description = Description(caption, tags, canEdit = true), isFavorite = isFavorite,
         )
-        return SamplePhoto(photo) {
+        return SamplePhoto(photo, properties) {
             val bytes = draw()
-            StoredFile(PhotoDetails(name, "image/jpeg", bytes.size.toLong(), width, height, emptyList()), bytes)
+            StoredFile(PhotoDetails(name, "image/jpeg", bytes.size.toLong(), width, height, properties), bytes)
         }
     }
 

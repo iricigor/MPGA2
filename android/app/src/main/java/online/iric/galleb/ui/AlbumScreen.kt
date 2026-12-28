@@ -62,8 +62,10 @@ fun AlbumScreen(
     menu: MenuState,
     linkedPhoto: String?,
     onPhoto: (LinkedPhoto) -> Unit,
+    onSearch: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val search by gallery.search.state.collectAsStateWithLifecycle()
     val load by album.page.state.collectAsStateWithLifecycle()
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
@@ -131,6 +133,7 @@ fun AlbumScreen(
                 startsSlideshow = false
                 viewedId = it.id
             },
+            onSearch = onSearch.takeIf { search.isAvailable },
             onSlideshow = {
                 startsSlideshow = true
                 viewedId = photos.first().id
@@ -181,6 +184,7 @@ private fun AlbumPage(
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
+    onSearch: (() -> Unit)?,
     onSlideshow: () -> Unit,
     onTool: (AlbumTool) -> Unit,
     onBack: () -> Unit,
@@ -233,7 +237,12 @@ private fun AlbumPage(
             DemoNotice(header)
             LinkButton(stringResource(R.string.all_albums), onBack)
             if (page != null) {
-                Introduction(page, onSlideshow.takeIf { photos.size > 1 }, { downloadAlbum(true) }.takeIf { photos.isNotEmpty() })
+                Introduction(
+                    page,
+                    onSlideshow = onSlideshow.takeIf { photos.size > 1 },
+                    onSearch = onSearch.takeIf { photos.size > 1 },
+                    onDownload = { downloadAlbum(true) }.takeIf { photos.isNotEmpty() },
+                )
             }
             if (album != null && canEdit) {
                 PhoneUploadButton(album, gallery)
@@ -292,7 +301,7 @@ private fun AlbumPage(
 }
 
 @Composable
-private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onDownload: (() -> Unit)?) {
+private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onSearch: (() -> Unit)?, onDownload: (() -> Unit)?) {
     PageTitle(page.album.title, Modifier.padding(top = 8.dp, bottom = 8.dp))
     val details = page.album.details ?: return
     val facts = joinFacts(
@@ -305,6 +314,7 @@ private fun Introduction(page: AlbumPage, onSlideshow: (() -> Unit)?, onDownload
     if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 16.dp))
     LinkButtons(GalleryLink(page.album.id)) {
         if (onSlideshow != null) LinkButton(stringResource(R.string.slideshow), onSlideshow)
+        if (onSearch != null) LinkButton(stringResource(R.string.search_album), onSearch)
         if (onDownload != null) LinkButton(stringResource(R.string.download_album), onDownload)
     }
 }

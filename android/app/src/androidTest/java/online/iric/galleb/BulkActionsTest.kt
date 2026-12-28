@@ -72,21 +72,22 @@ class BulkActionsTest {
 
     @Test
     fun movesPhotosToAnotherAlbum() {
+        val autumn = names("Autumn in Šarac").toSet()
         openAlbum()
         choose("Way home.jpg", "Lakeside.jpg")
         compose.onNodeWithContentDescription("Move").performClick()
         waitFor(hasText("Reactions, comments and favorites do not, and are removed.", substring = true))
         compose.onNodeWithText("Choose an album").performScrollTo().performClick()
-        val target = hasText("Sample garden") and hasAnyAncestor(isPopup())
+        val target = hasText("Autumn in Šarac") and hasAnyAncestor(isPopup())
         waitFor(target)
         compose.onNode(target).performClick()
-        waitFor(hasText("Everyone in “Sample garden” will see the photos", substring = true))
+        waitFor(hasText("Everyone in “Autumn in Šarac” will see the photos", substring = true))
         waitFor(hasText("Move 2 photos"))
         compose.onNodeWithText("Move 2 photos").performClick()
         compose.waitUntilDoesNotExist(hasContentDescription("Lakeside.jpg"), TIMEOUT)
         compose.waitUntilDoesNotExist(hasText("Move photos"), TIMEOUT)
         assertEquals(4, names("Sample weekend").size)
-        assertEquals(setOf("Behind the house.jpg", "Way home.jpg", "Lakeside.jpg"), names("Sample garden").toSet())
+        assertEquals(setOf("Way home.jpg", "Lakeside.jpg"), names("Autumn in Šarac").toSet() - autumn)
     }
 
     @Test

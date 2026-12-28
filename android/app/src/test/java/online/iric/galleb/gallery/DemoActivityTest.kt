@@ -79,18 +79,18 @@ class DemoActivityTest {
         assertFalse("own changes are no news", demo.album(album.id).details!!.newActivity)
 
         val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val shared = samples.albumListing().items.single { it.title == "Sample weekend" }
+        val shared = samples.albumListing().items.first { it.title == "Sample weekend" }
         assertTrue(shared.details!!.newActivity)
         assertEquals(90, shared.details.activityDays)
         val latest = samples.activity(shared.id).latest
         assertFalse(samples.markActivitySeen(shared.id, latest).details!!.newActivity)
-        assertFalse(samples.albumListing().items.single { it.title == "Sample weekend" }.details!!.newActivity)
+        assertFalse(samples.albumListing().items.any { it.details!!.newActivity })
     }
 
     @Test
     fun `opens with sample activity and one pending invitation`() = runBlocking {
         val samples = sampleGallery("Demo Admin", "demo.admin@example.com")
-        val shared = samples.albumListing().items.single { it.title == "Sample weekend" }
+        val shared = samples.albumListing().items.first { it.title == "Sample weekend" }
         val entries = samples.activity(shared.id).entries
         assertEquals(
             listOf(

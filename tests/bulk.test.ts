@@ -12,7 +12,7 @@ const never = new AbortController().signal;
 const demo = () => {
   const store = createDemoStore({ name: "Ada", email: "ada@example.com", role: "Admin" });
   const albumOf = (title: string) => store.albums().find((album) => album.title === title)!;
-  return { store, weekend: albumOf("Sample weekend"), garden: albumOf("Sample garden") };
+  return { store, weekend: albumOf("Sample weekend"), autumn: albumOf("Autumn in Šarac") };
 };
 
 test("a delete that fails in part goes on, says what was skipped, and is completed by a retry", async () => {
@@ -84,15 +84,15 @@ test("tags are added to and removed from what each photo has, also after somebod
 });
 
 test("in the demo, a moved photo keeps its details, loses reactions, comments and the star, and can be followed", async () => {
-  const { store, weekend, garden } = demo();
+  const { store, weekend, autumn } = demo();
   const [first, second] = weekend.photos;
   store.describePhoto(weekend.id, first.id, { caption: "Kept", tags: ["Kept"] }, first.descriptionVersion ?? 0);
   store.setFavorite(weekend.id, first.id, true);
   store.setCover(weekend.id, first.id);
-  const result = await runBulk({ ids: [first.id, "missing"], size: 10, signal: never, work: moving(store, weekend.id, garden.id) });
+  const result = await runBulk({ ids: [first.id, "missing"], size: 10, signal: never, work: moving(store, weekend.id, autumn.id) });
   assert.deepEqual([result.done, result.skipped, result.left], [[first.id], [{ id: "missing", reason: "gone" }], []]);
 
-  const arrived = store.album(garden.id)!.photos.at(-1)!;
+  const arrived = store.album(autumn.id)!.photos.at(-1)!;
   assert.notEqual(arrived.id, first.id);
   assert.deepEqual([arrived.name, arrived.caption, arrived.tags, arrived.uploadedAt, arrived.uploader, arrived.file, arrived.favorite],
     [first.name, "Kept", ["Kept"], first.uploadedAt, first.uploader, first.file, false]);
@@ -100,14 +100,14 @@ test("in the demo, a moved photo keeps its details, loses reactions, comments an
   assert.ok(!store.album(weekend.id)!.photos.some(({ id }) => id === first.id));
   assert.equal(store.album(weekend.id)!.coverPhotoId, undefined);
   const [out] = store.activity(weekend.id).entries;
-  const [into] = store.activity(garden.id).entries;
-  assert.equal(describeActivity(out), "You moved 1 photo to “Sample garden”");
+  const [into] = store.activity(autumn.id).entries;
+  assert.equal(describeActivity(out), "You moved 1 photo to “Autumn in Šarac”");
   assert.equal(describeActivity(into), "You moved 1 photo here from “Sample weekend”");
   assert.equal(describeActivity({ ...into, album: null }), "You moved 1 photo here from another album");
 
-  assert.deepEqual(await store.findMoved(weekend.id, first.id), { place: { albumId: garden.id, photoId: arrived.id } });
+  assert.deepEqual(await store.findMoved(weekend.id, first.id), { place: { albumId: autumn.id, photoId: arrived.id } });
   assert.equal(await store.findMoved(weekend.id, second.id), undefined);
-  await store.movePhotos(garden.id, [arrived.id], weekend.id);
+  await store.movePhotos(autumn.id, [arrived.id], weekend.id);
   const back = store.album(weekend.id)!.photos.at(-1)!;
   assert.deepEqual(await store.findMoved(weekend.id, first.id), { place: { albumId: weekend.id, photoId: back.id } });
   store.deletePhoto(weekend.id, back.id);

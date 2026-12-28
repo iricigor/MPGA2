@@ -83,10 +83,10 @@ class GalleryApiTest {
             ),
             api.photos("a"),
         )
-        reply("""{"items":[],"cursor":null,"favorites":true}""")
-        assertEquals(true, api.albumListing().hasFavorites)
+        reply("""{"items":[],"cursor":null,"favorites":true,"search":true}""")
+        assertEquals(AlbumListing(emptyList(), false, false, hasFavorites = true, hasSearch = true), api.albumListing())
         reply("""{"items":[],"cursor":null}""")
-        assertEquals(false, api.albumListing().hasFavorites)
+        assertEquals(AlbumListing(emptyList(), false, false), api.albumListing())
     }
 
     @Test

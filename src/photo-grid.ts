@@ -31,7 +31,9 @@ export interface SelectionAction {
 }
 
 /** Photos by month, with display options and a selection. */
-export function createPhotoGrid({ photos, dateOf, canEdit, actions = [], selection, load, onOpen, onChangeDate, onPeriod }: {
+export function createPhotoGrid({
+  photos, dateOf, canEdit, actions = [], selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
+}: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
   /** Whether dates can be corrected. */
@@ -41,6 +43,8 @@ export function createPhotoGrid({ photos, dateOf, canEdit, actions = [], selecti
   selection: PhotoSelection;
   /** Loads a thumbnail once it comes near the visible area. */
   load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  /** Shapes known from their images, for a page that builds its grid more than once. */
+  ratios?: Map<string, number>;
   onOpen: (photoId: string) => void;
   onChangeDate: (photoIds: readonly string[]) => void;
   /** Reports the month being looked at. */
@@ -60,7 +64,6 @@ export function createPhotoGrid({ photos, dateOf, canEdit, actions = [], selecti
 
   const groups = el("div", { className: "photo-groups" });
   const stars = new Map<string, HTMLElement>();
-  const ratios = new Map<string, number>();
   let layoutFrame = 0;
 
   function layOut(): void {
@@ -296,6 +299,8 @@ export function createPhotoGrid({ photos, dateOf, canEdit, actions = [], selecti
       onkeyup: (event) => { if (event.key === "Shift") shiftHeld = false; },
     }, prompt, toolbar, groups, bar),
     reportPeriod,
+    /** Gives the photos their places at once, for a page that then scrolls to one of them. */
+    layOut,
     jump(key: string): void {
       // The last months may be too short to reach the top, so say which one was chosen.
       jumping = performance.now() + 1000;

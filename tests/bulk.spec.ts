@@ -151,10 +151,10 @@ test("in the demo, photos are chosen, tagged, moved and deleted with the keyboar
   await expect(dialog(page)).toContainText("Reactions, comments and favorites do not, and are removed.");
   await dialog(page).getByRole("button", { name: "Move 2 photos" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText("Choose an album.");
-  await dialog(page).getByLabel("Move to").selectOption({ label: "Sample garden" });
-  await expect(dialog(page)).toContainText('Everyone in "Sample garden" will see the photos');
+  await dialog(page).getByLabel("Move to").selectOption({ label: "Autumn in Šarac" });
+  await expect(dialog(page)).toContainText('Everyone in "Autumn in Šarac" will see the photos');
   await dialog(page).getByRole("button", { name: "Move 2 photos" }).press("Enter");
-  await expect(status(page)).toHaveText('2 photos moved to "Sample garden".');
+  await expect(status(page)).toHaveText('2 photos moved to "Autumn in Šarac".');
   await expect(page.locator("[data-photo-id]")).toHaveCount(4);
 
   await page.getByRole("button", { name: "Select", exact: true }).press("Enter");

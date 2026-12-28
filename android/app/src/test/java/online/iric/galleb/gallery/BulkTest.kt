@@ -60,7 +60,7 @@ class BulkTest {
     @Test
     fun `an interrupted move is asked for again, and a refused one is not`() = runBlocking {
         val weekend = album("Sample weekend")
-        val garden = album("Sample garden")
+        val autumn = album("Autumn in Šarac")
         val ids = demo.photos(weekend.id).take(3).map(Photo::id)
         var requests = 0
         var problem: Problem = Problem.Offline
@@ -71,15 +71,15 @@ class BulkTest {
                 return demo.movePhotos(albumId, photoIds, targetId).also { if (requests == 1) throw GalleryException(problem) }
             }
         }
-        assertEquals(BulkResult(done = 3), runBulk(ids, size = 10, work = source.moving(weekend.id, garden.id)))
+        assertEquals(BulkResult(done = 3), runBulk(ids, size = 10, work = source.moving(weekend.id, autumn.id)))
         assertEquals(2, requests)
-        assertEquals(4, demo.photos(garden.id).size)
+        assertEquals(7, demo.photos(autumn.id).size)
         assertEquals(3, demo.photos(weekend.id).size)
 
         requests = 0
         problem = Problem.Failed(403, "You cannot add photos to this album.")
         val rest = demo.photos(weekend.id).map(Photo::id)
-        assertEquals(BulkResult(left = rest, problem = problem), runBulk(rest, work = source.moving(weekend.id, garden.id)))
+        assertEquals(BulkResult(left = rest, problem = problem), runBulk(rest, work = source.moving(weekend.id, autumn.id)))
         assertEquals(1, requests)
     }
 

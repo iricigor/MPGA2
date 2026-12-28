@@ -75,7 +75,7 @@ fun FavoritesScreen(
     val photos = remember(periods) { periods.flatMap { it.items } }
     val index = photos.indexOfFirst { it.id == viewedId }
     if (index >= 0) {
-        FavoritePhoto(
+        PhotoAcrossAlbums(
             gallery, favorites, photos, index, places, startsSlideshow,
             onShow = { viewedId = it.id },
             onClose = {
@@ -153,8 +153,13 @@ fun FavoriteProblem(problem: Problem?) {
     )
 }
 
+/**
+ * A photo among those of several albums.
+ *
+ * @param onMarked is called when the star has changed.
+ */
 @Composable
-private fun FavoritePhoto(
+internal fun PhotoAcrossAlbums(
     gallery: GalleryViewModel,
     favorites: List<Favorite>,
     photos: List<Photo>,
@@ -164,6 +169,7 @@ private fun FavoritePhoto(
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
     onAlbum: (albumId: String, photoId: String) -> Unit,
+    onMarked: (Photo, Boolean) -> Unit = { _, _ -> },
 ) {
     val photo = photos[index]
     val album = places.getValue(photo.id)
@@ -179,7 +185,9 @@ private fun FavoritePhoto(
             onShow, onClose,
             onDescribe = null,
             onEditDate = null,
-            favorite = state.isFavorite(photo)?.let { FavoriteMark(it) { chosen -> gallery.favorites.mark(album.id, photo, chosen) } },
+            favorite = state.isFavorite(photo)?.let {
+                FavoriteMark(it) { chosen -> gallery.favorites.mark(album.id, photo, chosen) { onMarked(photo, chosen) } }
+            },
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
             startsSlideshow = startsSlideshow,
             message = { FavoriteProblem(state.problem) },

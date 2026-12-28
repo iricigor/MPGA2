@@ -66,13 +66,15 @@ class MenuState {
     var jump by mutableStateOf<Jump?>(null)
 }
 
-enum class MenuPlace { Albums, Favorites, Album, Storage, Profile }
+enum class MenuPlace { Search, Albums, Favorites, Album, Storage, Profile }
 
 /**
+ * @property onSearch null when the gallery service cannot search. The menu then has a field that filters its albums.
  * @property onFavorites null when the gallery service has no favorites.
  * @property onStorage null for users who may not see the storage.
  */
 class MenuActions(
+    val onSearch: (() -> Unit)?,
     val onAlbums: () -> Unit,
     val onFavorites: (() -> Unit)?,
     val onAlbum: (Album) -> Unit,
@@ -97,6 +99,11 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
     val shown = own.filter { it.title.contains(filter.trim(), ignoreCase = true) }
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
         item(key = "brand") { Brand(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 16.dp)) }
+        actions.onSearch?.let { onSearch ->
+            item(key = "search") {
+                MenuItem(stringResource(R.string.search), onSearch, icon = R.drawable.search, isSelected = place == MenuPlace.Search)
+            }
+        }
         item(key = "albums") {
             MenuItem(
                 stringResource(R.string.menu_albums),
@@ -116,7 +123,7 @@ fun GalleryMenu(albums: List<Album>, place: MenuPlace?, open: OpenAlbum?, images
             timeline(months, years, actions.onJump)
         }
         if (own.isNotEmpty()) item(key = "own") { MenuHeading(stringResource(R.string.menu_your_albums)) }
-        if (own.size >= 6) {
+        if (own.size >= 6 && actions.onSearch == null) {
             item(key = "filter") {
                 SearchField(
                     filter,

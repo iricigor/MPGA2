@@ -72,6 +72,10 @@ internal data class AlbumRoute(val id: String, val photo: String? = null)
 @Serializable
 internal data object FavoritesRoute
 
+/** @property album the one to search, or null for all of them. */
+@Serializable
+internal data class SearchRoute(val album: String? = null)
+
 @Serializable
 internal data object ProfileRoute
 
@@ -222,6 +226,7 @@ private fun Pages(
                 if (drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open) {
                     val storage by gallery.storage.state.collectAsStateWithLifecycle()
                     val favorites by gallery.favorites.state.collectAsStateWithLifecycle()
+                    val search by gallery.search.state.collectAsStateWithLifecycle()
                     val listing by gallery.listing.collectAsStateWithLifecycle()
                     val entry by navigation.currentBackStackEntryAsState()
                     fun closing(action: () -> Unit) = {
@@ -235,6 +240,12 @@ private fun Pages(
                         menu.album,
                         gallery.images,
                         MenuActions(
+                            onSearch = closing {
+                                navigation.navigate(SearchRoute()) {
+                                    popUpTo(AlbumsRoute)
+                                    launchSingleTop = true
+                                }
+                            }.takeIf { search.isAvailable },
                             onAlbums = closing(toAlbums),
                             onFavorites = closing {
                                 navigation.navigate(FavoritesRoute) {
@@ -284,6 +295,7 @@ private fun Pages(
                         // Ignores a second tap while the album opens.
                         if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) navigation.navigate(AlbumRoute(album.id))
                     },
+                    onSearch = { navigation.navigate(SearchRoute()) { launchSingleTop = true } },
                 )
             }
             composable<AlbumRoute> { entry ->
@@ -292,6 +304,16 @@ private fun Pages(
                 AlbumScreen(
                     album, gallery, header, menu, photo,
                     onPhoto = { navigation.navigate(AlbumRoute(it.albumId, it.photoId)) { popUpTo(AlbumsRoute) } },
+                    onSearch = { navigation.navigate(SearchRoute(id)) { launchSingleTop = true } },
+                    onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
+                )
+            }
+            composable<SearchRoute> { entry ->
+                SearchScreen(
+                    gallery,
+                    header,
+                    entry.toRoute<SearchRoute>().album,
+                    onAlbum = { albumId, photoId -> navigation.navigate(AlbumRoute(albumId, photoId)) },
                     onBack = { navigation.popBackStack(AlbumsRoute, inclusive = false) },
                 )
             }
@@ -323,6 +345,7 @@ private fun Pages(
 
 private fun NavDestination.place(): MenuPlace? = when {
     hasRoute<AlbumsRoute>() -> MenuPlace.Albums
+    hasRoute<SearchRoute>() -> MenuPlace.Search
     hasRoute<FavoritesRoute>() -> MenuPlace.Favorites
     hasRoute<AlbumRoute>() -> MenuPlace.Album
     hasRoute<StorageRoute>() -> MenuPlace.Storage
