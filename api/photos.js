@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, orderedPhotoId } = require("./gallery");
+const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, orderedPhotoId } = require("./gallery");
 const { uploaderFields } = require("./uploaders");
 
 const maxBytes = 25_000_000;
@@ -133,12 +133,25 @@ function listRows(table, filter) {
 }
 const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'`;
 
+async function removeRows(table, filter) {
+  const rows = listRows(table, filter);
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (;;) {
+      const { done, value } = await rows.next();
+      if (done) return;
+      await table.deleteEntity(partitionKey, value.rowKey).catch((error) => { if (!isStatus(error, 404)) throw error; });
+    }
+  }));
+}
+
 /**
- * Removes a deleted photo's blobs, then keeps an ID-only tombstone so that a
- * replayed upload cannot restore it. Safe to repeat after a partial failure.
+ * Removes a deleted photo's blobs, reactions and comments, then keeps an ID-only tombstone
+ * so that a replayed upload cannot restore it. Safe to repeat after a partial failure.
  */
 async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag }) {
   if (blobPrefix) await media.remove(blobPrefix);
+  await removeRows(table, withPrefix(reactionPrefix(albumId, id)));
+  await removeRows(table, withPrefix(commentPrefix(albumId, id)));
   try {
     await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
   } catch (error) {
@@ -190,6 +203,8 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
     await remove(row);
   });
   await each(withPrefix(batchKey(marker.id, "")), remove);
+  // After the photos: whoever responds to one meanwhile checks it again and removes their own row.
+  for (const prefix of ["r", "c"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
   if (complete) await remove(marker).catch((error) => { if (!isStatus(error, 404)) throw error; });
