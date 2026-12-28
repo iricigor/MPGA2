@@ -573,6 +573,25 @@ class GallebAppTest {
     }
 
     @Test
+    fun showsAndFiltersWhoHasAccess() {
+        waitFor("Summer in Split")
+        chooseInMenu("Who has access")
+        waitFor("Ada (you)")
+        compose.onNodeWithText("2 people.").assertIsDisplayed()
+        compose.onNodeWithText("Name or email").performTextInput("OTHER@")
+        waitFor("1 of 2 people matches.")
+        compose.onNodeWithText("Ada (you)").assertDoesNotExist()
+        compose.onNodeWithText("Summer in Split").performScrollTo().performClick()
+        waitFor("Current user", substring = true)
+        goBack()
+        waitFor("1 of 2 people matches.")
+        compose.onNodeWithText("Clear filters").performClick()
+        waitFor("Ada (you)")
+        // The user only reads this one.
+        assertTrue(gallery.requests.none { it.url.encodedPath == "/api/albums/weekend/users" })
+    }
+
+    @Test
     fun readerCannotEditUploadOrDelete() {
         waitFor("Family weekend")
         compose.onNodeWithText("Family weekend").performClick()

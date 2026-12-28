@@ -36,6 +36,7 @@ import online.iric.galleb.gallery.photoImageLoader
 import online.iric.galleb.gallery.tidyName
 import online.iric.galleb.gallery.UploadCheck
 import online.iric.galleb.gallery.UploadQueue
+import online.iric.galleb.gallery.withVisibleAccess
 import online.iric.galleb.recognition.FaceScans
 import online.iric.galleb.recognition.SwitchResult
 
@@ -50,6 +51,7 @@ class GalleryViewModel(
     val images = photoImageLoader(context, api.photoReader())
     val saver = PhotoSaver(viewModelScope, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
+    val access = AccessController(viewModelScope, api::members)
     val favorites = FavoritesController(viewModelScope, api)
     val search = SearchController(viewModelScope, api)
     val overview = OverviewController(viewModelScope, api)
@@ -107,6 +109,12 @@ class GalleryViewModel(
         overview.onChanged()
         albumRefreshers[albumId]?.invoke()
         albums.reload().join()
+    }
+
+    /** Loads the people of all albums again, for the albums that the user can open now. */
+    fun refreshAccess(): Job = viewModelScope.launch {
+        albums.refresh().join()
+        albums.state.value.data?.let { access.load(it.withVisibleAccess()).join() }
     }
 
     fun observeAlbum(id: String, refresh: (suspend () -> Unit)?) {

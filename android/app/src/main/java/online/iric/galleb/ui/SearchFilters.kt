@@ -225,7 +225,7 @@ private fun Choice(
 }
 
 @Composable
-private fun CheckRow(label: String, isOn: Boolean, onChange: (Boolean) -> Unit) {
+fun CheckRow(label: String, isOn: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.heightIn(min = 48.dp).toggleable(isOn, role = Role.Checkbox, onValueChange = onChange),
         Arrangement.spacedBy(12.dp),

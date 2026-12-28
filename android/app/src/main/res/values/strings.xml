@@ -2,6 +2,50 @@
 <resources>
     <string name="switch_to_light_theme">Switch to light theme</string>
     <string name="switch_to_dark_theme">Switch to dark theme</string>
+    <!-- Who has access to all albums -->
+    <string name="access_title">Who has access</string>
+    <string name="access_intro">Everybody in the albums where you are Contributor or Admin. Open an album to see its people. Its Admins change who has access there.</string>
+    <string name="access_person">Name or email</string>
+    <string name="access_any_role">Any role</string>
+    <string name="access_invited_only">Invited only</string>
+    <string name="access_you">%1$s (you)</string>
+    <string name="access_none">You are not a Contributor or Admin of any album.</string>
+    <string name="access_nothing_loaded">No people could be loaded.</string>
+    <string name="access_no_match">Nobody matches.</string>
+    <string name="access_no_match_loaded">Nobody matches in the albums that could be loaded.</string>
+    <plurals name="access_loading">
+        <item quantity="one">Loading the people of %1$d album…</item>
+        <item quantity="other">Loading the people of %1$d albums…</item>
+    </plurals>
+    <plurals name="access_count">
+        <item quantity="one">%1$d person.</item>
+        <item quantity="other">%1$d people.</item>
+    </plurals>
+    <plurals name="access_count_loaded">
+        <item quantity="one">%1$d person in the albums that could be loaded.</item>
+        <item quantity="other">%1$d people in the albums that could be loaded.</item>
+    </plurals>
+    <plurals name="access_match">
+        <item quantity="one">%1$d of %2$s matches.</item>
+        <item quantity="other">%1$d of %2$s match.</item>
+    </plurals>
+    <plurals name="access_match_loaded">
+        <item quantity="one">%1$d of %2$s matches in the albums that could be loaded.</item>
+        <item quantity="other">%1$d of %2$s match in the albums that could be loaded.</item>
+    </plurals>
+    <plurals name="access_people">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <plurals name="access_partial">
+        <item quantity="one">Showing %1$d of %2$d album</item>
+        <item quantity="other">Showing %1$d of %2$d albums</item>
+    </plurals>
+    <plurals name="access_incomplete">
+        <item quantity="one">This list is incomplete. The people of %1$d album could not be loaded:</item>
+        <item quantity="other">This list is incomplete. The people of %1$d albums could not be loaded:</item>
+    </plurals>
+
     <string name="storage_title">Storage</string>
     <string name="storage_unavailable">Storage access is unavailable. Refresh albums to check permission.</string>
     <string name="storage_measurement_unavailable">Storage measurements are unavailable from this API.</string>
