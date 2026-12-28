@@ -92,7 +92,7 @@ for (const now of ["2026-12-28T12:00:00Z", "2032-02-29T12:00:00Z", "2041-02-28T1
     try {
       const store = createDemoStore({ name: "Demo Admin", email: "demo@example.com", role: "Admin" });
       const [photos] = [...store.overview() as Iterable<readonly OverviewPhoto[]>];
-      assert.equal(photos.length, 18);
+      assert.equal(photos.length, 26);
       assert.ok(groupPlaces(photos, 10).length >= 5);
       assert.ok(photosOfGroup(photos, unplaced).length > 0);
       const today = now.slice(0, 10);

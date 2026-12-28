@@ -72,7 +72,7 @@ test("a person is searched for in one album, also when another album has the sam
     return store.found().photos.map(({ name }) => name.replace(".svg", "")).sort();
   };
   const people = (albumId = "") => [...store.searchChoices(albumId) as Iterable<SearchChoices>][0].people;
-  assert.deepEqual(people().map(({ name }) => name), ["Grandma Ida", "Luka", "Nora", "Nora"]);
+  assert.deepEqual(people().map(({ name }) => name), ["Grandma Ida", "Luka", "Nora", "Nora", "Victoria"]);
   assert.deepEqual(people(autumn.id).map(({ name, albumId }) => [name, albumId]), [["Nora", autumn.id]]);
   const [nora] = people(weekend.id).filter(({ name }) => name === "Nora");
   assert.deepEqual(find({ person: nora.id }), ["Evening walk", "Morning hills", "Pine ridge"]);
@@ -86,7 +86,7 @@ test("a person is searched for in one album, also when another album has the sam
   assert.deepEqual(find({ person: ida.id }), ["Evening walk"]);
   store.deletePhoto(weekend.id, store.found().photos[0].id);
   assert.deepEqual(find({ person: ida.id }), []);
-  assert.deepEqual(people().map(({ name }) => name), ["Luka", "Nora", "Nora"], "nobody is offered who is only in the bin");
+  assert.deepEqual(people().map(({ name }) => name), ["Luka", "Nora", "Nora", "Victoria"], "nobody is offered who is only in the bin");
 });
 
 test("results follow a removed star and a deleted photo", () => {
