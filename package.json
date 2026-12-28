@@ -15,12 +15,14 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/leaflet": "^1.9.23",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^5.9.2",
     "vite": "^8.2.0"
   },
   "dependencies": {
     "@clerk/clerk-js": "^6.25.13",
-    "exifreader": "^4.58.0"
+    "exifreader": "^4.58.0",
+    "leaflet": "^1.9.4"
   }
 }
