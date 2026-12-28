@@ -1,6 +1,6 @@
 import { photosText } from "../bulk";
 import { el } from "../dom";
-import type { Person, PersonName, PhotoFaces } from "../faces";
+import type { NewName, Person, PersonName, PhotoFaces } from "../faces";
 import { faceImage } from "../faces-view";
 import type { Album, Photo } from "../store";
 import type { LoadThumbnail } from "../thumbnails";
@@ -43,7 +43,8 @@ interface FacesPageOptions {
 /** The Faces page of an album with recognition: named people, suggestions, and similar faces without a name. */
 export function createFacesPage({ album, people, showPeople, faces, recognition, state, isScanning, onScan, openDialog, announce, load }: FacesPageOptions) {
   const photos: ReadonlyMap<string, Photo> = new Map(album.photos.map((photo) => [photo.id, photo]));
-  const mayTag = (photoId: string) => Boolean(photos.get(photoId)?.canDescribe);
+  /** Everybody who can open this page may name faces. Older services allow it only in their own photos. */
+  const mayTag = (photoId: string) => Boolean(album.faces?.connect || photos.get(photoId)?.canDescribe);
   let known = people;
   let turns = 0;
   let closed = false;
@@ -176,10 +177,21 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
       });
     }).catch(() => undefined);
     if (!result || turn !== turns || closed) return;
-    // Faces in photos of others help to find who belongs together, but only their owners can name them.
+    // Faces that cannot be named still help to find who belongs together.
     showGroups(result.map((found) => found.filter(({ photoId }) => mayTag(photoId)))
       .flatMap((found) => found.length ? [{ key: found[0].face.id, faces: found }] : [])
       .sort((a, b) => b.faces.length - a.faces.length));
+  }
+
+  /** Names faces, and connects the person if somebody of another album was chosen. */
+  async function give({ name, join }: NewName, chosen: Parameters<FaceRecognition["name"]>[2]): Promise<NamingResult> {
+    const result = await recognition.name(album.id, name, chosen);
+    if (join && result.person) {
+      await faces.join(album.id, result.person.id, join).catch((reason: unknown) => {
+        throw new Error(`The faces are tagged as “${name}”, but not connected. ${reason instanceof Error ? reason.message : "Please retry."}`);
+      });
+    }
+    return result;
   }
 
   function review(found: readonly FoundFace[], person?: PersonName): void {
@@ -204,8 +216,9 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     };
     const dialog = reviewDialog({
       faces: found, suggested: person, known: known.map(({ name }) => name), nameLength: album.faces!.nameLength, photos, load,
-      name: (name, chosen) => finish(() => recognition.name(album.id, name, keys(chosen)),
-        (total) => `${total} tagged as “${name}”.`,
+      offers: album.faces!.connect ? faces.offers(album.id) : undefined,
+      name: (to, chosen) => finish(() => give(to, keys(chosen)),
+        (total) => `${total} tagged as “${to.name}”.`,
         (result) => { if (result.person) state.named(result.done, result.person); }),
       reject: (chosen) => finish(() => recognition.reject(album.id, person!.id, keys(chosen)),
         (total) => `${total} will not be suggested as “${person!.name}” again.`,

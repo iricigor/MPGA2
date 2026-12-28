@@ -18,9 +18,11 @@ import { createDropUpload } from "./drop-upload";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
 import { createFacePanel } from "./face-panel";
-import { personGone } from "./faces";
-import type { Person, PersonPhotos } from "./faces";
-import { facesView, mergeDialog, photoTotal, removalEffect, renameDialog } from "./faces-view";
+import { correctionLimit, personGone, samePerson } from "./faces";
+import type { ConnectedPerson, NewName, Offer, Person, PersonPhotos } from "./faces";
+import {
+  connectDialog, correctDialog, faceImage, facesView, mergeDialog, photoTotal, removalEffect, removeFromPhotosDialog, renameDialog, separateDialog,
+} from "./faces-view";
 import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { createGreeting } from "./greetings";
@@ -111,6 +113,12 @@ function viewHere(): View {
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? "" : "s"}`;
 
+/** Why somebody could not be corrected in a photo. */
+const reasonsNotChanged: Readonly<Record<string, string>> = {
+  untagged: "the person is not tagged there any more",
+  gone: "no longer in the album",
+};
+
 const joinDetails = (...details: string[]) =>
   details.filter(Boolean).join(" · ");
 
@@ -194,6 +202,7 @@ export function startGallery(
   let people: readonly Person[] = [];
   /** Whose photos are shown. Nobody, if the person is gone. */
   let person: PersonPhotos | undefined;
+  let personSelection: PhotoSelection & { personId: string } = { personId: "", active: false, ids: new Set(), promptDismissed: true };
   /** People were tagged in a photo while it was open. */
   let facesChanged = false;
   /** A month chosen in the sidebar while another page was open. */
@@ -377,7 +386,7 @@ export function startGallery(
     }
     if (next.name === "album" && next.photoId) openViewer(next.id, next.photoId);
     if (next.name === "face" && next.photoId) {
-      if (person && album && photosOfPerson(album).some(({ id }) => id === next.photoId)) openViewer(next.albumId, next.photoId, false, person);
+      if (person && album && photosOfPerson(album).some(({ id }) => id === next.photoId)) openPersonPhoto(album, person, next.photoId);
       else {
         view = { name: "face", albumId: next.albumId, personId: next.personId };
         history.replaceState(view, "", addressOfView(view));
@@ -424,12 +433,27 @@ export function startGallery(
         if (reason instanceof Error && reason.message === personGone) return undefined;
         throw reason;
       });
-      if (current === navigation) person = found;
+      // Somebody who left an album meanwhile sees the others.
+      await Promise.all((found?.connected?.people ?? []).filter(({ albumId }) => albumId !== next.albumId)
+        .map(({ albumId }) => loadAlbum(albumId)));
+      if (current !== navigation) return;
+      person = found;
+      if (personSelection.personId !== next.personId) {
+        personSelection = { personId: next.personId, active: false, ids: new Set(), promptDismissed: true };
+      }
     }
   }
 
-  const photosOfPerson = (album: Album): readonly Photo[] =>
-    album.photos.filter(({ id }) => person?.photoIds.includes(id));
+  /** The same human in each album that can be seen, that of the page first. */
+  const partsOf = (album: Album, of: PersonPhotos): readonly ConnectedPerson[] =>
+    of.connected?.people ?? [{ ...of, albumId: album.id, albumTitle: album.title, mayChange: mayEdit(album) }];
+
+  /** The photos of the person on the page, from all albums. */
+  const photosOfPerson = (album: Album, of = person): readonly FavoritePhoto[] => of ? partsOf(album, of).flatMap(({ albumId, photoIds }) => {
+    const source = store.album(albumId);
+    const wanted = new Set(photoIds);
+    return source ? source.photos.filter(({ id }) => wanted.has(id)).map((photo) => ({ ...photo, albumId, albumTitle: source.title })) : [];
+  }) : [];
 
   /** Whether the page lists photos of this album, which a change of a photo can affect. */
   const listsPhotosOf = (albumId: string) => (view.name === "album" || view.name === "face") && albumIdOf(view) === albumId;
@@ -585,7 +609,7 @@ export function startGallery(
     const album = store.album(albumIdOf(view));
     const member = album && album.role !== null ? album : undefined;
     const albums = memberAlbums();
-    const periods = member ? byPeriod(view.name === "face" ? photosOfPerson(member) : member.photos, (photo) => photoDate(photo, member))
+    const periods = member ? (view.name === "face" ? byPeriod(photosOfPerson(member), favoriteDate, false, "year") : byPeriod(member.photos, (photo) => photoDate(photo, member)))
       : view.name === "favorites" ? byPeriod(store.favorites(), favoriteDate)
       : view.name === "search" ? byPeriod(searchPage?.photos() ?? [], favoriteDate)
       : album ? [] : byPeriod(albums, albumDate, true);
@@ -601,6 +625,7 @@ export function startGallery(
       onCalendarPage: view.name === "calendar" && !view.albumId,
       albumId: member?.id ?? "",
       timeline: overviewPage?.timeline() ?? periods.map(({ key, items }) => ({ key, total: items.length })),
+      timelineByYear: view.name === "face",
     });
   }
 
@@ -1329,24 +1354,34 @@ export function startGallery(
       return;
     }
     const photos = photosOfPerson(album);
-    const dateOf = (photo: Photo) => photoDate(photo, album);
+    const dates = new Map(photos.map((photo) => [photo.id, favoriteDate(photo)]));
+    const dateOf = ({ id }: Photo) => dates.get(id);
+    const parts = partsOf(album, shown);
+    const title = shown.connected?.name ?? shown.name;
+    const albums = parts.filter(({ albumId }) => photos.some((photo) => photo.albumId === albumId)).map(({ albumTitle }) => albumTitle);
+    const otherNames = parts.filter(({ name }) => !samePerson(name, title)).map(({ name, albumTitle }) => `${name} in ${albumTitle}`);
+    const canConnect = Boolean(album.faces?.connect) && mayEdit(album);
+    const canCorrect = Boolean(album.faces?.connect) && parts.some(({ mayChange, photoCount }) => mayChange && photoCount > 0);
     const open = (photoId: string, slideshow = false) => {
       view = { name: "face", albumId: album.id, personId: shown.id, photoId };
       history.pushState(view, "", addressOfView(view));
-      openViewer(album.id, photoId, slideshow, shown);
+      openPersonPhoto(album, shown, photoId, slideshow);
     };
     const action = (label: string, onclick: () => void, danger = false) =>
       el("button", { type: "button", className: `button${danger ? " danger" : ""}`, onclick }, label);
     const header = [
       backButton("Faces", { name: "faces", albumId: album.id }),
-      pageHeader(shown.name, el("div", { className: "page-actions" },
+      pageHeader(title, el("div", { className: "page-actions" },
         ...slideshowButton(byPeriod(photos, dateOf), open),
-        ...(isAdmin(album) ? [
-          action("Rename", () => openDialog(renamePerson(album, shown))),
-          action("Merge", () => void askAboutPerson(album, shown.id, mergePerson)),
-          action("Delete", () => void askAboutPerson(album, shown.id, deletePerson), true),
-        ] : []))),
-      el("p", { className: "muted album-facts" }, joinDetails(photoTotal(photos.length), album.title)),
+        ...(isAdmin(album) ? [action("Rename", () => openDialog(renamePerson(album, shown)))] : []),
+        ...(isAdmin(album) || canConnect ? [action("Merge", () => void askAboutPerson(album, shown.id, mergePerson))] : []),
+        ...(canConnect ? [action("Connect with another album", () => void connectPerson(album, shown))] : []),
+        ...(canConnect && parts.length > 1 && parts.every(({ mayChange }) => mayChange)
+          ? [action("Not the same person", () => openDialog(separatePerson(album, shown)))] : []),
+        ...(isAdmin(album) ? [action("Delete", () => void askAboutPerson(album, shown.id, deletePerson), true)] : []))),
+      el("p", { className: "muted album-facts" }, joinDetails(photoTotal(photos.length),
+        albums.length > 3 ? count(albums.length, "album") : albums.join(", ") || album.title,
+        otherNames.length ? `Also ${otherNames.join(", ")}` : "")),
     ];
     if (!photos.length) {
       setContent(...header, el("p", { className: "empty-state" }, "All photos of this person are in the recycle bin."));
@@ -1356,7 +1391,12 @@ export function startGallery(
       photos,
       dateOf,
       canEdit: false,
-      selection: { active: false, ids: new Set(), promptDismissed: true },
+      byYear: true,
+      actions: canCorrect ? [
+        { label: "This is someone else", icon: "person", run: (ids) => void correctPerson(album, shown, ids) },
+        { label: "Remove from this person", icon: "close", run: (ids) => openDialog(removePerson(album, shown, ids)) },
+      ] : [],
+      selection: personSelection,
       load: thumbnails.add,
       onOpen: open,
       onChangeDate: () => {},
@@ -1372,8 +1412,10 @@ export function startGallery(
     const dialog = renameDialog(name, album.faces!.nameLength, async (changed) => {
       const renamed = await store.faces.rename(album.id, id, changed);
       recognition.forget();
+      // The answer does not say who is connected.
+      const shown = album.faces?.connect ? await store.faces.person(album.id, id).catch(() => renamed) : renamed;
       if (!isPersonPage(id)) return;
-      person = renamed;
+      person = shown;
       render();
       dialog.close();
       content.querySelector<HTMLElement>("h1")?.focus();
@@ -1424,6 +1466,131 @@ export function startGallery(
         await replacePerson(merged.id, dialog, { name: "face", albumId: album.id, personId: into.id }, `“${merged.name}” is now “${into.name}”.`);
       },
     });
+    return dialog;
+  }
+
+  /** Shows the page of a person again after a change that affects all of it. */
+  const reloadPerson = (album: Album, personId: string, dialog: HTMLDialogElement, message: string): Promise<void> => {
+    recognition.forget();
+    return replacePerson(personId, dialog, { name: "face", albumId: album.id, personId }, message);
+  };
+
+  /** Asks who of another album is the same human. */
+  async function connectPerson(album: Album, { id, name }: PersonPhotos): Promise<void> {
+    if (askingAboutPerson) return;
+    askingAboutPerson = true;
+    const current = navigation;
+    const isHere = () => current === navigation && isPersonPage(id);
+    try {
+      const offers = await store.faces.offers(album.id, id);
+      if (!isHere()) return;
+      if (!offers.length) {
+        announce("There is nobody to connect with in the other albums where you are a Contributor or an Admin.");
+        return;
+      }
+      const places = offers.flatMap(({ albumId, face }) => face ? [{ albumId, photoId: face.photoId }] : []);
+      const chunks = Array.from({ length: Math.ceil(places.length / 50) }, (_, index) => places.slice(50 * index, 50 * index + 50));
+      // The faces only help to choose.
+      const photos = await Promise.all(chunks.map((chunk) => store.openPhotos(chunk).catch(() => [])));
+      if (!isHere()) return;
+      const dialog = connectDialog({
+        name, albumTitle: album.title, offers, photos: photos.flat(), load: thumbnails.add,
+        connect: async (other) => {
+          await store.faces.join(album.id, id, other);
+          await reloadPerson(album, id, dialog, `“${name}” is now connected with “${other.name}” in ${other.albums.join(", ")}.`);
+        },
+      });
+      openDialog(dialog);
+    } catch (reason) {
+      if (isHere()) announce(reason instanceof Error ? reason.message : "The people of your other albums could not be loaded.", true);
+    } finally {
+      askingAboutPerson = false;
+    }
+  }
+
+  function separatePerson(album: Album, shown: PersonPhotos): HTMLDialogElement {
+    const dialog = separateDialog({
+      people: partsOf(album, shown),
+      imageOf: ({ albumId, face }) => faceImage(store.album(albumId)?.photos.find(({ id }) => id === face?.photoId), face?.area, thumbnails.add),
+      separate: async ({ albumId, id, name, albumTitle }) => {
+        await store.faces.separate(albumId, id);
+        await reloadPerson(album, shown.id, dialog, `“${name}” in “${albumTitle}” is no longer connected.`);
+      },
+    });
+    return dialog;
+  }
+
+  /** Takes a person off photos, or gives their faces to somebody else, one album after the other. */
+  async function changePhotos(
+    album: Album, shown: PersonPhotos, photoIds: readonly string[], dialog: HTMLDialogElement, to?: NewName,
+  ): Promise<void> {
+    const changed = new Set<string>();
+    const skipped = new Map<string, number>();
+    const skip = (reason: string, total = 1) => { skipped.set(reason, (skipped.get(reason) ?? 0) + total); };
+    const parts = partsOf(album, shown);
+    let failure: unknown;
+    for (const { albumId, id, albumTitle, mayChange, photoIds: own } of parts) {
+      const wanted = photoIds.filter((photoId) => own.includes(photoId));
+      if (wanted.length && !mayChange) {
+        skip(`you can't change people in “${albumTitle}”`, wanted.length);
+        continue;
+      }
+      // In their own album, the chosen person needs no connection.
+      const target = to?.join?.albumId === albumId ? { name: to.name } : to;
+      for (let index = 0; index < wanted.length; index += correctionLimit) {
+        try {
+          for (const { photoId, status, reason } of await store.faces.correct(albumId, id, wanted.slice(index, index + correctionLimit), target)) {
+            if (status === "changed") changed.add(photoId);
+            else skip(reasonsNotChanged[reason ?? ""] ?? "not possible");
+          }
+        } catch (reason) {
+          failure ??= reason;
+          skip((reason instanceof Error ? reason.message : "Please retry").replace(/\.$/, ""), wanted.length - index);
+          break;
+        }
+      }
+    }
+    // The question stays open, so that it can be answered again.
+    if (!changed.size && failure) throw failure;
+    const title = shown.connected?.name ?? shown.name;
+    const message = [
+      ...(changed.size ? [to ? `“${to.name}” replaced “${title}” in ${photoTotal(changed.size)}.`
+        : `“${title}” was removed from ${photoTotal(changed.size)}.`] : []),
+      ...[...skipped].map(([reason, total]) => `${photoTotal(total)} not changed: ${reason}.`),
+    ].join(" ");
+    recognition.forget();
+    personSelection = { personId: shown.id, active: false, ids: new Set(), promptDismissed: true };
+    // Somebody without photos is gone, but the same human may have a page in another album.
+    const next = parts.find((part) => part.photoIds.some((photoId) => !changed.has(photoId)));
+    await replacePerson(shown.id, dialog,
+      next ? { name: "face", albumId: next.albumId, personId: next.id } : { name: "faces", albumId: album.id }, message);
+  }
+
+  async function correctPerson(album: Album, shown: PersonPhotos, photoIds: readonly string[]): Promise<void> {
+    if (askingAboutPerson) return;
+    askingAboutPerson = true;
+    const current = navigation;
+    const affected = partsOf(album, shown).filter((part) => part.mayChange && part.photoIds.some((id) => photoIds.includes(id)));
+    try {
+      const people = await Promise.all(affected.map(({ albumId }) => store.faces.people(albumId).catch(() => [])));
+      if (current !== navigation || !isPersonPage(shown.id)) return;
+      const names = people.flatMap((all, index) => all.filter(({ id }) => id !== affected[index].id).map(({ name }) => name));
+      const offers = Promise.all(affected.map(({ albumId }) => store.faces.offers(albumId))).then((all) =>
+        [...new Map(all.flat().map((offer): [string, Offer] => [`${offer.albumId}/${offer.personId}`, offer])).values()]);
+      const dialog = correctDialog({
+        name: shown.connected?.name ?? shown.name, total: photoIds.length, nameLength: album.faces!.nameLength,
+        known: names.filter((name, index) => names.findIndex((other) => samePerson(other, name)) === index), offers,
+        save: (to) => changePhotos(album, shown, photoIds, dialog, to),
+      });
+      openDialog(dialog);
+    } finally {
+      askingAboutPerson = false;
+    }
+  }
+
+  function removePerson(album: Album, shown: PersonPhotos, photoIds: readonly string[]): HTMLDialogElement {
+    const dialog = removeFromPhotosDialog(shown.connected?.name ?? shown.name, photoIds.length,
+      () => changePhotos(album, shown, photoIds, dialog));
     return dialog;
   }
 
@@ -1619,9 +1786,27 @@ export function startGallery(
     },
   });
 
+  /** Opens a photo of a person's page. Among photos of several albums, it can be changed only in its album. */
+  function openPersonPhoto(album: Album, shown: PersonPhotos, photoId: string, slideshow = false): void {
+    if (photosOfPerson(album, shown).every(({ albumId }) => albumId === album.id)) {
+      openViewer(album.id, photoId, slideshow, shown);
+      return;
+    }
+    const name = shown.connected?.name ?? shown.name;
+    facesChanged = false;
+    openAcrossAlbums(photoId, slideshow, {
+      collection: `Photos of ${name}`,
+      person: name,
+      found: () => photosOfPerson(album, shown),
+      viewOf: (id) => ({ name: "face", albumId: album.id, personId: shown.id, photoId: id }),
+    });
+  }
+
   /** Opens a photo of a page that shows photos of several albums. */
-  function openAcrossAlbums(photoId: string, slideshow: boolean, { collection, found, viewOf }: {
+  function openAcrossAlbums(photoId: string, slideshow: boolean, { collection, person: name = "", found, viewOf }: {
     collection: string;
+    /** Whom all the photos show. */
+    person?: string;
     found: () => readonly FavoritePhoto[];
     viewOf: (photoId: string) => View;
   }): void {
@@ -1639,7 +1824,7 @@ export function startGallery(
       photos: current,
       photoId,
       collection,
-      albumTitle: ({ id }) => shown(id)?.albumTitle ?? "",
+      albumTitle: ({ id }) => joinDetails(name, shown(id)?.albumTitle ?? ""),
       dateOf: ({ id }) => {
         const photo = shown(id);
         return photo && favoriteDate(photo);
@@ -1652,6 +1837,7 @@ export function startGallery(
         photos = photos.map((candidate) => candidate.id === id ? { ...candidate, favorite } : candidate);
         searchPage?.markFavorite(id, favorite);
         overviewPage?.markFavorite(id, favorite);
+        if (name) photoGrid?.markFavorite(id, favorite);
       },
       onOpenAlbum: ({ id }) => {
         const photo = shown(id);
@@ -1689,8 +1875,8 @@ export function startGallery(
     facesChanged = false;
     const viewer = createPhotoViewer({
       photos,
-      collection: of && `Photos of ${of.name}`,
-      albumTitle: () => joinDetails(of?.name ?? "", store.album(albumId)?.title ?? ""),
+      collection: of && `Photos of ${of.connected?.name ?? of.name}`,
+      albumTitle: () => joinDetails(of?.connected?.name ?? of?.name ?? "", store.album(albumId)?.title ?? ""),
       dateOf: (photo) => {
         const album = store.album(albumId);
         return album && photoDate(photo, album);
@@ -1702,6 +1888,7 @@ export function startGallery(
         faces: store.faces,
         finder,
         albumId,
+        mayTag: canEdit,
         onOpenPerson: (personId) => {
           if (personId === of?.id) viewer.dialog.close();
           else navigate({ name: "face", albumId, personId });

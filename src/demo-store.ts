@@ -139,7 +139,7 @@ export function createDemoStore(signedInUser: Omit<User, "id">, renderEdit = ren
       landscape("#f0c9a0", "#ffe2ad", "#8c5a4a", "#6d7a3c", 1200, 800)), tags: ["Hills"] },
   ]);
   const autumnPhotos = store.album(autumn.id)!.photos.map(({ id }) => id);
-  // Names belong to one album: this Nora is not the one of the other album.
+  // The same name does not connect people of two albums. Somebody has to do that.
   store.addFaceSamples(autumn.id, autumnPhotos[1], [["Nora", null]]);
   store.setActivity(autumn.id, [
     { type: "photos-added", at: autumnUploads.nora, actor: nora, photoIds: autumnPhotos.slice(0, 2) },

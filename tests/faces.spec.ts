@@ -70,14 +70,14 @@ test("with a mouse, boxes are drawn, moved, resized, renamed and removed", async
   await expect(nameField(page)).toBeFocused();
   await expect(panel(page).locator(".tag-suggestion")).toHaveText(["Luka", "Nora", "Grandma Ida"]);
   await page.keyboard.type("no");
-  await expect(panel(page).locator(".tag-suggestion")).toHaveText(["Nora"]);
+  await expect(panel(page).locator(".tag-suggestion")).toHaveText(["Nora", "Nora, also in Autumn in Šarac"]);
   // Arrow keys belong to the text.
   await page.keyboard.press("ArrowLeft");
   await expect(page.locator(".viewer-caption")).toContainText("Way home.svg");
   await page.getByRole("button", { name: "Next photo" }).first().click();
   await expect(page.getByText("Save or cancel the person first.")).toBeVisible();
   await expect(page.locator(".viewer-caption")).toContainText("Way home.svg");
-  await panel(page).getByRole("button", { name: "Nora" }).click();
+  await panel(page).getByRole("button", { name: "Nora", exact: true }).click();
   await expect(names(page)).toHaveText(["Nora"]);
   await expect(draft(page)).toHaveCount(0);
 
@@ -291,13 +291,99 @@ test("an Admin renames, merges and deletes people, and going back finds the way"
   await expect(page.locator(".photo-button")).toHaveCount(6);
 });
 
+test("a person is connected across albums, shown on one page and separated again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openDemo(page);
+  await page.getByRole("button", { name: "Faces", exact: true }).click();
+  await cards(page).filter({ hasText: "Nora" }).click();
+  await expect(page.locator(".photo-button")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Not the same person" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Rename" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename person" });
+  await rename.getByLabel("Name").fill("Mum");
+  await rename.getByRole("button", { name: "Save" }).click();
+  await expect(heading(page)).toHaveText("Mum");
+
+  await page.getByRole("button", { name: "Connect with another album" }).click();
+  const connect = page.getByRole("dialog", { name: "Connect with another album" });
+  await connect.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(connect.getByText("Choose the other person first.")).toBeVisible();
+  await connect.getByLabel(/Nora/).check();
+  await connect.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(connect).toHaveCount(0);
+  await expect(page.locator(".gallery-status")).toHaveText("“Mum” is now connected with “Nora” in Autumn in Šarac.");
+  await expect(heading(page)).toHaveText("Mum");
+  await expect(page.locator(".photo-button")).toHaveCount(4);
+  await expect(page.locator(".album-facts")).toContainText("4 photos · Sample weekend, Autumn in Šarac");
+  await expect(page.locator(".album-facts")).toContainText("Also Nora in Autumn in Šarac");
+  const timeline = page.locator(".gallery-nav [data-nav^=period-] .nav-label");
+  await expect(timeline.first()).toHaveText(/^\d{4}$/);
+  await expect(timeline).toHaveText(await page.locator(".photo-period h2").allTextContents());
+
+  await page.getByRole("button", { name: "Chestnut woods.svg" }).click();
+  await expect(page.locator(".viewer-caption")).toContainText("Autumn in Šarac");
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toHaveCount(0);
+  await expect(heading(page)).toHaveText("Mum");
+
+  await page.getByRole("button", { name: "Not the same person" }).click();
+  await page.getByRole("dialog", { name: "Not the same person" }).getByRole("button", { name: "Separate" }).click();
+  await expect(page.locator(".photo-button")).toHaveCount(3);
+  await expect(page.locator(".album-facts")).toHaveText("3 photos · Sample weekend");
+});
+
+test("wrong photos are given to somebody else or taken off a person together", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openDemo(page);
+  await page.getByRole("button", { name: "Faces", exact: true }).click();
+  await cards(page).filter({ hasText: "Nora" }).click();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.locator(".photo-button").first().click();
+  await page.getByRole("button", { name: "This is someone else" }).click();
+  const correct = page.getByRole("dialog", { name: "This is someone else" });
+  await correct.getByLabel("Name").fill("Mira");
+  await correct.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".gallery-status")).toContainText("“Mira” replaced “Nora” in 1 photo.");
+  await expect(page.locator(".photo-button")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.locator(".photo-button").nth(0).click();
+  await page.locator(".photo-button").nth(1).click();
+  await page.getByRole("button", { name: "Remove from this person" }).click();
+  await page.getByRole("dialog", { name: "Remove from this person" }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator(".gallery-status")).toContainText("“Nora” was removed from 2 photos.");
+  await expect(cards(page)).toHaveText([/Luka/, /Grandma Ida/, /Mira/]);
+  await page.getByRole("button", { name: "Photos", exact: true }).click();
+  await expect(page.locator(".photo-button")).toHaveCount(6);
+});
+
+test("tagging with an offer connects the person, and typing the same name does not", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openDemo(page);
+  await page.getByRole("button", { name: "Way home.svg" }).click();
+  await panel(page).getByRole("button", { name: "Tag people" }).click();
+  await nameField(page).fill("Nora");
+  await page.keyboard.press("Enter");
+  await expect(names(page)).toHaveText(["Nora (no box)"]);
+  await names(page).click();
+  await panel(page).getByRole("button", { name: "Remove tag" }).click();
+  await panel(page).getByRole("button", { name: "Add a box" }).click();
+  await nameField(page).fill("no");
+  await panel(page).getByRole("button", { name: "Nora, also in Autumn in Šarac" }).click();
+  await expect(names(page)).toHaveText(["Nora"]);
+  await panel(page).getByRole("button", { name: "Done" }).click();
+  await names(page).click();
+  await expect(heading(page)).toHaveText("Nora");
+  await expect(page.locator(".album-facts")).toHaveText("5 photos · Sample weekend, Autumn in Šarac");
+});
+
 type Tag = { id: string; person: { id: string; name: string }; area: object | null };
 
 /** A small service with one album of one photo. */
-async function openService(page: Page, { modern = true, canDescribe = true, role = "Contributor" } = {}) {
+async function openService(page: Page, { modern = true, canDescribe = true, role = "Contributor", connect = false } = {}) {
   const service = { tags: [] as Tag[], posts: [] as string[], loseAnswer: false, refuse: "", gone: false };
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role, photoCount: 1, coverPhotoId: "a", etag: "v1",
-    ...(modern && { faces: { nameLength: 80 } }) };
+    ...(modern && { faces: { nameLength: 80, ...(connect && { connect }) } }) };
   await page.route("**/api/albums**", async (route) => {
     const { pathname } = new URL(route.request().url());
     const method = route.request().method();
@@ -305,6 +391,11 @@ async function openService(page: Page, { modern = true, canDescribe = true, role
     const everybody = [...new Map(service.tags.map(({ person }) => [person.id, person])).values()]
       .map((person) => ({ ...person, photoCount: 1, face: { photoId: "a", area: service.tags.find((tag) => tag.person.id === person.id)!.area }, photoIds: ["a"] }));
     if (pathname.endsWith("/faces")) return json({ items: everybody });
+    if (pathname.endsWith("/people")) return json({ items: [] });
+    if (pathname.endsWith("/correct")) {
+      const { photoIds } = route.request().postDataJSON();
+      return json({ items: photoIds.map((photoId: string) => ({ photoId, status: "skipped", reason: "untagged" })), album });
+    }
     if (pathname.includes("/faces/")) {
       const person = !service.gone && everybody.find(({ id }) => pathname.endsWith(`/${id}`));
       return person ? json(person) : json({ error: "This person is no longer in the album." }, 404);
@@ -385,6 +476,25 @@ test("a Reader sees names and boxes but cannot change them, and a person who is 
   service.gone = true;
   await cards(page).click();
   await expect(heading(page)).toHaveText("Person not found");
+});
+
+test("a Contributor corrects every photo but cannot rename or delete, and is told what did not change", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const service = await openService(page, { canDescribe: false, connect: true });
+  service.tags.push({ id: "t1", person: { id: "eva", name: "Eva" }, area: null });
+  await page.getByAltText("Lake.jpg").click();
+  await expect(panel(page).getByRole("button", { name: "Tag people" })).toBeVisible();
+  await names(page).click();
+  await expect(heading(page)).toHaveText("Eva");
+  await expect(page.getByRole("button", { name: /^(Merge|Connect with another album)$/ })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /^(Rename|Delete|Not the same person)$/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Connect with another album" }).click();
+  await expect(page.locator(".gallery-status")).toContainText("There is nobody to connect with");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.locator(".photo-button").click();
+  await page.getByRole("button", { name: "Remove from this person" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator(".gallery-status")).toHaveText("1 photo not changed: the person is not tagged there any more.");
 });
 
 test("an older service shows neither faces nor tags", async ({ page }) => {

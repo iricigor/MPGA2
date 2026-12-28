@@ -87,6 +87,10 @@
   min-height: 56px;
 }
 
+.merge-people .choice[hidden] {
+  display: none;
+}
+
 .merge-people .face-image {
   flex: none;
   width: 40px;

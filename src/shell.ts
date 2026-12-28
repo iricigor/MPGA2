@@ -25,6 +25,8 @@ interface ShellState {
   readonly albumId: string;
   /** Months of the open album, or of all albums elsewhere, in the order they are shown. */
   readonly timeline: readonly TimelineEntry[];
+  /** The timeline has an entry for each year instead of each month. */
+  readonly timelineByYear?: boolean;
 }
 
 /**
@@ -161,7 +163,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
   }
 
   function periodButton({ key, total: items }: TimelineEntry): HTMLElement {
-    const label = !key ? "No date yet" : key.length < 7 ? "Month not known" : formatMonth(key);
+    const label = !key ? "No date yet" : state.timelineByYear ? key : key.length < 7 ? "Month not known" : formatMonth(key);
     const button = el("button", {
       type: "button", className: "nav-item", onclick: () => choose(() => onPeriod(key)),
     }, el("span", { className: "nav-label" }, label), el("span", { className: "nav-count" }, String(items)));
@@ -179,7 +181,7 @@ export function createShell(container: HTMLElement, { main, foot, storageButton,
     }
     const current = period.slice(0, 4) || [...years.keys()][0];
     timeline.replaceChildren(el("h2", {}, "Timeline"), ...[...years].map(([year, entries]) => {
-      if (!year) return periodButton(entries[0]);
+      if (!year || state.timelineByYear) return periodButton(entries[0]);
       const choice = `${state.albumId}/${year}`;
       const summary = el("summary", { onclick: () => { yearChoices.set(choice, !details.open); } }, year);
       summary.dataset.nav = `year-${year}`;

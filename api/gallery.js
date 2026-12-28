@@ -457,7 +457,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
     } else if (resource === "faces" || resource === "face-tags") {
       return require("./faces").faceRoute(request, identity,
-        { table, get, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
+        { table, get, access, guard, readyPhoto, findPhoto, liveAlbum, memberFor, body, albumDto });
+    } else if (resource === "people") {
+      return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (resource === "recognition") {
       return require("./recognition").recognitionRoute(request, identity,
         { table, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });

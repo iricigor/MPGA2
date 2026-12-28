@@ -2,9 +2,9 @@ import { el } from "./dom";
 import { areaBetween, moveArea, resizeArea, roundArea, sameArea, shownRectangle } from "./face-areas";
 import type { Corner, FaceArea, Point, Size } from "./face-areas";
 import { samePerson, smallestSide, tidyName } from "./faces";
-import type { FaceOptions, FaceTag, PersonName, PhotoFaces } from "./faces";
+import type { FaceOptions, FaceTag, Offer, PersonName, PhotoFaces } from "./faces";
 import { isEdited } from "./faces-api";
-import { faceImage } from "./faces-view";
+import { faceImage, fittingOffers, offerText } from "./faces-view";
 import { field, submitForm } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -39,6 +39,8 @@ interface FacePanelOptions {
   /** Only for those who may use recognition in this album. */
   finder?: FaceFinder;
   albumId: string;
+  /** Whether the viewer may tag people in every photo. Older services decide it for each photo. */
+  mayTag: boolean;
   /** Leads to the photos of a person. */
   onOpenPerson: (personId: string) => void;
   /** Called when somebody was tagged, renamed or removed in a photo. */
@@ -78,7 +80,7 @@ function placeBox(box: HTMLElement, area: FaceArea): void {
  * photo when somebody asks for them, and the editor for those who may tag. Nothing is loaded before
  * the first call of `show`.
  */
-export function createFacePanel({ options, faces, finder, albumId, onOpenPerson, onChange }: FacePanelOptions) {
+export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpenPerson, onChange }: FacePanelOptions) {
   let photo: Photo | undefined;
   let tags: readonly FaceTag[] = [];
   let open: readonly OpenFace[] = [];
@@ -93,6 +95,9 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
   let attempt = { key: "", requestId: "" };
   /** Names of the album, most used first. */
   let known: readonly string[] = [];
+  /** People of other albums who can be connected with somebody tagged here. */
+  let offers: readonly Offer[] = [];
+  const isEditable = (candidate: Photo | undefined) => Boolean(candidate && (options.connect ? mayTag : candidate.canDescribe));
   let mayLeave = () => true;
   let move = (_step: number) => {};
   let refresh = () => {};
@@ -400,10 +405,13 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
     const own = draft?.tag?.person.name;
     // Drawing a box around somebody who is only mentioned completes that tag.
     const present = tags.filter(({ area }) => area || !draft?.area).map(({ person }) => person.name);
-    suggestions.replaceChildren(...suggestTags(known, own ? [...present, own] : present, input.value === own ? "" : input.value)
+    const typed = input.value === own ? "" : input.value;
+    suggestions.replaceChildren(...suggestTags(known, own ? [...present, own] : present, typed)
       .map((name) => el("button", {
         type: "button", className: "tag-suggestion", onclick: () => { if (!saving) { input.value = name; void save(); } },
-      }, name)));
+      }, name)), ...fittingOffers(offers, typed).map((offer) => el("button", {
+      type: "button", className: "tag-suggestion", onclick: () => { if (!saving) { input.value = offer.name; void save(offer); } },
+    }, offerText(offer))));
     suggestions.hidden = !suggestions.childElementCount;
     // The names take room from the photo.
     layOut();
@@ -440,7 +448,7 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
   }
 
   function start(found?: OpenFace): void {
-    if (!photo?.canDescribe) return;
+    if (!isEditable(photo)) return;
     startDraft(undefined, found);
     if (found) {
       input.focus();
@@ -474,7 +482,15 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
     return false;
   }
 
+  async function loadOffers(): Promise<void> {
+    if (!options.connect) return;
+    // Without an answer, names can still be typed.
+    offers = await faces.offers(albumId).catch(() => []);
+    if (draft) suggest();
+  }
+
   async function loadKnown(): Promise<void> {
+    void loadOffers();
     try {
       const people = await faces.people(albumId);
       known = people.map(({ name }) => name);
@@ -586,24 +602,27 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
         answer("Change", `Change ${person.name} to another name`, () => { if (mayLeave()) start(face); })));
   }
 
-  async function save(): Promise<void> {
+  /** With an offer, the person here is also connected with that one of another album. */
+  async function save(offer?: Offer): Promise<void> {
     if (!draft) return;
     const { tag } = draft;
     const name = tidyName(input.value);
     const area = draft.area && roundArea(draft.area);
     const editVersion = photo?.editVersion;
+    const join = offer && { albumId: offer.albumId, personId: offer.personId };
     const saved = await change((photoId) => {
       if (!name) throw new ValidationError("name", "Enter a name.");
       if (tag) {
-        return changed() ? faces.changeTag(albumId, photoId, tag.id, {
-          ...(name !== tag.person.name && { name }), ...(area && !sameArea(area, tag.area) && { area, editVersion }),
+        return join || changed() ? faces.changeTag(albumId, photoId, tag.id, {
+          ...((join || name !== tag.person.name) && { name }), ...(join && { join }), ...(area && !sameArea(area, tag.area) && { area, editVersion }),
         }) : Promise.resolve(tags);
       }
       // Trying again after a lost answer does not tag the person twice.
-      const key = JSON.stringify([photoId, name, area]);
+      const key = JSON.stringify([photoId, name, area, join]);
       if (attempt.key !== key) attempt = { key, requestId: crypto.randomUUID() };
-      return faces.addTag(albumId, photoId, name, area, attempt.requestId, editVersion);
+      return faces.addTag(albumId, photoId, name, area, attempt.requestId, editVersion, join);
     });
+    if (join) void loadOffers();
     if (!saved) return;
     attempt = { key: "", requestId: "" };
     announce(tag ? `${name} saved.` : `${name} added.`);
@@ -617,7 +636,7 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
   // Everything
 
   function render(): void {
-    const editable = Boolean(photo?.canDescribe && loaded);
+    const editable = isEditable(photo) && loaded;
     open = editable && finder && photo ? finder.open(photo) : [];
     const suggested = open.flatMap((face) => face.person ? [{ face, person: face.person }] : []);
     guesses.hidden = !suggested.length;
@@ -707,7 +726,7 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
       loaded = false;
       ++reads;
       problem.replaceChildren();
-      if (draft && next?.canDescribe) startDraft();
+      if (draft && isEditable(next)) startDraft();
       else {
         const hadFocus = editor.contains(document.activeElement);
         draft = undefined;
