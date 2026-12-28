@@ -85,7 +85,6 @@ class KnownFaces(
     var problem by mutableStateOf<Problem?>(null)
         private set
     val isLoaded get() = data != null
-    val isGrouped get() = groups != null
     val hasPhotos get() = data?.photos.orEmpty().isNotEmpty()
 
     private var reading: Job? = null
