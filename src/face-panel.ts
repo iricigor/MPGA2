@@ -405,6 +405,8 @@ export function createFacePanel({ options, faces, finder, albumId, onOpenPerson,
         type: "button", className: "tag-suggestion", onclick: () => { if (!saving) { input.value = name; void save(); } },
       }, name)));
     suggestions.hidden = !suggestions.childElementCount;
+    // The names take room from the photo.
+    layOut();
   }
 
   /** Makes room for the next person, or opens the tag of somebody or a face without a name. */
