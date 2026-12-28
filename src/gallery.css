@@ -1273,6 +1273,12 @@ progress {
   forced-color-adjust: none;
 }
 
+/* Without a link yet, a photo would be shown as a broken one. */
+.photo-button img:not([src]),
+.viewer-image:not([src]) {
+  opacity: 0;
+}
+
 .photo-button:hover img {
   filter: brightness(1.08);
 }

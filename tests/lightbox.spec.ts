@@ -147,30 +147,32 @@ test("no photo shows its name while it is loading, but screen readers get it", a
   const service = await signIn(page);
   let release = () => {};
   service.links = new Promise((resolve) => { release = resolve; });
-  /** Whether the text that the browser puts in place of an image can be seen. */
-  const showsName = async (image: Locator, around: Locator) => {
-    const seen = await around.screenshot({ animations: "disabled" });
-    const name = await image.evaluate((element: HTMLImageElement) => { const { alt } = element; element.alt = ""; return alt; });
-    expect(name).not.toBe("");
-    const nameless = await around.screenshot({ animations: "disabled" });
-    await image.evaluate((element: HTMLImageElement, alt) => { element.alt = alt; }, name);
-    return !seen.equals(nameless);
+  /** Whether the browser puts the name, or the icon of a broken image, at the top of the place of an image. */
+  const isDrawn = async (image: Locator) => {
+    const { x, y, width } = (await image.boundingBox())!;
+    const top = { animations: "disabled", clip: { x, y, width: Math.min(width, 300), height: 30 } } as const;
+    const seen = await page.screenshot(top);
+    await image.evaluate((element) => { element.style.visibility = "hidden"; });
+    const without = await page.screenshot(top);
+    await image.evaluate((element) => { element.style.visibility = ""; });
+    return !seen.equals(without);
   };
-  const stage = page.locator(".viewer-stage");
   const placeholder = page.locator(".viewer-loading");
 
   await page.goto(`${origin}/albums/one`);
   await expect(page.getByRole("img", { name: "first.jpg" })).toBeVisible();
-  expect(await showsName(thumbnail(page, "first").locator("img"), thumbnail(page, "first"))).toBe(false);
+  expect(await isDrawn(thumbnail(page, "first").locator("img"))).toBe(false);
 
   await thumbnail(page, "first").click();
   await expect(page.locator("dialog.viewer").getByRole("img", { name: "first.jpg" })).toBeVisible();
   await expect(placeholder).toBeVisible();
-  expect(await showsName(photo(page), stage)).toBe(false);
+  expect(await isDrawn(photo(page))).toBe(false);
 
+  // Without it, the slideshow only shows photos that are loaded.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator("dialog.viewer").getByRole("button", { name: "Slideshow" }).click();
   await expect(placeholder).toBeVisible();
-  expect(await showsName(photo(page), stage)).toBe(false);
+  expect(await isDrawn(photo(page))).toBe(false);
 
   release();
   await expect.poll(() => isShown(page)).toBe(true);
