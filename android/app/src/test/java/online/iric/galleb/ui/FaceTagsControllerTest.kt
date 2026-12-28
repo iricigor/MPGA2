@@ -368,6 +368,8 @@ class FaceTagsControllerTest {
         override suspend fun offers(albumId: String, personId: String?) = offers
         override suspend fun join(albumId: String, personId: String, other: PersonPlace) = error("Not used")
         override suspend fun separate(albumId: String, personId: String) = error("Not used")
+        override suspend fun everybody() = error("Not used")
+        override suspend fun different(albumId: String, personId: String, other: PersonPlace) = error("Not used")
         override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?) = error("Not used")
     }
 }

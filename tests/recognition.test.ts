@@ -6,6 +6,7 @@ import { createDemoStore } from "../src/demo-store.ts";
 import { roundArea } from "../src/face-areas.ts";
 import type { FaceArea } from "../src/face-areas.ts";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
+import { compareAlbums } from "../src/recognition/across.ts";
 import { groupFaces, matchTags, suggestPeople } from "../src/recognition/match.ts";
 import { checkAnswer, checkInput, recognitionVersion } from "../src/recognition/models.ts";
 import { faceArea, faceSide, findFaces, readFace, toFaceData } from "../src/recognition/pipeline.ts";
@@ -61,6 +62,21 @@ test("faces are named, suggested and grouped as in the common example", async ()
   assert.deepEqual(Object.fromEntries(suggestions), expected.matching.suggestions);
   const groups = await groupFaces(everyFace.filter(({ face }: any) => !face.personId && !suggestions.has(face.id)));
   assert.deepEqual(groups.map((group) => group.map(({ face }) => face.id)), expected.matching.groups);
+});
+
+test("people of several albums are compared as in the common example", () => {
+  const { photos, across } = read("matching.json");
+  const known = new Map(photos.flatMap(({ faces }: any) => faces.map((face: any) => [face.id, { ...face, data: decodeFaceData(face.data) }])));
+  const { questions, suggestions } = compareAlbums({
+    albumId: across.albumId, names: across.names, everybody: across,
+    photos: new Map(Object.entries(across.photos).map(([albumId, list]: any) =>
+      [albumId, list.map((photo: any) => ({ ...photo, faces: photo.faces.map((face: any) => ({ ...known.get(face.id)!, ...face })) }))])),
+    suggested: new Set(across.suggested),
+    later: new Set(across.later.map((pair: string[]) => pair.toSorted().join(" "))),
+  });
+  const position = (human: any) => across.humans.indexOf(human);
+  assert.deepEqual(questions.map(({ own, other, byName }) => ({ own: position(own), other: position(other), byName })), expected.across.questions);
+  assert.deepEqual(Object.fromEntries([...suggestions].map(([face, human]) => [face, position(human)])), expected.across.suggestions);
 });
 
 /** Face data that is only similar to other data with the same seed. */

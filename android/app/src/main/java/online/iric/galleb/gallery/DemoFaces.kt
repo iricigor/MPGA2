@@ -44,12 +44,16 @@ class DemoFaces(
 
     private var people = emptyList<StoredPerson>()
 
+    /** People who are not the same human, by ID. */
+    private var different = emptySet<Set<String>>()
+
     /** People exist only through their tags. */
     private var tags = emptyList<StoredTag>()
         set(value) {
             field = value
             val tagged = value.map { it.personId }.toSet()
             people = people.filter { it.id in tagged }
+            different = different.filter { pair -> tagged.containsAll(pair) }.toSet()
         }
 
     override suspend fun people(albumId: String): List<Person> {
@@ -79,6 +83,7 @@ class DemoFaces(
         val connected = groupOf(person).drop(1)
         if (connected.isNotEmpty() && person.sharedId != target.sharedId) connect(groupOf(target), connected)
         follower?.merged(person.id, target.id)
+        different = different.map { pair -> pair.map { if (it == person.id) target.id else it }.toSet() }.filter { it.size == 2 }.toSet()
         tags = tags.map { if (it.personId == person.id) it.copy(personId = target.id) else it }
         return describe(target)
     }
@@ -164,8 +169,28 @@ class DemoFaces(
         val group = groupOf(find(albumId, personId))
         // Two people who are separated leave nobody to be connected with.
         val separated = if (group.size <= 2) group else group.take(1)
+        // Otherwise they would be suggested again at once.
+        different = different + group.drop(1).map { setOf(group.first().id, it.id) }
         people = people.map { if (it in separated) it.copy(sharedId = null) else it }
         return describeConnected(find(albumId, personId))
+    }
+
+    override suspend fun everybody(): Everybody {
+        val groups = people.filter { it.isLive }.map(::groupOf).distinctBy { group -> group.map { it.id }.toSet() }
+        val listed = groups.map { group ->
+            group to group.map { person ->
+                describe(person).run { HumanPerson(person.albumId, titleOf(person).orEmpty(), id, name, photoCount, face) }
+            }.filter { it.photoCount > 0 }
+        }.filter { (_, shown) -> shown.isNotEmpty() }
+        fun position(personId: String) = listed.indexOfFirst { (group) -> group.any { it.id == personId } }
+        return Everybody(
+            humans = listed.map { (group, shown) -> Human(group.map { it.albumId }, shown) },
+            different = different.map { it.map(::position) }.filter { (a, b) -> a >= 0 && b >= 0 && a != b },
+        )
+    }
+
+    override suspend fun different(albumId: String, personId: String, other: PersonPlace) {
+        different = different + setOf(setOf(find(albumId, personId).id, find(other.albumId, other.personId).id))
     }
 
     override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?): List<Correction> {
@@ -348,6 +373,6 @@ class DemoFaces(
 
     companion object {
         /** The same as in the gallery service. */
-        val RULES = FaceRules(nameLength = 80, connect = true)
+        val RULES = FaceRules(nameLength = 80, connect = true, compare = true)
     }
 }

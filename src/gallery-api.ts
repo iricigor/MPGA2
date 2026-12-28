@@ -198,7 +198,7 @@ export function createApiStore(
       // The start page must not go on showing what this may have changed.
       if (method !== "GET" && path !== "/overview") overview.forget();
     });
-    if (response.status === 204 && method === "DELETE") return undefined;
+    if (response.status === 204 && method !== "GET") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
       if (!response.ok) throw new GalleryApiError(response.status, `Gallery request failed (${response.status}).`);
       invalid();

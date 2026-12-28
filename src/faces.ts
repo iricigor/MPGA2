@@ -10,6 +10,8 @@ export interface FaceOptions {
   readonly nameLength: number;
   /** People can be connected across albums, and Contributors can change them in every photo. Older services lack this. */
   readonly connect?: boolean;
+  /** The service lists people of all albums and remembers who is not the same person, which suggestions across albums need. */
+  readonly compare?: boolean;
 }
 
 /** Somebody in the photos of one album. This is only a name: it has nothing to do with members and accounts. */
@@ -61,6 +63,26 @@ export interface Offer extends PersonPlace {
   readonly face: Person["face"];
 }
 
+/** Somebody in one of several albums. */
+export interface HumanPerson extends Person {
+  readonly albumId: string;
+  readonly albumTitle: string;
+}
+
+/** The same human in all albums, for viewers who may connect them with others. */
+export interface Human {
+  /** Includes albums where all their photos are in the recycle bin. */
+  readonly albumIds: readonly string[];
+  /** Those with photos on show, at least one. */
+  readonly people: readonly HumanPerson[];
+}
+
+export interface Everybody {
+  readonly humans: readonly Human[];
+  /** Who is not the same person, according to somebody; positions in `humans`. */
+  readonly different: readonly (readonly [number, number])[];
+}
+
 /** What became of a photo when several were corrected. */
 export interface Correction {
   readonly photoId: string;
@@ -109,11 +131,15 @@ export interface PhotoFaces {
   separate(albumId: string, personId: string): Promise<PersonPhotos>;
   /** People of other albums who can be connected with this person, or with somebody who gets tagged here. */
   offers(albumId: string, personId?: string): Promise<readonly Offer[]>;
+  /** Everybody whom the viewer may connect with others, from all albums. */
+  everybody(): Promise<Everybody>;
+  /** Remembers that two people are not the same human, so that nobody is asked again. They can still be connected. */
+  different(albumId: string, personId: string, other: PersonPlace): Promise<void>;
   /** Takes the person off up to 50 photos, or gives their faces to somebody else. */
   correct(albumId: string, personId: string, photoIds: readonly string[], to?: NewName): Promise<readonly Correction[]>;
 }
 
-export const faceOptions: FaceOptions = { nameLength: 80, connect: true };
+export const faceOptions: FaceOptions = { nameLength: 80, connect: true, compare: true };
 
 /** How many photos one correction can have. */
 export const correctionLimit = 50;
@@ -125,7 +151,7 @@ export const personGone = "This person is no longer in the album.";
 
 export const tidyName = (name: string): string => name.normalize("NFC").replace(/\s+/g, " ").trim();
 /** The same name in another case or with other spaces is the same person. */
-const nameKey = (name: string): string => tidyName(name).toLowerCase();
+export const nameKey = (name: string): string => tidyName(name).toLowerCase();
 export const samePerson = (a: string, b: string): boolean => nameKey(a) === nameKey(b);
 
 interface StoredTag {
@@ -151,6 +177,8 @@ export function createFaces(album: (id: string) => Album, changes?: NameChanges)
   type StoredPerson = PersonName & { readonly albumId: string; readonly sharedId?: string };
   let people: readonly StoredPerson[] = [];
   let tags: readonly StoredTag[] = [];
+  /** People who are not the same human, by ID. */
+  let different: readonly (readonly [string, string])[] = [];
 
   function cleanName(name: string): string {
     const clean = tidyName(name);
@@ -185,6 +213,7 @@ export function createFaces(album: (id: string) => Album, changes?: NameChanges)
   function setTags(changed: readonly StoredTag[]): void {
     tags = changed;
     people = people.filter(({ id }) => tags.some(({ personId }) => personId === id));
+    different = different.filter((pair) => pair.every((id) => people.some((person) => person.id === id)));
   }
 
   /** A person marked with an area needs no second mention without one. */
@@ -314,6 +343,8 @@ export function createFaces(album: (id: string) => Album, changes?: NameChanges)
       const [, ...connected] = groupOf(person);
       if (connected.length && person.sharedId !== target.sharedId) connect(groupOf(target), connected);
       changes?.merged(person.id, target.id);
+      different = different.map(([a, b]) => [a === person.id ? target.id : a, b === person.id ? target.id : b] as const)
+        .filter(([a, b]) => a !== b);
       setTags(tags.map((tag) => tag.personId === person.id ? { ...tag, personId: target.id } : tag));
       return describe(target);
     },
@@ -358,6 +389,8 @@ export function createFaces(album: (id: string) => Album, changes?: NameChanges)
     async separate(albumId, personId) {
       const [person, ...others] = groupOf(requirePerson(albumId, personId));
       const separated = others.length < 2 ? [person, ...others] : [person];
+      // Otherwise they would be suggested again at once.
+      different = [...different, ...others.map(({ id }) => [person.id, id] as const)];
       people = people.map((candidate) => {
         if (!separated.some(({ id }) => id === candidate.id)) return candidate;
         const { sharedId: _, ...rest } = candidate;
@@ -384,6 +417,24 @@ export function createFaces(album: (id: string) => Album, changes?: NameChanges)
           : { albumId: person.albumId, personId: person.id, name: person.name, albums: [title], face: describe(person).face });
       }
       return [...offers.values()].sort((a, b) => a.name.localeCompare(b.name) || a.albums[0].localeCompare(b.albums[0]));
+    },
+    async everybody() {
+      const groups: (readonly StoredPerson[])[] = [];
+      for (const person of people) {
+        if (liveAlbum(person.albumId) && !groups.some((group) => group.some(({ id }) => id === person.id))) groups.push(groupOf(person));
+      }
+      const listed = groups.map((group) => ({ group, shown: group.map((person): HumanPerson => {
+        const { photoIds: _, ...rest } = describe(person);
+        return { ...rest, albumId: person.albumId, albumTitle: album(person.albumId).title };
+      }).filter(({ photoCount }) => photoCount) })).filter(({ shown }) => shown.length);
+      const position = (personId: string) => listed.findIndex(({ group }) => group.some(({ id }) => id === personId));
+      return {
+        humans: listed.map(({ group, shown }) => ({ albumIds: group.map(({ albumId }) => albumId), people: shown })),
+        different: different.map(([a, b]) => [position(a), position(b)] as const).filter(([a, b]) => a >= 0 && b >= 0 && a !== b),
+      };
+    },
+    async different(albumId, personId, other) {
+      different = [...different, [requirePerson(albumId, personId).id, requirePerson(other.albumId, other.personId).id]];
     },
     async correct(albumId, personId, photoIds, to) {
       const person = requirePerson(albumId, personId);
