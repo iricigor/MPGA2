@@ -228,7 +228,7 @@ private fun AlbumRow(own: OwnAlbum, images: ImageLoader, attempt: Int, onOpen: (
     ) {
         Cover(own, images, attempt, Modifier.size(88.dp, 66.dp), isSmall = true)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Text(own.album.title, fontWeight = FontWeight.SemiBold)
+            AlbumTitle(own)
             val facts = joinFacts(own.dateLabel, own.details.location)
             if (facts.isNotEmpty()) MutedText(facts)
             MutedText(joinFacts(photoCount(own.details.photoCount), own.details.role.label()))
@@ -256,10 +256,18 @@ private fun AlbumTile(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Cover(own, images, attempt, Modifier.fillMaxWidth().aspectRatio(if (isWide) 16f / 9 else 4f / 3))
-        Text(own.album.title, Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)
+        AlbumTitle(own, Modifier.padding(top = 6.dp))
         val facts = joinFacts(own.dateLabel, own.details.location)
         if (facts.isNotEmpty()) MutedText(facts)
         MutedText(photoCount(own.details.photoCount))
+    }
+}
+
+@Composable
+private fun AlbumTitle(own: OwnAlbum, modifier: Modifier = Modifier) {
+    Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(own.album.title, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold)
+        if (own.details.newActivity) ActivityMark()
     }
 }
 

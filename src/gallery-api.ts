@@ -1,8 +1,10 @@
+import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import { ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
+import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -41,14 +43,53 @@ function datesFrom(value: ObjectValue): PhotoDates {
     captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
   };
 }
+const picture = (value: unknown): string | undefined =>
+  typeof value === "string" && value.startsWith("https://") ? value : undefined;
 function uploaderFrom(value: unknown): Uploader | undefined {
   if (!object(value)) return undefined;
   const id = optional(value.id);
   const name = optional(value.name);
-  const imageUrl = optional(value.imageUrl);
-  return id && name ? {
-    id, name, isSelf: value.isSelf === true, imageUrl: imageUrl?.startsWith("https://") ? imageUrl : undefined,
-  } : undefined;
+  return id && name ? { id, name, isSelf: value.isSelf === true, imageUrl: picture(value.imageUrl) } : undefined;
+}
+/** People of the activity can be nameless, for example when their account is gone. */
+function personFrom(value: unknown): Uploader {
+  if (!object(value)) invalid();
+  return { id: string(value.id), name: string(value.name), isSelf: value.isSelf === true, imageUrl: picture(value.imageUrl) };
+}
+function activityFrom(value: unknown): ActivityEntry {
+  if (!object(value) || Number.isNaN(Date.parse(string(value.at)))) invalid();
+  const role = (item: unknown) => roleValue(item) ? item : undefined;
+  return {
+    id: string(value.id), type: string(value.type), at: string(value.at), actor: personFrom(value.actor),
+    person: value.person === undefined ? undefined : personFrom(value.person), count: pixels(value.count),
+    photoIds: Array.isArray(value.photoIds) ? value.photoIds.map(string) : undefined,
+    role: role(value.role), previousRole: role(value.previousRole), invited: value.invited === true,
+    title: optional(value.title), previousTitle: optional(value.previousTitle), date: optional(value.date),
+  };
+}
+const tally = (value: unknown): number | undefined => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined;
+function responseOptionsFrom(value: unknown): ResponseOptions | undefined {
+  if (!object(value) || !Array.isArray(value.reactions)) return undefined;
+  const reactions = value.reactions.filter((reaction: unknown) => typeof reaction === "string" && reaction !== "");
+  const commentLength = pixels(value.commentLength);
+  return reactions.length && commentLength ? { reactions, commentLength } : undefined;
+}
+function reactionsFrom(value: unknown): Reactions {
+  if (!object(value) || !Array.isArray(value.items)) invalid();
+  return {
+    mine: optional(value.mine) ?? null,
+    items: value.items.map((item: unknown) => {
+      if (!object(item)) invalid();
+      return { reaction: string(item.reaction), person: uploaderFrom(item.person) };
+    }),
+  };
+}
+function commentFrom(value: unknown): PhotoComment {
+  if (!object(value)) invalid();
+  return {
+    id: string(value.id), text: string(value.text), createdAt: string(value.createdAt), editedAt: optional(value.editedAt),
+    author: uploaderFrom(value.author), canEdit: value.canEdit === true, canDelete: value.canDelete === true,
+  };
 }
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
@@ -74,6 +115,7 @@ export function createApiStore(
   const deletedPhotos = new Set<string>();
   const bins = new Map<string, readonly BinnedPhoto[]>();
   const coverDates = new Map<string, PhotoDates>();
+  const activities = new Map<string, AlbumActivity & { cursor: string | null; latest: string }>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
     const token = await getToken();
@@ -199,7 +241,9 @@ export function createApiStore(
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
-      createdAt: optional(value.createdAt), binDays: pixels(value.binDays),
+      createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
+      activityDays: pixels(value.activityDays),
+      newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
   }
@@ -211,7 +255,7 @@ export function createApiStore(
       id, name: string(value.name), url: "", media: media(albumId, id), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
       width: pixels(value.width), height: pixels(value.height), digest: optional(value.digest), ...datesFrom(value),
-      uploader: uploaderFrom(value.uploader),
+      uploader: uploaderFrom(value.uploader), reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
       loadProperties: async () => propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(id)}`)),
     };
   }
@@ -236,7 +280,10 @@ export function createApiStore(
 
   function userFrom(value: unknown): User {
     if (!object(value) || !roleValue(value.role) || typeof value.isSelf !== "boolean") invalid();
-    return { id: string(value.id), name: string(value.name), email: string(value.email), role: value.role, isSelf: value.isSelf, etag: string(value.etag) };
+    return {
+      id: string(value.id), name: string(value.name), email: string(value.email), role: value.role, isSelf: value.isSelf,
+      pending: value.pending === true, addedAt: optional(value.addedAt), etag: string(value.etag),
+    };
   }
 
   function propertyRows(value: unknown): readonly (readonly [string, string])[] {
@@ -259,15 +306,53 @@ export function createApiStore(
     return album;
   }
   function replace(album: Album): void {
-    albums = albums.map((candidate) => candidate.id === album.id ? album : candidate);
+    // Responses to changes do not say whether there is new activity.
+    albums = albums.map((candidate) => candidate.id === album.id
+      ? { ...album, newActivity: album.newActivity ?? (album.role ? candidate.newActivity : undefined) } : candidate);
   }
   const path = (id: string) => `/albums/${encodeURIComponent(id)}`;
   function forgetLinks(prefix: string): void {
     for (const key of links.keys()) if (key.startsWith(`${prefix}/`)) links.delete(key);
   }
 
+  /** Keeps the counts in the grid in step with what this person sees and changes. */
+  function countResponses(albumId: string, photoId: string, counts: (photo: Photo) => Partial<Photo>): void {
+    const album = albums.find(({ id }) => id === albumId);
+    if (album) replace({ ...album, photos: album.photos.map((photo) => photo.id === photoId ? { ...photo, ...counts(photo) } : photo) });
+  }
+  const reactionsPath = (albumId: string, photoId: string) => `${path(albumId)}/reactions/${encodeURIComponent(photoId)}`;
+  const commentsPath = (albumId: string, photoId: string) => `${path(albumId)}/comments/${encodeURIComponent(photoId)}`;
+  async function reactionRequest(albumId: string, photoId: string, method: string, input?: unknown): Promise<Reactions> {
+    const reactions = reactionsFrom(await request(reactionsPath(albumId, photoId), method, input));
+    countResponses(albumId, photoId, () => ({ reactionCount: reactions.items.length }));
+    return reactions;
+  }
+  const responses: PhotoResponses = {
+    reactions: (albumId, photoId) => reactionRequest(albumId, photoId, "GET"),
+    react: (albumId, photoId, reaction) => reaction
+      ? reactionRequest(albumId, photoId, "PUT", { reaction }) : reactionRequest(albumId, photoId, "DELETE"),
+    async comments(albumId, photoId, cursor) {
+      const page = await request(`${commentsPath(albumId, photoId)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+      if (!object(page) || !Array.isArray(page.items) || !(page.cursor === null || typeof page.cursor === "string")) invalid();
+      const items = page.items.map(commentFrom);
+      if (!cursor && page.cursor === null) countResponses(albumId, photoId, () => ({ commentCount: items.length }));
+      return { items, cursor: page.cursor };
+    },
+    async addComment(albumId, photoId, text, requestId) {
+      const comment = commentFrom(await request(commentsPath(albumId, photoId), "POST", { text, requestId }));
+      countResponses(albumId, photoId, ({ commentCount = 0 }) => ({ commentCount: commentCount + 1 }));
+      return comment;
+    },
+    editComment: async (albumId, photoId, commentId, text) =>
+      commentFrom(await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "PATCH", { text })),
+    async deleteComment(albumId, photoId, commentId) {
+      await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "DELETE");
+      countResponses(albumId, photoId, ({ commentCount = 1 }) => ({ commentCount: Math.max(0, commentCount - 1) }));
+    },
+  };
+
   return {
-    persistent: true, currentUser,
+    persistent: true, currentUser, responses,
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,
@@ -421,10 +506,31 @@ export function createApiStore(
       }
       albums = albums.filter((album) => album.id !== id);
       bins.delete(id);
+      activities.delete(id);
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); },
+    activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
+    async loadActivity(id, older = false) {
+      const known = older ? activities.get(id) : undefined;
+      if (older && !known?.cursor) return;
+      const value = await request(`${path(id)}/activity${known?.cursor ? `?cursor=${encodeURIComponent(known.cursor)}` : ""}`);
+      if (!object(value) || !Array.isArray(value.items) || !(value.cursor === null || typeof value.cursor === "string")) invalid();
+      activities.set(id, {
+        entries: [...known?.entries ?? [], ...value.items.map(activityFrom)],
+        hasOlder: value.cursor !== null, cursor: value.cursor,
+        // Older pages do not show what happened since the first one was loaded.
+        latest: known?.latest ?? string(value.latest),
+      });
+    },
+    async markActivitySeen(id) {
+      const latest = activities.get(id)?.latest;
+      if (!latest || !requireAlbum(id).newActivity) return;
+      const album = albumFrom(await request(`${path(id)}/activity`, "PUT", { seen: latest }));
+      const { photos, users } = requireAlbum(id);
+      replace({ ...album, photos, users });
+    },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);

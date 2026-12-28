@@ -37,6 +37,8 @@ class GalleryApi(
     override var canCreateAlbums: Boolean = false
         private set
 
+    override val responses: PhotoResponses = Responses()
+
     suspend fun albums(): List<Album> = albumListing().items
 
     override suspend fun albumListing(): AlbumListing {
@@ -127,6 +129,17 @@ class GalleryApi(
     override suspend fun removeMember(albumId: String, member: Member) {
         change(url("albums", albumId, "users", member.id), "DELETE", etag = member.etag) { Unit }
     }
+
+    override suspend fun activity(albumId: String, cursor: String?): ActivityPage {
+        val target = url("albums", albumId, "activity").newBuilder()
+        if (cursor != null) target.addQueryParameter("cursor", cursor)
+        return get(target.build()) { json.decodeFromString<ActivityPageJson>(it).toPage() }
+    }
+
+    override suspend fun markActivitySeen(albumId: String, latest: String): Album =
+        change(url("albums", albumId, "activity"), "PUT", jsonBody(SeenInput(latest))) {
+            json.decodeFromString<AlbumJson>(it).toAlbum()
+        }
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
@@ -248,6 +261,37 @@ class GalleryApi(
     }
 
     private class Reply(val status: Int, val body: String)
+
+    private inner class Responses : PhotoResponses {
+        override suspend fun reactions(albumId: String, photoId: String): Reactions =
+            get(url("albums", albumId, "reactions", photoId)) { json.decodeFromString<Reactions>(it) }
+
+        override suspend fun react(albumId: String, photoId: String, reaction: String?): Reactions {
+            val target = url("albums", albumId, "reactions", photoId)
+            val read = { body: String -> json.decodeFromString<Reactions>(body) }
+            return if (reaction == null) change(target, "DELETE", read = read)
+            else change(target, "PUT", jsonBody(ReactionInput(reaction)), read = read)
+        }
+
+        override suspend fun comments(albumId: String, photoId: String, cursor: String?): CommentPage {
+            val target = url("albums", albumId, "comments", photoId).newBuilder()
+            if (cursor != null) target.addQueryParameter("cursor", cursor)
+            return get(target.build()) { json.decodeFromString<CommentPage>(it) }
+        }
+
+        override suspend fun addComment(albumId: String, photoId: String, text: String, requestId: String): PhotoComment =
+            change(url("albums", albumId, "comments", photoId), "POST", jsonBody(NewCommentInput(text, requestId))) {
+                json.decodeFromString<PhotoComment>(it)
+            }
+
+        override suspend fun editComment(albumId: String, photoId: String, commentId: String, text: String): PhotoComment =
+            change(url("albums", albumId, "comments", photoId, commentId), "PATCH", jsonBody(CommentInput(text))) {
+                json.decodeFromString<PhotoComment>(it)
+            }
+
+        override suspend fun deleteComment(albumId: String, photoId: String, commentId: String) =
+            change(url("albums", albumId, "comments", photoId, commentId), "DELETE") { }
+    }
 }
 
 @Serializable
@@ -273,6 +317,9 @@ private class AlbumJson(
     val etag: String = "",
     val createdAt: String? = null,
     val binDays: Int = 0,
+    val responses: ResponseRules? = null,
+    val activityDays: Int = 0,
+    val newActivity: Boolean = false,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -286,6 +333,9 @@ private class AlbumJson(
         etag = etag,
         createdAt = createdAt,
         binDays = binDays,
+        responses = responses,
+        activityDays = activityDays,
+        newActivity = newActivity,
     )
 }
 
@@ -303,11 +353,15 @@ private class PhotoJson(
     val digest: String = "",
     val properties: List<List<String>> = emptyList(),
     val uploader: Uploader? = null,
+    val reactionCount: Int = 0,
+    val commentCount: Int = 0,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
         captured = properties.find { it.firstOrNull() == DATE_TAKEN }?.getOrNull(1).orEmpty().asCaptured(),
         fileDate, uploadedAt, width, height, uploader, digest,
+        reactionCount = reactionCount,
+        commentCount = commentCount,
     )
 }
 
@@ -371,6 +425,15 @@ private class DateInput(val photoIds: List<String>, val date: String)
 
 @Serializable
 private class DigestsInput(val digests: List<String>)
+
+@Serializable
+private class ReactionInput(val reaction: String)
+
+@Serializable
+private class NewCommentInput(val text: String, val requestId: String)
+
+@Serializable
+private class CommentInput(val text: String)
 
 private val JSON = "application/json".toMediaType()
 

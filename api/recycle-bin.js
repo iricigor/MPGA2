@@ -1,6 +1,7 @@
 const { ApiError, binDays, photoPrefix, orderedPhotoId } = require("./gallery");
 const { allowed, deletingRow, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum } = require("./photos");
 const { publicName } = require("./uploaders");
+const { record } = require("./activity");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -34,12 +35,12 @@ async function moveToBin(request, identity, { table, access, guard, findPhoto, d
       changes.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
     }
     // The count changes only together with leaving "ready", so a retry cannot decrement twice.
-    await table.submitTransaction([guard({ ...album, ...changes }), ["update", {
+    await record({ table, guard }, { ...album, ...changes }, [["update", {
       ...photo, state: "binned", deletedAt: new Date().toISOString(),
       deletedBy: publicName(member.name) || publicName(identity.name),
       // This write replaces the row timestamp, so keep the upload date it stood for.
       uploadedAt: photo.uploadedAt || photo.timestamp || "",
-    }, "Replace", { etag: photo.etag }]]);
+    }, "Replace", { etag: photo.etag }]], { member, identity }, [{ type: "photos-binned", photoId: photo.id }]);
     return { cleanupPending: false };
   });
 }
@@ -54,7 +55,8 @@ async function restore(albumId, photoId, identity, { table, access, guard, findP
     if (row.state === "ready") return;
     const { deletedAt, deletedBy, ...photo } = row;
     addToAlbum(album, photo.id);
-    await table.submitTransaction([guard(album), ["update", { ...photo, state: "ready" }, "Replace", { etag: row.etag }]]);
+    await record({ table, guard }, album, [["update", { ...photo, state: "ready" }, "Replace", { etag: row.etag }]],
+      { member, identity }, [{ type: "photos-restored", photoId: photo.id }]);
   });
   return findPhoto(albumId, photoId);
 }

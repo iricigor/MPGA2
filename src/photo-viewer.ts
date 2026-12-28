@@ -30,6 +30,8 @@ interface ViewerOptions {
   onClose: () => void;
   /** Shown under the photo information. */
   privacyNote?: string;
+  /** What members say about the photo, at the end of the panel. `show` gets nothing while the panel is closed. */
+  responses?: { element: HTMLElement; show: (photo: Photo | undefined) => void };
 }
 
 const idleDelay = 2500;
@@ -113,13 +115,14 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     },
   }, "Delete photo");
 
-  const panel = el("aside", { className: "viewer-panel" },
+  const panel = el("aside", { className: "viewer-panel", hidden: true },
     el("h2", {}, "Photo information"),
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
     el("div", { className: "viewer-actions" }, coverStatus, coverButton, deleteButton),
-    ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []));
+    ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []),
+    ...(options.responses ? [options.responses.element] : []));
   panel.setAttribute("aria-label", "Photo information");
 
   function showPanel(open: boolean): void {
@@ -288,6 +291,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
   async function showProperties(): Promise<void> {
     const photo = current();
     const read = ++latestRead;
+    options.responses?.show(panel.hidden ? undefined : photo);
     if (panel.hidden || !photo) return;
     const outdated = () => read !== latestRead || panel.hidden;
     properties.replaceChildren(el("p", { className: "muted" }, "Reading details…"));
@@ -405,6 +409,8 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
         wake();
         // Alt+Arrow is the browser's own Back and Forward shortcut.
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        // In a text field the arrow keys move the cursor.
+        if (event.target instanceof HTMLElement && event.target.matches("input, textarea")) return;
         if (event.key === "ArrowLeft") move(-1);
         else if (event.key === "ArrowRight") move(1);
         else if (event.key === "Escape" && immersive) {
@@ -422,6 +428,7 @@ export function createPhotoViewer(options: ViewerOptions): HTMLDialogElement {
     window.clearTimeout(noticeTimer);
     immersive = false;
     thumbnails.clear();
+    options.responses?.show(undefined);
   });
   show();
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));

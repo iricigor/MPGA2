@@ -7,6 +7,8 @@ interface GallerySource {
     /** What the latest [albumListing] told. */
     val canCreateAlbums: Boolean
 
+    val responses: PhotoResponses
+
     suspend fun albumListing(): AlbumListing
 
     suspend fun storage(): StorageUsage
@@ -28,6 +30,20 @@ interface GallerySource {
     suspend fun setRole(albumId: String, member: Member, role: Role): Member
 
     suspend fun removeMember(albumId: String, member: Member)
+
+    /**
+     * Tells what happened in the album lately.
+     *
+     * @param cursor continues after an earlier page.
+     */
+    suspend fun activity(albumId: String, cursor: String? = null): ActivityPage
+
+    /**
+     * Remembers that the user has seen the activity.
+     *
+     * @param latest from the page that the user saw. Whatever happened later still counts as new.
+     */
+    suspend fun markActivitySeen(albumId: String, latest: String): Album
 
     suspend fun photos(albumId: String): List<Photo>
 

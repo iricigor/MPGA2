@@ -17,6 +17,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Initial role confirmation:** an album Admin's membership assignment confirms
   that role. The creator of an album is automatically confirmed as its Admin.
 - **Users per album:** each album has its own users, and a role applies to one album only.
+- **Pending invitations:** a member who has not signed in since being added is shown as invited, with the date. The gallery sends no email and says so; an Admin can copy a ready-made message with the album link to send it personally, or cancel the invitation. The first sign-in turns the invitation into a normal membership.
 - **Role-based permissions:** a restrictive access model.
 
   | Role | View albums | Create or add albums | Delete photos | Delete the album |
@@ -48,7 +49,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Gallery after sign-in:** a successful sign-in by an album member opens the album list directly, with no welcome message on top, and moves focus to the page heading. The name, picture, email and sign-in provider are on the **Your profile** page, together with logout. Reloading the page while signed in also opens the album list.
 - **Gallery-centric UI:** centers around the albums, with a prominent primary action to create a new album. People choose between a list, a grid and a timeline of the same albums, and the choice is remembered.
 - **Navigation:** a sidebar, or a menu on small screens, holds all albums, a timeline of years and months, and the user's own albums. Photos get the rest of the screen.
-- **Album page:** photos come first, grouped by month and in their own proportions. People and details have pages of their own, and deleting the album is kept apart from everyday actions.
+- **Album page:** photos come first, grouped by month and in their own proportions. People, activity and details have pages of their own, and deleting the album is kept apart from everyday actions.
 - **Links:** every album and photo has an address of its own that can be copied, shared, opened in a new tab and refreshed. A link gives nobody access: a non-member sees only that they have no access. Someone who is signed out reaches the linked album or photo after signing in. On Android these links open in the app when it is installed.
 - **Dates:** every photo and album gets the best date available: set by an editor, recorded by the camera, the album date, the file date, the upload date, or when the album was created. The app says where a date came from. "No date yet" is only for items with none of these.
 - **Date correction:** Admins and Contributors can set a year, month or day for one or many photos. This never changes the original file.
@@ -60,6 +61,8 @@ This document describes the product as a whole. It does not track what has been 
 - **Large photo view:** a photo opens in a dark viewer with a filmstrip, photo information, and arrows for the next and previous photo. It can be opened full size, or full screen with nothing but the photo.
 - **Web and Android:** both offer the same views, dates and permissions, adapted to each platform.
 - **Who uploaded a photo:** members see the name and picture of the person who uploaded a photo, on the photo and in its information, where the upload time is shown too. Each person chooses per device whether the photo shows it on hover or focus, always or never, and whether their own photos show it. People who left the album are still named, without their email address. When nobody was recorded, the information says "Unknown".
+- **Reactions and comments:** every member of an album, including Readers, can give a photo one reaction, a like or one of a few fixed emoji, and write comments of up to 1,000 characters. Choosing the same reaction again removes it. Members see the totals and who reacted. Comments are plain text in one list, oldest first. People can edit and delete their own comments, and an edited comment says so. Admins can delete any comment but not change it. Both are in the photo information; the album shows only small totals on photos that have any, and full screen stays free of them. They stay with a photo in the recycle bin and return when it is restored. Comments and reactions of people who left the album stay with their name.
+- **Album activity:** members see what happened in an album in the last 90 days, newest first: photos added, deleted or restored, people added, joined, removed or given another role, and changes of the album's title or date. A whole upload is one entry with a few thumbnails. Entries never show a photo that the reader cannot see, nor anybody's email address. Albums are marked when others did something since the person last looked. There are no notifications and no list across albums.
 - **Photo properties:** people can see a photo's properties, such as EXIF camera details and location.
 
 ## Planned for a future version (v2+)
@@ -67,7 +70,7 @@ This document describes the product as a whole. It does not track what has been 
 - **Installation flexibility:** ability to decouple and separately host the storage and API components.
 - **Advanced features:**
   - EXIF metadata filtering
-  - Social interactions
+  - Replies, mentions and notifications for comments
   - Built-in image editing tools
 
 ## Open questions

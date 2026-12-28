@@ -64,7 +64,8 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page in the same browser, also without Clerk.
+access" page, links, album activity, invitations, reactions and comments in the same
+browser, also without Clerk.
 
 ## Favicon
 
@@ -132,7 +133,7 @@ not edit your account or change any role.
 - **Albums** has three views: **List**, **Grid** and **Timeline**, which groups albums
   by month. Search and sorting apply to all of them. Albums that others have not
   shared with you are listed below by title only.
-- **An album** has **Photos**, **People** and **Details**. Photos are grouped by month,
+- **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
 - **The photo viewer** has a filmstrip and a photo information panel. **Full screen**
@@ -145,6 +146,12 @@ not edit your account or change any role.
   on by default. Touch screens have no hover, so there only **Always** shows uploaders
   in the album. Photos without a known uploader show nothing in the album, and
   "Unknown" in the panel.
+- **Reactions and comments** are at the end of the photo information panel, for every
+  member including Readers. You have one reaction per photo: the like ❤️ or 😂 😮 👏 🎉 😢.
+  Choosing it again removes it, choosing another replaces it, and **Who reacted** lists
+  the names. Comments are plain text of up to 1,000 characters, oldest first. You can edit
+  and delete your own; Admins can delete any. Photos in an album show small totals when
+  there are any. Opening the panel or returning to a photo loads what others have added.
 
 - **Recycle bin:** deleting a photo moves it to the bin of its album, for 30 days.
   Admins and Contributors open it from **Details**. Admins see all deleted photos,
@@ -157,6 +164,17 @@ not edit your account or change any role.
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
+- **Activity** lists what happened in the album in the last 90 days, newest first, for all
+  its members: photos added, moved to the recycle bin or restored; people added, joined,
+  removed or given another role; and the album renamed or given another date. A whole
+  upload is one entry with up to four thumbnails, which open the photos. A dot next to an
+  album and its **Activity** means that others did something since you last looked there;
+  this is remembered with your account, not in the browser. Cover choices and corrected
+  photo dates are not listed, and what happened before this feature existed is not either.
+- **Invitations:** **People** shows members who have not signed in since they were added as
+  **Invited**, with the date where it is known. Galleb sends no email. Admins can copy a
+  ready-made message with the album link and send it themselves, or cancel the invitation.
+  The first sign-in makes them a normal member and adds "joined" to the activity.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, and
 when to show uploaders.
@@ -232,7 +250,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with one album of drawn pictures, uploaded by several fictional people.
+- It opens with one album of drawn pictures, uploaded by several fictional people, with sample activity, reactions and comments, and one pending invitation.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - Its fictional user is an Admin; demo roles never authorize persistent API access.
 
@@ -285,7 +303,8 @@ The approved #29 policy is:
   including those they do not belong to. Descriptions, dates, locations, counts, cover IDs, photos and users
   require membership. Admins and Contributors may edit details and choose the cover; only Admins may
   add users, change another member's role or remove another member.
-- Adding a user sends no invitation and creates no Clerk account. The server
+- Adding a user sends no email and creates no Clerk account; Admins can copy a message
+  with the album link and send it themselves. The server
   binds an unassigned membership once to a matching **verified** Clerk email.
   Bound memberships follow the Clerk user ID when email changes and cannot be
   taken over by a different account that later acquires the same email.
@@ -450,6 +469,8 @@ All records use partition `gallery` within the isolated table. Album rows are
 `m!{SHA256(lowercase-email)}!{albumId}`, which gives case-insensitive uniqueness
 and indexed point lookups for verified email binding. The immutable membership
 ID is returned to clients; email hashes/partition keys stay server-side.
+Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
+`s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -472,8 +493,12 @@ The standalone API exposes:
 | `/api/albums/{albumId}/bin/{photoId}/restore` | POST to restore |
 | `/api/albums/{albumId}/bin/{photoId}/{variant}` | GET `{url,expiresOn}`, as for other photos |
 | `/api/albums/{albumId}/duplicates` | POST `{digests}` to find identical photos (Admin or Contributor) |
+| `/api/albums/{albumId}/reactions/{photoId}` | GET who reacted; PUT `{reaction}`; DELETE your own |
+| `/api/albums/{albumId}/comments/{photoId}` | GET paginated comments, oldest first; POST `{text,requestId}` |
+| `/api/albums/{albumId}/comments/{photoId}/{commentId}` | PATCH `{text}` (author); DELETE (author or Admin) |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST add |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
+| `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
 
 POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
@@ -552,12 +577,54 @@ identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
 only to people who may restore it. Digests that match nothing are not stored.
 
+Every member of an album can react to its ready photos and comment on them; for photos in
+the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
+for members: the emoji the API accepts, the like first, and the length limit. Clients that
+do not receive it show neither reactions nor comments. Photos return `reactionCount` and
+`commentCount`, counted when they are read. Nothing is written to the album or photo rows,
+so a reaction or comment never makes someone else's edit fail with 412.
+
+The reaction routes all return `{mine,items}` with `items` of `{reaction,person}`. A row
+`r!{albumId}!{photoId}!{person}` holds the reaction, where `person` is the hash that is also
+`uploader.id`, so one person cannot have two. A comment is a row
+`c!{albumId}!{photoId}!{commentId}`, whose ID starts with the time so that comments sort by
+age. It returns `{id,text,createdAt,editedAt,author,canEdit,canDelete}`; `editedAt` is empty
+until the text changes. `requestId` is a UUID chosen by the client: repeating a POST after a
+lost response returns the first comment instead of adding another. `person` and `author` have
+the form of `uploader`. Both rows keep the account ID and name, so people who left the album
+are still named, and `null` means that no name is known. Comments need no `If-Match`: only
+the author can change one, and the last edit wins. Clients must show the text as text, never
+as HTML.
+
+Reactions and comments stay in place while a photo is in the bin. Permanent deletion of the
+photo or album removes them with the files, and the hourly timer finishes interrupted
+cleanup. A write that meets a deletion is taken back and answers 404.
+
+GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
+`type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
+`title`, `previousTitle`, `date`, `count` and `photoIds`. People
+have the same form as an `uploader`, never with an email address. Entries store IDs, not
+photos: they are checked against the current photos on every read, `photoIds` holds at most
+four that are in the album now, and entries whose photos are all gone are left out. PUT
+`{"seen": latest}` clears `newActivity` on the album. Albums return `activityDays` for
+members; clients that do not receive it hide the activity.
+
+An entry is written in the same Table transaction as the change it describes, so repeated
+requests add none. If only the entry cannot be stored, the change is made without it. The
+first published photo of a batch creates the entry of the upload, and the others are counted
+when it is read. Bin and restore entries by one person within ten minutes are shown as one.
+The hourly timer removes entries after 90 days; permanently deleting a photo or an album
+removes its entries at once.
+
+Memberships return `pending`, which is true until a Clerk account is bound, and `addedAt`,
+which is empty for memberships from before that date was stored.
+
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches and memberships are removed next,
-then the marker. The response is 204, or 200 with `{"cleanupPending":true}` if
-files remain. Photos in the bin are removed with their album. The hourly timer
+all members at once. Its photos, files, batches, reactions, comments and memberships
+are removed next, then the marker. The response is 204, or 200 with
+`{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
 Every album/membership mutation updates the album's revision using its current
@@ -595,8 +662,8 @@ run the API and Vite as described below. The in-memory emulator discards its
 data when stopped; omit that option and choose an explicit local data directory
 if cross-restart persistence is needed.
 
-`node --test tests/table-api.test.ts tests/gallery-api.test.ts` starts an isolated
-set of in-memory Azurite services on available local ports, uses real Table
+`node --test tests/table-api.test.ts tests/responses-api.test.ts tests/gallery-api.test.ts`
+starts an isolated set of in-memory Azurite services on available local ports, uses real Table
 transactions, Blob reads and signed test JWTs, and stops them afterwards. It does not
 access Azure or real Clerk users. API dev dependencies are required for these
 tests; deployment continues installing only runtime dependencies.
@@ -699,7 +766,10 @@ Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery. **Details** has the
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
-for exact copies before they are uploaded.
+for exact copies before they are uploaded. **Activity** and pending invitations work as
+on the website; the invitation message can also be sent with Android's share sheet.
+Reactions and comments are in the photo information as on the website. While you write
+with the phone's keyboard open, the photo makes way for the comments.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.

@@ -55,6 +55,9 @@ fun AlbumPhoto(
                     state.completed && state.cleanupPending -> MessageBox(stringResource(R.string.cleanup_pending), palette.warning, margin)
                 }
             },
+            responses = album.details?.responses?.let { rules ->
+                { shown -> ResponseSection(model.responses(shown.id), rules, gallery.images) }
+            },
         ) { close ->
             LinkMenuActions(GalleryLink(album.id, photo.id), close)
             if (canEdit && photo.id != album.details.coverPhotoId) {

@@ -273,6 +273,8 @@ class GallebAppTest {
         compose.onNodeWithContentDescription("Photo information").performClick()
         waitFor("43.508133, 16.440193")
         compose.onNodeWithText("2.4 MB").performScrollTo().assertIsDisplayed()
+        // This gallery service does not know them yet.
+        compose.onNodeWithText("Comments").assertDoesNotExist()
 
         // The first photo is followed by the last one when going backwards.
         compose.onNodeWithContentDescription("Previous photo").performClick()
