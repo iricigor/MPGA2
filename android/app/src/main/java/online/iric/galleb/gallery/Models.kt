@@ -2,6 +2,7 @@ package online.iric.galleb.gallery
 
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
 
@@ -24,6 +25,10 @@ data class AlbumDetails(
     val cover: Photo? = null,
     /** How long deleted photos can be restored. Zero when the gallery service has no recycle bin yet. */
     val binDays: Int = 0,
+    /** How long the activity goes back. Zero when the gallery service records none yet. */
+    val activityDays: Int = 0,
+    /** Whether others did something since the user last looked at the activity. */
+    val newActivity: Boolean = false,
 )
 
 /** The dates are empty when there are none. See [photoDate] for the one to show. */
@@ -65,8 +70,23 @@ data class Uploader(val id: String, val name: String, val imageUrl: String = "",
 @Serializable
 data class AlbumInput(val title: String, val description: String, val location: String, val date: String)
 
+/**
+ * Whoever has access to an album.
+ *
+ * @property isPending whether the person has not signed in since getting access.
+ * @property addedAt is an ISO instant, or empty for members from before it was recorded.
+ */
 @Serializable
-data class Member(val id: String, val name: String, val email: String, val role: Role, val isSelf: Boolean, val etag: String)
+data class Member(
+    val id: String,
+    val name: String,
+    val email: String,
+    val role: Role,
+    val isSelf: Boolean,
+    val etag: String,
+    @SerialName("pending") val isPending: Boolean = false,
+    val addedAt: String = "",
+)
 
 @Serializable
 data class MemberInput(val name: String, val email: String, val role: Role)

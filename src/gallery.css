@@ -458,6 +458,7 @@ body.gallery-open {
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 16px 0 20px;
   border-bottom: 1px solid var(--border);
@@ -1803,6 +1804,87 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   width: 150px;
 }
 
+.invited {
+  color: var(--muted);
+}
+
+.invited strong {
+  color: var(--text);
+}
+
+/* Activity */
+
+/* A border stays visible where forced colors remove backgrounds. */
+.activity-mark {
+  display: inline-block;
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-left: 8px;
+  border: 4px solid var(--accent);
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.nav-item .activity-mark {
+  margin-left: 0;
+}
+
+#gallery .activity-list {
+  max-width: 1000px;
+  margin: 16px 0;
+}
+
+.activity-list > li {
+  display: flex;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity-list .uploader-avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 0.8125rem;
+}
+
+.activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-text p {
+  margin: 0;
+}
+
+.activity-text time {
+  font-size: 0.9rem;
+}
+
+.activity-photos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 96px));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.activity-photo {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.activity-photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
 .link-section {
   display: grid;
   gap: 12px;
@@ -2290,6 +2372,10 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
   .user-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tabs button {
+    padding-inline: 10px;
   }
 
   .user-list li {

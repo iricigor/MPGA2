@@ -1,3 +1,4 @@
+import { activityMark } from "./activity-view";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, segmented } from "./forms";
@@ -61,7 +62,7 @@ export function createAlbumsView({ albums, state, canCreate, cover, onOpen, onCr
 
   const chevron = () => icon("next");
   const text = (album: Album, ...details: (string | undefined)[]) => el("span", { className: "album-text" },
-    el("span", { className: "album-title" }, album.title),
+    el("span", { className: "album-title" }, album.title, ...activityMark(album)),
     el("span", { className: "album-meta" }, joinDetails(...details)));
 
   function row(album: Album): HTMLElement {

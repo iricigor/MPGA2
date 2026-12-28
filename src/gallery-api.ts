@@ -1,3 +1,4 @@
+import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import { DescriptionConflict, ValidationError, roles } from "./store.ts";
 import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, Photo, Role, UploadProgress, Uploader, User } from "./store.ts";
 import { formatBytes } from "./photo-properties.ts";
@@ -44,14 +45,29 @@ function datesFrom(value: ObjectValue): PhotoDates {
     captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
   };
 }
+const picture = (value: unknown): string | undefined =>
+  typeof value === "string" && value.startsWith("https://") ? value : undefined;
 function uploaderFrom(value: unknown): Uploader | undefined {
   if (!object(value)) return undefined;
   const id = optional(value.id);
   const name = optional(value.name);
-  const imageUrl = optional(value.imageUrl);
-  return id && name ? {
-    id, name, isSelf: value.isSelf === true, imageUrl: imageUrl?.startsWith("https://") ? imageUrl : undefined,
-  } : undefined;
+  return id && name ? { id, name, isSelf: value.isSelf === true, imageUrl: picture(value.imageUrl) } : undefined;
+}
+/** People of the activity can be nameless, for example when their account is gone. */
+function personFrom(value: unknown): Uploader {
+  if (!object(value)) invalid();
+  return { id: string(value.id), name: string(value.name), isSelf: value.isSelf === true, imageUrl: picture(value.imageUrl) };
+}
+function activityFrom(value: unknown): ActivityEntry {
+  if (!object(value) || Number.isNaN(Date.parse(string(value.at)))) invalid();
+  const role = (item: unknown) => roleValue(item) ? item : undefined;
+  return {
+    id: string(value.id), type: string(value.type), at: string(value.at), actor: personFrom(value.actor),
+    person: value.person === undefined ? undefined : personFrom(value.person), count: pixels(value.count),
+    photoIds: Array.isArray(value.photoIds) ? value.photoIds.map(string) : undefined,
+    role: role(value.role), previousRole: role(value.previousRole), invited: value.invited === true,
+    title: optional(value.title), previousTitle: optional(value.previousTitle), date: optional(value.date),
+  };
 }
 function descriptionFrom(value: ObjectValue): Pick<Photo, "caption" | "tags" | "descriptionVersion" | "canDescribe"> {
   const { caption, tags, descriptionVersion, canDescribe } = value;
@@ -85,6 +101,7 @@ export function createApiStore(
   const deletedPhotos = new Set<string>();
   const bins = new Map<string, readonly BinnedPhoto[]>();
   const coverDates = new Map<string, PhotoDates>();
+  const activities = new Map<string, AlbumActivity & { cursor: string | null; latest: string }>();
 
   async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
     const token = await getToken();
@@ -211,7 +228,8 @@ export function createApiStore(
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       cover: value.coverPhotoId ? media(id, value.coverPhotoId) : undefined,
-      createdAt: optional(value.createdAt), binDays: pixels(value.binDays),
+      createdAt: optional(value.createdAt), binDays: pixels(value.binDays), activityDays: pixels(value.activityDays),
+      newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
   }
@@ -262,7 +280,10 @@ export function createApiStore(
 
   function userFrom(value: unknown): User {
     if (!object(value) || !roleValue(value.role) || typeof value.isSelf !== "boolean") invalid();
-    return { id: string(value.id), name: string(value.name), email: string(value.email), role: value.role, isSelf: value.isSelf, etag: string(value.etag) };
+    return {
+      id: string(value.id), name: string(value.name), email: string(value.email), role: value.role, isSelf: value.isSelf,
+      pending: value.pending === true, addedAt: optional(value.addedAt), etag: string(value.etag),
+    };
   }
 
   function propertyRows(value: unknown): readonly (readonly [string, string])[] {
@@ -285,7 +306,9 @@ export function createApiStore(
     return album;
   }
   function replace(album: Album): void {
-    albums = albums.map((candidate) => candidate.id === album.id ? album : candidate);
+    // Responses to changes do not say whether there is new activity.
+    albums = albums.map((candidate) => candidate.id === album.id
+      ? { ...album, newActivity: album.newActivity ?? (album.role ? candidate.newActivity : undefined) } : candidate);
   }
   const path = (id: string) => `/albums/${encodeURIComponent(id)}`;
   function forgetLinks(prefix: string): void {
@@ -476,10 +499,31 @@ export function createApiStore(
       }
       albums = albums.filter((album) => album.id !== id);
       bins.delete(id);
+      activities.delete(id);
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); favorites = []; },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); favorites = []; },
+    activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
+    async loadActivity(id, older = false) {
+      const known = older ? activities.get(id) : undefined;
+      if (older && !known?.cursor) return;
+      const value = await request(`${path(id)}/activity${known?.cursor ? `?cursor=${encodeURIComponent(known.cursor)}` : ""}`);
+      if (!object(value) || !Array.isArray(value.items) || !(value.cursor === null || typeof value.cursor === "string")) invalid();
+      activities.set(id, {
+        entries: [...known?.entries ?? [], ...value.items.map(activityFrom)],
+        hasOlder: value.cursor !== null, cursor: value.cursor,
+        // Older pages do not show what happened since the first one was loaded.
+        latest: known?.latest ?? string(value.latest),
+      });
+    },
+    async markActivitySeen(id) {
+      const latest = activities.get(id)?.latest;
+      if (!latest || !requireAlbum(id).newActivity) return;
+      const album = albumFrom(await request(`${path(id)}/activity`, "PUT", { seen: latest }));
+      const { photos, users } = requireAlbum(id);
+      replace({ ...album, photos, users });
+    },
     async addUser(id, input) {
       const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
       const album = requireAlbum(id);

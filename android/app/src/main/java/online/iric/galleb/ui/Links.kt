@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -47,23 +46,30 @@ fun LinkMenuActions(link: GalleryLink, close: () -> Unit) {
     }
 }
 
-private fun Context.copyLink(link: GalleryLink) {
+private fun Context.copyLink(link: GalleryLink) =
+    copy(link.address, getString(if (link.isDemo) R.string.link_copied_demo else R.string.link_copied))
+
+private fun Context.shareLink(link: GalleryLink) = share(link.address, link.isDemo)
+
+/** @param done tells the user what was copied. */
+internal fun Context.copy(text: String, done: String) {
     val clipboard = getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), link.address))
-    tell(if (link.isDemo) R.string.link_copied_demo else R.string.link_copied)
+    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+    tell(done)
 }
 
-private fun Context.shareLink(link: GalleryLink) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.address)
+/** @param isDemo whether the [text] has a link into the demo. */
+internal fun Context.share(text: String, isDemo: Boolean) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     try {
         startActivity(Intent.createChooser(send, null))
-        if (link.isDemo) tell(R.string.link_shared_demo)
+        if (isDemo) tell(getString(R.string.link_shared_demo))
     } catch (_: ActivityNotFoundException) {
-        tell(R.string.no_link_app)
+        tell(getString(R.string.no_link_app))
     }
 }
 
-private fun Context.tell(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+private fun Context.tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
 /** Tells a signed-out user why the link that they opened is not on the screen yet. */
 @Composable

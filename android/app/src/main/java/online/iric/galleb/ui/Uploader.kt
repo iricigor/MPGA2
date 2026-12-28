@@ -91,11 +91,11 @@ fun UploadFacts(photo: Photo, images: ImageLoader) {
 }
 
 @Composable
-private fun Uploader.label() = if (isSelf) stringResource(R.string.uploader_self) else name
+fun Uploader.label() = if (isSelf) stringResource(R.string.uploader_self) else name
 
 /** Says nothing to screen readers, since the name is next to it. */
 @Composable
-private fun Picture(uploader: Uploader, images: ImageLoader, size: Dp) {
+fun Picture(uploader: Uploader, images: ImageLoader, size: Dp) {
     CompositionLocalProvider(LocalContentColor provides palette.text) {
         Avatar(uploader.name, uploader.imageUrl.ifEmpty { null }, images, size, Modifier.clearAndSetSemantics { })
     }

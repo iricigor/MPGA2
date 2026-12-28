@@ -130,6 +130,17 @@ class GalleryApi(
         change(url("albums", albumId, "users", member.id), "DELETE", etag = member.etag) { Unit }
     }
 
+    override suspend fun activity(albumId: String, cursor: String?): ActivityPage {
+        val target = url("albums", albumId, "activity").newBuilder()
+        if (cursor != null) target.addQueryParameter("cursor", cursor)
+        return get(target.build()) { json.decodeFromString<ActivityPageJson>(it).toPage() }
+    }
+
+    override suspend fun markActivitySeen(albumId: String, latest: String): Album =
+        change(url("albums", albumId, "activity"), "PUT", jsonBody(SeenInput(latest))) {
+            json.decodeFromString<AlbumJson>(it).toAlbum()
+        }
+
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
     ): Photo = upload(albumId, batch, index, file.name, file.body(progress), file.modified)
@@ -302,6 +313,8 @@ private class AlbumJson(
     val etag: String = "",
     val createdAt: String? = null,
     val binDays: Int = 0,
+    val activityDays: Int = 0,
+    val newActivity: Boolean = false,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -315,6 +328,8 @@ private class AlbumJson(
         etag = etag,
         createdAt = createdAt,
         binDays = binDays,
+        activityDays = activityDays,
+        newActivity = newActivity,
     )
 }
 

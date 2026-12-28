@@ -49,7 +49,7 @@ class FavoritesController(private val scope: CoroutineScope, private val api: Ga
     /** Forgets the photos that lost their star, which [list] keeps for the photo viewer. */
     fun dropRemoved() {
         val isStarred = { favorite: Favorite -> favorite.photo.isFavorite == true }
-        if (list.state.value.data?.all(isStarred) == false) list.change { it.filter(isStarred) }
+        if (list.state.value.data?.all(isStarred) == false) list.update { it.filter(isStarred) }
     }
 
     /** The star changes at once, and changes back when the gallery service refuses. */
@@ -59,7 +59,7 @@ class FavoritesController(private val scope: CoroutineScope, private val api: Ga
         scope.launch {
             val problem = try {
                 api.setFavorite(albumId, photo.id, isFavorite)
-                list.change { favorites ->
+                list.update { favorites ->
                     favorites.map { if (it.photo.id == photo.id) it.copy(photo = it.photo.copy(isFavorite = isFavorite)) else it }
                 }
                 onDone()

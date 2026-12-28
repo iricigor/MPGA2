@@ -46,6 +46,22 @@ export async function copyLink(place: Place): Promise<{ copied: boolean; message
   };
 }
 
+/** Copies a message for somebody who was added to an album, because the gallery sends none itself. */
+export async function copyInvitation(place: Place, albumTitle: string, { name, email }: { name: string; email: string }):
+Promise<{ copied: boolean; message: string }> {
+  const link = window.location.origin + addressOf(place);
+  const text = `Hi ${name},\n\nI added you to the album “${albumTitle}” on Galleb. To see it, open this link and sign in as ${email}:\n${link}\n`;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    return { copied: false, message: `The message was not copied. Send ${name} this link yourself: ${link}` };
+  }
+  return {
+    copied: true,
+    message: `Message copied. Send it to ${name} yourself.${isDemoPlace(place) ? " Its link leads to temporary demo content." : ""}`,
+  };
+}
+
 const destinationKey = "galleb.destination";
 
 /** Remembers where to go after a sign-in that leaves this page. Anything but a known address is forgotten. */

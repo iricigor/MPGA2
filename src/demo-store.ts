@@ -1,6 +1,6 @@
 import { fileDigest } from "./duplicates.ts";
 import { createStore } from "./store.ts";
-import type { User } from "./store.ts";
+import type { Uploader, User } from "./store.ts";
 
 /** A drawn landscape, so that the demo needs neither real photos nor the network. */
 function landscape(sky: string, sun: string, hills: string, ground: string, width: number, height: number): string {
@@ -12,36 +12,65 @@ function landscape(sky: string, sun: string, hills: string, ground: string, widt
     `<path d="M0 ${74 * h} Q${50 * w} ${62 * h} ${width} ${78 * h} V${height} H0Z" fill="${ground}"/></svg>`;
 }
 
+/** A time of day some days ago. Activity is kept for a limited time, so fixed dates would grow too old. */
+function ago(days: number, hours: number, minutes: number): string {
+  const time = new Date();
+  time.setDate(time.getDate() - days);
+  time.setHours(hours, minutes, 0, 0);
+  return time.toISOString();
+}
+
 /** The in-memory gallery of the demo, with one album shared by fictional people. */
 export function createDemoStore(signedInUser: Omit<User, "id">) {
   const store = createStore(signedInUser);
   const album = store.createAlbum({
     title: "Sample weekend", description: "Drawn pictures from fictional people.", location: "Sampleton", date: "",
   });
-  const [nora, luka] = ["Nora Sample", "Luka Sample"].map((name) => {
-    const { id } = store.addUser(album.id, { name, email: `${name.split(" ")[0].toLowerCase()}@example.com`, role: "Contributor" });
+  const added = ago(8, 17, 20);
+  const [nora, luka, mira] = ["Nora Sample", "Luka Sample", "Mira Sample"].map((name) => {
+    const pending = name === "Mira Sample";
+    const { id } = store.addUser(album.id, {
+      name, email: `${name.split(" ")[0].toLowerCase()}@example.com`, role: pending ? "Reader" : "Contributor",
+      pending, addedAt: pending ? ago(1, 20, 15) : added,
+    });
     return { id, name, isSelf: false };
   });
+  const uploads = { nora: ago(6, 9, 12), luka: ago(4, 18, 40), self: ago(3, 7, 5) };
   const photo = (name: string, date: string, uploadedAt: string, svg: string) => ({
     name, date, uploadedAt, url: `data:image/svg+xml,${encodeURIComponent(svg)}`,
     file: new File([svg], name, { type: "image/svg+xml", lastModified: Date.parse(uploadedAt) }),
   });
   store.addPhotos(album.id, [
-    { ...photo("Morning hills.svg", "2026-08-14", "2026-08-16T09:12:00Z",
+    { ...photo("Morning hills.svg", "2026-08-14", uploads.nora,
       landscape("#f7cfa8", "#fff4d6", "#8a6f8f", "#4d5b4a", 1200, 800)), uploader: nora,
       caption: "First light over the hills. Worth getting up at five.", tags: ["Hills", "Sunrise"] },
-    { ...photo("Pine ridge.svg", "2026-08-14", "2026-08-16T09:13:00Z",
+    { ...photo("Pine ridge.svg", "2026-08-14", uploads.nora,
       landscape("#a9d3ea", "#fff8dc", "#4f7f86", "#2f5d3a", 800, 1100)), uploader: nora, tags: ["Hills", "Pines"] },
-    { ...photo("Evening walk.svg", "2026-08-15", "2026-08-17T18:40:00Z",
+    { ...photo("Evening walk.svg", "2026-08-15", uploads.luka,
       landscape("#5a4a78", "#f6b26b", "#33304f", "#1d2433", 1200, 800)), uploader: luka },
-    { ...photo("Lakeside.svg", "2026-08-15", "2026-08-17T18:41:00Z",
+    { ...photo("Lakeside.svg", "2026-08-15", uploads.luka,
       landscape("#cfe8ef", "#ffe9a8", "#7fa08a", "#3f7ea6", 1000, 800)), uploader: luka,
       caption: "The water was colder than it looks.", tags: ["Lake", "Swimming"], favorite: true },
-    photo("Way home.svg", "2026-08-16", "2026-08-18T07:05:00Z",
+    photo("Way home.svg", "2026-08-16", uploads.self,
       landscape("#e8d5e0", "#ffffff", "#a07a8c", "#6b8056", 1200, 700)),
     // As in galleries with photos from before uploaders were recorded.
     { ...photo("Old postcard.svg", "1998-07", "2026-08-18T07:06:00Z",
       landscape("#e6dcc3", "#f3ecd8", "#a8987a", "#7d6f55", 1100, 800)), uploader: undefined },
+  ]);
+  const self = { id: store.currentUser.id, name: store.currentUser.name, isSelf: true };
+  const photosOf = (uploader: Uploader) => (store.album(album.id)?.photos ?? [])
+    .filter((candidate) => candidate.uploader?.id === uploader.id).map(({ id }) => id);
+  store.setActivity(album.id, [
+    { type: "member-added", at: added, actor: self, person: nora, role: "Contributor" },
+    { type: "member-added", at: added, actor: self, person: luka, role: "Reader" },
+    { type: "member-joined", at: ago(7, 19, 48), actor: nora, person: nora },
+    { type: "photos-added", at: uploads.nora, actor: nora, photoIds: photosOf(nora) },
+    { type: "member-joined", at: ago(5, 8, 30), actor: luka, person: luka },
+    { type: "member-role", at: ago(5, 12, 2), actor: self, person: luka, role: "Contributor", previousRole: "Reader" },
+    { type: "photos-added", at: uploads.luka, actor: luka, photoIds: photosOf(luka) },
+    { type: "photos-added", at: uploads.self, actor: self, photoIds: photosOf(self) },
+    { type: "album-renamed", at: ago(2, 21, 10), actor: nora, title: album.title, previousTitle: "Weekend" },
+    { type: "member-added", at: ago(1, 20, 15), actor: self, person: mira, role: "Reader" },
   ]);
   // Hashing is asynchronous, but takes less time than opening the album.
   for (const sample of store.album(album.id)?.photos ?? []) {

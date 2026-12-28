@@ -146,6 +146,7 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, etag
     // The person may be removing it at the same time.
     await table.deleteEntity(partitionKey, favorite.rowKey).catch((error) => { if (!isStatus(error, 404)) throw error; });
   }
+  await require("./activity").forgetPhoto(table, albumId, id);
   try {
     await table.updateEntity({ partitionKey, rowKey, albumId, id, kind: "photo", state: "deleted" }, "Replace", { etag });
   } catch (error) {
@@ -199,6 +200,7 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   await each(withPrefix(batchKey(marker.id, "")), remove);
   // After the photos, because marking one needs its row.
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
+  for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
   if (complete) await remove(marker).catch((error) => { if (!isStatus(error, 404)) throw error; });
@@ -257,6 +259,7 @@ async function sweep(table, media, now = Date.now()) {
   for await (const marker of listRows(table, `${withPrefix("a!")} and kind eq 'deleted-album'`)) {
     await attempt(() => cleanAlbum(table, media, marker));
   }
+  await attempt(() => require("./activity").sweepActivity(table, now, attempt));
   if (failure) throw failure;
 }
 
@@ -332,9 +335,11 @@ async function upload(request, identity, { table, media, get, access, guard }) {
     await media.write(blobPrefix, "preview", preview, "image/webp");
     await media.write(blobPrefix, "thumbnail", thumbnail, "image/webp");
     await retryConflict(async () => {
-      const { album } = await authorize();
+      const { album, member } = await authorize();
       addToAlbum(album, id);
-      await table.submitTransaction([guard(album), ["update", { ...photo, state: "ready" }, "Replace", { etag }]]);
+      // Read after the album: its guard then lets only one photo of the upload add the entry.
+      await require("./activity").recordPhoto({ table, guard }, album, [["update", { ...photo, state: "ready" }, "Replace", { etag }]],
+        { member, identity }, id, await get(batchRow));
     });
     return { id };
   } catch (error) {

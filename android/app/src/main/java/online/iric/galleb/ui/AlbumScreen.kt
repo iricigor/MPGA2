@@ -2,10 +2,16 @@ package online.iric.galleb.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -17,15 +23,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.AlbumDetails
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
@@ -55,11 +65,13 @@ fun AlbumScreen(
     val albumId = load.data?.album?.id
     DisposableEffect(album, gallery, albumId) {
         val id = albumId
-        if (id != null) gallery.observeAlbum(id) { album.page.reload().join() }
+        if (id != null) gallery.observeAlbum(id) { album.reload() }
         onDispose { if (id != null) gallery.observeAlbum(id, null) }
     }
+    var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
     LifecycleStartEffect(album) {
         album.page.refresh()
+        if (tab == AlbumTab.Activity) album.activity.refresh()
         onStopOrDispose { }
     }
     // Without any album left the whole gallery is closed, which only the list of albums finds out.
@@ -79,7 +91,6 @@ fun AlbumScreen(
     }
 
     val place = rememberPhotoPlace()
-    var tab by rememberSaveable { mutableStateOf(AlbumTab.Photos) }
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
@@ -102,9 +113,14 @@ fun AlbumScreen(
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
         MissingPhoto(header, page.album.title, album.page::refresh, onBack, onAlbum = { linkedId = null })
     } else if (page == null || index < 0) {
+        val hasActivity = page?.album?.details?.activityDays != 0
         AlbumPage(
-            album, gallery, load, periods, place, header, tab,
-            onTab = { tab = it },
+            album, gallery, load, periods, place, header,
+            tab = if (tab == AlbumTab.Activity && !hasActivity) AlbumTab.Photos else tab,
+            onTab = {
+                tab = it
+                if (it == AlbumTab.Activity) album.activity.refresh()
+            },
             onOpen = {
                 startsSlideshow = false
                 viewedId = it.id
@@ -127,7 +143,7 @@ fun AlbumScreen(
                 linkedId = null
             },
             onClose = {
-                place.showPhoto(photos[index].id)
+                if (tab == AlbumTab.Photos) place.showPhoto(photos[index].id)
                 viewedId = null
                 linkedId = null
             },
@@ -138,6 +154,7 @@ fun AlbumScreen(
 enum class AlbumTab(@StringRes val label: Int) {
     Photos(R.string.tab_photos),
     People(R.string.tab_people),
+    Activity(R.string.tab_activity),
     Details(R.string.tab_details),
 }
 
@@ -168,6 +185,7 @@ private fun AlbumPage(
     val photos = remember(periods) { periods.flatMap { it.items } }
     val views = gallery.views
     val canEdit = details?.role?.canEdit == true
+    val activity by model.activity.state.collectAsStateWithLifecycle()
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
     val selection = remember(chosen, photos, canEdit) {
@@ -177,7 +195,10 @@ private fun AlbumPage(
     BackHandler(enabled = selection.ids != null) { chosen = null }
 
     GalleryPage(
-        onRefresh = { model.page.refresh() },
+        onRefresh = {
+            if (tab == AlbumTab.Activity) model.activity.refresh()
+            model.page.refresh()
+        },
         state = place.grid,
         isLoaded = page?.photos != null,
         bar = {
@@ -197,15 +218,16 @@ private fun AlbumPage(
             load.problem?.let { ProblemMessage(it, onRetry = { model.page.refresh() }, header.onSignOut) }
             when {
                 page != null && details == null -> EmptyBox(stringResource(R.string.album_private))
-                album == null || page.photos == null -> if (load.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
+                album == null || details == null || page.photos == null -> if (load.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
                 else -> {
-                    Tabs(tab) {
+                    Tabs(tab, details) {
                         chosen = null
                         onTab(it)
                     }
                     when (tab) {
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place)
                         AlbumTab.People -> AlbumPeople(model, gallery, album)
+                        AlbumTab.Activity -> ActivityTop(model, gallery, album)
                         AlbumTab.Details -> AlbumFacts(model, gallery, page, onTool, onBack)
                     }
                 }
@@ -219,6 +241,10 @@ private fun AlbumPage(
         if (tab == AlbumTab.Photos) place.Follow(lines)
         val content: LazyGridScope.() -> Unit = {
             if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen)
+            val known = activity.data
+            if (album != null && tab == AlbumTab.Activity && known != null) {
+                activityEntries(known, album, photos, gallery.images, onOpen, onOlder = model::showOlderActivity)
+            }
         }
         content
     }
@@ -258,19 +284,42 @@ fun AlbumPage.dateLabel(): String {
 }
 
 @Composable
-private fun Tabs(tab: AlbumTab, onTab: (AlbumTab) -> Unit) {
-    SecondaryTabRow(
-        tab.ordinal,
-        Modifier.padding(top = 12.dp),
-        containerColor = Color.Transparent,
-        contentColor = palette.text,
-        divider = { HorizontalDivider(color = palette.border) },
-    ) {
-        AlbumTab.entries.forEach {
-            Tab(it == tab, { onTab(it) }, text = { Text(stringResource(it.label)) }, unselectedContentColor = palette.muted)
+private fun Tabs(tab: AlbumTab, details: AlbumDetails, onTab: (AlbumTab) -> Unit) {
+    val shown = AlbumTab.entries.filter { it != AlbumTab.Activity || details.activityDays > 0 }
+    val style = MaterialTheme.typography.titleSmall
+    val measurer = rememberTextMeasurer()
+    val labels = shown.map { measurer.measure(stringResource(it.label), style, maxLines = 1).size.width }
+    val space = with(LocalDensity.current) { (TabPadding * 2).roundToPx() }
+    val mark = with(LocalDensity.current) { MarkSpace.roundToPx() }
+    val tabs = @Composable {
+        shown.forEach {
+            Tab(it == tab, { onTab(it) }, unselectedContentColor = palette.muted) {
+                Row(
+                    Modifier.heightIn(min = 48.dp).padding(horizontal = TabPadding),
+                    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(it.label), style = style, maxLines = 1)
+                    if (it == AlbumTab.Activity && details.newActivity) ActivityMark()
+                }
+            }
+        }
+    }
+    val line = @Composable { HorizontalDivider(color = palette.border) }
+    BoxWithConstraints(Modifier.padding(top = 12.dp)) {
+        // On a narrow phone or with large text the labels need more than an equal share each.
+        if ((labels.max() + space + mark) * shown.size <= constraints.maxWidth) {
+            SecondaryTabRow(shown.indexOf(tab), containerColor = Color.Transparent, contentColor = palette.text, divider = line, tabs = tabs)
+        } else {
+            SecondaryScrollableTabRow(
+                shown.indexOf(tab), containerColor = Color.Transparent, contentColor = palette.text,
+                edgePadding = 0.dp, divider = line, minTabWidth = 0.dp, tabs = tabs,
+            )
         }
     }
 }
+
+private val TabPadding = 10.dp
+private val MarkSpace = 14.dp
 
 /** What stands above the photos. */
 @Composable
