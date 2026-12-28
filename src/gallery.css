@@ -1266,6 +1266,13 @@ progress {
   object-fit: cover;
 }
 
+/* Browsers write the name of a photo in its place until it is loaded. Only screen readers need it there. */
+.photo-button img,
+.viewer-image {
+  color: transparent;
+  forced-color-adjust: none;
+}
+
 .photo-button:hover img {
   filter: brightness(1.08);
 }
@@ -1723,6 +1730,38 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   width: 100%;
   height: 100%;
   object-fit: scale-down;
+}
+
+/* Below the photo, and only noticed when that takes long. */
+.viewer-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  color: var(--muted);
+  place-items: center;
+  animation: viewer-loading-in 240ms 300ms ease-out both;
+}
+
+.viewer-loading .icon {
+  width: 56px;
+  height: 56px;
+  stroke-width: 1;
+}
+
+/* Another picture already takes the place of the photo. */
+.viewer-loading[hidden],
+.viewer-loading:has(~ :is(.viewer-leaving, .viewer-ghost)) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viewer-loading .icon {
+    animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes viewer-loading-in {
+  from { opacity: 0; }
 }
 
 /* The photo before, until the next one has taken its place. */

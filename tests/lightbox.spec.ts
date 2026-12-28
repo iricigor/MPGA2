@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
@@ -35,15 +35,16 @@ const pictures: Record<string, [width: number, height: number, color: string]> =
   first: [1600, 900, "seagreen"], second: [700, 1500, "steelblue"], third: [2400, 600, "darkorange"], fourth: [1000, 1000, "orchid"],
 };
 
-/** Bob reads "Trip" with four photos. Previews listed in `held` wait until they are released. */
+/** Bob reads "Trip" with four photos. Previews listed in `hold`, and the links to all photos, wait until they are released. */
 async function signIn(page: Page) {
-  const service = { reads: [] as string[], held: new Map<string, () => void>(), hold: [] as string[], broken: [] as string[] };
+  const service = { reads: [] as string[], held: new Map<string, () => void>(), hold: [] as string[], broken: [] as string[],
+    links: Promise.resolve() };
   const photos = Object.entries(pictures).map(([id, [width, height]]) => ({ id, name: `${id}.jpg`, width, height }));
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
     photoCount: photos.length, coverPhotoId: null, etag: "v1" };
   await page.route((url) => url.origin === origin && (url.pathname === "/" || url.pathname.startsWith("/albums/")),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
-  await page.route("**/api/albums**", (route) => {
+  await page.route("**/api/albums**", async (route) => {
     const path = new URL(route.request().url()).pathname.slice("/api/albums".length);
     const [, id, resource, photoId, action] = path.split("/");
     if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false } });
@@ -51,6 +52,7 @@ async function signIn(page: Page) {
     if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
     if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
     if (!action) return route.fulfill({ json: { ...photos.find((photo) => photo.id === photoId), properties: [] } });
+    await service.links;
     return route.fulfill({ json: { url: `https://test.blob.core.windows.net/${photoId}/${action}`, expiresOn: new Date(Date.now() + 300_000) } });
   });
   await page.route("https://test.blob.core.windows.net/**", async (route) => {
@@ -135,9 +137,64 @@ test("a photo that cannot be loaded says so instead of leaving the one before it
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".viewer-caption")).toContainText("second.jpg");
   await expect(page.locator(".viewer-caption")).toContainText(/could not|cannot|unavailable/i);
+  await expect(page.locator(".viewer-loading")).toBeHidden();
   await expect(page.locator(".viewer-leaving")).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => isShown(page)).toBe(true);
+});
+
+test("no photo shows its name while it is loading, but screen readers get it", async ({ page }) => {
+  const service = await signIn(page);
+  let release = () => {};
+  service.links = new Promise((resolve) => { release = resolve; });
+  /** Whether the text that the browser puts in place of an image can be seen. */
+  const showsName = async (image: Locator, around: Locator) => {
+    const seen = await around.screenshot({ animations: "disabled" });
+    const name = await image.evaluate((element: HTMLImageElement) => { const { alt } = element; element.alt = ""; return alt; });
+    expect(name).not.toBe("");
+    const nameless = await around.screenshot({ animations: "disabled" });
+    await image.evaluate((element: HTMLImageElement, alt) => { element.alt = alt; }, name);
+    return !seen.equals(nameless);
+  };
+  const stage = page.locator(".viewer-stage");
+  const placeholder = page.locator(".viewer-loading");
+
+  await page.goto(`${origin}/albums/one`);
+  await expect(page.getByRole("img", { name: "first.jpg" })).toBeVisible();
+  expect(await showsName(thumbnail(page, "first").locator("img"), thumbnail(page, "first"))).toBe(false);
+
+  await thumbnail(page, "first").click();
+  await expect(page.locator("dialog.viewer").getByRole("img", { name: "first.jpg" })).toBeVisible();
+  await expect(placeholder).toBeVisible();
+  expect(await showsName(photo(page), stage)).toBe(false);
+
+  await page.locator("dialog.viewer").getByRole("button", { name: "Slideshow" }).click();
+  await expect(placeholder).toBeVisible();
+  expect(await showsName(photo(page), stage)).toBe(false);
+
+  release();
+  await expect.poll(() => isShown(page)).toBe(true);
+  await expect(placeholder).toBeHidden();
+});
+
+test("a photo of the demo that cannot be loaded says so, and can be tried again", async ({ page }) => {
+  await page.route(`${origin}/`, (route) => route.fulfill({ contentType: "text/html",
+    body: signedIn.replace("() => {}, createApiStore(user, async () => \"token\")", "() => {}") }));
+  const pictures = "**/demo/sprite-fright/ellie.webp";
+  await page.route(pictures, (route) => route.fulfill({ status: 404 }));
+  await page.goto(`${origin}/`);
+  await page.getByRole("button", { name: /Sprite Fright/ }).first().click();
+  const item = page.locator(".gallery-content li", { hasText: "Ellie.webp" });
+  await expect(item).toContainText("Photo could not be displayed.");
+  await item.locator(".photo-button").click();
+  await expect(page.locator(".viewer-caption")).toContainText("Photo could not be displayed.");
+  await expect(page.locator(".viewer-loading")).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await page.unroute(pictures);
+  await page.getByRole("button", { name: "Retry Ellie.webp" }).click();
+  await expect(page.getByText("Photo could not be displayed.")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Ellie.webp" })).toHaveJSProperty("complete", true);
 });
 
 test("the viewer grows out of the thumbnail and shrinks back into the one that is current", async ({ page }) => {
