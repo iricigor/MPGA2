@@ -116,7 +116,8 @@ class FaceTagsController(
     private var loading: Job? = null
 
     /** Which version of the photo the areas belong to. */
-    private var editVersion: Int? = null
+    var editVersion by mutableStateOf<Int?>(null)
+        private set
     private var attempt: Attempt? = null
 
     /** Names of the album that fit what is being typed, without those who are in the photo already. */

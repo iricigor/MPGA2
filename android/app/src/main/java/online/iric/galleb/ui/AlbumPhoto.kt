@@ -91,7 +91,13 @@ fun AlbumPhoto(
                 privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
                 startsSlideshow = startsSlideshow,
                 personName = personName,
-                faces = album.details?.faces?.let { ViewerFaces(model.faceTags, it.nameLength, onPerson) },
+                faces = album.details?.faces?.let {
+                    ViewerFaces(
+                        model.faceTags, it.nameLength, onPerson,
+                        recognition = model.recognition.takeIf { album.details.canRecognize },
+                        picture = { face, modifier -> FaceImage(album.id, face, gallery.images, attempt = 0, modifier) },
+                    )
+                },
                 message = {
                     FavoriteProblem(favorites.problem)
                     val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()

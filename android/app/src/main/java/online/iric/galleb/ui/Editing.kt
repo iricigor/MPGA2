@@ -33,7 +33,7 @@ fun MutationMessage(mutations: Mutations) {
         state.busy -> MutedText(stringResource(R.string.saving), Modifier.announced())
         state.problem != null -> MessageBox(state.problem!!.text(), palette.error, Modifier.announced())
         state.completed -> MessageBox(
-            if (state.cleanupPending) stringResource(R.string.cleanup_pending) else state.message ?: stringResource(R.string.saved),
+            state.message ?: stringResource(if (state.cleanupPending) R.string.cleanup_pending else R.string.saved),
             palette.warning, Modifier.announced(),
         )
     }

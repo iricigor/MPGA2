@@ -45,6 +45,10 @@ class RecognitionController(
     /** The IDs of photos that this user may scan and nobody has scanned, or null while that is not known. */
     var pending by mutableStateOf<Set<String>?>(null)
         private set
+    private var countingProblem by mutableStateOf<Problem?>(null)
+
+    /** Why the faces or the [pending] photos could not be loaded. */
+    val loadProblem: Problem? get() = known.problem ?: countingProblem
 
     /** The faces that the user is naming. */
     var review by mutableStateOf<FaceBundle?>(null)
@@ -63,18 +67,26 @@ class RecognitionController(
     fun refresh() {
         known.load(isFresh = true)
         counting?.cancel()
+        countingProblem = null
         counting = scope.launch {
-            pending = try {
-                api.pending(albumId).toSet()
-            } catch (_: GalleryException) {
-                // The faces have the same problem, and tell it.
-                null
+            try {
+                pending = api.pending(albumId).toSet()
+            } catch (e: GalleryException) {
+                pending = null
+                countingProblem = e.problem
             }
         }
     }
 
+    /** A scan is changing which photos are [pending]. */
+    fun expectScan() {
+        counting?.cancel()
+        pending = null
+    }
+
     fun forget() {
         counting?.cancel()
+        countingProblem = null
         pending = null
         known.forget()
         review = null
@@ -134,6 +146,10 @@ class RecognitionController(
         }
     }
 }
+
+/** Whether recognition has something to ask or to do in these photos. */
+fun RecognitionController.hasFaces(photos: List<Photo>): Boolean =
+    waiting(photos) > 0 || known.bundles(photos).let { it.suggested.isNotEmpty() || it.unnamed.isNotEmpty() || it.once.isNotEmpty() }
 
 /** How many of these photos the user can still scan. */
 fun RecognitionController.waiting(photos: List<Photo>): Int = pending.orEmpty().let { ids -> photos.count { it.id in ids } }
