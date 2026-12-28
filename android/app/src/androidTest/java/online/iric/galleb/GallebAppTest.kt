@@ -412,6 +412,8 @@ class GallebAppTest {
         compose.onNodeWithText("Save").performClick()
         waitFor("This album is empty.")
         compose.onNodeWithText("All albums", substring = true).performClick()
+        waitFor("Sample weekend")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Demo album"))
         waitFor("No photos", substring = true)
 
         // The system's photo picker is not part of the app, so this adds the photo behind it.
@@ -666,6 +668,7 @@ class GallebAppTest {
         compose.onNodeWithText("Select").performClick()
         compose.onNodeWithText("Select all").performClick()
         waitFor("40 selected")
+        compose.onNodeWithContentDescription("More actions").performClick()
         compose.onNodeWithText("Change date").performClick()
         saveYear("1994")
         waitFor("1994")
