@@ -475,9 +475,10 @@ awaiting cleanup are shown separately.
   hides all cost summaries, columns and pricing details and skips the price lookup.
   The global administrator can choose **USD ($)**, **EUR (€)** or **CZK (Kč)**.
   This preference is saved in this browser only; costs display only the short symbol.
-- Estimated monthly costs in the selected currency cover all blobs and estimated Table data. Each album's
+- Estimated month/year costs share one column and currency symbol and cover all blobs and estimated Table data. Each album's
   cost is its share of the blob total, including the account-wide volume discount;
-  Table costs remain application-wide. These assume a full month at the measured size,
+  Table costs remain application-wide. Yearly estimates use 12 months before rounding,
+  assuming unchanged sizes and rates. These are estimates at the measured size,
   not actual billed usage. Transactions, transfer, overhead, taxes, negotiated discounts
   and other Azure services are excluded.
 - The API reads public Azure Retail Prices for Hot LRS Blob Storage and Standard LRS
@@ -491,8 +492,8 @@ awaiting cleanup are shown separately.
   Tables cost $0.045, €0.041 or 1.0014 Kč per GiB-month.
   Failed lookups are retried after 15 minutes. Keep these assumptions in sync if
   the provisioned account's tier or redundancy changes.
-- [Azure currently publishes no fixed maximum Blob account capacity](https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account).
-  The page explains this instead of inventing a maximum or a percentage used.
+- The collapsed measurement details link to [Azure capacity guidance](https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account)
+  instead of inventing a maximum or a percentage used.
   It does not retrieve account-specific quota increases or usage outside the gallery.
 - Storage is measured when the page opens and on **Refresh measurement**; the time
   is shown. A failed measurement is an error, never a zero or a partial total.

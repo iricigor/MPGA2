@@ -737,7 +737,7 @@ test("the storage overview is for the global administrator and never replaces a 
   expect(bars, "each bar shows the share of all files").toEqual([58, 33, 8, 100]);
   await expect(page.locator(".storage-summary")).toContainText("Table records~2 KiB estimated");
   await expect(page.locator(".storage-summary")).not.toContainText("Estimated cost");
-  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month/year" })).toHaveCount(0);
   await expect(page.locator(".storage-table tfoot")).toContainText("12 MiB");
 
   await table.getByRole("button", { name: "Album", exact: true }).click();
@@ -790,15 +790,19 @@ for (const width of [360, 1280]) {
     if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("button", { name: "Storage overview" }).click();
     const summary = page.locator(".storage-summary");
-    await expect(summary).toContainText("Estimated cost / month~$0.14");
-    await expect(summary).toContainText("Blob account capacityNo fixed published limit");
+    await expect(summary).toContainText("Estimated cost / month/year~$0.14 / ~1.72");
+    await expect(summary).not.toContainText("Blob account capacity");
+    await expect(page.getByText(/Azure publishes no fixed maximum/)).toHaveCount(0);
+    await expect(page.getByText("Account capacity is not measured.")).toBeHidden();
+    await expect(page.getByRole("columnheader", { name: "Est. cost / month/year", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader")).toHaveCount(6);
     const rows = page.locator(".storage-table tbody tr");
-    await expect(rows.filter({ hasText: "Beach" }).locator("td").last()).toHaveText("~$0.06");
-    await expect(rows.filter({ hasText: "Alps" }).locator("td").last()).toHaveText("~$0.02");
-    await expect(rows.filter({ hasText: "Tiny" }).locator("td").last()).toHaveText("<$0.01");
-    await expect(rows.filter({ hasText: "Empty" }).locator("td").last()).toHaveText("~$0.00");
-    await expect(page.locator(".storage-table tfoot td").last()).toHaveText("~$0.10");
-    await expect(page.getByText(/^Gallery Table records:/)).toContainText("~$0.05 / month");
+    await expect(rows.filter({ hasText: "Beach" }).locator("td").last()).toHaveText("~$0.06 / ~0.71");
+    await expect(rows.filter({ hasText: "Alps" }).locator("td").last()).toHaveText("~$0.02 / ~0.24");
+    await expect(rows.filter({ hasText: "Tiny" }).locator("td").last()).toHaveText("<$0.01 / <0.01");
+    await expect(rows.filter({ hasText: "Empty" }).locator("td").last()).toHaveText("~$0.00 / ~0.00");
+    await expect(page.locator(".storage-table tfoot td").last()).toHaveText("~$0.10 / ~1.18");
+    await expect(page.getByText(/^Gallery Table records:/)).toContainText("~$0.05 / ~0.54 / month/year");
     await expect(page.getByText(/^Online retail rates:/)).toContainText("westeurope");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath("storage-costs.png"), fullPage: true });
@@ -809,10 +813,17 @@ for (const width of [360, 1280]) {
       warning: "Azure retail pricing is unavailable. Using the saved West Europe price estimate." } };
     await page.getByRole("button", { name: "Refresh measurement" }).click();
     await expect(page.getByText(/^Saved price estimate:/)).toContainText("Azure retail pricing is unavailable.");
-    await expect(summary).toContainText("~$0.14");
+    await expect(summary).toContainText("~$0.14 / ~1.72");
+    usage = { ...full, pricing: undefined };
+    await page.getByRole("button", { name: "Refresh measurement" }).click();
+    await expect(summary).toContainText("Estimated cost / month/yearUnavailable");
+    await expect(rows.filter({ hasText: "Beach" }).locator("td").last()).toHaveText("Unavailable");
+    usage = { ...full, pricing: { ...pricing, currency: "EUR" } };
+    await page.getByRole("button", { name: "Refresh measurement" }).click();
+    await expect(summary).toContainText("Estimated cost / month/yearUnavailable");
     usage = { ...full, albums: [], unassigned: sizes(0), blobs: sizes(0), tableEstimate: 0 };
     await page.getByRole("button", { name: "Refresh measurement" }).click();
-    await expect(summary).toContainText("Estimated cost / month~$0.00");
+    await expect(summary).toContainText("Estimated cost / month/year~$0.00 / ~0.00");
     await expect(page.getByText("No photo files are stored.")).toBeVisible();
   });
 }
@@ -844,13 +855,15 @@ test("storage currency defaults to None, persists, and displays only the selecte
   await open.click();
   const summary = page.locator(".storage-summary");
   await expect(summary).not.toContainText("Estimated cost");
-  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month/year" })).toHaveCount(0);
   await expect(page.getByText(/^Online retail rates:/)).toBeHidden();
   await expect(page.getByText(/^Gallery Table records:/)).not.toContainText("/ month");
   await expect(page.getByText(/^Blob rates/)).toBeHidden();
   expect(requests.at(-1)).toBe("none");
 
-  for (const [currency, expected] of [["USD", "~$0.02"], ["EUR", "~\u20ac0.02"], ["CZK", "~0.44 K\u010d"]]) {
+  for (const [currency, expected] of [
+    ["USD", "~$0.02 / ~0.24"], ["EUR", "~\u20ac0.02 / ~0.21"], ["CZK", "~0.44 / ~5.23 K\u010d"],
+  ]) {
     await openSettings(page);
     await selector.selectOption(currency);
     // A real navigation reloads the module and its browser preference.
@@ -859,7 +872,7 @@ test("storage currency defaults to None, persists, and displays only the selecte
     await expect(selector).toHaveValue(currency);
     await page.getByRole("button", { name: "Return to gallery" }).click();
     await open.click();
-    await expect(summary).toContainText(`Estimated cost / month${expected}`);
+    await expect(summary).toContainText(`Estimated cost / month/year${expected}`);
     await expect(page.locator(".storage-table tbody td").last()).toHaveText(expected);
     await expect(summary).not.toContainText(currency);
     expect(requests.at(-1)).toBe(currency);
@@ -868,7 +881,7 @@ test("storage currency defaults to None, persists, and displays only the selecte
   await selector.selectOption("none");
   await page.getByRole("button", { name: "Return to gallery" }).click();
   await expect(summary).not.toContainText("Estimated cost");
-  await expect(page.getByRole("columnheader", { name: "Est. cost / month" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Est. cost / month/year" })).toHaveCount(0);
   expect(requests.at(-1)).toBe("none");
 });
 
