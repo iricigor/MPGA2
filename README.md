@@ -10,6 +10,7 @@ My Photo Gallery App, attempt two
 > production-grade and must never be used as a production fallback.
 
 The full product is described in the [product requirements](docs/PRD.md).
+[Your own Galleb](docs/SELF-HOSTING.md) is a plan for letting others fork this repository and run their own copy.
 
 Use the sun/moon button on the homepage or in [**Settings**](#settings) to switch
 between **Light** and **Dark**. Your device's theme sets the initial choice only.
@@ -59,6 +60,11 @@ uses a compact card and omits the decorative illustration on short screens.
 The demo disclosure, all three login controls and public policy/support links
 remain visible. Smaller viewports, enlarged text, browser zoom and expanded
 errors can scroll naturally; content is not clipped to enforce a fixed height.
+
+Signed-in service startup keeps Log out available while waiting. Try again
+appears only after startup fails and hides again during a retry. Both actions
+use full-width, single-column labels; icon columns are reserved for provider
+sign-in buttons.
 
 Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
