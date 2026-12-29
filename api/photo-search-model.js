@@ -1,6 +1,9 @@
 const { createHash } = require("node:crypto");
-const { readFile } = require("node:fs/promises");
+const { createReadStream } = require("node:fs");
+const { mkdir, open, readFile, rename, stat } = require("node:fs/promises");
+const os = require("node:os");
 const path = require("node:path");
+const { pipeline } = require("node:stream/promises");
 const { storageTarget } = require("./storage");
 
 /**
@@ -16,13 +19,22 @@ const model = {
       sha256: "5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070",
     },
     text: {
-      name: "text_model_quantized.onnx", path: "onnx/text_model_quantized.onnx", size: 283_438_275,
-      sha256: "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+      name: "text_model.onnx", size: 780_585,
+      sha256: "3c9b23727a4b33e762258761d4ef0613dc2f8d9daf3c1eaeb72baf7125fd3c06",
+    },
+    textWeights: {
+      name: "text_model.data", size: 290_258_944,
+      sha256: "d204b8995d504e02ea502cf68c8064850b7acae03e257d172d9035bbc176ae54",
     },
     tokenizer: {
       name: "tokenizer.json", path: "tokenizer.json", size: 34_363_039,
       sha256: "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
     },
+  },
+  // Becomes `text` and `textWeights`. With its weights in a file of their own, the server reads only the parts it uses.
+  textSource: {
+    name: "text_model_quantized.onnx", path: "onnx/text_model_quantized.onnx", size: 283_438_275,
+    sha256: "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
   },
 };
 const localFolder = path.join(__dirname, "models");
@@ -30,7 +42,13 @@ const dimensions = 768;
 const side = 224;
 const textLength = 64;
 
-const matches = (file, data) => data.length === file.size && createHash("sha256").update(data).digest("hex") === file.sha256;
+/** Whether there is a file with the expected content at this place. */
+async function matches(file, place) {
+  if ((await stat(place).catch(() => undefined))?.size !== file.size) return false;
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(place, { highWaterMark: 1_048_576 }), hash);
+  return hash.digest("hex") === file.sha256;
+}
 
 /** The private container for model files. The storage account of the Functions host has it, not the one with the photos. */
 function modelContainer(env) {
@@ -40,13 +58,40 @@ function modelContainer(env) {
     new ManagedIdentityCredential({ clientId: env.GALLERY_IDENTITY_CLIENT_ID })).getContainerClient("models");
 }
 
-async function readModelFile(file, env = process.env) {
-  const data = storageTarget(env).local
-    ? await readFile(path.join(localFolder, file.name))
-    : await modelContainer(env).getBlobClient(`${model.name}/${file.name}`)
-      .downloadToBuffer(0, file.size, { blockSize: 8_000_000, concurrency: 8 });
-  if (!matches(file, data)) throw new Error(`The model file ${file.name} has unexpected content.`);
-  return data;
+/**
+ * Makes sure that a model file is on the disk of this server and returns its place. It is copied there in small
+ * parts, because a large file in memory together with the conversion of a HEIC photo would be too much.
+ */
+async function modelFile(file, env = process.env) {
+  if (storageTarget(env).local) {
+    const place = path.join(localFolder, file.name);
+    if (!await matches(file, place)) throw new Error(`The model file ${file.name} is missing or has unexpected content.`);
+    return place;
+  }
+  const folder = path.join(os.tmpdir(), model.name);
+  const place = path.join(folder, file.name);
+  // A restarted process finds the files of the previous one.
+  if (await matches(file, place)) return place;
+  await mkdir(folder, { recursive: true });
+  const source = modelContainer(env).getBlobClient(`${model.name}/${file.name}`);
+  const part = 8_000_000;
+  const target = await open(`${place}.part`, "w");
+  try {
+    let next = 0;
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (next < file.size) {
+        const start = next;
+        next += part;
+        const data = await source.downloadToBuffer(start, Math.min(part, file.size - start));
+        await target.write(data, 0, data.length, start);
+      }
+    }));
+  } finally {
+    await target.close();
+  }
+  if (!await matches(file, `${place}.part`)) throw new Error(`The model file ${file.name} has unexpected content.`);
+  await rename(`${place}.part`, place);
+  return place;
 }
 
 /** Loads something at first use. A failure is not kept, so the next use tries again. */
@@ -58,19 +103,20 @@ const once = (load) => {
   });
 };
 
-async function session(file) {
-  const data = await readModelFile(file);
+/** Opens a model from the disk. Weights in a file of their own are not copied into memory. */
+async function session(file, weights) {
+  const [place] = await Promise.all([modelFile(file), weights && modelFile(weights)]);
   // The function app has one processor core. Memory kept between runs would only add to the peak.
-  return require("onnxruntime-node").InferenceSession.create(data, {
+  return require("onnxruntime-node").InferenceSession.create(place, {
     intraOpNumThreads: 1, interOpNumThreads: 1, enableCpuMemArena: false,
   });
 }
 
 const visionModel = once(() => session(model.files.vision));
-const textModel = once(() => session(model.files.text));
+const textModel = once(() => session(model.files.text, model.files.textWeights));
 const tokenizer = once(async () => {
-  const [{ Tokenizer }, data] = await Promise.all([import("@huggingface/tokenizers"), readModelFile(model.files.tokenizer)]);
-  return new Tokenizer(JSON.parse(data), {});
+  const [{ Tokenizer }, place] = await Promise.all([import("@huggingface/tokenizers"), modelFile(model.files.tokenizer)]);
+  return new Tokenizer(JSON.parse(await readFile(place)), {});
 });
 
 const loadPhotoModel = visionModel;
@@ -110,5 +156,5 @@ async function describeText(query) {
 }
 
 module.exports = {
-  model, localFolder, dimensions, matches, modelContainer, readModelFile, loadPhotoModel, loadTextModel, describePhoto, describeText,
+  model, localFolder, dimensions, matches, modelContainer, modelFile, loadPhotoModel, loadTextModel, describePhoto, describeText,
 };

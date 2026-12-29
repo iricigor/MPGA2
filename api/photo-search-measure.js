@@ -38,7 +38,13 @@ async function memory() {
   const all = await fields("/proc/meminfo");
   const group = await readFile("/sys/fs/cgroup/memory.current", "utf8")
     .catch(() => readFile("/sys/fs/cgroup/memory/memory.usage_in_bytes", "utf8")).catch(() => 0);
+  // Pages of files that are only kept for the case that they are read again are free memory for whoever needs it.
+  const stat = Object.fromEntries((await readFile("/sys/fs/cgroup/memory.stat", "utf8")
+    .catch(() => readFile("/sys/fs/cgroup/memory/memory.stat", "utf8")).catch(() => "")).split("\n")
+    .map((line) => line.split(" ")).map(([key, value]) => [key, Math.round(value / 1048576)]));
   return {
+    anonymous: stat.anon ?? stat.total_rss, files: stat.file ?? stat.total_cache, shared: stat.shmem ?? stat.total_shmem,
+    idleFiles: stat.inactive_file ?? stat.total_inactive_file, processFiles: own.RssFile,
     process: own.VmRSS, processPeak: own.VmHWM, total: all.MemTotal, used: all.MemTotal - all.MemAvailable, group: Math.round(group / 1048576),
   };
 }
@@ -84,10 +90,12 @@ function synthetic() {
 }
 
 const actions = {
-  state: async () => ({ cores: os.cpus().length, processor: os.cpus()[0]?.model, node: process.version, uptime: Math.round(process.uptime()) }),
+  state: async () => ({
+    temporary: (await readFile("/proc/mounts", "utf8").catch(() => "")).split("\n").filter((line) => / \/(tmp)? /.test(line)), cores: os.cpus().length, processor: os.cpus()[0]?.model, node: process.version, uptime: Math.round(process.uptime()),
+  }),
   async load() {
-    const { text, tokenizer } = model.model.files;
-    const files = await timed(() => Promise.all([model.readModelFile(text), model.readModelFile(tokenizer)]));
+    const { text, textWeights, tokenizer } = model.model.files;
+    const files = await timed(() => Promise.all([text, textWeights, tokenizer].map((file) => model.modelFile(file))));
     return { files: files.ms };
   },
   async text({ query = "a dog on the grass" }) {
