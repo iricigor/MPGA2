@@ -23,14 +23,15 @@ export function createFeaturedAlbum({ featured, cover, onOpen, onRemove, onRetry
   }, "Open album", icon("arrow"));
   const remove = el("button", {
     type: "button", className: "button featured-remove", onclick: () => onRemove(remove),
-  }, "Remove from featured");
+    ariaLabel: "Remove from featured", title: "Remove from featured",
+  }, icon("pin"));
   for (const button of [open, remove]) button.setAttribute("aria-describedby", "featured-title");
   const banner = el("div", { className: "featured-banner" },
     frame,
     el("div", { className: "featured-body" },
       el("div", { className: "featured-text" },
         el("p", { className: "featured-label" }, icon("pin"), "Featured album"), title, facts),
-      el("div", { className: "featured-actions" }, open, remove)));
+      el("div", { className: "featured-actions" }, open)), remove);
 
   const retry = el("button", { type: "button", className: "button", onclick: () => void tryAgain() }, "Try again");
   const problem = el("div", { className: "featured-problem" },
