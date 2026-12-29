@@ -168,7 +168,7 @@ test("photos can be dropped on an empty and on a filled album, and nowhere else"
   await expect(hint).toBeHidden();
   expect(await drag(page, ".gallery-content h1", "drop", ["Missed.jpg"])).toEqual({ isHandled: true });
   await page.goto(origin);
-  await expect(page.getByRole("heading", { name: "Albums", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "All albums" })).toBeVisible();
   await drag(page, ".gallery-content h1", "drop", ["Missed.jpg"]);
   await expect(panel(page)).toBeHidden();
   expect(service.names).toHaveLength(3);
@@ -223,7 +223,7 @@ test("only photos are pasted, only where they may be added, and never from a fie
   await expect(page.getByText("This album is empty.")).toBeVisible();
   expect(await paste(page, "body", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
   await page.goto(origin);
-  await expect(page.getByRole("heading", { name: "Albums", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "All albums" })).toBeVisible();
   expect(await paste(page, "body", [["Missed.jpg", "image/jpeg"]])).toEqual({ isHandled: false });
   await expect(panel(page)).toBeHidden();
   expect(service.names).toHaveLength(2);

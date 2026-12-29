@@ -5,6 +5,7 @@ const paths = {
   timeline: "M6 3v2m0 4v6m0 4v2M4 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 7h8M12 17h8",
   previous: "m15 5-7 7 7 7",
   next: "m9 5 7 7-7 7",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
   info: "M12 11v6M12 7.5v.01M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
   expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   shrink: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",

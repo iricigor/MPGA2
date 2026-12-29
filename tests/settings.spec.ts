@@ -71,7 +71,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByText(/^Today is \d{4}-\d\d-\d\d\./)).toBeVisible();
     await page.getByRole("radio", { name: "Hello" }).check({ force: true });
     await page.getByRole("button", { name: "Return to gallery" }).click();
-    await expect(heading(page)).toHaveText("Albums");
+    await expect(heading(page)).toHaveText("All albums");
     await expect(page.locator(".greeting")).toHaveText("Hello");
     await expect(page.getByRole("button", { name: "Create album" })).toHaveCSS("background-color", "rgb(111, 207, 200)");
 
@@ -85,7 +85,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole("radio", { name: "yyyy-mm-dd" })).toBeChecked();
     await page.getByRole("radio", { name: "Off" }).check({ force: true });
     await page.goBack();
-    await expect(heading(page)).toHaveText("Albums");
+    await expect(heading(page)).toHaveText("All albums");
     await expect(page.locator(".greeting")).toHaveCount(0);
   });
 }
