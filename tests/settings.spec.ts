@@ -112,6 +112,125 @@ test("a greeting without a first name has no email, and a very long name fits a 
   expect((await greeting.boundingBox())!.height).toBeLessThan(80);
 });
 
+for (const width of [360, 1280]) {
+  test(`background effects turn off at once and stay off after a reload at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await demo(page);
+    const lights = () => page.evaluate(() => ({
+      page: getComputedStyle(document.body, "::before").display !== "none",
+      sidebar: getComputedStyle(document.querySelector(".gallery-sidebar")!).backgroundImage !== "none",
+    }));
+    const colors = () => page.evaluate(() => [document.body, document.querySelector(".gallery-sidebar")!]
+      .map((element) => getComputedStyle(element).backgroundColor));
+    const openSettings = async () => {
+      if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await nav(page, "Settings").click();
+    };
+    const all = { page: true, sidebar: width === 1280 };
+    const none = { page: false, sidebar: false };
+    const effects = page.getByLabel("Show soft lights behind the gallery");
+
+    await openSettings();
+    await expect(effects).toBeChecked();
+    expect(await lights()).toEqual(all);
+    await page.emulateMedia({ contrast: "more" });
+    expect(await lights()).toEqual(none);
+    await page.emulateMedia({ contrast: null });
+    const before = await colors();
+    await effects.focus();
+    await page.keyboard.press("Space");
+    expect(await lights()).toEqual(none);
+    expect(await colors()).toEqual(before);
+
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-background-effects", "off");
+    await page.locator("#demo-login").click();
+    await openSettings();
+    await expect(effects).not.toBeChecked();
+    expect(await lights()).toEqual(none);
+    await page.getByRole("button", { name: "Return to gallery" }).click();
+    await page.locator(".gallery-content").getByRole("button", { name: "Sample weekend" }).click();
+    await expect(page.locator(".album-imprint")).toHaveCount(1);
+    await expect(page.locator(".album-imprint")).toBeHidden();
+
+    await openSettings();
+    await effects.check();
+    expect(await lights()).toEqual(all);
+    await page.getByRole("button", { name: "Return to gallery" }).click();
+    await expect(heading(page)).toHaveText("Sample weekend");
+    await expect(page.locator(".album-imprint")).toBeVisible();
+  });
+}
+
+const luminance = (color: number[]) => color.map((value) => value / 255)
+  .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+  .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+
+// Any text can scroll over any light, so its color has to be readable on the brightest and the darkest spot.
+test("text stays readable over the background effects in every palette", async ({ page }) => {
+  test.slow();
+  await demo(page);
+  await page.addStyleTag({ content: `body *, body *::before { visibility: hidden !important; transition: none !important; }
+    :is(.gallery-sidebar, .album-imprint, .album-imprint *) { visibility: visible !important; }` });
+  const fronts = ["text", "heading", "muted", "accent", "error", "control-border"];
+  const measure = async () => page.evaluate(async ([shot, fronts]) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${shot}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+    const probe = document.querySelector("#gallery-nav")!.appendChild(document.createElement("i"));
+    const colors = (fronts as string[]).map((name) => {
+      probe.style.color = `var(--${name})`;
+      context.fillStyle = getComputedStyle(probe).color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    });
+    probe.remove();
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    const backs = new Set<number>();
+    // The line beside or below the menu is no background.
+    const menu = document.querySelector(".gallery-sidebar")!.getBoundingClientRect();
+    for (let i = 0; i < data.length; i += 4) {
+      const x = i / 4 % image.width;
+      const y = Math.floor(i / 4 / image.width);
+      const isLine = innerWidth > 720 ? Math.abs(x - menu.right) < 2 : Math.abs(y - menu.bottom) < 2;
+      if (!isLine) backs.add(data[i] << 16 | data[i + 1] << 8 | data[i + 2]);
+    }
+    return { colors, backs: [...backs].map((back) => [back >> 16, back >> 8 & 255, back & 255]) };
+  }, [(await page.screenshot()).toString("base64"), fronts] as const);
+
+  const check = async (where: string) => {
+    for (const theme of ["light", "dark"]) {
+      for (const accent of ["blue", "teal", "green", "amber", "rose", "violet"]) {
+        await page.evaluate((look) => Object.assign(document.documentElement.dataset, look), { appearance: theme, accent });
+        const { colors, backs } = await measure();
+        const levels = backs.map(luminance);
+        const range = [Math.min(...levels), Math.max(...levels)];
+        fronts.forEach((front, index) => {
+          const level = luminance(colors[index]);
+          const least = Math.min(...range.map((back) => (Math.max(level, back) + 0.05) / (Math.min(level, back) + 0.05)));
+          expect.soft(least, `${front}, ${accent} ${theme}, ${where}`).toBeGreaterThanOrEqual(front === "control-border" ? 3 : 4.5);
+        });
+      }
+    }
+  };
+  for (const [width, height] of [[1440, 900], [900, 420], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await check(`${width} x ${height}`);
+  }
+  await page.locator(".gallery-content .album-row, .gallery-content .album-tile").first().evaluate((album: HTMLElement) => album.click());
+  for (const cover of ["black", "white"]) {
+    await page.locator(".album-imprint img").evaluate(async (image: HTMLImageElement, cover) => {
+      image.src = `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="${cover}"/></svg>`;
+      await image.decode();
+      image.classList.add("is-loaded");
+    }, cover);
+    await check(`${cover} cover`);
+  }
+});
+
 test("every accent gives its own readable palette in both themes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await demo(page);
@@ -131,9 +250,6 @@ test("every accent gives its own readable palette in both themes", async ({ page
     probe.remove();
     return Object.fromEntries(colors);
   });
-  const luminance = (color: number[]) => color.map((value) => value / 255)
-    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
-    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
   const contrast = (a: number[], b: number[]) => {
     const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return (high + 0.05) / (low + 0.05);
