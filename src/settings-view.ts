@@ -86,11 +86,14 @@ export function versionDetails(build: BuildIdentity): HTMLElement {
   const link = (href: string, text: string) => el("a", { href, target: "_blank", rel: "noopener" }, text);
   const facts: [string, Child][] = [
     ["Version", build.version],
-    ["Build", buildNames[build.environment] + (build.pullRequest ? ` of pull request #${build.pullRequest}` : "")],
+    ["Build", buildNames[build.environment] + (build.environment === "preview" && build.pullRequest ? ` of pull request #${build.pullRequest}` : "")],
   ];
   if (build.commit && build.runUrl) {
+    const repositoryUrl = build.runUrl.replace(/\/actions\/runs\/\d+$/, "");
+    const commit: Child[] = [link(`${repositoryUrl}/commit/${build.commit}`, build.commit.slice(0, 7))];
+    if (build.pullRequest) commit.push(" (", link(`${repositoryUrl}/pull/${build.pullRequest}`, `#${build.pullRequest}`), ")");
     facts.push(
-      ["Commit", link(build.runUrl.replace(/\/actions\/runs\/\d+$/, `/commit/${build.commit}`), build.commit.slice(0, 7))],
+      ["Commit", el("span", {}, ...commit)],
       ["Workflow run", link(build.runUrl, `#${build.run}`)]);
   }
   facts.push(["Built", formatMoment(build.builtAt)]);

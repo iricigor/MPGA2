@@ -431,11 +431,39 @@ test("the version names this build, and storage stays with people who may see it
   await expect(about).toContainText("Preview of pull request #7");
   await expect(about.getByRole("link", { name: "0123456" }))
     .toHaveAttribute("href", "https://github.com/iricigor/MPGA2/commit/0123456789abcdef0123456789abcdef01234567");
+  await expect(about.locator("dt", { hasText: /^Commit$/ }).locator("+ dd")).toHaveText("0123456 (#7)");
+  await expect(about.getByRole("link", { name: "#7", exact: true })).toHaveAttribute("href", "https://github.com/iricigor/MPGA2/pull/7");
   await expect(about.getByRole("link", { name: "#42" })).toHaveAttribute("href", "https://github.com/iricigor/MPGA2/actions/runs/123");
   await expect(about).toContainText("28.12.2026");
   await expect(page.getByRole("button", { name: "Open storage overview" })).toHaveCount(0);
   await expect(page.getByLabel("Currency", { exact: true })).toHaveCount(0);
 });
+
+for (const pullRequest of ["7", undefined]) {
+  test(`production version shows the commit ${pullRequest ? "with its PR" : "without a PR when none is known"}`, async ({ page }) => {
+    await page.goto(`${origin}privacy.html`);
+    await page.evaluate(async (pullRequest) => {
+      const load = (path: string) => import(path);
+      const { versionDetails } = await load("/src/settings-view.ts");
+      document.body.replaceChildren(versionDetails({
+        version: "1.0.0", environment: "production", builtAt: "2026-12-28T10:00:00.000Z",
+        commit: "0123456789abcdef0123456789abcdef01234567", run: "42", pullRequest,
+        runUrl: "https://github.com/iricigor/MPGA2/actions/runs/123",
+      }));
+    }, pullRequest);
+    const about = page.locator(".account-version");
+    await expect(about.locator("dt", { hasText: /^Build$/ }).locator("+ dd")).toHaveText("Production");
+    const commit = about.locator("dt", { hasText: /^Commit$/ }).locator("+ dd");
+    await expect(commit).toHaveText(pullRequest ? "0123456 (#7)" : "0123456");
+    await expect(commit.getByRole("link", { name: "0123456" }))
+      .toHaveAttribute("href", "https://github.com/iricigor/MPGA2/commit/0123456789abcdef0123456789abcdef01234567");
+    await expect(commit.getByRole("link")).toHaveCount(pullRequest ? 2 : 1);
+    if (pullRequest) {
+      await expect(commit.getByRole("link", { name: "#7", exact: true }))
+        .toHaveAttribute("href", "https://github.com/iricigor/MPGA2/pull/7");
+    }
+  });
+}
 
 test("settings and the version stay readable when the service is unreachable", async ({ page }) => {
   await signIn(page, { status: 503, json: { error: "Down.", code: "unavailable" } });

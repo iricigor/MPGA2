@@ -1,5 +1,6 @@
 const { ApiError, photoPrefix } = require("./gallery");
 const { fingerprintKey, fingerprintPrefix, fingerprintVersion, scoreAt } = require("./photo-search");
+const { fingerprintsOf, rankPhotos, readSearch } = require("./photo-search-query");
 const { listRows, withPrefix } = require("./photos");
 const { candidates, inGroups, short } = require("./search");
 
@@ -25,8 +26,8 @@ function limiter(size) {
   };
 }
 
-/** Compares photo rows of one album with the search text. Photos without a fingerprint row are still being processed. */
-async function comparePhotos(table, albumId, photos, text) {
+/** Compares photo rows of one album with each side of the search. Photos without a fingerprint row are still being processed. */
+async function comparePhotos(table, albumId, photos, wanted) {
   const missing = new Map(photos.map(({ id, rowKey }) => [id, rowKey]));
   const ids = [...missing.keys()];
   const [first, last] = [ids.reduce((a, b) => a < b ? a : b), ids.reduce((a, b) => a > b ? a : b)];
@@ -41,18 +42,21 @@ async function comparePhotos(table, albumId, photos, text) {
       missing.delete(photoId);
     }
   }
-  const query = await text;
-  return { waiting: missing.size, found: prints.map(([rowKey, data]) => ({ albumId, rowKey, score: scoreAt(data, 0, query) })) };
+  const sides = await wanted;
+  return {
+    waiting: missing.size,
+    found: prints.map(([rowKey, data]) => ({ albumId, rowKey, scores: sides.map((side) => scoreAt(data, 0, side)) })),
+  };
 }
 
 /** Compares every photo on show in an album. The fingerprints of a page are read while the next photos are listed. */
-async function compareAlbum(table, albumId, text, inTurn) {
+async function compareAlbum(table, albumId, wanted, inTurn) {
   const pages = [];
   const photos = listRows(table, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`, ["rowKey", "id"]);
   try {
     for await (const page of photos.byPage({ maxPageSize: pageRows })) {
       if (!page.length) continue;
-      const compared = inTurn(() => comparePhotos(table, albumId, page, text));
+      const compared = inTurn(() => comparePhotos(table, albumId, page, wanted));
       // A failure is reported below, also when listing the photos fails first.
       compared.catch(() => {});
       pages.push(compared);
@@ -97,25 +101,26 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
   const params = new URL(request.url).searchParams;
   const q = short(params, "q", 200);
   if (!q) throw new ApiError(400, "Enter what to search for.", "q");
+  const { sides, understood } = readSearch(q);
+  const explained = understood === undefined ? {} : { understood };
   const start = offsetFrom(params.get("cursor"), q);
   const searchable = async (album) => {
     const member = album?.photoSearch === true && await memberFor(album, identity);
     return member ? { album, member } : undefined;
   };
   const opened = (await inGroups(await candidates(identity, undefined, { table, liveAlbum }), 10, ({ album }) => searchable(album))).filter(Boolean);
-  if (!opened.length) return { items: [], waiting: 0, cursor: null };
+  if (!opened.length) return { items: [], waiting: 0, cursor: null, ...explained };
 
   // After a pause the model needs seconds to load, so the rows are read meanwhile.
-  const text = describeText(q);
-  text.catch(() => {});
+  const wanted = fingerprintsOf(sides, describeText);
+  wanted.catch(() => {});
   const inTurn = limiter(pagesAtOnce);
-  const compared = await inGroups(opened, 8, ({ album }) => compareAlbum(table, album.id, text, inTurn));
+  const compared = await inGroups(opened, 8, ({ album }) => compareAlbum(table, album.id, wanted, inTurn));
 
   // An album that closed for this person while the rows were read must not leave anything in the answer.
   const current = new Map(await inGroups(opened, 10, async ({ album: { id } }) => [id, await searchable(await liveAlbum(id))]));
   const allowed = compared.filter(({ albumId }) => current.get(albumId));
-  const ranking = allowed.flatMap(({ found }) => found)
-    .sort((a, b) => b.score - a.score || (a.rowKey < b.rowKey ? -1 : 1));
+  const ranking = rankPhotos(allowed.flatMap(({ found }) => found), pageItems);
   const { photos, offset } = await photosFrom(ranking, start, get);
 
   const described = new Map();
@@ -129,6 +134,7 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
     items: photos.map(({ albumId, id }) => described.get(`${albumId}!${id}`)),
     waiting: allowed.reduce((sum, { waiting }) => sum + waiting, 0),
     cursor: offset < ranking.length ? cursorFor(q, offset) : null,
+    ...explained,
   };
 }
 

@@ -160,7 +160,9 @@ not edit your account or change any role.
   Where the server has [photo search](#photo-search), **Photos that may match** below the
   results shows photos by what is in them, for albums that have it turned on. These are
   guesses, the best first, 12 at a time with **Show more**. They appear only for text without
-  filters. The page says how many photos are still being processed.
+  filters. The page says how many photos are still being processed. Words can be combined with
+  `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
+  how it understood them.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -406,13 +408,17 @@ right for a cached copy and after a rollback to an earlier artifact.
 
 | Build | Shown |
 |---|---|
-| Production | Version from `package.json`, commit, workflow run and build time |
+| Production | Version from `package.json`, commit with its linked pull request number when available, workflow run and build time |
 | Pull request preview | The same with the pull request number. The commit is the head of the pull request, not GitHub's temporary merge commit |
 | Local | "Local development" and the build time |
 
 The deployment workflow supplies `GALLEB_BUILD_ENVIRONMENT` (`production` or `preview`),
-`GALLEB_BUILD_COMMIT`, `GALLEB_BUILD_RUN`, `GALLEB_BUILD_RUN_URL` and, for previews,
-`GALLEB_BUILD_PULL_REQUEST`. A build that names an environment without a valid commit and run
+`GALLEB_BUILD_COMMIT`, `GALLEB_BUILD_RUN`, `GALLEB_BUILD_RUN_URL` and
+`GALLEB_BUILD_PULL_REQUEST`. Previews use the current PR number. Production resolves the
+merged PR targeting `main` whose merge commit matches the exact build commit. A direct push
+without a matching PR shows only the commit; a failed lookup fails the build explicitly.
+The PR link appears beside the commit and is saved with the artifact, without a browser
+request to GitHub. A build that names an environment without a valid commit and run
 fails. These values are public; never add secrets to them.
 
 ### Links to albums and photos
@@ -1261,6 +1267,20 @@ best first, how many photos are still being processed, and where the next 12 sta
 some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
 the setting the address gives 404. The code is in `api/photo-content-search.js`.
 
+**Combining words.** `api/photo-search-query.js` reads `AND`, `OR` and `NOT` in capitals, `!` in front of a word or
+bracket, and brackets. `NOT` comes before `AND`, and `AND` before `OR`; between two parts without an operator, `AND` is
+meant. A search without operators is one phrase, exactly as typed. The search of names, captions and tags has no operators.
+
+- A combined search also returns `understood`, such as `(child or dog), without cat`, to show to the person. Clients must
+  accept answers without it.
+- A search that cannot be understood, has more than 8 words or phrases, or says only what not to show, gives 400 with
+  `code: "unclear_search"` and an `error` to show as it is. Trying again does not help. It is found before any photo is read.
+- `AND` compares photos with one text, "a and b". For `NOT`, half of the fingerprint of the unwanted text is taken off. This
+  moves photos down and hides none.
+- For `OR`, the scores of each side are measured against the average and spread of that side, and the best one counts. The two
+  best photos of each side are always among the first 12, or fewer with many sides. Only photos that the person can open
+  count. No rule depends on the scores of a certain model.
+
 - **Access:** only albums that the person can open and whose row has `photoSearch: true` take part, also in the number of
   photos still being processed. Albums and memberships are read again before the answer, and each photo in it too, so a lost
   membership or a photo moved to the recycle bin counts at once. A cursor holds a position and no rights.
@@ -1284,6 +1304,10 @@ Then run the Gallery API workflow and leave its reset field blank.
 **Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (412 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
 `api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
+
+**Quality:** `node scripts/photo-search-quality.mjs <folder>` measures plain and combined searches on a folder of labelled
+photos, with the model in `api/models/` and the code of the server. It prints only totals and sends nothing. Its first
+comment describes the files of the folder. Run it before and after a change of the model or of the rules.
 
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,
@@ -2022,6 +2046,12 @@ To redeploy the infrastructure, API and website from the current `main` branch w
 ### What is deployed
 
 The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files. About 50 MB of it are the [face recognition](#face-recognition) files.
+
+Artifact transfer and PR comments use Node.js 24 action releases. Both Azure
+uploads set `INPUT_PRODUCTION_BRANCH=main` in the step environment: the tagged
+Azure deployment container reads it, but its `v1` action metadata does not declare
+`production_branch` as an input. This preserves production/preview selection
+without an unexpected-input warning.
 
 The separate Gallery API workflow packages the Node.js 22 runtime dependencies
 and deploys to Azure Functions using OIDC. Full deployments use the Function App
