@@ -598,6 +598,7 @@ for (const width of [360, 1280]) {
       await page.context().route("https://test.blob.core.windows.net/**", (route) =>
         route.fulfill({ path: fileURLToPath(new URL("../public/demo/sprite-fright/all-five.webp", import.meta.url)) }));
       await page.reload();
+      await page.evaluate(() => { document.documentElement.dataset.accent = "teal"; });
       await expect(banner(page).locator("img")).toBeVisible();
       await banner(page).locator("img").evaluate((image: HTMLImageElement) => image.decode());
       const panel = page.locator(".featured-banner");
@@ -619,14 +620,37 @@ for (const width of [360, 1280]) {
         const surfaces = page.locator(".featured-album, .album-tile");
         const points = await surfaces.evaluateAll((elements) => elements.map((element) => {
           const box = element.getBoundingClientRect();
-          return { x: Math.round(box.x + box.width / 2 + scrollX), y: Math.ceil(box.bottom + scrollY) + 3 };
+          return [3, 10].flatMap((below) => [0.25, 0.5, 0.75].map((across) => ({
+            x: Math.round(box.x + box.width * across + scrollX), y: Math.ceil(box.bottom + scrollY) + below,
+          })));
         }));
-        const raised = await page.screenshot({ path: testInfo.outputPath(`${layout.toLowerCase()}.png`), fullPage: true, scale: "css" });
+        await testInfo.attach(`${layout} rendered surfaces`, {
+          body: JSON.stringify(await surfaces.evaluateAll((elements) => elements.map((element) => {
+            const style = getComputedStyle(element);
+            const ancestors = [];
+            for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+              const style = getComputedStyle(parent);
+              ancestors.push({ name: parent.className || parent.tagName, overflow: style.overflow, contain: style.contain });
+            }
+            return { className: element.className, shadow: style.boxShadow, radius: style.borderRadius, ancestors };
+          })), null, 2), contentType: "application/json",
+        });
+        const capture = async (mode: string) => {
+          const path = testInfo.outputPath(`${layout.toLowerCase()}-${mode}.png`);
+          const shot = await page.screenshot({ path, fullPage: true, scale: "css" });
+          await testInfo.attach(`${layout} ${mode}`, { path, contentType: "image/png" });
+          return shot.toString("base64");
+        };
+        const raised = await capture("default");
         await surfaces.evaluateAll((elements) => elements.forEach((element) => (element as HTMLElement).style.boxShadow = "none"));
-        const flat = await page.screenshot({ fullPage: true, scale: "css" });
+        const flat = await capture("disabled");
         await surfaces.evaluateAll((elements) => elements.forEach((element) => (element as HTMLElement).style.removeProperty("box-shadow")));
-        // Check painted depth below every surface, including the long-title empty card.
-        const depth = await page.evaluate(async ({ raised, flat, points }) => {
+        await page.evaluate(() => { document.documentElement.dataset.albumShadows = "stronger"; });
+        const strongShadow = await card.evaluate((element) => getComputedStyle(element).boxShadow);
+        const stronger = await capture("stronger");
+        await page.evaluate(() => { delete document.documentElement.dataset.albumShadows; });
+        // Sample two bands under each surface, not a single changed pixel.
+        const depth = await page.evaluate(async ({ raised, flat, stronger, points }) => {
           const pixels = async (picture: string) => {
             const image = new Image();
             image.src = `data:image/png;base64,${picture}`;
@@ -634,12 +658,25 @@ for (const width of [360, 1280]) {
             const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
             const context = canvas.getContext("2d")!;
             context.drawImage(image, 0, 0);
-            return points.map(({ x, y }) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+            return points.map((surface) => surface.map(({ x, y }) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3)));
           };
-          const [withShadow, withoutShadow] = await Promise.all([pixels(raised), pixels(flat)]);
-          return withShadow.map((color, index) => Math.max(...color.map((channel, c) => withoutShadow[index][c] - channel)));
-        }, { raised: raised.toString("base64"), flat: flat.toString("base64"), points });
-        for (const difference of depth) expect(difference).toBeGreaterThan(0);
+          const [withShadow, withoutShadow, strong] = await Promise.all([pixels(raised), pixels(flat), pixels(stronger)]);
+          const difference = (a: number[][], b: number[][]) => [0, 3].map((start) =>
+            a.slice(start, start + 3).reduce((sum, color, index) =>
+              sum + Math.max(...color.map((channel, c) => channel - b[start + index][c])), 0) / 3);
+          return withShadow.map((surface, index) => ({
+            defaultDepth: difference(withoutShadow[index], surface),
+            strongerDepth: difference(withoutShadow[index], strong[index]),
+            strongerDifference: difference(surface, strong[index]),
+          }));
+        }, { raised, flat, stronger, points });
+        await testInfo.attach(`${layout} painted depth`, { body: JSON.stringify(depth, null, 2), contentType: "application/json" });
+        expect(strongShadow).not.toBe(shadow);
+        for (const surface of depth) {
+          expect(surface.defaultDepth[0]).toBeGreaterThanOrEqual(colorScheme === "light" ? 20 : 4);
+          expect(surface.defaultDepth[1]).toBeGreaterThanOrEqual(colorScheme === "light" ? 10 : 2);
+          for (const difference of surface.strongerDifference) expect(difference).toBeGreaterThanOrEqual(colorScheme === "light" ? 8 : 2);
+        }
         await page.keyboard.press("Tab");
         await card.focus();
         await expect(card).toHaveCSS("outline-style", "solid");
@@ -651,6 +688,7 @@ for (const width of [360, 1280]) {
       }
       expect(shadows[0]).toBe(shadows[1]);
       await page.getByRole("radio", { name: "List", exact: true }).check();
+      await page.evaluate(() => { document.documentElement.dataset.albumShadows = "stronger"; });
       await expect(row(page, "Trip").locator(".album-row")).toHaveCSS("box-shadow", "none");
       await row(page, "An album with quite a long title").getByRole("button", { name: "Feature album" }).click();
       await expect(panel.locator(".featured-facts")).toHaveText("No photos");

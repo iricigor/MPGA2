@@ -1083,7 +1083,10 @@ for (const width of [360, 1280]) {
         for (const { id, index, difference } of painted) expect(difference, `${layout} ${id} sheet ${index}`).toBeLessThanOrEqual(1);
       };
 
-      for (const layout of ["Grid", "Timeline", "List", "Grid", "Timeline"] as const) await expectStacks(layout);
+      for (const strength of ["default", "stronger"]) {
+        await page.evaluate((strength) => { document.documentElement.dataset.albumShadows = strength; }, strength);
+        for (const layout of ["Grid", "Timeline", "List", "Grid", "Timeline"] as const) await expectStacks(layout);
+      }
       await expect(page.locator(".timeline-period h2")).toHaveText(["June 2026", "May 2026", "No date yet"]);
       // Switching layouts keeps the existing covers; decorative sheets never load photos.
       expect(photoRequests.filter((url) => new URL(url).pathname.endsWith("/photos"))).toEqual([]);

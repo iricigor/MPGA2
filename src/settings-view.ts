@@ -46,6 +46,24 @@ function backgroundSettings(): HTMLElement {
     el("p", { className: "muted" }, "Turning this off also removes the blurred cover behind an open album. Your colors stay the same."));
 }
 
+const albumShadows = preference("album-shadows", ["default", "stronger"], "default");
+
+function albumShadowSettings(): HTMLElement {
+  const stronger = el("input", {
+    type: "checkbox", role: "switch", checked: albumShadows.value === "stronger",
+    onchange: () => {
+      albumShadows.value = stronger.checked ? "stronger" : "default";
+      document.documentElement.dataset.albumShadows = albumShadows.value;
+    },
+  });
+  stronger.setAttribute("aria-describedby", "album-shadows-description");
+  return el("section", { className: "account-section" },
+    el("h3", {}, "Album shadows"),
+    el("label", { className: "check-field" }, stronger, "Stronger album shadows"),
+    el("p", { id: "album-shadows-description", className: "muted" },
+      "Add more depth to Grid and Timeline cards and the featured album. Off keeps the standard shadows; List rows stay flat."));
+}
+
 function dateSettings(): HTMLElement {
   const example = el("p", { className: "muted" });
   example.setAttribute("aria-live", "polite");
@@ -100,7 +118,8 @@ export function settingsView({ appearance, hasOverview, onStorage }: {
     group("Appearance",
       ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
       accentSettings(),
-      backgroundSettings()),
+      backgroundSettings(),
+      albumShadowSettings()),
     group("Dates", dateSettings()),
     group("Photos", ...(hasOverview ? [onThisDaySettings()] : []), uploaderSettings()),
     ...(onStorage ? [group("Storage", storageSettings(), el("section", { className: "account-section" },

@@ -1,6 +1,20 @@
 /* The start page: its header, the featured album, the albums as a list, a grid or a timeline, and the footer.
    Album rows are also what the search page shows. */
 
+:root {
+  --album-card-elevation: 0 4px 8px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 75%)),
+    0 16px 28px -2px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
+  --album-banner-elevation: 0 6px 16px -2px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 65%)),
+    0 24px 44px -6px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
+}
+
+:root[data-album-shadows="stronger"] {
+  --album-card-elevation: 0 5px 10px light-dark(rgb(0 0 0 / 42%), rgb(0 0 0 / 90%)),
+    0 20px 32px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
+  --album-banner-elevation: 0 8px 18px -2px light-dark(rgb(0 0 0 / 36%), rgb(0 0 0 / 80%)),
+    0 30px 52px -4px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
+}
+
 /* Header */
 
 .albums-header {
@@ -85,7 +99,7 @@
 /* Resolve the shadow in the page's theme, not the banner's always-dark photo overlay. */
 .featured-album:has(> .featured-banner:not([hidden])) {
   border-radius: 18px;
-  box-shadow: 0 12px 28px -14px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 30%));
+  box-shadow: var(--album-banner-elevation);
 }
 
 /* The banner grows with a long title. As on the cards, the text is light on a dark tint of the palette
@@ -659,7 +673,7 @@
   aspect-ratio: 16 / 9;
   border-radius: 14px;
   box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 14%)),
-    0 6px 14px -5px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 46%));
+    var(--album-card-elevation);
 }
 
 .album-tile .album-frame {
