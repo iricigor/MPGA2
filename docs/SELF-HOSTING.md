@@ -1,267 +1,305 @@
 # Your own Galleb: a plan for self-hosting
 
-> **Status: a plan, not a finished feature.** There is no installer yet, and nobody has installed a second
-> Galleb from a fork. Where this document describes something that does not exist, it says **proposed**.
-> Facts about other services were checked on 29 December 2026 and can change.
+> **Status: design plan, not a finished feature.** There is no installer yet, and nobody has installed a second
+> Galleb from a fork. Everything that does not exist yet is marked **proposed**.
+> Facts about external services were checked on 29 December 2026 and may change.
 
 ## Contents
 
-1. [Introduction](#1-introduction)
-2. [Words used here](#2-words-used-here)
+1. [Introduction & at a glance](#1-introduction--at-a-glance)
+2. [Plain-language glossary](#2-plain-language-glossary)
 3. [What one Galleb is made of](#3-what-one-galleb-is-made-of)
-4. [Example: Ana's family gallery](#4-example-anas-family-gallery)
-5. [What works today, and what does not](#5-what-works-today-and-what-does-not)
+4. [Concrete example: Ana's family gallery](#4-concrete-example-anas-family-gallery)
+5. [What works today, and what must change](#5-what-works-today-and-what-must-change)
 6. [Requirements](#6-requirements)
-7. [What an admin needs before starting](#7-what-an-admin-needs-before-starting)
-8. [Possible paths](#8-possible-paths)
-9. [How an installation would go](#9-how-an-installation-would-go)
-10. [Phone and Windows apps](#10-phone-and-windows-apps)
-11. [Where the photos are stored](#11-where-the-photos-are-stored)
-12. [Living with your own Galleb](#12-living-with-your-own-galleb)
-13. [Suggested order of work](#13-suggested-order-of-work)
+7. [Prerequisites for admins](#7-prerequisites-for-admins)
+8. [Implementation paths & recommendations](#8-implementation-paths--recommendations)
+9. [Proposed installation workflow](#9-proposed-installation-workflow)
+10. [Mobile and Windows companion apps](#10-mobile-and-windows-companion-apps)
+11. [Photo storage options](#11-photo-storage-options)
+12. [Operating your own Galleb](#12-operating-your-own-galleb)
+13. [Suggested implementation roadmap](#13-suggested-implementation-roadmap)
 14. [Open questions](#14-open-questions)
 15. [Sources](#15-sources)
 
-## 1. Introduction
+## 1. Introduction & at a glance
 
-Today there is one Galleb, at `galleb.iric.online`, run by one person. The idea is that anybody can have their own:
+Today there is one Galleb, at `galleb.iric.online`, operated by one person. The goal is to turn Galleb into a
+**self-hostable, distributed app** so anyone can run their own copy:
 
-1. Fork this repository.
-2. Fill in a few settings, and give the installer access to a few accounts.
-3. Get a separate Galleb, at their own address, with their own photos and their own users.
+1. Fork this repository on GitHub.
+2. Add instance configuration and connect their own cloud accounts.
+3. Get a completely independent Galleb at their own domain, with their own photos and users.
 
-"Distributed" here means **many independent copies**. They do not talk to each other. An account or an
-album in one Galleb does not exist in another, and the maintainer of this project cannot see any of them.
+Here, "distributed" means **many independent installations**, not a federated network. Instances do not talk to each
+other, accounts and albums never cross instances, and the project maintainer has zero access to anyone else's gallery.
 
-**The short answer: this is possible, but not with zero manual steps.** An installer can do most of the work.
-Three things stay with a person: signing in to the accounts, adding DNS records, and setting up Google sign-in.
-So the honest promise is *"one command, with a few clear stops"*, not *"one click"*.
+### At a glance
 
-This document is for two readers:
-
-- **You want your own Galleb.** Read chapters [4](#4-example-anas-family-gallery),
-  [7](#7-what-an-admin-needs-before-starting) and [9](#9-how-an-installation-would-go).
-- **You want to help build this.** Read chapters [5](#5-what-works-today-and-what-does-not),
-  [8](#8-possible-paths), [13](#13-suggested-order-of-work) and [14](#14-open-questions).
-
-## 2. Words used here
-
-| Word | Meaning |
+| Question | Short answer |
 |---|---|
-| **Admin** | The person who installs and runs a Galleb. Not the same as an *Album Admin*, who manages one album. |
-| **Instance** | One installed Galleb, with its own address, photos and users. |
-| **Upstream** | The original repository, `iricigor/MPGA2`. Forks get new versions from here. |
-| **Clerk** | The service that handles sign-in and user accounts. |
-| **Provider** | A company whose account people sign in with: Google or Microsoft. |
-| **DNS record** | A line in the settings of your domain that says "this name leads to that server". |
-| **Variable / secret** | Settings stored in GitHub. Variables are readable; secrets are hidden after you save them. |
-| **OIDC** | Lets GitHub sign in to Azure without a stored password. Azure trusts one repository, and only that one. |
+| **Is one-click install realistic?** | No. The honest promise is **"one guided, resumable command with a few clear human stops"** (account sign-in, DNS records, and optional Google OAuth). |
+| **Recommended setup path** | Validate one manual install first, then build a resumable PowerShell bootstrap script (`Install-Galleb.ps1`). |
+| **Recommended sign-in** | Each admin runs their own **Clerk** app, starting with **Microsoft sign-in** (Google is optional later). |
+| **Recommended client apps** | **One shared Android app** (and later Windows app) where users type their gallery address, rather than every fork building and signing its own app. |
+| **Recommended storage** | **Azure-only** for v1; optional S3-compatible photo storage (Amazon S3, Cloudflare R2) later while album metadata stays on Azure Tables. |
+| **License** | [Apache License 2.0](../LICENSE) — permissive for forks and self-hosting, with explicit patent and trademark rules. |
+
+**Where to start reading:**
+
+- **Want to run your own Galleb?** Focus on sections [4](#4-concrete-example-anas-family-gallery),
+  [7](#7-prerequisites-for-admins), [9](#9-proposed-installation-workflow) and [12](#12-operating-your-own-galleb).
+- **Want to build self-hosting support?** Focus on sections [5](#5-what-works-today-and-what-must-change),
+  [6](#6-requirements), [8](#8-implementation-paths--recommendations), [13](#13-suggested-implementation-roadmap) and [14](#14-open-questions).
+
+## 2. Plain-language glossary
+
+| Term | Meaning |
+|---|---|
+| **Admin** | The person who installs, pays for, and operates a Galleb instance. Distinct from an *Album Admin*, who manages one album inside the app. |
+| **Instance** | One independent Galleb deployment, with its own domain, photos, database, and users. |
+| **Upstream** | The original repository, `iricigor/MPGA2`. Forks pull new versions from here. |
+| **Clerk** | The managed authentication service that handles sign-in and user accounts. |
+| **OAuth provider** | The account service people sign in with: Microsoft or Google. |
+| **DNS record** | A line in your domain settings that points a hostname (such as `photos.example.com`) to a cloud service. |
+| **Variable / secret** | Settings stored in GitHub Actions. Variables are readable; secrets are encrypted and hidden once saved. |
+| **OIDC** | Passwordless trust between GitHub Actions and Azure. Azure trusts tokens issued for one specific GitHub repository and branch/environment. |
 
 ## 3. What one Galleb is made of
 
-| Part | Service | What it does | Who owns it in a new instance |
+| Component | Service | Purpose | Owner in a self-hosted instance |
 |---|---|---|---|
-| Code and deployment | GitHub | Holds the fork, builds it and sends it to Azure | Admin |
-| Website | Azure Static Web Apps | The pages people open | Admin |
-| API (server) | Azure Functions | Checks permissions, stores photos | Admin |
-| Photo files | Azure Blob Storage | Originals, previews and thumbnails | Admin |
-| Albums, members, comments | Azure Table Storage | Everything that is not a file | Admin |
-| Accounts and sign-in | Clerk | Who you are | Admin |
-| Sign-in buttons | Google, Microsoft | Confirm the person to Clerk | Admin |
-| Address | Any DNS company | `photos.example.com` | Admin |
-| Android app | GitHub Releases | The app on phones | Maintainer (recommended, see [chapter 10](#10-phone-and-windows-apps)) |
+| Code & CI/CD | GitHub | Holds the fork, builds artifacts, deploys to Azure | Admin |
+| Website (frontend) | Azure Static Web Apps | Serves the web UI and policy pages | Admin |
+| API (backend) | Azure Functions | Enforces permissions, generates upload/view links, optional photo search | Admin |
+| Photo files | Azure Blob Storage | Originals, previews, and thumbnails | Admin |
+| Album metadata | Azure Table Storage | Albums, memberships, tags, comments, recycle bin | Admin |
+| Authentication | Clerk | User directory, sessions, login flows | Admin |
+| Sign-in buttons | Microsoft / Google | Identity providers connected to Clerk | Admin |
+| Custom domain | Any DNS provider | `photos.example.com` and `clerk.photos.example.com` | Admin |
+| Android app | GitHub Releases | Mobile client | Maintainer (recommended; see [section 10](#10-mobile-and-windows-companion-apps)) |
 
-Every admin needs their **own Clerk application**. Sharing the maintainer's would put everybody's users in one
-list, controlled by the maintainer.
+Every admin must create their **own Clerk application**. Sharing the maintainer's Clerk instance would place everyone's
+users into a single directory controlled by the maintainer.
 
-## 4. Example: Ana's family gallery
+## 4. Concrete example: Ana's family gallery
 
-Ana is comfortable with computers but is not a developer. She owns `example.com` and wants a gallery
-for her family at `photos.example.com`. The rest of this document uses her names:
+Throughout this guide, we follow **Ana**. She is comfortable following instructions on a computer, owns `example.com`,
+and wants a private gallery for her family at `photos.example.com`.
 
-| Setting | Ana's choice |
+| Choice | Ana's value |
 |---|---|
-| Fork | `ana/galleb` |
-| Website | `https://photos.example.com` |
+| GitHub fork | `ana/galleb` |
+| Website address | `https://photos.example.com` |
 | Azure resource group | `rg-galleb` |
-| Azure region | West Europe |
-| API name | `func-ana-galleb`, which gives `https://func-ana-galleb.azurewebsites.net` |
-| Sign-in | Microsoft first, Google later |
-| First user | Her own email address |
+| Azure region | West Europe (supports Static Web Apps, Functions, and Storage) |
+| Function App name | `func-ana-galleb` → API at `https://func-ana-galleb.azurewebsites.net` |
+| Sign-in providers | Microsoft first; Google added later |
+| First admin | Ana's own email address |
+| Profile | **Production-only** (no development or PR preview environment) |
 
-**The result she should get:** she opens `https://photos.example.com`, signs in, finds an empty album called "First album"
-in which she is the Admin, uploads a photo and invites her brother. Until all of this works, the installation is not finished.
+**Definition of done for Ana:** she opens `https://photos.example.com`, signs in with Microsoft, sees an empty
+"First album" where she is Album Admin, uploads a photo, reloads the page to confirm it persisted, and invites her
+brother by email. A green GitHub workflow alone is not enough.
 
-## 5. What works today, and what does not
+## 5. What works today, and what must change
 
-**Good news:** the deployment workflows already read almost everything from GitHub settings, and use the
-fork's own name. A **website-only** Galleb can probably be installed by hand today. This has not been tried.
+**Good news:** the deployment workflows already read almost all configuration from GitHub variables/secrets and use
+`github.repository` instead of hardcoding `iricigor/MPGA2`. A **website-only** Galleb can likely be installed manually
+today, though nobody has tested a clean fork end-to-end yet.
 
-**Already there:**
+### Building blocks already in the repository
 
-| What | Where |
+| Capability | File |
 |---|---|
-| Description of the API, storage and permissions in Azure | [`infra/gallery.bicep`](../infra/gallery.bicep) |
-| Script that prepares Azure storage and permissions | [`scripts/Set-GalleryDelegation.ps1`](../scripts/Set-GalleryDelegation.ps1) |
-| Script that sets up Microsoft sign-in | [`scripts/Set-ClerkMicrosoftOAuth.ps1`](../scripts/Set-ClerkMicrosoftOAuth.ps1) |
-| Creation of the first album and its Admin | [`api/bootstrap.js`](../api/bootstrap.js) |
-| Build and deployment | [`deploy-azure-static-web-app.yml`](../.github/workflows/deploy-azure-static-web-app.yml), [`gallery-api.yml`](../.github/workflows/gallery-api.yml) |
+| Azure API, storage accounts, managed identity, CORS, and RBAC | [`infra/gallery.bicep`](../infra/gallery.bicep) |
+| Optional AI photo-search infrastructure | [`infra/photo-search.bicep`](../infra/photo-search.bicep) |
+| Storage foundation & scoped RBAC delegation script | [`scripts/Set-GalleryDelegation.ps1`](../scripts/Set-GalleryDelegation.ps1) |
+| Microsoft Entra OAuth app registration & secret rotation script | [`scripts/Set-ClerkMicrosoftOAuth.ps1`](../scripts/Set-ClerkMicrosoftOAuth.ps1) |
+| First-album and first-admin seeding (safe on non-empty galleries) | [`api/bootstrap.js`](../api/bootstrap.js) |
+| Web and API deployment workflows | [`deploy-azure-static-web-app.yml`](../.github/workflows/deploy-azure-static-web-app.yml), [`gallery-api.yml`](../.github/workflows/gallery-api.yml) |
 
-**Not done by any script today:** creating the Static Web App, the identity that GitHub uses in Azure,
-the GitHub settings, the Clerk application, and the DNS records.
+**Not automated yet:** creating the Azure Static Web App, creating the GitHub OIDC deployment identity and its federated
+credential, populating GitHub environments/variables/secrets, provisioning the Clerk app/production instance, and
+guiding DNS setup.
 
-**Fixed to the maintainer's instance**, and so in the way of a fork:
+### Values currently hardcoded to the maintainer's instance
 
-| Where | Fixed value | What to do |
+These items block clean, conflict-free forks and need to be parameterized or isolated:
+
+| Location | Hardcoded value | Needed change |
 |---|---|---|
-| `scripts/Set-ClerkMicrosoftOAuth.ps1` | Callback `https://clerk.galleb.iric.online/…` and the app's marker | Make it a parameter |
-| `public/privacy.html`, `public/terms.html`, `index.html` | The maintainer's texts and support group | Take the contact from the settings; each admin approves their own texts |
-| `index.html`, `src/main.ts` | Both the Google and the Microsoft button | Show only the providers that are set up |
-| `scripts/recognition-models.mjs` | Falls back to `galleb.iric.online` for the face models | Use another shared source |
-| `vite.config.ts` | Development key and development API | Only matters for local development |
-| Android: `GalleryLink.kt`, `AndroidManifest.xml`, `RecognitionFiles.kt`, `SignInScreen.kt`, `MapScreen.kt` | `galleb.iric.online` and the support group | See [chapter 10](#10-phone-and-windows-apps) |
-| Android: `UpdateClient.kt`, `scripts/prepare-android-update.mjs` | Updates from `iricigor/MPGA2` | Correct for one shared app; wrong for an app built by a fork |
-| `android-release.yml` | Starts by itself when Android files change on `main` | Must be skipped in forks, or it fails there without the signing key |
+| `scripts/Set-ClerkMicrosoftOAuth.ps1` | Callback `https://clerk.galleb.iric.online/v1/oauth_callback` and app marker | Accept the instance hostname as a parameter |
+| `public/privacy.html`, `public/terms.html`, `index.html` | Maintainer's legal text and `iric-apps-support` Google Group | Read support contact from config and allow per-fork policy overrides in a dedicated `instance/` folder |
+| `index.html`, `src/main.ts` | Both Microsoft and Google buttons always shown | Render only the sign-in providers enabled for this instance |
+| `scripts/recognition-models.mjs` | Fallback face-model download from `galleb.iric.online` | Use an upstream-neutral release/CDN fallback |
+| `vite.config.ts` | Development API origin and dev Clerk key | Affects local development only |
+| Android (`GalleryLink.kt`, `AndroidManifest.xml`, `RecognitionFiles.kt`, `SignInScreen.kt`, `MapScreen.kt`, `build.gradle.kts`) | `galleb.iric.online`, package `online.iric.galleb`, support link | Move to runtime server discovery (see [section 10](#10-mobile-and-windows-companion-apps)) |
+| Android updates (`UpdateClient.kt`, `scripts/prepare-android-update.mjs`) | Update feed from `iricigor/MPGA2` | Fine for one shared app; must be parameterized if a fork builds its own APK |
+| `.github/workflows/android-release.yml` | Runs automatically on pushes to `main` touching `android/` | Gate behind an opt-in variable (e.g., `vars.GALLEB_BUILD_ANDROID == 'true'`) so forks do not fail without signing keys |
 
-Another limit: the website accepts an API only at `https://….azurewebsites.net`. The API cannot have an
-address on the admin's own domain. That is fine for a first version.
+**Current API domain constraint:** `src/api-origin.ts` only accepts API origins matching `https://*.azurewebsites.net`,
+so the API does not use a custom domain. That avoids extra DNS/TLS setup for v1 and is acceptable initially.
 
 ## 6. Requirements
 
-**Must have**
+### Must-have
 
-| # | Requirement | How we know it is met |
+| # | Requirement | Acceptance check |
 |---|---|---|
-| R1 | An instance does not depend on the maintainer's accounts | It keeps working if `galleb.iric.online` is switched off |
-| R2 | An admin changes settings, not code | A new fork needs one settings file and no other edits |
-| R3 | The installer can be run again after any failure | A second run continues, and creates nothing twice |
-| R4 | The installer never deletes or resets production data | There is no such option |
-| R5 | It shows what it will create, and asks, before doing anything that costs money or gives permissions | A list with an approval |
-| R6 | Secrets never reach the repository, the screen or a log | They go straight to GitHub secrets or Clerk |
-| R7 | "Finished" means that a person can sign in and upload a photo | A final check, not just a green deployment |
-| R8 | A fork can take new versions without conflicts | Merging upstream does not touch the admin's settings |
-| R9 | The admin's own privacy policy and terms are published before real use | The API already refuses to start in the cloud until `GALLERY_POLICY_APPROVED` is `true` |
+| R1 | **Zero dependency on the maintainer** | Switching off `galleb.iric.online` and the maintainer's Clerk/Azure accounts does not affect any fork's instance |
+| R2 | **Configure, don't patch code** | A standard self-hoster adds an `instance/` config folder and GitHub settings without editing source files |
+| R3 | **Idempotent & resumable setup** | Re-running the installer after a DNS wait, timeout, or permission error picks up safely without duplicating resources |
+| R4 | **No destructive production path** | The installer has no option to wipe or reset production storage or tables |
+| R5 | **Explicit preflight & approval** | Before creating billable resources or granting roles, the installer checks permissions/names and asks for confirmation |
+| R6 | **Safe secret handling** | Secrets are never committed to Git, printed to stdout, or written to logs; they go straight to GitHub secrets or Clerk |
+| R7 | **End-to-end verification** | Setup ends with a working sign-in and photo upload check, not just a green deployment job |
+| R8 | **Conflict-free upstream updates** | Syncing a fork with upstream never clashes with the admin's config or legal pages |
+| R9 | **Admin-owned legal policies** | Each admin publishes and explicitly approves their own privacy policy and terms (`GALLERY_POLICY_APPROVED=true` is already enforced by the API) |
 
-**Nice to have:** the Android app works with any instance; a "remove everything" guide; a check that warns before a
-Microsoft secret expires; photos in storage outside Azure.
+### Nice to have
 
-**Not a goal for now:** albums shared between instances, moving users between instances, running without any cloud, and
-hosting other people's Gallebs as a service.
+- Shared Android app connecting to any Galleb instance.
+- Clean teardown / "remove everything" script or checklist.
+- Automated reminders before the Microsoft OAuth client secret expires.
+- Optional S3-compatible photo storage (Amazon S3, Cloudflare R2).
+- Optional AI photo search (`GALLERY_PHOTO_SEARCH`) documented as an opt-in add-on.
 
-## 7. What an admin needs before starting
+### Explicitly out of scope for now
+
+- Federation or cross-instance album sharing.
+- Migrating users or albums between instances.
+- Fully local / zero-cloud hosting (no Docker/SQLite rewrite).
+- Multi-tenant SaaS hosting run by the maintainer on behalf of other admins.
+
+## 7. Prerequisites for admins
+
+### Two admin profiles
+
+- **Self-hoster (production-only — recommended for most admins):** sets up only the `production` environment. No
+  `development` environment, no PR previews, and no Android build pipeline needed.
+- **Contributor / customizer:** additionally creates a `development` environment and Clerk dev instance to test changes
+  in pull request previews.
 
 ### Accounts
 
-| Account | Needed for | Notes |
+| Account | Used for | Practical notes |
 |---|---|---|
-| **GitHub** | The fork and its deployment | The free plan is enough for a public fork |
-| **Azure** with an active subscription | Website, API, photos | Needs a payment method. Free of charge for a small gallery is likely for some parts, not for all: see [costs](#costs) |
-| **Clerk** | Sign-in | The free Hobby plan is what Galleb uses today |
-| **A domain** and access to its DNS | The address | Clerk requires a domain you own for real use. A subdomain such as `photos.example.com` is fine |
-| **Google Cloud** *(optional)* | Google sign-in | A project, no billing account |
+| **GitHub** | Fork + GitHub Actions deployment | Free plan works for **public** forks |
+| **Azure** (active subscription) | Website, API, storage | Requires a payment method; Static Web Apps has a Free tier, while Functions and Storage are pay-as-you-go (see [costs](#costs)) |
+| **Clerk** | Authentication & user accounts | Free Hobby plan (50,000 monthly retained users, up to 3 dashboard seats, 7-day sessions) is what Galleb uses today |
+| **Custom domain + DNS access** | `photos.example.com` and Clerk CNAMEs | Clerk requires an owned domain for production; a subdomain of an existing domain works fine |
+| **Google Cloud** *(optional)* | Google sign-in button | Free project, no billing account required |
 
-> **A fork of a public repository is always public**, and you cannot change that. Your settings
-> file is therefore public too. This is fine as long as it holds no secrets and no private email addresses. If you
-> want a private repository, copy this one instead of forking it. On GitHub's free plan, private
-> repositories have no environment secrets, which the deployment uses, so you would need a paid plan.
+> **Public fork vs. private copy:** On GitHub, a fork of a public repository is **always public** and cannot be made
+> private. That is safe as long as you never commit secrets or private emails into the repository (keep them in GitHub
+> secrets). If you require a private repository, duplicate/import the repo instead of forking — note that GitHub
+> **environment secrets** on private repositories require a paid GitHub plan (Pro/Team).
 
-### Permissions
+### Permissions (check these first — most blockers happen here)
 
-This is where an installation is most likely to stop, so check it first.
-
-| Where | You need | Why |
+| System | Required permission | Why |
 |---|---|---|
-| Azure resource group | **Owner**, or **Contributor** plus **User Access Administrator** | Contributor alone cannot give permissions to the API |
-| Microsoft Entra ID | The right to register an application (often allowed; a company may block it) | Microsoft sign-in. **Being Owner in Azure does not include this** |
-| GitHub | Admin of the fork | Secrets, variables and environments |
-| Clerk | Admin of the workspace | Creating the application |
-| DNS | The right to add CNAME records | Website and sign-in addresses |
+| Azure resource group | **Owner**, or **Contributor + User Access Administrator** | Contributor alone cannot create the role assignments declared in `infra/gallery.bicep` |
+| Microsoft Entra ID | Permission to register an application (e.g., **Application Developer**, or tenant default allows user registrations) | Needed for Microsoft sign-in. **Azure subscription Owner does not imply Entra app-registration rights** |
+| GitHub | Admin on the fork | Create environments, variables, secrets, and enable Actions |
+| Clerk | Admin of the workspace | Create application and production instance |
+| DNS provider | Edit CNAME records | Point website and Clerk subdomains to Azure and Clerk |
 
-With a personal Azure account you normally have all of this. With a **company** account, ask the IT department first.
+Personal Azure accounts usually have all of these. On a **work or school** tenant, check with IT before starting.
 
-### Tools on your computer
+### Local tools (for running the installer or manual scripts)
 
 [Git](https://git-scm.com), [GitHub CLI](https://cli.github.com) (`gh`), [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`az`),
-[PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`) and [Node.js](https://nodejs.org) 24.
-Today the script that creates the Microsoft secret needs Windows; the rest of it does not.
+[PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`), and [Node.js](https://nodejs.org) 22+ (workflows use Node 22 for the API and Node 24 for tooling).
+Today, `scripts/Set-ClerkMicrosoftOAuth.ps1` uses Windows DPAPI when saving a secret to disk; the rest of the scripts are cross-platform.
 
-### Decisions to make first
+### Decisions to make before starting
 
-- [ ] The final address. Changing it later means changing DNS, Clerk, Google, Microsoft and GitHub together.
-- [ ] The Azure region. It decides where the photos are kept.
-- [ ] The email address of the first user. It must be the one you will sign in with.
-- [ ] Microsoft only, or Google as well.
-- [ ] Who will renew the Microsoft secret when it expires.
+- [ ] **Final hostname** (e.g., `photos.example.com`). Changing it later requires updating DNS, Azure, Clerk, Microsoft, Google, and GitHub together.
+- [ ] **Azure region(s).** Note that Azure Static Web Apps is only available in 5 regions (West US 2, Central US, East US 2, West Europe, East Asia). If your preferred data region is elsewhere, put the Static Web App in the nearest SWA region and keep your Function App and Storage accounts in your preferred region.
+- [ ] **First admin email.** Must match the verified email of the account you will sign in with first.
+- [ ] **Sign-in providers.** Start with Microsoft only, or also configure Google?
+- [ ] **AI photo search (`GALLERY_PHOTO_SEARCH`).** Keep off initially (simpler, smaller API package) or enable later via `infra/photo-search.bicep`?
+- [ ] **Secret renewal owner.** Someone must rotate the Microsoft OAuth secret before it expires (default 180 days, max 365 days).
 
-## 8. Possible paths
+## 8. Implementation paths & recommendations
 
-### 8.1 How to install
+Self-hosting involves four largely independent design choices.
 
-| | A. Written guide | B. Installer script | C. Website with a "Deploy" button |
+### 8.1 Provisioning & setup UX
+
+| | A. Written manual guide | B. Guided CLI installer *(recommended)* | C. Web-based "Deploy" service |
 |---|---|---|---|
-| **What the admin does** | Follows a long list by hand | Runs one command, answers questions, stops for DNS and Google | Clicks through pages |
-| **Good** | Little to build; shows what is really needed | Repeatable, checks its own work, can continue after a failure | Easiest for the admin |
-| **Bad** | Easy to make a mistake | Needs building, and testing with fresh accounts | We would run a service that holds other people's cloud access |
-| **Verdict** | **First** | **Second, and the goal** | Not now |
+| **Admin experience** | Follows a multi-page checklist by hand | Runs one resumable command; pauses cleanly at DNS and optional Google steps | Clicks through a hosted wizard |
+| **Pros** | Lowest upfront effort; immediately reveals real-world edge cases | Repeatable, runs preflight checks, safe to re-run, keeps credentials on the admin's own machine | Lowest technical barrier |
+| **Cons** | Error-prone across 4 different portals | Must be built and tested against fresh accounts | Requires the maintainer to host a service handling other people's cloud credentials |
+| **Verdict** | **Milestone 1** (proves the flow) | **Target design** | Out of scope |
 
-A and B are steps of the same path: the guide written for A becomes the list of things that B automates.
+Options A and B build on each other: proving the manual checklist once creates the exact specification that B automates.
 
-### 8.2 How people sign in
+### 8.2 Authentication & user accounts
 
-| | A. Clerk, one per admin | B. Accounts built into Galleb |
+| | A. One Clerk app per instance *(recommended)* | B. Built-in Galleb accounts |
 |---|---|---|
-| **How** | As today | Galleb stores users and passwords itself, as Home Assistant and Immich do |
-| **Good** | Already works; Clerk looks after security | No Clerk, Google or Microsoft setup, which is the hardest part to automate |
-| **Bad** | Another account and more DNS records | We become responsible for passwords, recovery emails and attacks |
-| **Verdict** | **Use this** | Think again only if many people want to self-host |
+| **How it works** | Same auth architecture as today, owned by each admin | Galleb stores users, passwords, sessions, and recovery itself (like Home Assistant or Immich) |
+| **Pros** | Production-tested today; Clerk handles MFA, sessions, OAuth quirks, and security patches | Eliminates Clerk, extra DNS records, and OAuth app setup — the hardest parts to automate |
+| **Cons** | Extra vendor account, extra CNAME records, OAuth secret rotation | Maintainer becomes responsible for password storage, email delivery, brute-force protection, and account recovery |
+| **Verdict** | **Use for now** (Microsoft-only first; Google optional) | Revisit only if broad non-technical adoption justifies owning auth security |
 
-Start with **Microsoft only**. An admin with Azure already has what it needs, and a script exists. Google can only
-be set up in its web console, so it is a later, optional step.
+Starting with **Microsoft sign-in only** is the most pragmatic first milestone: every Azure admin already has an Entra
+tenant and `scripts/Set-ClerkMicrosoftOAuth.ps1` already exists, whereas Google OAuth requires a manual Google Cloud
+Console step (`gcloud` does not expose Web OAuth client creation).
 
-### 8.3 Where the settings live
+### 8.3 Configuration & secrets architecture
 
-| | A. File in the fork + GitHub secrets | B. Only GitHub variables and secrets | C. Azure Key Vault |
+To satisfy **R2** (no code edits), **R6** (no leaked secrets), and **R8** (conflict-free upstream sync), split settings
+cleanly into **three tiers**:
+
+| Tier | Where it lives | What goes here | Why |
 |---|---|---|---|
-| **Good** | Easy to read, compare and reuse | Exists today | Strong control over secrets |
-| **Bad** | The file is public | Scattered over several pages | More to set up and to pay for |
-| **Verdict** | **Goal** | Works until then | More than this project needs |
+| **1. Public instance overrides** *(proposed)* | `instance/` folder in the fork (never committed in upstream; upstream ships `instance.example/`) | `galleb.config.json` (gallery name, website URL, support link, enabled providers, feature flags) plus custom `privacy.html` and `terms.html` | Public by nature; isolated from upstream files so `Sync fork` never triggers merge conflicts |
+| **2. Infrastructure variables** | GitHub repository & `production` environment variables | Azure Tenant/Subscription/Client/Principal IDs, Resource Group, Function App name, Clerk Publishable Key, Clerk Issuer | Keeps cloud tenant/subscription identifiers out of public Git history while remaining easy to inspect and update |
+| **3. Secrets** | GitHub repository & `production` environment secrets | `CLERK_SECRET_KEY`, `AZURE_STATIC_WEB_APPS_API_TOKEN`, `GALLERY_PRODUCTION_ADMIN_EMAIL`, webhook secret, future S3/R2 keys | Encrypted at rest in GitHub; avoids the extra setup and cost of Azure Key Vault |
 
-## 9. How an installation would go
+## 9. Proposed installation workflow
 
-> **Proposed.** `Install-Galleb.ps1` and `galleb.config.json` do not exist yet.
+> **Proposed.** `scripts/Install-Galleb.ps1` and the `instance/` override folder do not exist yet.
 
 ```mermaid
 flowchart TD
-    A["Fork the repository"] --> B["Fill in galleb.config.json"]
-    B --> C["Run the installer.<br/>Sign in to GitHub,<br/>Azure and Clerk"]
-    C --> D{"Permissions and<br/>names all right?"}
-    D -- "No: explains what is missing" --> B
-    D -- Yes --> E["Shows what it will create.<br/>Admin approves"]
-    E --> F["Prepares Azure, Clerk<br/>and GitHub"]
-    F --> G["STOP: admin adds<br/>the DNS records"]
-    G --> H{"DNS and HTTPS<br/>working?"}
-    H -- "Not yet: run again later" --> G
-    H -- Yes --> I["Sets up Microsoft sign-in"]
-    I --> J["STOP, optional:<br/>Google console"]
-    J --> K["Deploys the API<br/>and the website"]
-    K --> L["STOP: admin signs in<br/>and uploads a photo"]
-    L --> M["Finished"]
+    A["Fork repository & enable Actions"] --> B["Add instance/ config & policies"]
+    B --> C["Run Install-Galleb.ps1<br/>Sign in to GitHub, Azure, Clerk"]
+    C --> D{"Preflight checks pass?<br/>(permissions, names, regions)"}
+    D -- "No: report exact blocker" --> B
+    D -- Yes --> E["Show planned resources & costs<br/>Admin confirms"]
+    E --> F["Provision Azure, Clerk app,<br/>OIDC trust & GitHub settings"]
+    F --> G["CHECKPOINT 1: Admin adds<br/>Azure + Clerk DNS records"]
+    G --> H{"DNS & HTTPS verified?"}
+    H -- "Not yet: re-run later" --> G
+    H -- Yes --> I["Configure Microsoft OAuth"]
+    I --> J["CHECKPOINT 2 (optional):<br/>Manual Google Cloud Console"]
+    J --> K["Trigger Deploy workflow<br/>& seed First album"]
+    K --> L["CHECKPOINT 3: Admin signs in<br/>& uploads a test photo"]
+    L --> M["Instance ready"]
 ```
 
-The order matters. The address is chosen first, but the DNS records can only be added after Azure and Clerk have said
-where the names should lead. All records are collected so that Ana visits her DNS company once.
+**Why DNS happens in the middle, not first:** you must *choose* the hostname up front (Azure CORS, Clerk, and OAuth
+callbacks depend on it), but you can only *create* the DNS records after Azure Static Web Apps and Clerk generate their
+target hostnames. Grouping all DNS records into one checkpoint lets Ana visit her DNS dashboard once.
 
-### Step 1. Fork and describe the instance
+### Step 1. Fork and add instance overrides
 
 ```powershell
 gh repo fork iricigor/MPGA2 --fork-name galleb --clone
 cd galleb
 ```
 
-GitHub copies the code, but **not** the secrets, variables or environments, and workflows stay off until
-she opens the **Actions** tab of the fork and turns them on.
+GitHub copies the repository code, **not** secrets, variables, or environments, and leaves GitHub Actions disabled
+until Ana opens the fork's **Actions** tab and enables workflows.
 
-She then fills in the settings file (**proposed**):
+She copies `instance.example/` to `instance/`, updates `instance/privacy.html` and `instance/terms.html` with her own
+contact details, and fills in `instance/galleb.config.json` (**proposed**):
 
 ```json
 {
@@ -269,55 +307,49 @@ She then fills in the settings file (**proposed**):
   "name": "Ana's photos",
   "website": "https://photos.example.com",
   "support": "https://example.com/contact",
-  "azure": {
-    "subscription": "00000000-0000-0000-0000-000000000000",
-    "resourceGroup": "rg-galleb",
-    "region": "westeurope",
-    "functionApp": "func-ana-galleb"
-  },
   "signIn": ["microsoft"],
-  "allowMobileApp": true
+  "allowMobileApp": true,
+  "photoSearch": false
 }
 ```
 
-Her email address and all keys are missing on purpose, because the file is public. The installer asks for the email and stores it
-as a secret.
+Notice what is **not** in this public file: no Azure Subscription or Tenant IDs, no personal email address, and no API
+keys. Those live in GitHub variables and secrets.
 
-### Step 2. Run the installer
+### Step 2. Run preflight and provision
 
 ```powershell
-pwsh ./scripts/Install-Galleb.ps1 -Check   # only looks, changes nothing
-pwsh ./scripts/Install-Galleb.ps1          # installs, or continues where it stopped
+pwsh ./scripts/Install-Galleb.ps1 -Check   # read-only preflight, changes nothing
+pwsh ./scripts/Install-Galleb.ps1          # provisions, or resumes from last checkpoint
 ```
 
-It could look like this:
+Example preflight summary before any billable or privileged change:
 
 ```text
-Signed in     GitHub: ana   Azure: Ana's subscription   Clerk: Ana's workspace
-Permissions   resource group: Owner (ok)   register applications: allowed (ok)
-Name          func-ana-galleb is free (ok)
+Accounts      GitHub: ana/galleb   Azure: Ana's subscription   Clerk: Ana's workspace
+Permissions   rg-galleb: Owner (ok)   Entra app registration: allowed (ok)
+Names         func-ana-galleb is available (ok)   Region: westeurope (SWA + Functions ok)
 
-Will create   1 website, 1 API, 2 storage accounts, 2 identities, 1 Clerk application
-Will allow    GitHub repository ana/galleb, branch main, to deploy to rg-galleb
-May cost      storage, API use and traffic; the website plan is free
+Will create   1 Static Web App (Free), 1 Function App (FC1), 2 Storage accounts,
+              2 managed identities, 1 Clerk production app, GitHub 'production' env
+Will trust    GitHub OIDC for ana/galleb (environment:production) -> rg-galleb
+Costs         Static Web App is Free; Functions, Storage and egress are pay-as-you-go
 
 Continue? [y/N]
 ```
 
-What it does in the background, and what exists for each part today:
+What gets provisioned behind the scenes, and what already exists today:
 
-| Part | What happens | Today |
+| Area | Action | Status today |
 |---|---|---|
-| Azure | Creates the resource group and website, the storage and the runtime identity | Storage and identity: script. Website: by hand |
-| GitHub to Azure | Creates a deployment identity that trusts only this fork's `main` branch | By hand |
-| Permissions | Lets that identity give the API access to the photos and album data, but not to anybody else | Script |
-| Clerk | Creates the application and its production instance | By hand; Clerk has a command-line tool for this |
-| GitHub | Creates the `production` environment, variables and secrets | By hand |
+| Azure foundation | Resource group, Static Web App (source: **Other**, Free SKU), Storage accounts, runtime identity | Storage & runtime identity: scripted; RG & SWA: manual |
+| GitHub → Azure OIDC | User-assigned deployment identity with Contributor on the RG + federated credential trusting only this fork | Manual |
+| Scoped RBAC delegation | Conditional RBAC Administrator on the storage accounts so the deployer can grant the API access to photos/tables without broad group RBAC | Scripted (`Set-GalleryDelegation.ps1`) |
+| Clerk | Create Clerk app and production instance for `photos.example.com` | Manual today; Clerk CLI (`npx clerk@latest deploy --domain <host> --mode agent`) looks scriptable (untested on fresh accounts) |
+| GitHub settings | Create `production` environment, set repository/environment variables and secrets | Manual today (`gh variable set` / `gh secret set`) |
 
 <details>
-<summary>Some of the same steps by hand, with today's tools</summary>
-
-These commands have not been tested together as a full installation.
+<summary>Manual preview using today's real CLI tools (untested end-to-end on a clean fork)</summary>
 
 ```powershell
 az login
@@ -325,116 +357,134 @@ az group create --name rg-galleb --location westeurope
 az staticwebapp create --name swa-ana-galleb --resource-group rg-galleb --location westeurope --sku Free
 az identity create --name id-galleb-deploy --resource-group rg-galleb
 
-# Prepare storage and permissions: first a preview, then for real.
 $principal = az identity show --name id-galleb-deploy --resource-group rg-galleb --query principalId -o tsv
 $subscription = az account show --query id -o tsv
+
+# Preview, then apply conditional RBAC delegation (allow up to 10 minutes to propagate).
 pwsh scripts/Set-GalleryDelegation.ps1 -Environment production -SubscriptionId $subscription `
   -ResourceGroup rg-galleb -DeploymentPrincipalId $principal -Apply -WhatIf
 pwsh scripts/Set-GalleryDelegation.ps1 -Environment production -SubscriptionId $subscription `
   -ResourceGroup rg-galleb -DeploymentPrincipalId $principal -Apply
 
-# "gh secret set" asks for the value, so it does not stay in the command history.
+# Set GitHub variables and secrets (gh secret set prompts securely without echoing to shell history).
 gh variable set AZURE_RESOURCE_GROUP --body rg-galleb --repo ana/galleb
 gh secret set CLERK_SECRET_KEY --env production --repo ana/galleb
 ```
 
-Still missing here: Contributor on the resource group for the deployment identity, and its trust in GitHub (a *federated
-credential*). The trusted name must match exactly what GitHub sends. New repositories send a name with
-ID numbers in it, such as `repo:ana@123/galleb@456:…`, and because the deployment uses an environment, the name ends
-with `environment:production` unless the fork is set to use the branch, as upstream is. An installer must read this from GitHub, not guess it.
+**Important OIDC detail for forks:** You must also grant the deployment identity **Contributor** on `rg-galleb` and add
+a federated identity credential matching the exact `sub` claim GitHub sends. Watch out for two subtleties:
+
+1. Forks do **not** inherit upstream's custom `repo,ref` OIDC subject template. Because `gallery-api.yml` uses
+   `environment: production`, a fork's default OIDC subject ends with `:environment:production` — binding Azure's
+   federated credential directly to `environment:production` is actually tighter and requires no OIDC template override
+   for production-only forks.
+2. Repositories created after 15 July 2026 include immutable numeric IDs in their OIDC `sub` claim
+   (`repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:production`). An installer should query the fork's numeric
+   owner/repository IDs from GitHub rather than guessing a name-only subject.
 
 </details>
 
-### Step 3. Add the DNS records
+### Step 3. Checkpoint 1 — DNS records
 
-The installer prints the records and waits. For Ana it would be roughly this list. The real values always come from Azure
-and from Clerk's **Domains** page:
+The installer prints the exact records returned by Azure and Clerk and pauses. For Ana, the table looks roughly like
+this (always copy the exact targets from Azure and Clerk's **Domains** page):
 
-| Name | Type | Leads to | For |
+| Host / Name | Type | Target | Purpose |
 |---|---|---|---|
-| `photos` | CNAME | `<generated-name>.azurestaticapps.net` | Website |
-| `clerk.photos` | CNAME | Given by Clerk | Sign-in |
-| `accounts.photos` | CNAME | Given by Clerk | Account pages |
-| Usually three more | CNAME | Given by Clerk | Emails sent by Clerk |
+| `photos` | CNAME | `<generated-name>.azurestaticapps.net` | Website (Azure SWA) |
+| `clerk.photos` | CNAME | Provided by Clerk | Clerk frontend API & OAuth callback |
+| `accounts.photos` | CNAME | Provided by Clerk | Clerk hosted account pages |
+| 3 additional records | CNAME | Provided by Clerk | Clerk email delivery (DKIM/return path) |
 
-Two common problems, both described by Clerk: with **Cloudflare**, the record must be "DNS only"; and a domain with **CAA** records may
-block the HTTPS certificate. DNS can take up to 48 hours. Ana can close the window and run the installer again later.
+**Common DNS gotchas:**
+- On **Cloudflare**, set these records to **DNS only** (grey cloud), not proxied.
+- Existing **CAA** records on `example.com` can block automatic TLS certificates from Azure or Clerk.
+- Propagation can take minutes or up to 48 hours. Ana can close her terminal and re-run `Install-Galleb.ps1` later.
 
-### Step 4. Set up sign-in
+### Step 4. Sign-in providers (Microsoft, then optional Google)
 
-**Microsoft.** The installer registers an application in Ana's directory. The secret has to get from Microsoft to Clerk without being shown
-or saved in a readable file. Today a person copies it; whether this can be automated safely must be tested. The secret expires, so the
-installer also prints the date.
-
-**Google (optional).** Google's console has to be used by hand. The installer prints exactly what to paste:
+- **Microsoft (automated / semi-automated):** Registers an Entra app via `Set-ClerkMicrosoftOAuth.ps1` with callback
+  `https://clerk.photos.example.com/v1/oauth_callback`. Today an admin copies the generated client secret into Clerk's
+  **"Use custom credentials"** screen; whether the installer can push it straight into Clerk without exposing it on
+  screen must be verified. Record the secret's expiry date (default 180 days) and set reminders at 30 and 7 days before.
+- **Google (Checkpoint 2 — optional, manual):** Google Cloud Console does not support CLI creation of Web OAuth clients.
+  The installer prints the exact values to copy:
 
 ```text
 Application type    Web application
 JavaScript origin   https://photos.example.com
-Redirect address    https://clerk.photos.example.com/v1/oauth_callback
+Redirect URI        https://clerk.photos.example.com/v1/oauth_callback
+Homepage URL        https://photos.example.com
 Privacy policy      https://photos.example.com/privacy
-Terms               https://photos.example.com/terms
-Permissions         openid, email, profile   (nothing else)
+Terms of service    https://photos.example.com/terms
+Audience            External -> In production
+Scopes              openid, email, profile   (basic scopes only)
 ```
 
-### Step 5. Settings in GitHub
+### Step 5. GitHub settings reference
 
-The deployment reads these names today:
+These are the exact names the existing deployment workflows read today:
 
-| Name | Kind | Ana's value |
+| Name | Scope | Ana's value |
 |---|---|---|
-| `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | Variable | IDs from Azure |
-| `AZURE_RESOURCE_GROUP` | Variable | `rg-galleb` |
-| `CLERK_PRODUCTION_PUBLISHABLE_KEY` | Variable | `pk_live_…` (public by design) |
-| `GALLERY_FUNCTION_APP` | Variable in `production` | `func-ana-galleb` |
-| `CLERK_ISSUER` | Variable in `production` | `https://clerk.photos.example.com` |
-| `CLERK_AUTHORIZED_PARTIES` | Variable in `production` | `https://photos.example.com` |
-| `CLERK_ALLOW_NATIVE` | Variable in `production` | `true` to allow the Android app |
-| `GALLERY_POLICY_APPROVED` | Variable in `production` | `true`, after Ana has approved her own policy texts |
-| `AZURE_STATIC_WEB_APPS_API_TOKEN` | Secret | From the website in Azure |
-| `GALLERY_PRODUCTION_ADMIN_EMAIL` | Secret | Ana's email address |
-| `CLERK_SECRET_KEY` | Secret in `production` | `sk_live_…` |
-| `CLERK_WEBHOOK_SIGNING_SECRET` | Secret in `production`, optional | Keeps the provider labels of new users up to date |
+| `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `AZURE_PRINCIPAL_ID` | Repo variable | IDs from Azure |
+| `AZURE_RESOURCE_GROUP` | Repo variable | `rg-galleb` |
+| `CLERK_PRODUCTION_PUBLISHABLE_KEY` | Repo variable | `pk_live_…` (public by design) |
+| `GALLERY_FUNCTION_APP` | `production` env variable | `func-ana-galleb` |
+| `CLERK_ISSUER` | `production` env variable | `https://clerk.photos.example.com` |
+| `CLERK_AUTHORIZED_PARTIES` | `production` env variable | `https://photos.example.com` (exact origin, never `*`) |
+| `GALLERY_POLICY_APPROVED` | `production` env variable | `true` (only after Ana approves her own policy pages) |
+| `CLERK_ALLOW_NATIVE` | `production` env variable (optional) | `true` to allow the Android app |
+| `GALLERY_PHOTO_SEARCH` | `production` env variable (optional) | `false` or omitted unless AI photo search is enabled |
+| `AZURE_STATIC_WEB_APPS_API_TOKEN` | Repo secret | Deployment token from Azure Static Web Apps |
+| `GALLERY_PRODUCTION_ADMIN_EMAIL` | Repo secret | Ana's verified login email (seeds First album + global storage admin) |
+| `CLERK_SECRET_KEY` | `production` env secret | `sk_live_…` |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | `production` env secret (optional) | Verifies `POST /api/clerk/webhook` for provider badges |
 
-A second, *development* instance is not needed to run a gallery. It is needed only for changing the code and previewing pull requests.
+### Step 6. Deploy and Checkpoint 3 — end-to-end verification
 
-### Step 6. Deploy and check
+Run **🚀 Deploy to Azure Static Web Apps** manually (`workflow_dispatch`) on `main` to deploy infrastructure, API, and
+website together (subsequent pushes deploy only changed components, and variable-only changes always require a manual
+run).
 
-The installer starts the existing workflow, **🚀 Deploy to Azure Static Web Apps**, on `main`. Then it checks what it can, and asks Ana for the rest:
+Verify every item before calling the installation complete:
 
-- [ ] `https://photos.example.com` opens with a valid certificate.
-- [ ] `/privacy` and `/terms` show Ana's texts and contact.
-- [ ] The API answers, and refuses people who are not signed in.
-- [ ] Ana signs in and sees "First album" as its Admin.
-- [ ] She uploads a photo, reloads the page, and the photo is still there.
-- [ ] A second person, invited by email, can sign in and sees only that album.
+- [ ] `https://photos.example.com` loads over HTTPS with a valid certificate.
+- [ ] `/privacy` and `/terms` display Ana's own policy text and contact information.
+- [ ] `GET https://func-ana-galleb.azurewebsites.net/api/health` returns `ok`, and anonymous `GET /api/albums` returns `401`.
+- [ ] Ana signs in and sees **"First album"** with the Album Admin role.
+- [ ] Ana uploads a photo, refreshes the browser, and confirms it loads.
+- [ ] A second user invited by email can sign in and sees only the shared album.
 
-## 10. Phone and Windows apps
+## 10. Mobile and Windows companion apps
 
-### Android: one app for everybody, or one per fork?
+### Android: shared app vs. one APK per fork
 
-| | A. Each fork builds its own app | B. One shared app, you enter the address |
+| | A. Each fork builds its own APK | B. One shared app + server address *(recommended)* |
 |---|---|---|
-| **Like** | A separate product | Home Assistant, Immich |
-| **Admin's work** | Own app name, signing key and releases. A lost key means that people must uninstall and start again | Allow the Galleb app in Clerk |
-| **User's work** | Finds the right app | Installs Galleb, types `photos.example.com` |
-| **Links to photos** | Can open the app | Open the browser, except for the maintainer's own address |
-| **Work for us** | Make the build configurable | Change the app, and keep it working with older servers |
+| **Mental model** | Separate branded app per admin | Like Home Assistant or Immich |
+| **Admin burden** | Own application ID, keystore backup (losing it forces uninstall/reinstall for all users), `assetlinks.json`, signing secrets, release management | Enable Clerk Native API and register `online.iric.galleb` |
+| **End-user flow** | Must find and sideload the right fork's APK | Installs Galleb once, types `https://photos.example.com` |
+| **Universal / App Links** | Direct photo links open the fork's app | Photo links for other domains open in the browser |
+| **Android developer verification** | Every fork admin must deal with Google's developer verification rules | Only the maintainer verifies once |
+| **Engineering effort** | Parameterize Gradle/manifest/release workflow | Add server picker, discovery manifest, API version compatibility |
 
-**Recommendation: B.** It asks far less of the admin. A fork that changes the app itself can still choose A.
+**Recommendation: Option B** (while keeping Gradle configurable enough that a power user who truly wants a custom app
+can still build Option A).
 
 ```mermaid
 flowchart LR
-    P["One Galleb app<br/>published by the maintainer"]
-    P -- "1. user types the address" --> S["photos.example.com<br/>public settings file"]
-    S -- "2. where to sign in,<br/>which API" --> P
-    P -- "3. signs in" --> C["Ana's Clerk"]
-    P -- "4. albums and photos" --> F["Ana's API"]
-    F --> D[("Ana's photos")]
-    P -. "or another address" .-> O["Somebody else's Galleb<br/>separate users and photos"]
+    App["Shared Galleb app<br/>published by maintainer"]
+    App -- "1. user enters domain" --> Config["photos.example.com<br/>public /galleb.json"]
+    Config -- "2. returns API URL,<br/>Clerk key, version" --> App
+    App -- "3. signs in" --> Clerk["Ana's Clerk"]
+    App -- "4. albums & photos" --> API["Ana's Azure Functions"]
+    API --> Storage[("Ana's Blob & Table storage")]
+    App -. "or connect to another server" .-> Other["Another Galleb instance<br/>isolated users & photos"]
 ```
 
-The app needs one small public file from every website (**proposed**), for example `https://photos.example.com/galleb.json`:
+**How server discovery works (proposed):** every Galleb website serves a tiny public JSON manifest, e.g.
+`https://photos.example.com/galleb.json`:
 
 ```json
 {
@@ -447,157 +497,206 @@ The app needs one small public file from every website (**proposed**), for examp
 }
 ```
 
-All of this is already visible to anybody who opens the website, so it reveals nothing new. The app should accept only HTTPS, always show
-which gallery it is connected to, and send a sign-in only to the gallery that it belongs to.
+None of these values are secret (they are already shipped to every browser visitor). Security rules for the client app:
+accept **HTTPS only**, clearly display which gallery the user is signed into, and strictly isolate tokens per server.
 
-**What the admin does in Clerk:** turn on the *Native API* and add an Android app with the package name `online.iric.galleb`. Clerk's own tools can do both,
-so the installer probably can too. The API also needs `CLERK_ALLOW_NATIVE=true`.
+**Admin setup for Android:** enable Clerk's **Native API**, register Android package `online.iric.galleb` (both actions
+are exposed by Clerk's automation/MCP tools, so the installer should be able to automate them), and set
+`CLERK_ALLOW_NATIVE=true` on the API.
 
-**Test first:** today the Clerk key is built into the app. Clerk's documentation shows the key being passed when the app starts, but does
-not say whether it can be changed later without a restart. If it cannot, the app could allow one gallery at a time, and restart to change it.
+**First prototype check required:** Clerk's Android SDK initializes via `Clerk.initialize(context, publishableKey = …)`.
+Passing a runtime key looks feasible, but switching between two different Clerk publishable keys without restarting the
+app is undocumented. Test this first; if switching live is unsupported, allow one active server at a time and restart
+the app when changing servers.
 
-**Google's new rules:** Android is introducing *developer verification*, also for apps installed outside the Play Store. It began on 30 September 2026 in
-four countries, for participating stores, and is planned for all certified devices in 2027. With B only the maintainer has to
-deal with it. With A, every fork does. Google offers a free account for hobbyists, limited to 50 devices.
+**Google's Android developer verification rules:** Android is rolling out developer verification even for apps installed
+outside Google Play (started 30 September 2026 in Brazil, Indonesia, Singapore, and Thailand for participating stores;
+global certified-device rollout planned for 2027; free hobbyist accounts are limited to 50 devices). Option B shields
+every self-hosting admin from dealing with this individually.
 
-### Windows
+### Windows companion app
 
-A Windows app is only an idea so far. It should use the same model: one shared app, the address of a gallery, and the same settings file. People would sign in through
-their normal browser and return to the app. Whether Clerk and the API can support this without extra work for each admin has not been checked. It should not hold up self-hosting.
+A native Windows app (planned around C#/.NET and WinUI 3, with features like folder import, durable transfers, and
+offline albums) should follow the exact same **shared app + server address + `/galleb.json`** model.
 
-## 11. Where the photos are stored
+The main unresolved question for Windows is sign-in: either a **system-browser OAuth flow** returning a token to the
+app (likely requiring a Clerk OAuth application client ID per instance) or a **QR / "approve on phone" pairing** flow.
+Neither has been verified against Clerk's docs yet, and Windows should not block web or Android self-hosting.
 
-Galleb stores two kinds of data, and they are not equally easy to move:
+## 11. Photo storage options
 
-| Data | Today | Moving it elsewhere |
+Galleb separates binary files from structured metadata, and the two have very different portability:
+
+| Data kind | Current backend | Portability |
 |---|---|---|
-| **Photo files** | Azure Blob Storage | Fairly easy: the code uses it through one small part, `api/media.js` |
-| **Albums, members, comments** | Azure Table Storage | Hard: about 20 files of the API depend on how it works |
+| **Photo files** (originals, previews, thumbnails) | Azure Blob Storage | **High** — isolated behind a small interface in `api/media.js` (write, copy, delete, signed URL) |
+| **Metadata** (albums, members, comments, faces) | Azure Table Storage | **Low** — ~20 `api/*.js` files rely directly on Azure Table queries and batch transactions |
 
-A good first extension is therefore optional photo storage with an **S3-compatible** service, such as Amazon S3 or Cloudflare R2, while the rest stays in Azure.
-Ana's settings file could then contain (**proposed**):
+Because of that split, the natural next step after Azure-only v1 is **optional S3-compatible photo storage** (such as
+Amazon S3 or Cloudflare R2, which offers 10 GB/month free storage per account) while keeping Azure Functions and Azure
+Table Storage for the API and metadata.
+
+A future `instance/galleb.config.json` could declare non-secret bucket targets (**proposed**), with credentials stored
+in GitHub secrets and applied on redeploy:
 
 ```json
 {
   "photoStorage": {
     "default": "family-r2",
     "connections": {
-      "family-r2": { "type": "s3", "endpoint": "https://<account>.r2.cloudflarestorage.com", "bucket": "ana-photos" }
+      "family-r2": {
+        "type": "s3",
+        "endpoint": "https://<account>.r2.cloudflarestorage.com",
+        "bucket": "ana-photos"
+      }
     }
   }
 }
 ```
 
-The keys for the bucket would be GitHub secrets, and a deployment would apply the change. Existing photos would stay where they are. Azure would still be
-needed for the API and the album data, so this can lower the cost of photos but does not remove Azure.
+Admins could assign a storage connection per album without migrating existing photos. **For v1, stay Azure-only** so
+there is only one storage stack to install, secure, and troubleshoot.
 
-**For the first version: Azure only.** One kind of storage means one thing to install, test and explain.
-
-## 12. Living with your own Galleb
+## 12. Operating your own Galleb
 
 ### Costs
 
-| Part | What to expect |
+| Component | Expected cost |
 |---|---|
-| Website | $0 on the Free plan, without a guarantee of availability |
-| API | Depends on use |
-| Photos | Depends on size and traffic. In a real gallery with about 150 photos (0.9 GB), storage was estimated at about 0.42 CZK (2 US cents) a month, without traffic and API use |
-| Clerk | $0 on Hobby. The limit is far above a family's needs |
-| Domain | What your domain company charges each year |
+| Azure Static Web Apps | **$0** on the Free plan (250 MB, up to 2 custom domains, no SLA) |
+| Azure Functions (Flex Consumption FC1) | Pay-as-you-go based on requests and execution time |
+| Azure Storage (Blob + Table) | Pay-as-you-go for capacity, transactions, and egress. In a real gallery of ~150 photos (~0.9 GB), estimated storage capacity was ~0.42 CZK (~$0.02)/month — **not an invoice** (excludes API execution, operations, and egress) |
+| Clerk | **$0** on the Hobby plan (50,000 monthly retained users) |
+| Domain name | Annual registrar renewal fee |
 
-These are examples, not an offer. Check the current prices, and **set a budget alert in Azure** on the first day.
+These are rough illustrations, not guarantees. **Configure an Azure Budget alert on day one.**
 
-### New versions
+### Updating from upstream
 
-Settings live in their own file, so an update should be simple:
+Because instance files live in `instance/` (untouched by upstream), updates should stay conflict-free:
 
-1. The admin presses **Sync fork** on GitHub, or merges a chosen version.
-2. The change on `main` starts the deployment.
-3. The admin checks that sign-in and photos still work.
+1. Sync your fork with a chosen upstream **release tag** (or click **Sync fork** on GitHub).
+2. Run the deployment workflow (or let a push to `main` deploy, depending on fork policy).
+3. Smoke-test sign-in and photo viewing.
 
-There is a risk: every sync puts the newest code of `main` straight into production. Forks should instead follow **numbered releases** with notes that say what changed and
-whether the admin must do something. Galleb has none for the website and API yet; its GitHub releases are for the Android app.
+**Important:** Galleb currently tags GitHub Releases only for the Android app, not the web/API stack. Before inviting
+self-hosters, upstream should adopt **numbered web/API releases with upgrade notes** so forks do not blindly pull
+in-progress `main` commits straight into production.
 
-### Who can reach the photos
+### Security & access hygiene
 
-Whoever can change `main` in the fork can change what runs in the gallery, and the deployment identity is powerful enough to open the way to the photos.
-So give write access to the fork only to people you would trust with every photo, protect the `main` branch, and turn on
-two-step sign-in for GitHub, Azure, Clerk and the domain company.
+Anyone with push access to `main` in your fork controls what code runs in your Azure Functions app, and the deployment
+identity has Contributor on the resource group (which could re-enable storage shared keys if abused). Therefore:
 
-### Regular care
+- Give write access to the fork **only** to people you trust with every photo in the gallery.
+- Enable **branch protection** on `main` and **two-factor authentication (2FA)** on GitHub, Azure, Clerk, and your DNS registrar.
+- Review upstream release notes before syncing.
 
-| What | When | If you forget |
+### Routine maintenance
+
+| Task | Cadence | Impact if missed |
 |---|---|---|
-| Microsoft secret | Before its expiry date | New Microsoft sign-ins stop |
-| Domain | Every year | Everything stops |
-| Google contact address | When it changes | You miss Google's warnings |
-| Backup of the photos | Your choice | Azure keeps several copies, but a mistaken deletion deletes them all |
+| Rotate Microsoft OAuth secret | Before expiry (default 180 days, max 365 days) | New Microsoft sign-ins fail |
+| Renew domain name | Yearly | Website, DNS, and Clerk auth all stop |
+| Keep Google Cloud contact email current | On email change | You miss Google verification/compliance notices |
+| Back up photos | Admin's choice | Azure LRS protects against hardware failure, not accidental permanent deletion |
 
-The Azure setup in this repository does not turn on backups or recovery of deleted files. Galleb's own recycle bin keeps photos for 30 days.
+`infra/gallery.bicep` does not enable Azure Blob soft-delete or point-in-time backups by default. Galleb's in-app
+recycle bin retains deleted photos for 30 days.
 
-### Removing it
+### Clean teardown ("remove everything")
 
-Download the photos first. Then delete the resource group in Azure, the application in Clerk, the registrations at Microsoft and Google, the DNS records and the fork.
-Deleting only the fork leaves the photos, and the costs, in Azure.
+Download/export any photos you want to keep first. Then delete:
 
-## 13. Suggested order of work
+1. The Azure resource group (removes Static Web App, Function App, storage accounts, and identities).
+2. The Clerk application.
+3. The Microsoft Entra app registration (and Google Cloud OAuth client, if created).
+4. The custom DNS records.
+5. The GitHub fork.
 
-| Step | Result | Finished when |
+Deleting only the GitHub fork leaves your Azure resources running and billing.
+
+### License & naming
+
+Galleb is licensed under the **[Apache License 2.0](../LICENSE)**. Anyone is free to fork, modify, self-host, and
+redistribute the software with an explicit patent grant and without network-copyleft compliance overhead. Under
+Section 6 (Trademarks), the license does **not** grant permission to use the "Galleb" name or branding to imply
+official endorsement of a modified product or third-party app.
+
+## 13. Suggested implementation roadmap
+
+| Phase | Deliverable | Exit criteria |
 |---|---|---|
-| **0. Decide** | Licence and audience ([questions 1 and 2](#14-open-questions)) | There is a `LICENSE` file |
-| **1. Try it by hand** | One real installation with separate accounts, and notes about every obstacle | A second Galleb works, and [chapter 9](#9-how-an-installation-would-go) is corrected |
-| **2. Remove fixed values** | The settings file replaces the values in [chapter 5](#5-what-works-today-and-what-does-not) | A fork needs no code changes |
-| **3. Installer** | Checks first, then Azure, GitHub, Clerk and DNS | Somebody who did not write it can finish an installation |
-| **4. Versions** | Numbered releases and an upgrade guide | A fork has been updated without conflicts |
-| **5. Shared Android app** | Address screen and public settings file | One app opens two different Gallebs |
-| **6. Extras** | Google help, other photo storage, Windows app | Each one separately |
+| **0. Foundation** | License ([Apache 2.0](../LICENSE) added) & target-audience decision | Target audience and support policy agreed |
+| **1. Prove manually** | One real end-to-end install on separate GitHub/Azure/Clerk accounts, logging every friction point | A second independent Galleb works; sections [5](#5-what-works-today-and-what-must-change) and [9](#9-proposed-installation-workflow) updated with real findings |
+| **2. Decouple instance config** | Introduce `instance/` override folder (`galleb.config.json`, `privacy.html`, `terms.html`), parameterize `Set-ClerkMicrosoftOAuth.ps1`, provider-aware login buttons, opt-in `android-release.yml` | A clean fork deploys with zero edits to upstream source files |
+| **3. Guided installer** | `scripts/Install-Galleb.ps1` with `-Check` preflight, Azure + GitHub + Clerk provisioning, DNS checkpoint, and verification checklist | Someone other than the author completes an install from scratch |
+| **4. Release hygiene** | Numbered web/API releases, changelog with migration notes, fork upgrade guide | An existing fork upgrades across a release with zero merge conflicts |
+| **5. Shared Android app** | Runtime server discovery (`/galleb.json`), server picker, API version handshake, Clerk SDK test | One published APK connects to two independent Galleb instances |
+| **6. Optional extensions** | Google setup helper, optional S3/R2 photo storage, Windows companion app, optional `photo-search` toggle | Each shipped independently without complicating v1 |
 
-Step 1 comes before the installer on purpose: it is the cheapest way to find out what this document got wrong.
+**Why Phase 1 comes before Phase 3:** doing one real manual install on fresh accounts is the fastest, cheapest way to
+catch hidden assumptions (OIDC claims, Clerk CLI quirks, Azure region limits, DNS timing) before encoding them into an
+installer script.
 
 ## 14. Open questions
 
-### Decide before inviting anybody
+### Product & governance decisions
 
-1. **Which licence?** The [product requirements](PRD.md) call Galleb open source, but the repository has **no licence**. GitHub lets people view and
-   fork a public repository, but without a licence they have no general right to change, run or share the code. *Suggestion:* choose one first. MIT or Apache 2.0 allow almost anything; AGPL-3.0
-   asks people who run a changed version for others to share their changes.
-2. **Who is it for?** A few technical friends, or anybody? *Suggestion:* friends first. For them Clerk and a script are fine. For everybody, built-in accounts would be worth another look.
-3. **Who helps when an installation fails?** *Suggestion:* say clearly that there is no promise of support, and add an issue form that asks for the installer's report without secrets.
-4. **Who is responsible for the privacy policy?** Every admin runs their own service with other people's photos, and optionally their face data. The current texts were approved only for `galleb.iric.online`.
-   *Suggestion:* provide a template, and require the admin to read and approve it. This is not legal advice.
+1. **Who is the primary audience?** A handful of technical friends, or general self-hosters? *Recommendation:* optimize
+   for technical friends first (Clerk + PowerShell installer). Revisit built-in auth only if wider adoption demands it.
+2. **Are we happy with Apache 2.0 long-term?** Apache 2.0 maximizes self-hosting freedom and gives explicit patent and
+   trademark boundaries. If preventing closed-source commercial SaaS forks ever becomes a priority, compare against
+   AGPL-3.0 before accepting external contributions (which would otherwise require relicensing agreements).
+3. **What is the support boundary?** *Recommendation:* state clearly that self-hosted instances are community/best-effort
+   only, and add a GitHub issue template that captures a redacted preflight report (never secrets).
+4. **How should we help admins with legal pages?** Every admin is the data controller for their users' photos and
+   optional face/search data. *Recommendation:* provide a clearly marked template in `instance.example/` with obvious
+   placeholders, and keep `GALLERY_POLICY_APPROVED=true` mandatory. (Not legal advice.)
+5. **Naming guidelines for modified forks/apps:** Apache 2.0 Section 6 reserves trademarks, and a short branding note
+   would clarify when a fork may say "powered by Galleb" vs. calling a modified APK "Galleb".
 
-### Find out by testing
+### Technical hypotheses to verify by testing
 
-5. **Can Clerk be set up completely by a script?** Its command-line tool can create applications and production instances. Not tested for Galleb.
-6. **Can the Microsoft secret go to Clerk automatically** without appearing on the screen or in a file?
-7. **Does Google ask small private galleries for extra checks** of the name and the domain? Galleb asks only for name, email and profile.
-8. **Can the Android app change to another Clerk** while it is installed?
-9. **Do all Azure regions work?** The website and the API are not offered in the same regions.
-10. **What does a new, empty Galleb really cost** in a month?
+6. **Clerk CLI on a fresh account:** Does `npx clerk@latest deploy --domain <host> --mode agent` (and Clerk's native
+   Android registration APIs) work reliably end-to-end on a brand-new Hobby account?
+7. **Zero-exposure Microsoft secret handoff:** Can `Set-ClerkMicrosoftOAuth.ps1` pass the generated client secret directly
+   to Clerk's API without printing it or writing it to disk?
+8. **Google OAuth verification in practice:** Do small private galleries requesting only `openid email profile` avoid
+   Google's 100-user cap and app-verification review, or does Google still require Search Console domain verification?
+9. **Clerk Android SDK runtime switching:** Can one installed APK switch between two different Clerk publishable keys at
+   runtime, or must it restart (or limit itself to one server per installation)?
+10. **Real monthly cost of a small instance:** What is the actual Azure bill for an idle gallery and a 1,000-photo family
+    gallery on Flex Consumption FC1?
 
-### Decide while building
+### Engineering decisions while building
 
-11. **Where does the maintainer keep his own settings?** If upstream contains a filled-in `galleb.config.json`, every fork gets a conflict. *Suggestion:* upstream has only
-    `galleb.config.example.json`, and the original instance keeps using GitHub variables or becomes a fork itself.
-12. **How do old servers and new apps work together?** *Suggestion:* the server reports a version number, and the app politely asks for an update when they do not match.
-13. **Should forks deploy by themselves after a sync,** or only when the admin starts it? *Suggestion:* only when started, until there are numbered releases.
-14. **Should backups be on by default?** They protect against mistakes, but cost more.
-15. **May a fork call itself "Galleb"?** Important if somebody publishes a changed app under the same name.
-16. **Should the API get an address on the admin's domain?** It would look nicer and make it possible to move the API later, but needs one more DNS record.
+11. **Where should the maintainer's own instance config live?** Upstream must not ship a populated
+    `instance/galleb.config.json` or forks will conflict. *Recommendation:* upstream ships only `instance.example/`;
+    `galleb.iric.online` reads from GitHub variables/overrides or deploys from its own instance branch/fork.
+12. **Client/server version compatibility:** *Recommendation:* expose `apiVersion` in `/api/health` and `/galleb.json` so
+    the shared Android/Windows app can warn cleanly when a server is too old or too new.
+13. **Auto-deploy vs. manual deploy on fork sync:** *Recommendation:* default forks to manual `workflow_dispatch` (or
+    release tags) until numbered web/API releases exist.
+14. **Default Azure Blob soft-delete:** Should `infra/gallery.bicep` turn on a short blob soft-delete window (e.g., 7–14
+    days) by default, trading a small storage increase for protection against accidental purges?
+15. **Custom domain for the API later?** Adding e.g. `api.photos.example.com` would hide the `.azurewebsites.net` URL
+    and make backend migrations easier, at the cost of one more DNS record and TLS binding.
 
 ## 15. Sources
 
-**In this repository:** [README](../README.md) (setup of Azure, GitHub and Clerk), [Microsoft sign-in setup](MICROSOFT-OAUTH.md),
-[sign-in maintenance](OAUTH-MAINTENANCE.md), [product requirements](PRD.md).
+**In this repository:** [README](../README.md) (Azure, GitHub, and Clerk setup), [Microsoft OAuth setup](MICROSOFT-OAUTH.md),
+[OAuth maintenance](OAUTH-MAINTENANCE.md), [product requirements](PRD.md), [Apache License 2.0](../LICENSE).
 
-**Elsewhere:**
+**External documentation:**
 
-- Clerk: [going to production](https://clerk.com/docs/guides/development/deployment/production), [command-line tool](https://clerk.com/docs/cli),
-  [Android settings](https://clerk.com/docs/android/reference/native-mobile/configuration)
-- GitHub: [visibility of forks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks),
-  [environments and plans](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
-  [licences](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository),
-  [names sent to Azure](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/)
-- Azure: [own domain for a website](https://learn.microsoft.com/en-us/azure/static-web-apps/custom-domain-external),
-  [website plans](https://learn.microsoft.com/azure/static-web-apps/plans)
+- Clerk: [deploying to production](https://clerk.com/docs/guides/development/deployment/production),
+  [Clerk CLI](https://clerk.com/docs/cli),
+  [Android configuration](https://clerk.com/docs/android/reference/native-mobile/configuration)
+- GitHub: [permissions and visibility of forks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks),
+  [deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
+  [licensing a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository),
+  [immutable OIDC subject claims](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/)
+- Azure: [Static Web Apps custom domains](https://learn.microsoft.com/en-us/azure/static-web-apps/custom-domain-external),
+  [Static Web Apps hosting plans](https://learn.microsoft.com/azure/static-web-apps/plans)
 - Android: [developer verification](https://developer.android.com/developer-verification)
