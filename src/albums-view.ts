@@ -21,8 +21,9 @@ const photoTotal = (album: Album) => {
 };
 
 /** What the picture of an album depends on. The demo shows the first photo until somebody chooses another one. */
-export const coverKey = ({ coverPhotoId, coverVersion, coverFraming, photos }: Album) =>
-  [coverPhotoId, coverVersion, JSON.stringify(coverFraming), photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
+export const coverKey = ({ coverPhotoId, coverVersion, coverFraming, cover, photoCount, photos }: Album) =>
+  [coverPhotoId, coverVersion, JSON.stringify(coverFraming), !!cover, photoCount, photos.length,
+    (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
 
 /** Marks an album of several photos as a small pile, and clips its cover while that grows on hover. */
 const pile = (album: Album, cover: HTMLElement) => {
@@ -230,7 +231,7 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
     }
     // An image that was still being authorized when its album was filtered out never loads.
     for (const [id, { element }] of covers) {
-      if (!element.isConnected && element.matches("img:not([src])")) covers.delete(id);
+      if (!element.isConnected && (element.matches("img:not([src])") || element.querySelector("img:not([src])"))) covers.delete(id);
     }
   }
 

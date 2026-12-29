@@ -360,10 +360,14 @@ test("on a phone the banner holds a long title, and a missing cover, date or pho
   const page = await signIn(browser, service, "bob", { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
   await expect(banner(page).locator(".featured-facts")).toHaveText("No photos");
   await expect(banner(page).locator("img")).toHaveCount(0);
+  await expect(banner(page).locator(".album-cover")).toHaveText("");
+  await expect(banner(page).locator(".album-cover[aria-hidden=true] svg[aria-hidden=true]")).toHaveCount(1);
   expect(await banner(page).evaluate((element) => {
-    const caption = document.createRange();
-    caption.selectNodeContents(element.querySelector(".featured-cover span")!);
-    return caption.getBoundingClientRect().right <= element.querySelector(".featured-remove")!.getBoundingClientRect().left;
+    const picture = element.querySelector(".is-empty svg")!.getBoundingClientRect();
+    return [...element.querySelectorAll(".featured-text > *, .featured-remove")].every((part) => {
+      const box = part.getBoundingClientRect();
+      return picture.right <= box.left || picture.left >= box.right || picture.bottom <= box.top || picture.top >= box.bottom;
+    });
   })).toBe(true);
   const inside = await banner(page).evaluate((element) => {
     const box = element.getBoundingClientRect();
@@ -383,6 +387,144 @@ test("on a phone the banner holds a long title, and a missing cover, date or pho
   await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
   await banner(page).getByRole("button", { name: "Open album" }).tap();
   await expect(page).toHaveURL(`${origin}/albums/trip`);
+});
+
+for (const width of [360, 1280]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`six empty-cover icons stay assigned across layouts and reloads at ${width}px in ${colorScheme}`, async ({ browser }) => {
+      const service = newService();
+      const template = service.albums[2];
+      service.albums = Array.from({ length: 7 }, (_, index) => ({
+        ...template, id: `empty-${index}`, title: `Plans ${7 - index}`, date: `202${index}-05`,
+      }));
+      service.choices.bob = "empty-5";
+      const page = await signIn(browser, service, "bob", {
+        viewport: { width, height: 900 }, colorScheme, reducedMotion: "reduce",
+      });
+      const expected = ["empty-frames", "empty-book", "empty-picture", "empty-camera", "empty-film", "people", "empty-frames"];
+      const card = (index: number) => page.locator(`.album-results [data-album-id="empty-${index}"]`);
+      const assertIcons = async () => {
+        for (const [index, name] of expected.entries()) {
+          await expect(card(index).locator(".is-empty")).toHaveAttribute("data-empty-icon", name);
+          await expect(card(index)).toHaveAccessibleName(new RegExp(`Plans ${7 - index}.*No\\sphotos`));
+          expect((await card(index).innerText()).replaceAll("\u00a0", " ").match(/No photos/g)).toHaveLength(1);
+          await expect(card(index).locator(".album-pile")).not.toHaveClass(/is-pair|is-deep/);
+          await expect(card(index).locator("button, img")).toHaveCount(0);
+        }
+        await expect(banner(page).locator(".is-empty")).toHaveAttribute("data-empty-icon", "people");
+        expect((await banner(page).innerText()).replaceAll("\u00a0", " ").match(/No photos/g)).toHaveLength(1);
+      };
+      for (const layout of ["List", "Grid", "Timeline"]) {
+        await page.locator(".albums-toolbar").getByRole("radio", { name: layout, exact: true }).check();
+        await assertIcons();
+        await page.getByLabel("Sort", { exact: true }).selectOption("oldest");
+        await assertIcons();
+      }
+      await page.locator(".albums-toolbar").getByRole("radio", { name: "Grid", exact: true }).check();
+      await page.getByLabel("Search albums", { exact: true }).fill("Plans 2");
+      await expect(page.locator(".album-results [data-album-id]")).toHaveCount(1);
+      await expect(card(5).locator(".is-empty")).toHaveAttribute("data-empty-icon", "people");
+      await page.getByLabel("Search albums", { exact: true }).fill("");
+      service.albums.reverse();
+      service.albums.push({ ...template, id: "aaa-new", title: "New arrival" });
+      await page.reload();
+      await assertIcons();
+      await expect(page.locator('[data-album-id="aaa-new"] .is-empty')).toHaveAttribute("data-empty-icon", "empty-book");
+      await page.getByLabel("Search albums", { exact: true }).fill("Plans");
+      for (let index = 0; index < 6; index++) {
+        const cover = card(index).locator(".is-empty");
+        await cover.scrollIntoViewIfNeeded();
+        const picture = await cover.locator("svg").boundingBox();
+        const title = await card(index).locator(".album-title").boundingBox();
+        const frame = await cover.boundingBox();
+        expect(picture!.y + picture!.height).toBeLessThan(title!.y);
+        expect(picture!.x).toBeGreaterThan(frame!.x);
+        expect(picture!.x + picture!.width).toBeLessThan(frame!.x + frame!.width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (process.env.EMPTY_ALBUM_SCREENSHOTS) {
+        await page.screenshot({ path: `${process.env.EMPTY_ALBUM_SCREENSHOTS}\\empty-${width}-${colorScheme}.png`, fullPage: true });
+      }
+      // Readers use the existing open workflow, not an upload control.
+      await card(5).press("Enter");
+      await expect(page).toHaveURL(`${origin}/albums/empty-5`);
+      await expect(page.getByRole("button", { name: "Add photos", exact: true })).toHaveCount(0);
+      await page.context().close();
+    });
+  }
+}
+
+test("empty covers replace stale links, recover after the first photo, and keep failed covers explicit across layouts", async ({ browser }) => {
+  const service = newService();
+  service.choices.bob = "bare";
+  const page = await signIn(browser, service, "bob", { reducedMotion: "reduce" });
+  const empty = () => page.locator('[data-album-id="bare"] .is-empty');
+  const assigned = await empty().getAttribute("data-empty-icon");
+  // Loading the album on entry updates the store; returning uses the normal collection render.
+  const revisit = async () => {
+    await page.locator('[data-album-id="bare"]').press("Enter");
+    await expect(page).toHaveURL(`${origin}/albums/bare`);
+    await expect(page.locator("h1")).toHaveText(service.albums[2].title);
+    await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".albums-toolbar")).toBeVisible();
+  };
+  service.albums[2].photoCount = 1;
+  await revisit();
+  await expect(page.locator('[data-album-id="bare"] .album-cover')).toHaveText("Cover unavailable");
+  await expect(banner(page).locator(".album-cover")).toHaveText("Cover unavailable");
+  Object.assign(service.albums[2], { coverPhotoId: "cover" });
+  await revisit();
+  await expect(page.locator('[data-album-id="bare"] img')).toBeVisible();
+  await expect(banner(page).locator("img")).toBeVisible();
+  service.albums[2].photoCount = 0;
+  await revisit();
+  await expect(empty()).toHaveAttribute("data-empty-icon", assigned!);
+  await expect(banner(page).locator(".is-empty")).toHaveAttribute("data-empty-icon", assigned!);
+  await expect(page.locator('[data-album-id="bare"] img')).toHaveCount(0);
+
+  service.brokenCovers = true;
+  await page.reload();
+  for (const layout of ["Grid", "Timeline", "List"]) {
+    await page.locator(".albums-toolbar").getByRole("radio", { name: layout, exact: true }).check();
+    await expect(page.locator('[data-album-id="trip"] .album-cover')).toHaveText("Cover unavailable");
+    await expect(page.locator('[data-album-id="trip"] .is-empty')).toHaveCount(0);
+  }
+  await page.context().close();
+});
+
+test("cached collection and featured covers refresh when only the server photo count changes", async ({ page }) => {
+  await page.goto(`${origin}/privacy.html`);
+  const states = await page.evaluate(async () => {
+    const load = (path: string) => import(path);
+    const { createAlbumsView } = await load("/src/albums-view.ts");
+    const { createFeaturedAlbum } = await load("/src/featured-album.ts");
+    const { createEmptyAlbumCover } = await load("/src/empty-album-cover.ts");
+    const empty = createEmptyAlbumCover();
+    let album = { id: "count-only", title: "Count only", date: "", description: "", location: "", photos: [], users: [], photoCount: 0 };
+    const cover = () => album.photoCount ? Object.assign(document.createElement("span"), { textContent: "Cover unavailable" }) : empty(album.id, [album]);
+    const collection = createAlbumsView({
+      albums: () => [album], state: { query: "" }, hasSearch: false, canCreate: false,
+      roleOf: () => "Reader", cover, onOpen: () => {}, onCopyLink: () => {}, onCreate: () => {},
+    });
+    const featured = createFeaturedAlbum({
+      featured: () => album, cover, onOpen: () => {}, onRemove: () => {}, onRetry: async () => true,
+    });
+    document.body.replaceChildren(featured.element, ...collection.nodes);
+    return [0, 1, 0].map((photoCount) => {
+      album = { ...album, photoCount };
+      collection.refresh();
+      featured.refresh();
+      return {
+        empty: document.querySelectorAll(".is-empty").length,
+        unavailable: document.body.textContent!.includes("Cover unavailable"),
+        variants: [...document.querySelectorAll<HTMLElement>(".is-empty")].map((element) => element.dataset.emptyIcon),
+      };
+    });
+  });
+  expect(states[0].empty).toBe(2);
+  expect(states[1]).toEqual({ empty: 0, unavailable: true, variants: [] });
+  expect(states[2]).toEqual(states[0]);
 });
 
 test("an API that does not know featured albums yet leaves them out", async ({ browser }) => {
