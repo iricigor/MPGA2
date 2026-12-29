@@ -1385,12 +1385,22 @@ To override the public development defaults, set `VITE_CLERK_PUBLISHABLE_KEY`
 ### API health
 
 The small circle to the left of the gallery's Log out button is hidden on the
-welcome screen. The app checks public `GET /api/health` immediately and every
-15 seconds, independently of sign-in. It is gray while checking, green for HTTP
+welcome screen. The app checks public `GET /api/health` once on page entry, and every
+15 seconds only while an API-backed signed-in gallery is visible. Anonymous and
+browser-local demo views do not poll; hidden tabs pause polling, and returning to
+a visible signed-in gallery checks immediately. It is gray while checking, green for HTTP
 200 JSON `{"status":"ok"}`, and red for failure (including a five-second timeout).
 Hover over it or use its accessible label for the status. Each result triggers a
 one-second pulse unless reduced motion is enabled. This is API liveness only,
 not a storage-readiness check, and exposes no user or infrastructure details.
+
+Clicking either provider sign-in button also sends a small best-effort health
+request with `keepalive`, without delaying or blocking authentication. After
+sign-in or session restoration, the app waits up to 30 seconds for valid health
+before requesting gallery data, showing orange **Starting the service...**.
+If startup times out, **Try again** retries without ending the session; **Log out**
+remains available. This is best-effort HTTP-host pre-warming, not Always Ready,
+storage readiness, or photo-search model initialization.
 
 The health endpoint runs on the same standalone Function App as the gallery,
 without accessing application storage. Clerk remains

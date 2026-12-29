@@ -1,0 +1,229 @@
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite";
+
+let server: ViteDevServer;
+let origin: string;
+
+test.beforeAll(async () => {
+  server = await createServer({
+    configFile: false,
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "error",
+    define: {
+      "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '"pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk"',
+      "import.meta.env.VITE_CLERK_ENVIRONMENT": '"development"',
+    },
+    plugins: [{
+      name: "test-authentication",
+      enforce: "pre",
+      resolveId: (id) => id === "@clerk/clerk-js" ? "\0test-clerk" : undefined,
+      load: (id) => id === "\0test-clerk" ? `
+        export class Clerk {
+          constructor() {
+            this.user = window.testSignedIn ? {
+              id: "user_one", firstName: "Ada", lastName: "Lovelace",
+              primaryEmailAddress: { emailAddress: "ada@example.com" },
+              externalAccounts: [], publicMetadata: {}
+            } : null;
+            this.listeners = new Set();
+            this.session = { getToken: async () => "test-token" };
+            this.client = { signIn: { authenticateWithRedirect: async ({strategy}) => {
+              window.testStrategy = strategy;
+            } } };
+            window.testEndSession = () => {
+              this.user = null;
+              for (const listener of this.listeners) listener({user: null});
+            };
+            window.testSwitchAccount = () => {
+              this.user = { ...this.user, id: "user_two", firstName: "Grace" };
+              for (const listener of this.listeners) listener({user: this.user});
+            };
+          }
+          async load() {}
+          addListener(listener) {
+            this.listeners.add(listener);
+            return () => this.listeners.delete(listener);
+          }
+          async signOut() { window.testEndSession(); }
+        }
+      ` : undefined,
+    }],
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  origin = server.resolvedUrls!.local[0];
+});
+test.afterAll(() => server.close());
+
+async function signIn(page: Page) {
+  await page.addInitScript(() => { Object.assign(window, { testSignedIn: true }); });
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1_000));
+}
+
+for (const provider of ["microsoft", "google"]) {
+  test(`${provider} starts authentication even when its warm-up fails`, async ({ page }) => {
+    let healthChecks = 0;
+    await page.route("**/api/health", (route) => {
+      healthChecks++;
+      return route.fulfill({ status: 503 });
+    });
+    await page.goto(origin);
+    await expect(page.locator("#login-section")).toBeVisible();
+    await expect.poll(() => healthChecks).toBe(1);
+    await page.locator(`[data-login-provider="${provider}"]`).click();
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "testStrategy"))).toBe(`oauth_${provider}`);
+    await expect.poll(() => healthChecks).toBe(2);
+    await expect(page.locator("#login-error")).toBeHidden();
+  });
+}
+
+test("restored sign-in shows orange startup and gates gallery requests until health recovers", async ({ page }) => {
+  await signIn(page);
+  let ready = false;
+  let galleryRequests = 0;
+  let healthChecks = 0;
+  await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname.endsWith(".mjs")) return route.continue();
+    if (new URL(route.request().url()).pathname === "/api/health") {
+      healthChecks++;
+      return route.fulfill({ status: ready ? 200 : 503, json: { status: ready ? "ok" : "down" } });
+    }
+    galleryRequests++;
+    return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
+  });
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await expect(page.locator("#service-status")).toHaveCSS("color", "rgb(154, 72, 0)");
+  await expect(page.locator("#gallery")).toBeHidden();
+  expect(galleryRequests).toBe(0);
+  ready = true;
+  await page.clock.runFor(1_000);
+  await expect(page.locator("#gallery")).toBeVisible();
+  await expect(page.locator("#service-startup")).toBeHidden();
+  await expect(page.locator("#api-health")).toHaveAttribute("data-state", "alive");
+  await expect.poll(() => galleryRequests).toBeGreaterThan(0);
+  const beforePolling = healthChecks;
+  await page.clock.runFor(15_000);
+  await expect.poll(() => healthChecks).toBeGreaterThan(beforePolling);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const beforeHiding = healthChecks;
+  await page.clock.runFor(60_000);
+  expect(healthChecks).toBe(beforeHiding);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => healthChecks).toBe(beforeHiding + 1);
+});
+
+test("startup times out after 30 seconds and can retry without authenticating again", async ({ page }) => {
+  await signIn(page);
+  let ready = false;
+  await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname.endsWith(".mjs")) return route.continue();
+    if (new URL(route.request().url()).pathname === "/api/health") {
+      return route.fulfill({ status: ready ? 200 : 503, json: { status: ready ? "ok" : "down" } });
+    }
+    return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
+  });
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.clock.runFor(29_999);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.clock.runFor(1);
+  await expect(page.locator("#service-status")).toContainText("did not start within 30 seconds");
+  await expect(page.locator("#service-retry")).toBeFocused();
+  await expect(page.locator("#gallery")).toBeHidden();
+  ready = true;
+  await page.locator("#service-retry").click();
+  await expect(page.locator("#gallery")).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "testStrategy"))).toBeUndefined();
+});
+
+test("ending the session while starting never opens a stale gallery", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/api/health", (route) => route.fulfill({ status: 503 }));
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.evaluate(() => Reflect.get(window, "testEndSession")());
+  await page.clock.runFor(30_000);
+  await expect(page.locator("#service-startup")).toBeHidden();
+  await expect(page.locator("#gallery")).toBeHidden();
+  await expect(page.locator("#login-section")).toBeVisible();
+  await expect(page.locator("#login-error")).toContainText("Your session ended");
+});
+
+test("logout remains available during startup and cancels the startup gate", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/api/health", (route) => route.fulfill({ status: 503 }));
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.locator("#service-signout").click();
+  await page.clock.runFor(30_000);
+  await expect(page.locator("#service-startup")).toBeHidden();
+  await expect(page.locator("#gallery")).toBeHidden();
+  await expect(page.locator("#login-section")).toBeVisible();
+});
+
+test("switching accounts during startup opens only the new account's gallery", async ({ page }) => {
+  await signIn(page);
+  let ready = false;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith(".mjs")) return route.continue();
+    if (path === "/api/health") {
+      return route.fulfill({ status: ready ? 200 : 503, json: { status: ready ? "ok" : "down" } });
+    }
+    return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
+  });
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.evaluate(() => Reflect.get(window, "testSwitchAccount")());
+  ready = true;
+  await page.clock.runFor(1_000);
+  await expect(page.locator("#gallery")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open your profile/ })).toHaveAccessibleName(/Grace/);
+});
+
+test("a cached-page restoration restarts cancelled startup without opening the gallery early", async ({ page }) => {
+  await signIn(page);
+  let ready = false;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith(".mjs")) return route.continue();
+    if (path === "/api/health") {
+      return route.fulfill({ status: ready ? 200 : 503, json: { status: ready ? "ok" : "down" } });
+    }
+    return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
+  });
+  await page.goto(origin);
+  await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  ready = true;
+  await page.clock.runFor(30_000);
+  await expect(page.locator("#gallery")).toBeHidden();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.locator("#gallery")).toBeVisible();
+});
+
+test("the anonymous and browser-local demo views do not keep polling", async ({ page }) => {
+  await page.clock.install();
+  let healthChecks = 0;
+  await page.route("**/api/health", (route) => {
+    healthChecks++;
+    return route.fulfill({ json: { status: "ok" } });
+  });
+  await page.goto(origin);
+  await expect.poll(() => healthChecks).toBe(1);
+  await page.clock.runFor(60_000);
+  expect(healthChecks).toBe(1);
+  await page.locator("#demo-login").click();
+  await expect(page.locator("#gallery")).toBeVisible();
+  await page.clock.runFor(60_000);
+  expect(healthChecks).toBe(1);
+});

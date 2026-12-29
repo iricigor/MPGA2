@@ -2,11 +2,120 @@ import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { createRequire } from "node:module";
-import { monitorApiHealth, showApiHealth } from "../src/api-health.ts";
+import { checkApiHealth, monitorApiHealth, showApiHealth, waitForApi } from "../src/api-health.ts";
 import type { HealthResult } from "../src/api-health.ts";
 
 const { health } = createRequire(import.meta.url)("../api/health.js");
 const healthy = () => Response.json({ status: "ok" });
+
+test("login warm-up survives navigation and reports failure without rejecting", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const result = await checkApiHealth(undefined, true);
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, "/api/health");
+  assert.equal(options.keepalive, true);
+  assert.equal(options.credentials, "omit");
+  assert.equal(result.alive, false);
+  assert.match(result.message, /Failed to fetch/);
+});
+
+test("startup retries until health succeeds and cleans up its deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const responses = [new Response("", { status: 503 }), healthy()];
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => responses.shift()!);
+  const result = waitForApi(new AbortController().signal);
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 1);
+  t.mock.timers.tick(1_000);
+  await setImmediate();
+  assert.deepEqual(await result, { alive: true, message: "API is alive" });
+  t.mock.timers.tick(30_000);
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test("startup stops at exactly 30 seconds even with a pending request", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>
+    new Promise<Response>((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    }),
+  );
+  let finished = false;
+  const result = waitForApi(new AbortController().signal).then((value) => {
+    finished = true;
+    return value;
+  });
+  for (let second = 1; second <= 29; second++) {
+    t.mock.timers.tick(1_000);
+    await setImmediate();
+  }
+  assert.equal(finished, false);
+  t.mock.timers.tick(1_000);
+  await setImmediate();
+  assert.equal((await result).alive, false);
+  assert.equal(finished, true);
+  const calls = fetchMock.mock.callCount();
+  t.mock.timers.tick(30_000);
+  assert.equal(fetchMock.mock.callCount(), calls);
+});
+
+test("cancelling startup aborts the request and never retries", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>
+    new Promise<Response>((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    }),
+  );
+  const controller = new AbortController();
+  const result = waitForApi(controller.signal);
+  const rejected = assert.rejects(result, { name: "AbortError" });
+  controller.abort();
+  await rejected;
+  t.mock.timers.tick(60_000);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(fetchMock.mock.calls[0].arguments[1].signal.aborted, true);
+});
+
+test("anonymous/demo polling stops after entry and resumes only when active and visible", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const document = new EventTarget();
+  let hidden = false;
+  let active = false;
+  Object.defineProperty(document, "hidden", { get: () => hidden });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+  t.after(() => Reflect.deleteProperty(globalThis, "document"));
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => healthy());
+  const stop = monitorApiHealth(() => {}, { shouldPoll: () => active });
+  t.after(stop);
+  await setImmediate();
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 1);
+  active = true;
+  t.mock.timers.tick(15_000);
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 2);
+  hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 2);
+  hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 3);
+  active = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(30_000);
+  await setImmediate();
+  assert.equal(fetchMock.mock.callCount(), 3);
+  stop();
+  active = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(fetchMock.mock.callCount(), 3);
+});
 
 test("public health returns only uncached liveness without request identity or storage", () => {
   assert.deepEqual(health(), {
