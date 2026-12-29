@@ -367,6 +367,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });
       }
+    } else if (!albumId && resource === "featured") {
+      return require("./featured").featuredRoute(request, identity, { table, access, liveAlbum, memberFor, body });
     } else if (!albumId && resource === "search") {
       if (method === "GET") {
         return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
@@ -390,6 +392,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
           // Tells clients that this service has favorites.
           favorites: true,
+          // The album this person chose for the top, on the first page. Also tells clients that they can choose one.
+          ...(!new URL(request.url).searchParams.get("cursor") &&
+            { featured: await require("./featured").featuredForList(identity, { table, liveAlbum, memberFor }) }),
           // Tells clients that they can search the photos of their albums.
           search: true,
           // Tells clients that they can ask for the dates and places of the photos in all their albums.

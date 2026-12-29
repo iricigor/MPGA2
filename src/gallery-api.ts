@@ -170,6 +170,10 @@ export function createApiStore(
   let hasFavorites = false;
   let hasSearch = false;
   let hasOverview = false;
+  let hasFeatured = false;
+  /** Undefined while it could not be read. */
+  let featured: string | null | undefined = null;
+  let featuredChanges = 0;
   let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
   let queue = Promise.resolve();
@@ -196,7 +200,7 @@ export function createApiStore(
       signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : timeout)]),
     }).finally(() => {
       // The start page must not go on showing what this may have changed.
-      if (method !== "GET" && path !== "/overview") overview.forget();
+      if (method !== "GET" && !["/overview", "/featured"].includes(path)) overview.forget();
     });
     if (response.status === 204 && method !== "GET") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
@@ -216,7 +220,7 @@ export function createApiStore(
     return value;
   }
 
-  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean; search: boolean; overview: boolean }> {
+  async function all(path: string): Promise<{ items: unknown[]; canCreate?: boolean; canViewStorage: boolean; favorites: boolean; search: boolean; overview: boolean; featured: unknown }> {
     const items: unknown[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
@@ -225,6 +229,7 @@ export function createApiStore(
     let favorites = false;
     let search = false;
     let overview = false;
+    let featured: unknown;
     do {
       const value = await request(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       if (!object(value) || !Array.isArray(value.items) ||
@@ -235,11 +240,13 @@ export function createApiStore(
       favorites = value.favorites === true;
       search = value.search === true;
       overview = value.overview === true;
+      // Only the first page has it.
+      featured ??= value.featured;
       cursor = value.cursor;
       if (cursor && seen.has(cursor)) invalid();
       if (cursor) seen.add(cursor);
     } while (cursor);
-    return { items, canCreate: permission, canViewStorage: storage, favorites, search, overview };
+    return { items, canCreate: permission, canViewStorage: storage, favorites, search, overview, featured };
   }
 
   /** Links are kept until they expire. A new version, after an edit, asks for new ones. */
@@ -346,6 +353,9 @@ export function createApiStore(
     favorites = favorites.map((photo) => photo.albumId === albumId && photo.id === photoId ? { ...photo, ...change } : photo);
     search.changePhoto(albumId, photoId, change);
   }
+
+  const featuredFrom = (value: unknown): string | null | undefined =>
+    object(value) && (value.albumId === null || typeof value.albumId === "string") ? value.albumId : undefined;
 
   function favoriteFrom(value: unknown): FavoritePhoto {
     if (!object(value)) invalid();
@@ -498,6 +508,7 @@ export function createApiStore(
       };
     },
     async load() {
+      const changes = featuredChanges;
       const result = await all("/albums");
       const loaded = result.items.map(albumFrom);
       if (result.canCreate === undefined) invalid();
@@ -507,6 +518,9 @@ export function createApiStore(
       hasFavorites = result.favorites;
       hasSearch = result.search;
       hasOverview = result.overview;
+      hasFeatured = object(result.featured);
+      // An answer that was already on its way must not undo a later choice.
+      if (changes === featuredChanges) featured = hasFeatured ? featuredFrom(result.featured) : null;
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));
@@ -597,6 +611,20 @@ export function createApiStore(
     overview: overview.overview,
     onThisDay: overview.onThisDay,
     openPhotos: overview.openPhotos,
+    hasFeatured: () => hasFeatured,
+    featuredAlbumId: () => featured,
+    async featureAlbum(id) {
+      await request("/featured", id ? "PUT" : "DELETE", id ? { albumId: id } : undefined);
+      featured = id;
+      featuredChanges++;
+    },
+    async loadFeatured() {
+      const changes = featuredChanges;
+      const value = await request("/featured");
+      const albumId = featuredFrom(value);
+      if (albumId === undefined) invalid();
+      if (changes === featuredChanges) featured = albumId;
+    },
     async loadFavorites() {
       favorites = (await all("/favorites")).items.map(favoriteFrom);
     },
@@ -707,13 +735,14 @@ export function createApiStore(
         if (!(error instanceof GalleryApiError && error.status === 404)) throw error;
       }
       albums = albums.filter((album) => album.id !== id);
+      if (featured === id) featured = null;
       bins.delete(id);
       activities.delete(id);
       search.forget(id);
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); overview.forget(); favorites = []; },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); overview.forget(); favorites = []; featured = null; },
     activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
     async loadActivity(id, older = false) {
       const known = older ? activities.get(id) : undefined;
