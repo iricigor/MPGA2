@@ -245,6 +245,8 @@ function openSignedInGallery(): () => void {
     getElement<HTMLElement>("#gallery"),
     {
       name: displayName(),
+      firstName: clerk.user!.firstName,
+      lastName: clerk.user!.lastName,
       email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
       imageUrl: clerk.user!.imageUrl,

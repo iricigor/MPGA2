@@ -80,7 +80,7 @@ class GalleryViewModel(
         load.copy(data = load.data?.map { it.withCover(found) })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, albums.state.value)
     val views = ViewSettings(context)
-    val greeting = Greeting()
+    val greeting = VisitGreeting()
     val mutations = Mutations(viewModelScope) {
         overview.onChanged()
         albums.reload().join()

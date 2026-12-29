@@ -12,7 +12,20 @@ data class Account(
     val imageUrl: String?,
     /** The sign-in providers linked to the account, as Clerk names them: `google`, `oauth_microsoft`. */
     val linkedProviders: List<String>,
+    /** The name to greet the user by. Empty when the profile has none. */
+    val firstName: String = "",
 )
+
+/** The first name of a profile. Never made from the email address. */
+fun firstNameOf(firstName: String?, lastName: String?): String {
+    val name = firstName.orEmpty().trim()
+    return when {
+        '@' in name -> ""
+        // Without a last name, the whole name may be in this field.
+        lastName.isNullOrBlank() -> name.split(Regex("\\s+")).first()
+        else -> name
+    }
+}
 
 sealed interface AuthStatus {
     data object Loading : AuthStatus

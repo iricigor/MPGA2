@@ -170,6 +170,12 @@
     <string name="sign_out">Sign out</string>
 
     <!-- Albums -->
+    <string name="greeting_hello">Hello!</string>
+    <string name="greeting_hello_named">Hello %1$s!</string>
+    <string name="greeting_welcome_back">Welcome back!</string>
+    <string name="greeting_welcome_back_named">Welcome back %1$s!</string>
+    <string name="greeting_morning">Good morning!</string>
+    <string name="greeting_morning_named">Good morning %1$s!</string>
     <string name="albums_title">Albums</string>
     <string name="albums_empty">No albums yet</string>
     <string name="albums_empty_admin">An album holds the photos of one trip, event or person. You decide who sees each one.</string>
@@ -1034,12 +1040,6 @@
     <string name="dates_iso">2026-12-31</string>
     <string name="dates_phone">Like this phone</string>
     <string name="dates_note">Dates known only by month or year stay that way.</string>
-    <string name="settings_greeting">Greeting</string>
-    <string name="greeting_varied">Surprise me</string>
-    <string name="greeting_off">Off</string>
-    <string name="greeting_hello">Hello</string>
-    <string name="greeting_welcome_back">Welcome back</string>
-    <string name="greeting_morning">Good morning</string>
     <string name="settings_storage">Open storage overview</string>
 
     <!-- Profile -->

@@ -30,6 +30,9 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.json.JsonObject
@@ -39,6 +42,7 @@ import online.iric.galleb.ui.ViewSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +74,8 @@ class FacesTest {
         layer.performTouchInput { swipe(center - Offset(40.dp.toPx(), 40.dp.toPx()), center + Offset(40.dp.toPx(), 40.dp.toPx())) }
         waitForDescription("New box")
         compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("Mia")
+        // On a phone the photo makes way for the keyboard, and comes back with the name on the box.
+        if (opensKeyboard()) closeKeyboard()
         waitForDescription("Box of Mia")
         compose.onNodeWithText("Save").performScrollTo().performClick()
         waitFor("Mia added.")
@@ -101,7 +107,7 @@ class FacesTest {
         compose.onNodeWithText("Tag people").performScrollTo().performClick()
         compose.waitUntilAtLeastOneExists(hasTestTag("face-layer"), TIMEOUT)
         compose.onNode(hasSetTextAction()).performScrollTo().performClick()
-        compose.waitForIdle()
+        assumeTrue("This device shows no keyboard on its screen.", opensKeyboard())
         compose.onNodeWithContentDescription("Next photo").performScrollTo().performClick()
         waitFor("Photo 3 of 3", substring = true)
         compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("Mia")
@@ -194,6 +200,30 @@ class FacesTest {
             runCatching { compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher) }.isSuccess
         }
         return compose.onNode(matcher)
+    }
+
+    /**
+     * Waits until the keyboard is open and the screen has made room for it. A tap before that misses, as everything moves.
+     *
+     * @return false when this device shows no keyboard on its screen.
+     */
+    private fun opensKeyboard(): Boolean {
+        val window = compose.activity.window.decorView
+        val isOpen = runCatching {
+            compose.waitUntil(TIMEOUT) {
+                ViewCompat.getRootWindowInsets(window)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        }.isSuccess
+        // On a wide screen the photo stays next to the panel.
+        val isWide = compose.activity.resources.configuration.screenWidthDp > 720
+        if (isOpen && !isWide) compose.waitUntilDoesNotExist(hasTestTag("face-layer"), TIMEOUT)
+        compose.waitForIdle()
+        return isOpen
+    }
+
+    private fun closeKeyboard() = compose.runOnUiThread {
+        val window = compose.activity.window
+        WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
     }
 
     private fun waitFor(text: String, substring: Boolean = false) =

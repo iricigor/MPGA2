@@ -13,9 +13,19 @@
   flex: 1 0 100%;
   gap: 14px;
   align-items: center;
-  color: var(--text);
-  font-size: 1.125rem;
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/* A very long name must not push the albums off a phone. */
+.greeting > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .greeting::before {
@@ -825,10 +835,6 @@
 @media (max-width: 720px) {
   .albums-header {
     margin: 12px 0 28px;
-  }
-
-  .greeting {
-    font-size: 1rem;
   }
 
   .greeting::before {
