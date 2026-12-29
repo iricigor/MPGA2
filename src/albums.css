@@ -409,8 +409,13 @@
   max-width: none;
 }
 
+.cover-adjustment form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .cover-adjustment-previews {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-block: 20px;
 }

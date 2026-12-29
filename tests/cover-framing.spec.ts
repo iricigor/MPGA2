@@ -216,6 +216,7 @@ test("zooming out reveals the whole photo, not a smaller pre-cropped rectangle, 
     const editor = dialog(page);
     await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
     await expect(editor.getByRole("radio", { name: "Featured banner", exact: true })).toBeChecked();
+    await expect.poll(() => editor.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     const choices = editor.getByRole("radiogroup", { name: "Preview", exact: true });
     for (const label of await choices.locator("label").all()) {
       expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -248,6 +249,7 @@ test("zooming out reveals the whole photo, not a smaller pre-cropped rectangle, 
       ["List", ".cover-adjustment .album-row"],
     ]) {
       await editor.getByRole("radio", { name, exact: true }).check();
+      await expect.poll(() => editor.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
       await visiblePhoto(selector);
     }
     await editor.getByRole("radio", { name: "Featured banner", exact: true }).check();
@@ -517,5 +519,30 @@ test("Readers and older services keep existing cover browsing without adjustment
     await expect(dialog(page).getByRole("alert")).toContainText(changedPhoto ? "The cover changed" : "could not be loaded");
     await expect(dialog(page).getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await page.context().close();
+  }
+});
+
+test("the real demo opens the featured preview without overflowing or clipping its controls", async ({ browser }) => {
+  for (const width of [1573, 360]) {
+    const context = await browser.newContext({ viewport: { width, height: 1100 } });
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    await page.locator(".album-results").getByRole("button", { name: "Feature album", exact: true }).first().click();
+    await page.locator(".featured-open").click();
+    await page.getByRole("button", { name: "Adjust cover", exact: true }).click();
+    const editor = dialog(page);
+    await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await expect(editor.getByRole("radio", { name: "Featured banner", exact: true })).toBeChecked();
+    await expect.poll(() => editor.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    const bounds = (await editor.boundingBox())!;
+    for (const label of ["Cancel", "Save"]) {
+      const button = editor.getByRole("button", { name: label, exact: true });
+      await button.scrollIntoViewIfNeeded();
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
+    await context.close();
   }
 });
