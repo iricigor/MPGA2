@@ -17,7 +17,7 @@ import { albumDateLabel, createAlbumsView, loadingAlbums } from "./albums-view";
 import { createBulkActions } from "./bulk-dialogs";
 import { createCalendarPage } from "./calendar-view";
 import { coverAdjustment } from "./cover-adjustment";
-import { frameCover } from "./cover-framing";
+import { coverMedia, frameCover } from "./cover-framing";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
@@ -907,7 +907,7 @@ export function startGallery(
     }
     if (album.cover) {
       const image = el("img", { className: "album-cover", alt: "" });
-      const cover = el("span", { className: "album-cover-media" }, image);
+      const cover = coverMedia(image);
       frameCover(image, album.coverFraming);
       load(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
       return cover;
@@ -915,7 +915,7 @@ export function startGallery(
     const url = coverPhoto(album)?.url;
     if (url) {
       const image = el("img", { className: "album-cover", src: url, alt: "" });
-      const cover = el("span", { className: "album-cover-media" }, image);
+      const cover = coverMedia(image);
       image.onerror = () => image.replaceWith(missing("Cover unavailable"));
       frameCover(image, album.coverFraming);
       return cover;
@@ -932,11 +932,11 @@ export function startGallery(
     frameCover(image, album.coverFraming);
     const element = el("span", { className: "nav-cover" });
     if (album.cover) {
-      element.append(image);
-      sidebarThumbnails.add(image, album.cover, () => image.remove());
+      element.append(coverMedia(image));
+      sidebarThumbnails.add(image, album.cover, () => element.replaceChildren());
     } else if (photo?.url) {
       image.src = photo.url;
-      element.append(image);
+      element.append(coverMedia(image));
     }
     sidebarCovers.set(album.id, { source, element });
     return element;

@@ -44,8 +44,10 @@ export const isMissing = (reason: unknown): boolean =>
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
 function framingFrom(value: unknown): CoverFraming {
   if (!object(value) || (value.mode !== "manual" && value.mode !== "automatic") ||
-      ![value.x, value.y].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1)) invalid();
-  return { x: Number(value.x), y: Number(value.y), mode: value.mode };
+      ![value.x, value.y].every((n) => typeof n === "number" && Number.isFinite(n) && n >= -1 && n <= 2) ||
+      (value.zoom !== undefined && (typeof value.zoom !== "number" || !Number.isFinite(value.zoom) || value.zoom < 0.25 || value.zoom > 3))) invalid();
+  return { x: Number(value.x), y: Number(value.y), mode: value.mode,
+    ...(value.zoom !== undefined && { zoom: Number(value.zoom) }) };
 }
 function string(value: unknown): string { return typeof value === "string" ? value : invalid(); }
 function bytes(value: unknown): number {

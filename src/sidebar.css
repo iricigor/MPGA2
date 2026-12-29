@@ -292,6 +292,8 @@
 }
 
 .nav-cover {
+  position: relative;
+  isolation: isolate;
   flex: none;
   width: 28px;
   height: 28px;
