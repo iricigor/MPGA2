@@ -3,7 +3,7 @@ import { Clerk } from "@clerk/clerk-js";
 import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
-import { showApiHealth } from "./api-health";
+import { checkApiHealth, showApiHealth } from "./api-health";
 import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
@@ -158,6 +158,8 @@ function showLoginSection(): void {
 }
 
 async function startOAuth(provider: Provider): Promise<void> {
+  // Keep the small public request alive across the provider redirect; sign-in never waits for it.
+  void checkApiHealth(undefined, true);
   const buttons = document.querySelectorAll<HTMLButtonElement>(
     "[data-login-provider]"
   );

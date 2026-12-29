@@ -2,11 +2,24 @@ import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { createRequire } from "node:module";
-import { monitorApiHealth, showApiHealth } from "../src/api-health.ts";
+import { checkApiHealth, monitorApiHealth, showApiHealth } from "../src/api-health.ts";
 import type { HealthResult } from "../src/api-health.ts";
 
 const { health } = createRequire(import.meta.url)("../api/health.js");
 const healthy = () => Response.json({ status: "ok" });
+
+test("login warm-up survives navigation and reports failure without rejecting", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const result = await checkApiHealth(undefined, true);
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, "/api/health");
+  assert.equal(options.keepalive, true);
+  assert.equal(options.credentials, "omit");
+  assert.equal(result.alive, false);
+  assert.match(result.message, /Failed to fetch/);
+});
 
 test("public health returns only uncached liveness without request identity or storage", () => {
   assert.deepEqual(health(), {

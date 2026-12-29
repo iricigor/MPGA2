@@ -5,6 +5,38 @@ export interface HealthResult {
   message: string;
 }
 
+export async function checkApiHealth(signal?: AbortSignal, keepalive = false): Promise<HealthResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const response = await fetch(`${galleryOrigin}/api/health`, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      keepalive,
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    });
+    if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+    if (!response.headers.get("content-type")?.includes("application/json")) {
+      throw new Error("Expected a JSON health response");
+    }
+    const body: unknown = await response.json();
+    if (
+      typeof body !== "object" || body === null ||
+      !("status" in body) || body.status !== "ok"
+    ) {
+      throw new Error("Invalid health response");
+    }
+    return { alive: true, message: "API is alive" };
+  } catch (reason) {
+    const detail = controller.signal.aborted ? "request timed out"
+      : reason instanceof Error ? reason.message : "request failed";
+    return { alive: false, message: `API is unavailable: ${detail}` };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** Polls independently of Clerk, including on the anonymous/demo screen. */
 export function monitorApiHealth(onResult: (result: HealthResult) => void): () => void {
   let stopped = false;
