@@ -325,7 +325,8 @@ not edit your account or change any role.
 - **Several albums at once:** Admins of more than one album can use **Add to several albums…**
   in **People** to give one person the same role in some or all of them. The gallery asks for
   confirmation, then shows what happened in each album and can retry the ones that failed.
-  Albums created later are not included.
+  Admins can copy a single invitation with sign-in instructions and one link per newly shared
+  album. Albums created later are not included.
 - **Inviting somebody again:** a person who is already in the album gets the newly chosen role,
   even if it is lower, and stays in the list once. This works the same with **Give access** and
   with **Add to several albums…**. The gallery shows the current and the new role and asks before

@@ -3,7 +3,6 @@ package online.iric.galleb.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,10 +31,8 @@ fun InvitationButtons(albums: List<Pair<String, String>>, name: String?, email: 
     val message = if (single != null) {
         stringResource(R.string.invitation_message, greeting, single.first, email, single.second.address)
     } else {
-        stringResource(
-            R.string.invitation_message_several, greeting, pluralStringResource(R.plurals.album_count, links.size, links.size), email,
-            links.joinToString("\n") { (title, link) -> "“$title”:\n${link.address}\n" },
-        )
+        val albumList = links.joinToString("\n") { (title, link) -> "- $title: ${link.address}" }
+        stringResource(R.string.invitation_message_several, greeting, email, albumList)
     }
     val who = name ?: email
     val copied = when {

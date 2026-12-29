@@ -108,7 +108,6 @@ export function invitationText(albums: readonly { readonly title: string; readon
     return `${greeting}I added you to the album “${first.title}” on Galleb. ` +
       `To see it, open this link and sign in as ${person.email}:\n${first.link}\n`;
   }
-  return `${greeting}I added you to ${albumsText(albums.length)} on Galleb. ` +
-    `To see them, open these links and sign in as ${person.email}:\n\n` +
-    albums.map(({ title, link }) => `“${title}”:\n${link}\n`).join("\n");
+  return `${greeting}I shared these albums with you on Galleb. Open any link below and sign in with ${person.email}.\n\n` +
+    albums.map(({ title, link }) => `- ${title}: ${link}`).join("\n");
 }

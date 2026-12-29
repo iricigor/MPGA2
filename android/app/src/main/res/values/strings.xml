@@ -271,7 +271,7 @@
     <string name="invitation_greeting">Hi,</string>
     <string name="invitation_greeting_named">Hi %1$s,</string>
     <string name="invitation_message">%1$s\n\nI added you to the album “%2$s” on Galleb. To see it, open this link and sign in as %3$s:\n%4$s\n</string>
-    <string name="invitation_message_several">%1$s\n\nI added you to %2$s on Galleb. To see them, open these links and sign in as %3$s:\n\n%4$s</string>
+    <string name="invitation_message_several">%1$s\n\nI shared these albums with you on Galleb. Open any link below and sign in with %2$s.\n\n%3$s</string>
     <string name="invitation_copy">Copy message</string>
     <string name="invitation_copy_named">Copy message for %1$s</string>
     <string name="invitation_copied">Message copied. Send it to %1$s yourself.</string>

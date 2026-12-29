@@ -60,13 +60,23 @@ test("a refused person ends the run before anything changed, but not after", asy
   }
 });
 
-test("the message has a link for each album, and greets by name only when it is known", () => {
+test("a single-album invitation doesn't greet the recipient by email", () => {
   const trip = { title: "Trip", link: "https://example.com/albums/1" };
-  const home = { title: "Home", link: "https://example.com/albums/2" };
   assert.match(invitationText([trip], { name: "Bob@example.com", email: "bob@example.com" }), /^Hi,\n\nI added you to the album “Trip”/);
+});
+
+test("a multi-album invitation gives sign-in instructions once and lists each title and supplied link on one line", () => {
+  const trip = { title: "Trip", link: "https://example.com/a/k7m4" };
+  const home = { title: "Home", link: "https://example.com/albums/2" };
   const text = invitationText([trip, home], { name: "Bob", email: "bob@example.com" });
-  assert.match(text, /^Hi Bob,\n\nI added you to 2 albums .* sign in as bob@example\.com:/);
-  assert.ok(text.includes(trip.link) && text.includes(home.link));
+  assert.equal(text, [
+    "Hi Bob,",
+    "",
+    "I shared these albums with you on Galleb. Open any link below and sign in with bob@example.com.",
+    "",
+    `- Trip: ${trip.link}`,
+    `- Home: ${home.link}`,
+  ].join("\n"));
 });
 
 test("in the demo, a second invitation changes the role, and keeps the person and a typed name", () => {
