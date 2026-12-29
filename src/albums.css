@@ -2,17 +2,17 @@
    Album rows are also what the search page shows. */
 
 :root {
-  --album-card-elevation: 0 3px 6px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 55%)),
-    0 10px 20px -2px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 50%));
-  --album-banner-elevation: 0 5px 12px -2px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 45%)),
-    0 18px 34px -6px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 50%));
-}
-
-:root[data-album-shadows="stronger"] {
   --album-card-elevation: 0 4px 8px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 75%)),
     0 16px 28px -2px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
   --album-banner-elevation: 0 6px 16px -2px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 65%)),
     0 24px 44px -6px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
+}
+
+:root[data-album-shadows="stronger"] {
+  --album-card-elevation: 0 5px 10px light-dark(rgb(0 0 0 / 42%), rgb(0 0 0 / 90%)),
+    0 20px 32px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
+  --album-banner-elevation: 0 8px 18px -2px light-dark(rgb(0 0 0 / 36%), rgb(0 0 0 / 80%)),
+    0 30px 52px -4px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
 }
 
 /* Header */
