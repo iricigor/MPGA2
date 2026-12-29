@@ -6,5 +6,6 @@ test-results/
 .env.local
 .env.*.local
 api/local.settings.json
+api/models/
 .azure/deployment-plan.md
 .impeccable/hook.cache.json

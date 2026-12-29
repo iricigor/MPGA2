@@ -42,12 +42,16 @@ jobs:
       GALLERY_ENVIRONMENT: ${{ inputs.production && 'production' || 'development' }}
       GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       APP_NAME: ${{ vars.GALLERY_FUNCTION_APP }}
+      GALLERY_PHOTO_SEARCH: ${{ vars.GALLERY_PHOTO_SEARCH }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --prefix api --omit=dev
+        env:
+          # The package would otherwise download files for graphics cards.
+          ONNXRUNTIME_NODE_INSTALL: skip
       - uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -98,7 +102,18 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/gallery-api"
           cp -R api/*.js api/*.mjs api/host.json api/package.json api/node_modules "$RUNNER_TEMP/gallery-api/"
-          rm "$RUNNER_TEMP/gallery-api/bootstrap.js"
+          cd "$RUNNER_TEMP/gallery-api"
+          rm bootstrap.js
+          if [[ "$GALLERY_PHOTO_SEARCH" == true ]]; then
+            cp "$GITHUB_WORKSPACE/api/host.photo-search.json" host.json
+            # The package brings its library for every platform.
+            find node_modules/onnxruntime-node/bin -mindepth 2 -maxdepth 3 -type d \( -path '*/darwin*' -o -path '*/win32*' -o -path '*/linux/arm64' \) -prune -exec rm -r {} +
+            test -f node_modules/onnxruntime-node/bin/napi-v*/linux/x64/onnxruntime_binding.node
+          else
+            rm -r node_modules/onnxruntime-node node_modules/onnxruntime-common node_modules/@huggingface
+          fi
+          if [[ "$GALLERY_ENVIRONMENT" == production ]]; then rm photo-search-measure.js; fi
+          du -sh .
       - uses: Azure/functions-action@v1
         if: '!inputs.infrastructure'
         with:

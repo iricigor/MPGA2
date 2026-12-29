@@ -1,5 +1,5 @@
-Face recognition in Galleb: licences and sources
-=================================================
+Face recognition and photo search in Galleb: licences and sources
+=================================================================
 
 Galleb is not made or endorsed by the authors below. Their files are unchanged,
 except where it says so.
@@ -40,7 +40,8 @@ Apache License 2.0, complete text at the end of this file
 
 3. ONNX Runtime, which runs the models
 --------------------------------------
-ONNX Runtime Web on the website, ONNX Runtime for Android in the app
+ONNX Runtime Web on the website, ONNX Runtime for Android in the app,
+ONNX Runtime for Node.js on the server
 https://github.com/microsoft/onnxruntime
 It contains parts of other projects. Their notices are in
 https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt
@@ -78,9 +79,23 @@ and saved as WebP. Two of them are used in the tests of Galleb as PNG, one
 placed on a larger background and one rotated. The film's characters are
 fictional.
 
+5. SigLIP 2, the model for photo search
+---------------------------------------
+vision_model_quantized.onnx, text_model_quantized.onnx and tokenizer.json of
+SigLIP 2 base (patch 16, 224 px) by Google, in the ONNX version of the ONNX
+Community
+https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad
+https://huggingface.co/google/siglip2-base-patch16-224
+Apache License 2.0, complete text at the end of this file
 
-Apache License 2.0 (for SFace)
-==============================
+6. Tokenizers.js, which prepares search texts for SigLIP 2
+----------------------------------------------------------
+https://github.com/huggingface/tokenizers.js
+Apache License 2.0, complete text at the end of this file
+
+
+Apache License 2.0 (for SFace, SigLIP 2 and Tokenizers.js)
+==========================================================
 
                                  Apache License
                            Version 2.0, January 2004

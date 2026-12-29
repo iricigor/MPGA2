@@ -14,9 +14,12 @@
     "@azure/functions": "^4.0.0",
     "@azure/identity": "^4.14.1",
     "@azure/storage-blob": "^12.34.0",
+    "@azure/storage-queue": "^12.32.0",
     "@clerk/backend": "^2.0.0",
+    "@huggingface/tokenizers": "0.3.0",
     "exifreader": "^4.59.0",
     "libheif-js": "1.23.7",
+    "onnxruntime-node": "1.31.1",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
