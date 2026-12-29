@@ -1,3 +1,5 @@
+const { partitionKey } = require("./gallery");
+const { listRows, withPrefix } = require("./photos");
 const { dimensions } = require("./photo-search-model");
 const { storageTarget } = require("./storage");
 
@@ -23,6 +25,24 @@ function scoreAt(data, offset, query) {
   let sum = 0;
   for (let index = 0; index < dimensions; index++) sum += data.readInt16LE(offset + index * 2) * query[index];
   return sum / scale;
+}
+
+const fingerprintPrefix = (albumId) => `g!${albumId}!`;
+const fingerprintKey = (albumId, photoId) => `${fingerprintPrefix(albumId)}${photoId}`;
+
+/** One row per photo, so photos of one album can be saved at the same time. Saving again replaces the row. */
+async function saveFingerprint(table, albumId, photoId, fingerprint) {
+  await table.upsertEntity({
+    partitionKey, rowKey: fingerprintKey(albumId, photoId), kind: "fingerprint", version: fingerprintVersion, data: packFingerprint(fingerprint),
+  }, "Replace");
+}
+
+/** Every fingerprint of an album that can be compared with a search text of today, as { photoId, data } for `scoreAt`. */
+async function* listFingerprints(table, albumId) {
+  const prefix = fingerprintPrefix(albumId);
+  for await (const { rowKey, data } of listRows(table, `${withPrefix(prefix)} and version eq ${fingerprintVersion}`, ["rowKey", "data"])) {
+    yield { photoId: rowKey.slice(prefix.length), data: Buffer.from(data) };
+  }
 }
 
 const isId = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
@@ -59,17 +79,17 @@ async function queuePhoto(albumId, photoId, env = process.env) {
 /** Adds the queue to the function app. With the setting off there is no trigger and nothing of the model is loaded. */
 function registerPhotoSearch(app, env = process.env) {
   if (!photoSearchEnabled(env)) return;
-  const measure = ["local", "development"].includes(env.GALLERY_ENVIRONMENT) ? require("./photo-search-measure") : undefined;
   app.storageQueue("photoSearch", {
     queueName, connection: "AzureWebJobsStorage",
     async handler(value) {
-      const message = messageFrom(value);
-      await measure?.photo(message);
+      messageFrom(value);
+      // Fails instead of dropping the message. Nothing sends messages yet, processing photos is #181.
+      throw new Error("Photos cannot be processed for search yet.");
     },
   });
-  measure?.register(app);
 }
 
 module.exports = {
-  bytesPerFingerprint, fingerprintVersion, messageFrom, packFingerprint, photoSearchEnabled, queueName, queuePhoto, registerPhotoSearch, scoreAt,
+  bytesPerFingerprint, fingerprintKey, fingerprintPrefix, fingerprintVersion, listFingerprints, messageFrom, packFingerprint, photoSearchEnabled,
+  queueName, queuePhoto, registerPhotoSearch, saveFingerprint, scoreAt,
 };

@@ -140,9 +140,13 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
     return [button];
   }
 
-  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, roleOf(album)), ...featureButton(album));
+  const collectionRole = (album: Album) => {
+    const role = roleOf(album);
+    return role === "Admin" ? null : role;
+  };
+  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, collectionRole(album)), ...featureButton(album));
   const tile = (album: Album) => el("li", {},
-    albumTile(album, coverOf(album), onOpen, roleOf(album)),
+    albumTile(album, coverOf(album), onOpen, collectionRole(album)),
     actionButton(album, "link", "Copy album link", () => onCopyLink(album.id)), ...featureButton(album));
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
