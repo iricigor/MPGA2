@@ -28,6 +28,7 @@ interface ViewerOptions {
   coverId: () => string | undefined;
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
+  onAdjustCover?: () => void;
   /** Asks for a date and calls `onSaved` once `photos` has it. Omitted when the user may not edit. */
   onEditDate?: (photo: Photo, onSaved: () => void) => void;
   /** Saves the favorite mark, which `photos` then has. */
@@ -123,6 +124,8 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   let savingCover = false;
   const coverStatus = el("p", { className: "viewer-cover", role: "status" });
   const coverButton = el("button", { type: "button", className: "button", onclick: () => void setCover() }, "Set as album cover");
+  const adjustCover = el("button", { type: "button", className: "button", hidden: true,
+    onclick: () => options.onAdjustCover?.() }, "Adjust cover");
   const date = el("p", { className: "viewer-date" });
   const dateSource = el("p", { className: "muted" });
   const editDate = el("button", {
@@ -192,7 +195,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
-    el("div", { className: "viewer-actions" }, coverStatus, albumButton, coverButton, deleteButton),
+    el("div", { className: "viewer-actions" }, coverStatus, albumButton, coverButton, adjustCover, deleteButton),
     ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []),
     ...(options.responses ? [options.responses.element] : []));
   panel.setAttribute("aria-label", "Photo information");
@@ -257,6 +260,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
 
   function showCover(error = ""): void {
     const isCover = photoId === options.coverId();
+    adjustCover.hidden = !isCover || !options.onAdjustCover;
     coverStatus.textContent = error || (isCover ? "Album cover" : "");
     coverStatus.classList.toggle("is-error", Boolean(error));
     const hide = !options.onSetCover || isCover;

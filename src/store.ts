@@ -17,6 +17,8 @@ import { recognitionVersion } from "./recognition/models.ts";
 import type { FaceRecognition, RecognitionOptions } from "./recognition/recognition.ts";
 import { createResponses, responseOptions } from "./responses.ts";
 import type { PhotoResponses, ResponseOptions } from "./responses.ts";
+import { centeredCover } from "./cover-framing.ts";
+import type { CoverAdjustment, CoverFocus, CoverFraming } from "./cover-framing.ts";
 
 export const roles = ["Admin", "Contributor", "Reader"] as const;
 export type Role = (typeof roles)[number];
@@ -182,6 +184,8 @@ export interface Album extends AlbumDetails {
   readonly editPhotos?: boolean;
   /** Changes when the cover may look different, although it is still the same photo. */
   readonly coverVersion?: number;
+  /** Absent with older services, which do not support adjusting covers. */
+  readonly coverFraming?: CoverFraming;
   /** Others did something since this person last looked at the activity. */
   readonly newActivity?: boolean;
   readonly etag?: string;
@@ -271,6 +275,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
   addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
   setCover(albumId: string, photoId: string): void | Promise<void>;
+  loadCoverFraming?(albumId: string): Promise<CoverAdjustment>;
+  saveCoverFraming?(albumId: string, basedOn: CoverAdjustment, focus: CoverFocus | null): Promise<void>;
   /** Assigns yyyy, yyyy-mm or yyyy-mm-dd, or returns to the automatic date when empty. */
   setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void | Promise<void>;
   /** Saves the caption and tags over the given version. Throws `DescriptionConflict` when there is a newer one. */
@@ -439,7 +445,8 @@ export function createStore(
 
   function withDetails(album: Album): Album {
     const cover = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
-    return { ...album, ...(cover && { coverDates: cover }), newActivity: log.isNew(album.id) };
+    return { ...album, coverFraming: album.coverFraming ?? centeredCover,
+      ...(cover && { coverDates: cover }), newActivity: log.isNew(album.id) };
   }
 
   // The activity never shows an email address.
@@ -521,7 +528,7 @@ export function createStore(
       }
       changeAlbum(albumId, {
         photos: photos.filter(({ id }) => id !== photoId),
-        ...(coverPhotoId === photoId && { coverPhotoId: undefined }),
+        ...((coverPhotoId ?? photos[0]?.id) === photoId && { coverPhotoId: undefined, coverFraming: centeredCover }),
       });
       return { cleanupPending: false };
     },
@@ -572,7 +579,7 @@ export function createStore(
         forgetPhotos(leaving);
         changeAlbum(albumId, {
           photos: source.photos.filter(({ id }) => !chosen.has(id)),
-          ...(chosen.has(source.coverPhotoId ?? "") && { coverPhotoId: undefined }),
+          ...(chosen.has(source.coverPhotoId ?? source.photos[0]?.id ?? "") && { coverPhotoId: undefined, coverFraming: centeredCover }),
         });
         changeAlbum(targetAlbumId, { photos: [...target.photos, ...arriving] });
         log.add(albumId, { type: "photos-moved-out", moved: leaving.length, album: { id: target.id, title: target.title } });
@@ -606,7 +613,23 @@ export function createStore(
       if (!requireAlbum(albumId).photos.some(({ id }) => id === photoId)) {
         throw new Error("Photo not found in this album.");
       }
-      changeAlbum(albumId, { coverPhotoId: photoId });
+      changeAlbum(albumId, { coverPhotoId: photoId, coverFraming: centeredCover });
+    },
+
+    async loadCoverFraming(albumId: string): Promise<CoverAdjustment> {
+      const album = requireAlbum(albumId);
+      const photo = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
+      if (!photo) throw new Error("The album cover is no longer available.");
+      return { photoId: photo.id, editVersion: photo.editVersion ?? 0, etag: JSON.stringify(album.coverFraming) ?? "",
+        framing: album.coverFraming ?? centeredCover, automatic: centeredCover };
+    },
+
+    async saveCoverFraming(albumId: string, basedOn: CoverAdjustment, focus: CoverFocus | null): Promise<void> {
+      const album = requireAlbum(albumId);
+      const photo = album.photos.find(({ id }) => id === album.coverPhotoId) ?? album.photos[0];
+      if (!photo || photo.id !== basedOn.photoId || (photo.editVersion ?? 0) !== basedOn.editVersion ||
+          (JSON.stringify(album.coverFraming) ?? "") !== basedOn.etag) throw new Error("The cover changed. Reopen Adjust cover before saving.");
+      changeAlbum(albumId, { coverFraming: focus ? { ...focus, mode: "manual" } : centeredCover });
     },
 
     setPhotoDate(albumId: string, photoIds: readonly string[], date: string): void {
@@ -635,6 +658,8 @@ export function createStore(
       const next = sameEdit(edit, null) ? null : edit;
       const picture = next && renderEdit ? await renderEdit(before, next) : undefined;
       unchanged();
+      const album = requireAlbum(albumId);
+      if ((album.coverPhotoId ?? album.photos[0]?.id) === photoId) changeAlbum(albumId, { coverFraming: centeredCover });
       return changePhoto(albumId, photoId, ({ url, unedited }) => ({
         edit: picture ? next : null, editVersion: version + 1,
         url: picture?.url ?? unedited?.url ?? url,

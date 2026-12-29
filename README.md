@@ -762,6 +762,7 @@ The standalone API exposes:
 | `/api/storage` | GET storage usage in bytes; optional `currency=USD`, `EUR` or `CZK` includes price estimates; omitted or `none` skips pricing (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
+| `/api/albums/{albumId}/cover-framing` | GET an adjustment snapshot; PUT `{photoId,editVersion,focus}` with its `If-Match` to save positioning, or `focus:null` to reset |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview`, `unedited` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE moves the photo to the recycle bin |
@@ -819,6 +820,46 @@ An automatic cover stores its sort position in `coverPosition`; a chosen cover
 leaves it empty, so later or out-of-order uploads never replace it. Deleting the
 cover, chosen or not, returns the album to an automatic cover: the same guarded
 transaction sets both fields to the first remaining photo, or empties both.
+
+On the web, **Adjust cover** in the album actions or the cover photo's information
+lets Admins and Contributors drag with a pointer or touch, use arrow keys (Shift
+for larger steps), or use labeled position sliders. Live List, Card and Featured
+previews keep the existing full-bleed shapes, overlays, stacks and 1.03 hover zoom.
+Save shares one normalized position across cover presentations; Cancel changes
+nothing. Positioning never changes photo bytes, derivatives, or explicit photo edits.
+
+Album summaries add `coverFraming:{x,y,mode}`. The separate stored `coverFraming`
+JSON is image alignment, **not** the upload-order `coverPosition`. GET
+`cover-framing` returns `{photoId,editVersion,etag,framing,automatic}` only to cover
+editors. PUT requires that exact album ETag and photo version: a concurrent change
+returns 412 without overwriting it. Reopen the album/dialog after a conflict.
+For Reset, PUT includes `focus:null` and `automatic:{x,y}` from the preview; changed
+face hints also cause 412 instead of applying an unpreviewed position. Saving an
+unchanged dialog simply closes it without changing a previous automatic snapshot.
+Older services omit the field and the web hides adjustment without changing browsing.
+
+Automatic-framing feasibility: confirmed face tags already expose normalized regions
+to album members, and `faces.js`/`edits.js` can map those to the edited photo.
+Choosing a different cover or explicitly resetting positioning reads only its tags
+and the album's existing people index, combines all visible confirmed regions into
+a group bounding box, and stores its center as a compact, non-identifying alignment
+hint. The collection needs no extra requests, photo lists, recognition datasets,
+models, scans, or post-paint crop changes. No names, person IDs, embeddings or raw
+recognition results are added to summaries; opt-in and recognition roles are unchanged.
+Manual positioning wins. Existing/automatic-upload covers and missing regions start
+centered. Hints are snapshots, not ongoing tracking: adding/removing tags does not
+silently move a cover; Reset reads current tags again. The demo resets to center.
+Face regions cannot locate whole bodies, toys, illustrations or arbitrary subjects,
+and a fixed frame cannot always show a whole group. Reset is optional, not a promise
+of universally correct subject detection.
+
+Replacing/deleting/moving the cover or editing/reverting that photo clears its old
+alignment, avoiding stale coordinates after crop/rotation; unrelated photo edits
+preserve it. Reset can then use regions mapped to the new appearance. Cover image
+cache identity changes for photo edits; position-only saves update render/cache keys
+without regenerating or reauthorizing media. First-paint framing comes from the same
+summary as the cover, also for Readers. Failed loads disable saving and failed saves
+remain visible in the dialog.
 
 Photos also return `date` (set by an editor), `fileDate` and `uploadedAt`, and albums
 `createdAt`; clients choose the best one. PATCH on the photos of an album takes 1 to 50
