@@ -8,7 +8,7 @@ test("Static Web Apps artifact and comment actions use Node.js 24 releases", () 
   assert.match(workflow, /uses: actions\/upload-artifact@v7\b/);
   assert.match(workflow, /uses: actions\/download-artifact@v8\b/);
   const commentActions = [...workflow.matchAll(/uses: actions\/github-script@(\S+)/g)];
-  assert.equal(commentActions.length, 3);
+  assert.equal(commentActions.length, 4);
   for (const action of commentActions) assert.equal(action[1], "v9");
   assert.doesNotMatch(workflow, /uses: actions\/(?:upload-artifact|download-artifact)@v4\b/);
 });
