@@ -344,7 +344,7 @@ The page also opens while the gallery service cannot be reached.
 
 | Group | Choices |
 |---|---|
-| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet |
+| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet; background effects: on (default) or off |
 | Dates | Date format |
 | Photos | On this day; who uploaded a photo |
 | Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
@@ -354,6 +354,13 @@ The accent color sets the whole palette of the gallery: page, sidebar, cards, bo
 buttons and what is selected. Every color has its own light and dark palette. The palettes are
 the tokens at the top of `src/gallery.css`, built from the two hues that each accent sets in
 `src/look.css`.
+
+**Background effects** are broad, soft pools of light and a few pale, blurred lights behind the
+gallery, in the colors of the accent. They stand still. Turning them off leaves a plain background
+in the same colors, also behind an open album, which otherwise has a blurred imprint of its cover.
+Devices set to more contrast, less transparency or forced colors never show them. How bright they
+can be is limited by the contrast of the text over them, which `tests/settings.spec.ts` measures
+for every accent and theme.
 
 Headings use Playfair Display and all other text Manrope. Both are under the SIL Open Font
 License 1.1 and are served by Galleb itself, not by a font service. Their licences are in
