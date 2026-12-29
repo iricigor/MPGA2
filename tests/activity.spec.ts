@@ -51,6 +51,7 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await expect(viewer).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(viewer).toBeHidden();
+    await expect(viewer).toHaveCount(0);
     await expect(picture).toBeFocused();
     await expect(entries(page)).toHaveCount(10);
 
@@ -58,6 +59,7 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await expect(viewer).toBeVisible();
     await page.goBack();
     await expect(viewer).toBeHidden();
+    await expect(viewer).toHaveCount(0);
     await expect(entries(page)).toHaveCount(10);
     expect(calls).toEqual([]);
   });

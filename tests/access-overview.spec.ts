@@ -61,14 +61,15 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
   });
 }
 
-async function openGallery(page: Page, roles: Record<string, string>, answer: (id: string, cursor: string | null) => object): Promise<void> {
+async function openGallery(page: Page, roles: Record<string, string>,
+  answer: (id: string, cursor: string | null) => object | Promise<object>): Promise<void> {
   const albums = Object.entries(roles).map(([id, role]) => ({
     id, title: `Album ${id}`, description: "", location: "", date: "", role, photoCount: 0, coverPhotoId: null, etag: "v1",
   }));
-  await page.route("**/api/albums**", (route) => {
+  await page.route("**/api/albums**", async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     const [, , , id, resource] = pathname.split("/");
-    if (resource === "users") return route.fulfill(answer(id!, searchParams.get("cursor")));
+    if (resource === "users") return route.fulfill(await answer(id!, searchParams.get("cursor")));
     if (resource) return route.fulfill({ json: { items: [], cursor: null } });
     return route.fulfill({ json: id ? albums.find((album) => album.id === id) : { items: albums, cursor: null, canCreate: true } });
   });
@@ -88,9 +89,18 @@ const member = (name: string, role: string) =>
 test("all pages of people are loaded, a failed album is named and retried, and albums only for reading stay out", async ({ page }, testInfo) => {
   let isBusy = true;
   const asked: string[] = [];
-  await openGallery(page, { one: "Admin", two: "Contributor", secret: "Reader" }, (id, cursor) => {
+  let requestsForAlbumTwo = 0;
+  let markFirstRetryStarted!: () => void;
+  const firstRetryStarted = new Promise<void>((resolve) => { markFirstRetryStarted = resolve; });
+  let finishFirstRetry!: () => void;
+  const firstRetry = new Promise<void>((resolve) => { finishFirstRetry = resolve; });
+  await openGallery(page, { one: "Admin", two: "Contributor", secret: "Reader" }, async (id, cursor) => {
     asked.push(id);
     if (id === "two") {
+      if (++requestsForAlbumTwo === 2) {
+        markFirstRetryStarted();
+        await firstRetry;
+      }
       return isBusy ? { status: 503, json: { error: "The gallery is busy." } }
         : { json: { items: [member("ada", "Contributor"), member("eve", "Admin")], cursor: null } };
     }
@@ -100,11 +110,15 @@ test("all pages of people are loaded, a failed album is named and retried, and a
   await expect(summary(page)).toHaveText("2 people in the albums that could be loaded.");
   await expect(page.locator(".access-problem")).toContainText("Album two: The gallery is busy.");
   await page.screenshot({ path: testInfo.outputPath("failed.png"), fullPage: true });
-  await page.getByRole("button", { name: "Retry" }).press("Enter");
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.press("Enter");
+  await firstRetryStarted;
+  finishFirstRetry();
+  await expect(retry).not.toHaveAttribute("aria-disabled");
   await expect(page.locator(".access-problem")).toContainText("Album two");
-  await expect(page.getByRole("button", { name: "Retry" })).toBeFocused();
+  await expect(retry).toBeFocused();
   isBusy = false;
-  await page.getByRole("button", { name: "Retry" }).press("Enter");
+  await retry.press("Enter");
   await expect(summary(page)).toHaveText("3 people.");
   await expect(summary(page)).toBeFocused();
   await expect(page.locator(".access-problem")).toBeEmpty();
