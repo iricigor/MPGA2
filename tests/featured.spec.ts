@@ -93,6 +93,115 @@ const banner = (page: Page) => page.getByRole("region", { name: "Featured album"
 const row = (page: Page, title: string) => page.locator(".album-results li").filter({ hasText: title });
 const titles = (page: Page) => page.locator(".album-results .album-title").allTextContents();
 
+for (const mobile of [false, true]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`the compact pin has its own top-right hit area (${mobile ? "phone" : "desktop"}, ${colorScheme})`, async ({ browser }) => {
+      const service = newService();
+      service.choices.bob = "trip";
+      const page = await signIn(browser, service, "bob", {
+        viewport: mobile ? { width: 320, height: 640 } : { width: 1280, height: 900 },
+        hasTouch: mobile, isMobile: mobile, colorScheme,
+      });
+      const remove = banner(page).getByRole("button", { name: "Remove from featured", exact: true });
+      await expect(remove).toBeVisible();
+      await expect(remove).toHaveAttribute("title", "Remove from featured");
+      await expect(remove).toHaveAccessibleDescription("Trip");
+      await expect(remove).toHaveText("");
+      await expect(remove.locator("svg[aria-hidden=true]")).toHaveCount(1);
+      await remove.scrollIntoViewIfNeeded();
+      const box = (await remove.boundingBox())!;
+      const frame = (await banner(page).locator(".featured-banner").boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeLessThanOrEqual(48);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeLessThanOrEqual(48);
+      expect(box.y - frame.y).toBeGreaterThanOrEqual(5);
+      expect(box.y - frame.y).toBeLessThanOrEqual(20);
+      expect(frame.x + frame.width - box.x - box.width).toBeGreaterThanOrEqual(5);
+      expect(frame.x + frame.width - box.x - box.width).toBeLessThanOrEqual(20);
+      expect(await remove.evaluate((button) => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return [[1, 1], [width - 1, 1], [1, height - 1], [width - 1, height - 1], [width / 2, height / 2]]
+          .every(([x, y]) => document.elementFromPoint(left + x, top + y)?.closest("button") === button);
+      })).toBe(true);
+
+      // The stretched primary target still opens the banner without changing the preference.
+      const background = { x: 8, y: frame.height / 2 };
+      if (mobile) await banner(page).locator(".featured-banner").tap({ position: background });
+      else await banner(page).locator(".featured-banner").click({ position: background });
+      await expect(page).toHaveURL(`${origin}/albums/trip`);
+      expect(service.calls).toEqual([]);
+      expect(service.choices.bob).toBe("trip");
+      await page.goBack();
+      await expect(remove).toBeVisible();
+      // Exercise the edge of the target, not just its visible icon.
+      if (mobile) await remove.tap({ position: { x: 1, y: 1 } });
+      else await remove.click({ position: { x: 1, y: 1 } });
+      await expect(banner(page)).toHaveCount(0);
+      await expect(page).toHaveURL(`${origin}/`);
+      await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+      expect(service.calls).toEqual(["DELETE bob"]);
+      expect(service.choices.bob).toBeNull();
+    });
+  }
+}
+
+for (const key of ["Enter", "Space"]) {
+  test(`the pin follows Open album in keyboard order and removes with ${key}`, async ({ browser }) => {
+    const service = newService();
+    service.choices.bob = "trip";
+    const page = await signIn(browser, service);
+    await banner(page).getByRole("button", { name: "Open album" }).focus();
+    await page.keyboard.press("Tab");
+    const remove = banner(page).getByRole("button", { name: "Remove from featured" });
+    await expect(remove).toBeFocused();
+    expect(await remove.evaluate((button) => {
+      const style = getComputedStyle(button);
+      return button.matches(":focus-visible") && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+    })).toBe(true);
+    await page.keyboard.press(key);
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page).toHaveURL(`${origin}/`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    expect(service.calls).toEqual(["DELETE bob"]);
+  });
+}
+
+test("the pin prevents duplicate removals while busy and keeps the choice and focus after failure", async ({ browser }) => {
+  const service = newService();
+  service.choices.bob = "trip";
+  const page = await signIn(browser, service);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let deletes = 0;
+  await page.route("**/api/featured", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    deletes++;
+    await pending;
+    await route.fulfill({ status: 503, json: { error: "The gallery is not available right now." } });
+  });
+  const remove = banner(page).getByRole("button", { name: "Remove from featured" });
+  await remove.click();
+  await expect(remove).toHaveAttribute("aria-busy", "true");
+  await remove.click();
+  await remove.press("Enter");
+  await remove.press("Space");
+  await expect(banner(page).getByRole("heading")).toHaveText("Trip");
+  await expect(page).toHaveURL(`${origin}/`);
+  expect(service.choices.bob).toBe("trip");
+  release();
+  await expect(page.getByText("Your featured album was not changed. The gallery is not available right now.")).toBeVisible();
+  await expect(remove).not.toHaveAttribute("aria-busy");
+  await expect(remove).toBeFocused();
+  expect(deletes).toBe(1);
+  expect(service.choices.bob).toBe("trip");
+  await page.unroute("**/api/featured");
+  await remove.press("Space");
+  await expect(banner(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(service.choices.bob).toBeNull();
+});
+
 test("a reader features, replaces and removes one album, and it follows the account to other browsers", async ({ browser }) => {
   const service = newService();
   const page = await signIn(browser, service);
@@ -188,6 +297,11 @@ test("on a phone the banner holds a long title, and a missing cover, date or pho
   const page = await signIn(browser, service, "bob", { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
   await expect(banner(page).locator(".featured-facts")).toHaveText("No photos");
   await expect(banner(page).locator("img")).toHaveCount(0);
+  expect(await banner(page).evaluate((element) => {
+    const caption = document.createRange();
+    caption.selectNodeContents(element.querySelector(".featured-cover span")!);
+    return caption.getBoundingClientRect().right <= element.querySelector(".featured-remove")!.getBoundingClientRect().left;
+  })).toBe(true);
   const inside = await banner(page).evaluate((element) => {
     const box = element.getBoundingClientRect();
     return document.documentElement.scrollWidth <= innerWidth && [...element.querySelectorAll(".featured-banner :is(h2, .featured-facts, button)")].every((part) => {
