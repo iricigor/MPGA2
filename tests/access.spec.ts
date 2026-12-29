@@ -948,6 +948,121 @@ async function mockCollection(page: import("@playwright/test").Page, view: strin
 }
 
 for (const width of [360, 1280]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`album stacks stay painted across collection layouts in ${colorScheme} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const counts = [0, 1, 2, 3, 1200];
+      const items = ["2026-06", "2026-05", ""].flatMap((date, period) => counts.map((photoCount) => ({
+        id: `${period}-${photoCount}`, title: `Album ${period}-${photoCount}`, date, photoCount,
+        description: "", location: "", role: "Contributor", coverPhotoId: photoCount ? "a" : null, etag: "v1",
+      })));
+      const photoRequests: string[] = [];
+      page.on("request", (request) => {
+        if (/\/photos(?:\/|\?|$)/.test(new URL(request.url()).pathname)) photoRequests.push(request.url());
+      });
+      await mockCollection(page, "grid");
+      await page.route("**/api/albums", (route) => route.fulfill({ json: { items, cursor: null, canCreate: true } }));
+      await startGallery(page);
+      await page.locator("body").evaluate((body) => body.classList.add("gallery-open"));
+      await expect(page.locator(".album-results [data-album-id]")).toHaveCount(items.length);
+      for (const image of await page.locator(".album-results img").all()) {
+        await image.scrollIntoViewIfNeeded();
+        await expect(image).toHaveAttribute("src", /thumbnail$/);
+        await image.evaluate((image: HTMLImageElement) => image.decode());
+      }
+      const loadedPhotoRequests = [...photoRequests];
+
+      const expectStacks = async (layout: "Grid" | "Timeline" | "List") => {
+        await page.getByRole("radio", { name: layout, exact: true }).check({ force: true });
+        await expect(page.getByRole("radio", { name: layout, exact: true })).toBeChecked();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const geometry = await page.locator(".album-results [data-album-id]").evaluateAll((cards) => cards.map((card) => {
+          const pile = card.querySelector(".album-pile")!;
+          const { x, y, width, height } = pile.getBoundingClientRect();
+          const grid = card.closest("ul")!.getBoundingClientRect();
+          const period = card.closest(".timeline-period");
+          const heading = period?.querySelector("h2")?.getBoundingClientRect();
+          const previous = period?.previousElementSibling?.getBoundingClientRect();
+          return {
+            id: (card as HTMLElement).dataset.albumId!, x: x + scrollX, y: y + scrollY, width, height,
+            aspectRatio: getComputedStyle(card).aspectRatio,
+            gridTop: grid.top + scrollY, headingBottom: heading ? heading.bottom + scrollY : null,
+            previousBottom: previous ? previous.bottom + scrollY : null,
+            layers: ["::before", "::after"].map((pseudo) => {
+              const style = getComputedStyle(pile, pseudo);
+              return { shown: style.content !== "none" && style.display !== "none",
+                top: parseFloat(style.top), left: parseFloat(style.left), width: parseFloat(style.width),
+                height: parseFloat(style.height), color: style.backgroundColor };
+            }),
+          };
+        }));
+        const step = layout === "List" ? 3 : 5;
+        for (const card of geometry) {
+          const count = Number(card.id.split("-")[1]);
+          const sheets = count > 2 ? 2 : count > 1 ? 1 : 0;
+          expect(card.layers.map(({ shown }) => shown), card.id).toEqual([sheets > 0, sheets > 1]);
+          for (const [index, layer] of card.layers.slice(0, sheets).entries()) {
+            expect(layer.top).toBe(-step * (index + 1));
+            expect(layer.left / card.width).toBeCloseTo(0.04 * (index + 1), 2);
+            expect(layer.width / card.width).toBeCloseTo(1 - 0.08 * (index + 1), 2);
+            expect(layer.height).toBe(24);
+          }
+          if (layout !== "List") {
+            expect(card.aspectRatio).toBe("16 / 9");
+          }
+          if (layout === "Timeline") {
+            expect(card.y - sheets * step, card.id).toBeGreaterThanOrEqual(card.gridTop);
+            expect(card.y - sheets * step).toBeGreaterThanOrEqual(card.previousBottom ?? 0);
+            if (width === 360) expect(card.y - sheets * step).toBeGreaterThan(card.headingBottom!);
+          }
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (layout === "List") return;
+        // Sample actual painted pixels, not just pseudo-element styles: negative z-index layers
+        // can exist with correct geometry yet be clipped or hidden by an ancestor.
+        const picture = (await page.screenshot({ fullPage: true, scale: "css" })).toString("base64");
+        const painted = await page.evaluate(async ({ picture, geometry, step }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${picture}`;
+          await image.decode();
+          const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+          const context = canvas.getContext("2d", { willReadFrequently: true })!;
+          return geometry.flatMap((card) => card.layers.filter(({ shown }) => shown).map((layer, index) => {
+            context.fillStyle = layer.color;
+            context.fillRect(0, 0, 1, 1);
+            const expected = [...context.getImageData(0, 0, 1, 1).data];
+            context.drawImage(image, 0, 0);
+            const actual = [...context.getImageData(Math.round(card.x + card.width / 2),
+              Math.round(card.y - step * (index + 0.5)), 1, 1).data];
+            return { id: card.id, index, difference: Math.max(...actual.map((value, channel) => Math.abs(value - expected[channel]))) };
+          }));
+        }, { picture, geometry, step });
+        for (const { id, index, difference } of painted) expect(difference, `${layout} ${id} sheet ${index}`).toBeLessThanOrEqual(1);
+      };
+
+      for (const layout of ["Grid", "Timeline", "List", "Grid", "Timeline"] as const) await expectStacks(layout);
+      await expect(page.locator(".timeline-period h2")).toHaveText(["June 2026", "May 2026", "No date yet"]);
+      // Switching layouts keeps the existing covers; decorative sheets never load photos.
+      expect(photoRequests.filter((url) => new URL(url).pathname.endsWith("/photos"))).toEqual([]);
+      expect(photoRequests).toEqual(loadedPhotoRequests);
+      if (width === 360) {
+        await page.getByLabel("Jump to date", { exact: true }).selectOption("");
+      } else {
+        await page.getByRole("navigation", { name: "Gallery" }).getByRole("button", { name: /^No date yet( \d+)?$/ }).click();
+      }
+      await expect(page.locator(".timeline-period.is-undated h2")).toBeFocused();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const card = page.locator('.album-tile[data-album-id="0-3"]');
+      await card.hover();
+      await expect(card.locator(".album-cover")).toHaveCSS("transform", "matrix(1.03, 0, 0, 1.03, 0, 0)");
+      await card.focus();
+      await expect(card).toBeFocused();
+    });
+  }
+}
+
+for (const width of [360, 1280]) {
   test(`one line joins the dated periods of the album timeline, with a circle at each, at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ forcedColors: "active" });
