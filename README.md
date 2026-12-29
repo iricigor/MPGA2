@@ -333,6 +333,15 @@ The page also opens while the gallery service cannot be reached.
 | Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
 | About Galleb | The version of the website that is running |
 
+The accent color sets the whole palette of the gallery: page, sidebar, cards, borders, headings,
+buttons and what is selected. Every color has its own light and dark palette. The palettes are
+the tokens at the top of `src/gallery.css`, built from the two hues that each accent sets in
+`src/look.css`.
+
+Headings use Playfair Display and all other text Manrope. Both are under the SIL Open Font
+License 1.1 and are served by Galleb itself, not by a font service. Their licences are in
+`public/font-licenses.txt`. Where a font cannot load, Georgia and the font of the system are used.
+
 The theme, **On this day**, uploader and currency choices were on **Your profile** before. They kept
 their saved values and are now only here. **Your profile** keeps what concerns the account. The
 storage overview is a report, not a setting, so it keeps its own page and sidebar item.
@@ -1292,7 +1301,9 @@ with **Like this phone** as the third date format and examples as the names of t
 apart from any newer version that is available. The cover in the page background and the stacked
 album covers are only on the website.
 The menu button opens the same albums and timeline as the website's sidebar, with
-**Settings**, **Your profile** and **Log out** below. Albums have the same three views, albums show
+**Settings**, **Your profile** and **Log out** below. Albums have the same three views. In **Timeline**, a line runs
+along the albums with a circle at each month, larger and in the accent color where another year begins;
+albums without a date are not on the line. Albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
 Touching the screen brings the buttons back; Back leaves full screen first. Unlike the

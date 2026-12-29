@@ -2,7 +2,7 @@ import { el } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
-import { loadMedia } from "./media";
+import { loadMedia, loadUrl } from "./media";
 import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources } from "./photo-dates";
 import type { BestDate, DateSource } from "./photo-dates";
@@ -124,10 +124,6 @@ export function createPhotoGrid({
       image.onload = () => setRatio(image.naturalWidth, image.naturalHeight);
       button.querySelector(".photo-missing")?.remove();
       button.prepend(image);
-      if (!link) {
-        image.src = photo.url;
-        return;
-      }
       const failed = (message: string) => {
         image.replaceWith(el("span", { className: "photo-missing" }, photo.name, el("span", {}, message)));
         const again = el("button", {
@@ -141,7 +137,8 @@ export function createPhotoGrid({
         again.setAttribute("aria-label", `Retry ${photo.name}`);
         item.append(again);
       };
-      if (retry) void loadMedia(image, link, "thumbnail", failed, true);
+      if (!link) loadUrl(image, photo.url, failed);
+      else if (retry) void loadMedia(image, link, "thumbnail", failed, true);
       else load(image, link, failed);
     }
     place(photo.media, false);

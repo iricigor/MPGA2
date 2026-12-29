@@ -1,5 +1,13 @@
 import type { MediaLink } from "./store.ts";
 
+const notDisplayed = "Photo could not be displayed.";
+
+/** Loads a photo that needs no access link. */
+export function loadUrl(image: HTMLImageElement, url: string, failed: (message: string) => void): void {
+  image.onerror = () => { if (image.isConnected) failed(notDisplayed); };
+  image.src = url;
+}
+
 /** A Blob image error does not expose its HTTP status. Reauthorize once. */
 export async function loadMedia(
   image: HTMLImageElement, link: MediaLink, variant: Parameters<MediaLink>[0],
@@ -10,7 +18,7 @@ export async function loadMedia(
     if (!image.isConnected) return;
     image.onerror = () => {
       if (!image.isConnected) return;
-      if (refresh) failed("Photo could not be displayed.");
+      if (refresh) failed(notDisplayed);
       else void loadMedia(image, link, variant, failed, true);
     };
     image.src = url;
