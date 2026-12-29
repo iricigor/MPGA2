@@ -83,7 +83,7 @@ export function storageView(
   const scroll = el("div", { className: "storage-scroll", tabIndex: 0 },
     el("table", { className: "storage-table" },
       el("thead", {}, el("tr", {}, ...headings.map(({ heading }) => heading),
-        ...(showCosts ? [el("th", { scope: "col" }, "Est. cost / month/year")] : []))), rows, totals));
+        ...(showCosts ? [el("th", { scope: "col" }, "Costs per month/year")] : []))), rows, totals));
   scroll.setAttribute("role", "region");
   scroll.setAttribute("aria-label", "Storage by album");
   const ledger = el("div", {},
@@ -135,7 +135,7 @@ export function storageView(
       ["Approximate total", `~${formatSize(usage.blobs.total + usage.tableEstimate)}`],
       ["Blob Storage", formatSize(usage.blobs.total)],
       ["Table records", `${table} estimated`],
-      ...(showCosts ? [["Estimated cost / month/year", pricing
+      ...(showCosts ? [["Costs per month/year", pricing
         ? formatCost(blobMonthlyCost(usage.blobs.total, pricing) + tableMonthlyCost(usage.tableEstimate, pricing))
         : "Unavailable"]] : []),
     ].map(([term, value]) => el("div", {}, el("dt", {}, term), el("dd", {}, value))));
