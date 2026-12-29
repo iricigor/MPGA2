@@ -10,6 +10,7 @@ My Photo Gallery App, attempt two
 > production-grade and must never be used as a production fallback.
 
 The full product is described in the [product requirements](docs/PRD.md).
+[Your own Galleb](docs/SELF-HOSTING.md) is a plan for letting others fork this repository and run their own copy.
 
 Use the sun/moon button on the homepage or in [**Settings**](#settings) to switch
 between **Light** and **Dark**. Your device's theme sets the initial choice only.
