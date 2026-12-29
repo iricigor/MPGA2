@@ -65,6 +65,6 @@ export interface FaceRecognition {
   save(albumId: string, photoId: string, faces: readonly ScannedFace[]): Promise<RecognizedPhoto>;
   /** Gives the faces a name. Names that someone gave before stay as they are. */
   name(albumId: string, name: string, faces: readonly FaceKey[]): Promise<NamingResult>;
-  /** Remembers that the faces are not this person. */
-  reject(albumId: string, personId: string, faces: readonly FaceKey[]): Promise<NamingResult>;
+  /** Remembers that the faces are not this person, who can be in another album. */
+  reject(albumId: string, personId: string, faces: readonly FaceKey[], personAlbumId?: string): Promise<NamingResult>;
 }

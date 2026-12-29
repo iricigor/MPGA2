@@ -375,6 +375,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       const { overview, listedPhotos } = require("./overview");
       if (method === "GET") return overview(request, identity, { table, liveAlbum, memberFor });
       if (method === "POST") return listedPhotos(await body(request), identity, { liveAlbum, memberFor, findPhoto, photoDtos });
+    } else if (!albumId && resource === "people") {
+      return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
@@ -462,7 +464,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (resource === "recognition") {
       return require("./recognition").recognitionRoute(request, identity,
-        { table, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
+        { table, access, guard, readyPhoto, findPhoto, deletionRule, liveAlbum, memberFor, body, albumDto });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, liveAlbum, memberFor, findPhoto, page, body, albumDto });
     } else if (resource === "move" && method === "POST" && !recordId) {

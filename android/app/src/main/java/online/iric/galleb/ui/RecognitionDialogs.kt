@@ -79,6 +79,7 @@ fun TurnOnDialog(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
         Text(stringResource(R.string.recognition_turn_on_text))
         Point(R.string.recognition_where, R.string.recognition_where_text)
         Point(R.string.recognition_stored, R.string.recognition_stored_text)
+        Point(R.string.recognition_elsewhere, R.string.recognition_elsewhere_text)
         Point(R.string.recognition_who, R.string.recognition_who_text)
         Point(R.string.recognition_removal, R.string.recognition_removal_text)
         Text(stringResource(R.string.recognition_personal))
@@ -173,7 +174,9 @@ fun ReviewDialog(
         isNameMissing = tidy.isEmpty()
         if (tidy.isEmpty()) return
         val faces = chosenFaces()
-        if (faces.isNotEmpty()) recognition.name(faces, tidy, other?.place)
+        // The guess is only right for its name. Somebody else is not connected.
+        val from = bundle.from?.takeIf { isSamePerson(tidy, it.name) }
+        if (faces.isNotEmpty()) recognition.name(faces, tidy, other?.place ?: from?.place)
     }
     AlertDialog(
         onDismissRequest = recognition::closeReview,
@@ -187,6 +190,7 @@ fun ReviewDialog(
                 item(key = "name", span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (guess != null) Text(stringResource(R.string.recognition_review_guess_about))
+                        bundle.from?.let { Text(stringResource(R.string.recognition_review_from, it.name, it.albumTitle)) }
                         if (bundle.faces.size == 1) {
                             val face = bundle.faces.single()
                             val label = stringResource(R.string.recognition_face_in, titles[face.key.photoId].orEmpty())

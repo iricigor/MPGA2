@@ -267,6 +267,7 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
   for (const prefix of ["r", "c", "t", "n", "l"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
+  await each(require("./connections").differentFilter("album", marker.id), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;

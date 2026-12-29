@@ -1,5 +1,5 @@
 import type { FaceArea } from "./face-areas.ts";
-import type { Connected, Correction, FaceOptions, FaceTag, Offer, Person, PersonPhotos, PhotoFaces } from "./faces.ts";
+import type { Connected, Correction, Everybody, FaceOptions, FaceTag, Offer, Person, PersonPhotos, PhotoFaces } from "./faces.ts";
 
 type ObjectValue = Record<string, unknown>;
 
@@ -13,7 +13,8 @@ const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? valu
 export function faceOptionsFrom(value: unknown): FaceOptions | undefined {
   const nameLength = typeof value === "object" && value !== null && "nameLength" in value ? value.nameLength : undefined;
   if (typeof nameLength !== "number" || nameLength <= 0) return undefined;
-  return { nameLength, ...((value as ObjectValue).connect === true && { connect: true }) };
+  const has = (option: "connect" | "compare") => (value as ObjectValue)[option] === true && { [option]: true };
+  return { nameLength, ...has("connect"), ...has("compare") };
 }
 
 /** Whether a place in a picture was refused, because the photo was edited in the meantime. */
@@ -61,6 +62,21 @@ function personPhotosFrom(value: unknown): PersonPhotos {
 function offerFrom(value: unknown): Offer {
   const { albumId, personId, name, albums, face } = object(value);
   return { albumId: string(albumId), personId: string(personId), name: string(name), albums: list(albums).map(string), face: faceFrom(face) };
+}
+
+function everybodyFrom(value: unknown): Everybody {
+  const { items, different } = object(value);
+  const humans = list(items).map((item) => {
+    const { albumIds, people } = object(item);
+    if (!list(people).length) invalid();
+    return {
+      albumIds: list(albumIds).map(string),
+      people: list(people).map((person) =>
+        ({ ...personFrom(person), albumId: string(object(person).albumId), albumTitle: string(object(person).albumTitle) })),
+    };
+  });
+  const position = (index: unknown) => typeof index === "number" && humans[index] ? index : invalid();
+  return { humans, different: list(different).map((pair) => [position(list(pair)[0]), position(list(pair)[1])] as const) };
 }
 
 function correctionFrom(value: unknown): Correction {
@@ -122,6 +138,10 @@ export function createFacesApi(
     separate: (albumId, personId) => change(albumId, at(albumId, "faces", personId, "separate"), "POST", undefined, readPerson),
     offers: async (albumId, personId) => list(object(await request(
       `${at(albumId, "people")}${personId ? `?person=${encodeURIComponent(personId)}` : ""}`)).items).map(offerFrom),
+    everybody: async () => everybodyFrom(await request("/people")),
+    async different(albumId, personId, other) {
+      await request(at(albumId, "faces", personId, "different"), "POST", { albumId: other.albumId, personId: other.personId });
+    },
     correct: (albumId, personId, photoIds, to) => change(albumId, at(albumId, "faces", personId, "correct"), "POST",
       { photoIds, ...(to && { to }) }, ({ items }) => list(items).map(correctionFrom)),
   };

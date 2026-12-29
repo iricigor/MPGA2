@@ -45,7 +45,7 @@ export function matchTags<Tag extends { readonly id: string; readonly area: Face
 }
 
 /** The sum of face data scaled to the same length; it points to the middle of the faces. */
-class Middle {
+export class Middle {
   readonly sum = new Float64Array(128);
   length = 0;
 
@@ -75,7 +75,7 @@ function dot(a: Float64Array, b: Float64Array): number {
   return sum;
 }
 
-function unitOf(data: Int8Array): Float64Array {
+export function unitOf(data: Int8Array): Float64Array {
   let squares = 0;
   for (let i = 0; i < 128; i++) squares += data[i] * data[i];
   const length = Math.sqrt(squares);

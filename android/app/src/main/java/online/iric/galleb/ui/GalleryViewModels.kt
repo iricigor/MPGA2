@@ -55,7 +55,12 @@ class GalleryViewModel(
     val favorites = FavoritesController(viewModelScope, api)
     val search = SearchController(viewModelScope, api)
     val overview = OverviewController(viewModelScope, api)
-    val albums = Loader(viewModelScope) {
+
+    /** What is known about people for all albums, so that every album can be compared with the others. */
+    val otherAlbums = OtherAlbums(viewModelScope, api.faces, api.recognition, usable = {
+        albums.state.value.data.orEmpty().filter { it.details?.canRecognize == true }.mapTo(mutableSetOf(), Album::id)
+    })
+    val albums: Loader<List<Album>> = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
             storage.permit(listing.canViewStorage)
@@ -148,12 +153,14 @@ class PersonPage(val person: Person, val others: Map<String, AlbumPage>)
 
 /**
  * @param known what the list of albums already told about this album.
+ * @param otherAlbums the people of all albums, to compare those of this one with.
  * @param onChanged called after every change of the album, its photos or its people.
  */
 class AlbumViewModel(
     private val api: GallerySource,
     private val albumId: String,
     known: Album?,
+    private val otherAlbums: OtherAlbums,
     onChanged: () -> Unit = {},
 ) : ViewModel() {
     val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
@@ -202,6 +209,7 @@ class AlbumViewModel(
     ) { changed ->
         page.update { it.copy(album = changed) }
         reloadPeople()
+        across.refresh()
     }
     val recognition: RecognitionController = RecognitionController(
         viewModelScope, api.recognition, albumId,
@@ -209,9 +217,17 @@ class AlbumViewModel(
         onChange = { changed ->
             page.update { it.copy(album = changed) }
             reloadPeople()
+            across.refresh()
             if (faceTags.photoId != null) faceTags.load()
         },
         connect = { personId, other -> api.faces.join(albumId, personId, other) },
+    )
+
+    /** Asks whether people of other albums are the same as those of this one. */
+    val across: AcrossController = AcrossController(
+        viewModelScope, api.faces, albumId, otherAlbums, recognition.known,
+        canCompare = { page.state.value.data?.album?.details?.canRecognize == true },
+        onConnected = { reloadPeople() },
     )
     val mutations = Mutations(viewModelScope) {
         onChanged()
@@ -247,9 +263,16 @@ class AlbumViewModel(
     }
 
     /** Turns recognition on or off. Turning it off deletes what it stored. */
-    suspend fun switchRecognition(isOn: Boolean): SwitchResult = api.recognition.switch(albumId, isOn).also { result ->
+    suspend fun switchRecognition(isOn: Boolean): SwitchResult = changingPeople { api.recognition.switch(albumId, isOn) }.also { result ->
         recognition.forget()
         page.update { it.copy(album = result.album) }
+    }
+
+    /** What is known about all albums is not right any more, even if only a part of the change was possible. */
+    private suspend fun <T> changingPeople(change: suspend () -> T): T = try {
+        change()
+    } finally {
+        otherAlbums.forget()
     }
 
     private fun reloadPeople(): List<Job> =
@@ -276,19 +299,19 @@ class AlbumViewModel(
         PersonPage(person, others.awaitAll().filterNotNull().toMap())
     }
 
-    suspend fun renamePerson(personId: String, name: String) = api.faces.rename(albumId, personId, name)
+    suspend fun renamePerson(personId: String, name: String) = changingPeople { api.faces.rename(albumId, personId, name) }
 
     suspend fun mergePerson(personId: String, into: String) {
-        api.faces.merge(albumId, personId, into)
+        changingPeople { api.faces.merge(albumId, personId, into) }
         openPerson = null
     }
 
     /** People of other albums who may be the same as this one. */
     fun offersFor(personId: String): Loader<List<Offer>> = Loader(viewModelScope) { api.faces.offers(albumId, personId) }
 
-    suspend fun joinPerson(personId: String, other: PersonPlace) = api.faces.join(albumId, personId, other)
+    suspend fun joinPerson(personId: String, other: PersonPlace) = changingPeople { api.faces.join(albumId, personId, other) }
 
-    suspend fun separatePerson(place: PersonPlace) = api.faces.separate(place.albumId, place.personId)
+    suspend fun separatePerson(place: PersonPlace) = changingPeople { api.faces.separate(place.albumId, place.personId) }
 
     /** Names that may replace the person of [parts]. What cannot be loaded is left out, because it only helps to type. */
     suspend fun namesInsteadOf(parts: List<ConnectedPerson>): NameHelp = coroutineScope {
@@ -308,7 +331,7 @@ class AlbumViewModel(
 
     /** @param to null when it is nobody in particular. */
     suspend fun correctPerson(parts: List<ConnectedPerson>, photoIds: Set<String>, to: NewName?): CorrectionResult =
-        correctPhotos(api.faces, parts, photoIds, to)
+        changingPeople { correctPhotos(api.faces, parts, photoIds, to) }
 
     /** Somebody without photos is gone, so their page does not load again. */
     fun forgetPerson() {
@@ -316,7 +339,7 @@ class AlbumViewModel(
     }
 
     suspend fun removePerson(personId: String) {
-        api.faces.remove(albumId, personId)
+        changingPeople { api.faces.remove(albumId, personId) }
         openPerson = null
     }
 

@@ -128,9 +128,10 @@ class RecognitionController(
         }
     }
 
-    /** The faces are not this person, and will not be suggested to be again. */
+    /** The faces are not this person, who may be one of another album, and will not be suggested to be again. */
     fun reject(faces: List<OpenFace>, person: PersonName) = save(isNamed = false, person.name) {
-        api.reject(albumId, person.id, faces.map(OpenFace::key)).also { known.rejected(it.done, person.id) }
+        val from = faces.first().from?.takeIf { it.id == person.id }
+        api.reject(albumId, person.id, faces.map(OpenFace::key), from?.albumId).also { known.rejected(it.done, person.id) }
     }
 
     private fun save(isNamed: Boolean, name: String, join: PersonPlace? = null, request: suspend () -> NamingResult) {

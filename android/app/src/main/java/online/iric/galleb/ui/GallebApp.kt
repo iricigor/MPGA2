@@ -353,7 +353,7 @@ private fun Pages(
                 val (id, photo, person, showsPeople) = entry.toRoute<AlbumRoute>()
                 val album = viewModel {
                     val known = gallery.albums.state.value.data?.find { it.id == id }
-                    AlbumViewModel(gallery.api, id, known, gallery.overview::onChanged)
+                    AlbumViewModel(gallery.api, id, known, gallery.otherAlbums, gallery.overview::onChanged)
                 }
                 AlbumScreen(
                     album, gallery, header, menu, photo, person,

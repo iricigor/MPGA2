@@ -109,6 +109,7 @@ export function createRecognitionApi(
       version: recognitionVersion, faces: faces.map(({ area, data }) => ({ area: roundArea(area), data: encodeFaceData(data) })),
     })),
     name: (albumId, name, faces) => change(albumId, "names", { name }, faces),
-    reject: (albumId, personId, faces) => change(albumId, "rejections", { personId }, faces),
+    reject: (albumId, personId, faces, personAlbumId = albumId) =>
+      change(albumId, "rejections", { personId, ...(personAlbumId !== albumId && { albumId: personAlbumId }) }, faces),
   };
 }

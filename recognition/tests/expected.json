@@ -131,5 +131,30 @@
     "f45"
    ]
   ]
+ },
+ "across": {
+  "questions": [
+   {
+    "own": 0,
+    "other": 5,
+    "byName": false
+   },
+   {
+    "own": 1,
+    "other": 9,
+    "byName": true
+   },
+   {
+    "own": 4,
+    "other": 7,
+    "byName": true
+   }
+  ],
+  "suggestions": {
+   "f35": 6,
+   "f29": 6,
+   "f26": 6,
+   "f38": 8
+  }
  }
 }

@@ -77,15 +77,28 @@ class ConnectTest {
         compose.waitUntilDoesNotExist(hasText("Not the same person"), TIMEOUT)
     }
 
+    @Test
+    fun remembersThatNamesakesAreDifferentPeople() {
+        openFaces()
+        scrollTo(hasText("Is this the same Nora?"))
+        scrollTo(hasText("Only the names are the same. Their faces could not be compared."))
+        scrollTo(hasContentDescription("No, “Nora” is not the same person")).performClick()
+        compose.waitUntilDoesNotExist(hasText("Is this the same Nora?"), TIMEOUT)
+    }
+
     private fun openNora() {
+        openFaces()
+        scrollTo(hasText("Nora") and hasText("3 photos")).performClick()
+        waitFor(hasText("3 photos · Sample weekend"))
+    }
+
+    private fun openFaces() {
         waitFor(hasText("Continue as demo admin"))
         compose.onNodeWithText("Continue as demo admin").performScrollTo().performClick()
         waitFor(hasText("Sample weekend"))
         scrollTo(hasText("Sample weekend")).performClick()
         waitFor(hasText("Slideshow"))
         scrollTo(hasText("Faces") and isTab).performScrollTo().performClick()
-        scrollTo(hasText("Nora") and hasText("3 photos")).performClick()
-        waitFor(hasText("3 photos · Sample weekend"))
     }
 
     private fun connect() {

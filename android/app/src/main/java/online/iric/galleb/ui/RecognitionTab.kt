@@ -193,7 +193,7 @@ fun LazyGridScope.bundleCards(
 }
 
 @Composable
-private fun SectionTitle(title: Int, about: Int) {
+internal fun SectionTitle(title: Int, about: Int) {
     Column(Modifier.padding(top = 32.dp, bottom = 16.dp), Arrangement.spacedBy(4.dp)) {
         Heading(stringResource(title), 20.sp)
         MutedText(stringResource(about))
@@ -232,7 +232,8 @@ private fun BundleCard(
 ) {
     val photos = pluralStringResource(R.plurals.photos, bundle.photoCount, bundle.photoCount)
     val title = bundle.person?.let { stringResource(R.string.recognition_guess, it.name) } ?: stringResource(R.string.recognition_add_name)
-    val spoken = if (bundle.person != null) title else stringResource(R.string.recognition_add_name_to, number)
+    val from = bundle.from?.let { stringResource(R.string.recognition_from, it.albumTitle) }
+    val spoken = if (bundle.person != null) listOfNotNull(title, from).joinToString(" ") else stringResource(R.string.recognition_add_name_to, number)
     Column(
         modifier
             .clip(RoundedCornerShape(8.dp))
@@ -255,6 +256,9 @@ private fun BundleCard(
             overflow = TextOverflow.Ellipsis,
             maxLines = 2,
         )
+        if (from != null) {
+            Text(from, color = palette.muted, fontSize = 14.4.sp, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, maxLines = 2)
+        }
         MutedText(photos)
     }
 }

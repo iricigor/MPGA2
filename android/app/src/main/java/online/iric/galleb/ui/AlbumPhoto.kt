@@ -74,6 +74,17 @@ fun AlbumPhoto(
             )
             return@DarkSurroundings
         }
+        val faces = album.details?.faces?.let {
+            ViewerFaces(
+                model.faceTags, it.nameLength, onPerson,
+                recognition = model.recognition.takeIf { album.details.canRecognize },
+                picture = { face, modifier -> FaceImage(album.id, face, gallery.images, attempt = 0, modifier) },
+                canTagAll = canEdit.takeIf { _ -> it.connect },
+            )
+        }
+        // Other albums only matter for faces that look like nobody of this one.
+        val needsOthers = album.details?.faces?.compare == true && faces?.open().orEmpty().any { it.person == null || it.from != null }
+        if (needsOthers) FollowAcross(model.across, gallery)
         viewer.SaveableStateProvider("viewer") {
             PhotoViewer(
                 { album }, photos, index,
@@ -91,14 +102,7 @@ fun AlbumPhoto(
                 privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
                 startsSlideshow = startsSlideshow,
                 personName = personName,
-                faces = album.details?.faces?.let {
-                    ViewerFaces(
-                        model.faceTags, it.nameLength, onPerson,
-                        recognition = model.recognition.takeIf { album.details.canRecognize },
-                        picture = { face, modifier -> FaceImage(album.id, face, gallery.images, attempt = 0, modifier) },
-                        canTagAll = canEdit.takeIf { _ -> it.connect },
-                    )
-                },
+                faces = faces,
                 message = {
                     FavoriteProblem(favorites.problem)
                     val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
