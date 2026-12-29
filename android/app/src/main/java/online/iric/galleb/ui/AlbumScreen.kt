@@ -184,7 +184,7 @@ fun AlbumScreen(
         )
     } else if (page == null || index < 0) {
         AlbumPage(
-            album, gallery, load, periods, place, header,
+            album, gallery, load, periods, place, header, menu,
             tab = if (page?.album?.details?.has(tab) == false) AlbumTab.Photos else tab,
             onTab = {
                 tab = it
@@ -260,6 +260,7 @@ private fun AlbumPage(
     periods: List<Period<Photo>>,
     place: PhotoPlace,
     header: Header,
+    menu: MenuState,
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
@@ -282,6 +283,8 @@ private fun AlbumPage(
     val recognition = model.recognition
     val showsRecognition = tab == AlbumTab.Faces && details?.canRecognize == true
     if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, photos)
+    val canCompare = tab == AlbumTab.Faces && canEdit && details.faces?.compare == true
+    if (canCompare && (showsRecognition || !people.data.isNullOrEmpty())) FollowAcross(model.across, gallery)
     val canNameAll = details?.faces?.connect == true
     val offers by model.offers.state.collectAsStateWithLifecycle()
     val needsOffers = showsRecognition && canNameAll && canEdit && recognition.review != null
@@ -303,12 +306,14 @@ private fun AlbumPage(
     val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
     val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
+    if (tab == AlbumTab.Photos) menu.Follow { place.shownMonth }
 
     GalleryPage(
         onRefresh = {
             if (tab == AlbumTab.Activity) model.activity.refresh()
             if (tab == AlbumTab.Faces) model.people.refresh()
             if (showsRecognition) recognition.refresh()
+            if (canCompare) model.across.refresh()
             model.page.refresh()
         },
         state = place.grid,
@@ -383,6 +388,7 @@ private fun AlbumPage(
         val content: LazyGridScope.() -> Unit = {
             if (album != null && tab == AlbumTab.Faces) {
                 personCards(rows, album.id, gallery.images, people.attempt, onPerson)
+                if (canCompare) samePersonCards(model.across, album.id, gallery.images, people.attempt)
                 bundleCards(
                     faces, album.id, gallery.images, people.attempt, showsOnce,
                     onShowOnce = { showsOnce = it },
@@ -413,6 +419,7 @@ private fun AlbumPage(
         )
         AnswerMessage(recognition)
     }
+    if (canCompare) SamePersonMessage(model.across)
     if (album != null) {
         BulkDialogs(
             model, gallery, album, photos, selected, action,

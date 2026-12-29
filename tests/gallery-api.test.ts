@@ -541,3 +541,81 @@ test("an older service without captions, tags and favorites leaves them out", as
   assert.deepEqual({ caption, tags, canDescribe, favorite }, { caption: undefined, tags: undefined, canDescribe: undefined, favorite: undefined });
   assert.equal(store.hasFavorites!(), false);
 });
+
+/** A service with two pages of albums, where only the first page has the featured album. */
+function featuringService(t: import("node:test").TestContext, featured: unknown) {
+  const service = { featured, calls: [] as string[], status: 200, hold: undefined as Promise<void> | undefined };
+  t.mock.method(globalThis, "fetch", async (url: unknown, options?: RequestInit) => {
+    const path = String(url).slice("/api".length);
+    const method = options?.method ?? "GET";
+    if (path === "/albums") {
+      const answer = { items: [album], cursor: "more", canCreate: true, featured: service.featured };
+      await service.hold;
+      return Response.json(answer);
+    }
+    if (path === "/albums?cursor=more") return Response.json({ items: [{ ...album, id: "two" }], cursor: null, canCreate: true });
+    service.calls.push([method, path, options?.body].filter(Boolean).join(" "));
+    if (service.status !== 200) return Response.json({ error: "Refused." }, { status: service.status });
+    if (path === "/featured" && method === "PUT") service.featured = JSON.parse(String(options!.body));
+    if (path === "/featured" && method === "DELETE") service.featured = { albumId: null };
+    return method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(service.featured);
+  });
+  return service;
+}
+
+test("the featured album comes with the albums and is saved with the account, or stays as it was", async (t) => {
+  const service = featuringService(t, { albumId: "two" });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  assert.deepEqual([store.hasFeatured!(), store.featuredAlbumId()], [true, "two"]);
+
+  await store.featureAlbum("one");
+  assert.equal(store.featuredAlbumId(), "one");
+  service.status = 503;
+  await assert.rejects(async () => store.featureAlbum("two"), /Refused/);
+  await assert.rejects(async () => store.featureAlbum(null), /Refused/);
+  assert.equal(store.featuredAlbumId(), "one");
+  service.status = 200;
+  await store.featureAlbum(null);
+  assert.equal(store.featuredAlbumId(), null);
+  assert.deepEqual(service.calls, ['PUT /featured {"albumId":"one"}', 'PUT /featured {"albumId":"two"}', "DELETE /featured", "DELETE /featured"]);
+
+  service.featured = { albumId: "two" };
+  await store.load!();
+  assert.equal(store.featuredAlbumId(), "two", "another browser's choice arrives with the albums");
+  await store.deleteAlbum("two", "v1");
+  assert.equal(store.featuredAlbumId(), null);
+});
+
+test("albums that were already on their way do not undo a newer featured album", async (t) => {
+  const service = featuringService(t, { albumId: "two" });
+  const store = createApiStore(currentUser, async () => "token");
+  let release = () => {};
+  service.hold = new Promise<void>((resolve) => { release = resolve; });
+  const loading = store.load!();
+  await store.featureAlbum("one");
+  release();
+  await loading;
+  assert.equal(store.featuredAlbumId(), "one");
+});
+
+test("a featured album that could not be read is not taken for none, and is read again on request", async (t) => {
+  const service = featuringService(t, {});
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  assert.equal(store.albums().length, 2);
+  assert.deepEqual([store.hasFeatured!(), store.featuredAlbumId()], [true, undefined]);
+  service.status = 503;
+  await assert.rejects(async () => store.loadFeatured!(), /Refused/);
+  assert.equal(store.featuredAlbumId(), undefined);
+  Object.assign(service, { status: 200, featured: { albumId: "one" } });
+  await store.loadFeatured!();
+  assert.equal(store.featuredAlbumId(), "one");
+});
+
+test("an older service without featured albums leaves them out", async (t) => {
+  featuringService(t, undefined);
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  assert.deepEqual([store.hasFeatured!(), store.featuredAlbumId()], [false, null]);
+});

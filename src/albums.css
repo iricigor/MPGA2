@@ -1,0 +1,999 @@
+/* The start page: its header, the featured album, the albums as a list, a grid or a timeline, and the footer.
+   Album rows are also what the search page shows. */
+
+/* Header */
+
+.albums-header {
+  gap: 12px 32px;
+  margin: 12px 0 36px;
+}
+
+.greeting {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 14px;
+  align-items: center;
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* A very long name must not push the albums off a phone. */
+.greeting > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.greeting::before {
+  flex: none;
+  width: 32px;
+  height: 0;
+  border-top: 2px solid var(--accent);
+  content: "";
+}
+
+.albums-heading {
+  display: grid;
+  flex: 1 1 18em;
+  gap: 10px;
+  min-width: 0;
+}
+
+#gallery .albums-heading h1 {
+  font-size: clamp(2.75rem, 1.6rem + 3.2vw, 4.75rem);
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+/* Only an ornament: the text after the slash leaves nothing to read aloud. */
+.albums-heading h1::after {
+  color: var(--accent);
+  content: "." / "";
+}
+
+.albums-summary {
+  color: var(--muted);
+}
+
+.albums-header .button {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding-inline: 20px;
+}
+
+:is(.albums-header, .featured-album, .album-results) .button {
+  border-radius: 12px;
+}
+
+.button[aria-busy="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* The summary follows the title after a thin line. On a row of its own, the line falls outside the
+   heading and is cut off. */
+@media (min-width: 68em) {
+  .albums-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 0;
+    align-items: center;
+    margin-left: -28px;
+    overflow-x: clip;
+  }
+
+  #gallery .albums-heading h1 {
+    flex: 0 1 auto;
+    padding: 0 28px;
+  }
+
+  .albums-summary {
+    margin-left: -1px;
+    padding: 12px 0 12px 28px;
+    border-left: 1px solid var(--border);
+  }
+}
+
+/* The featured album and On this day keep to the edges of the collection below them. */
+
+.gallery-content > :is(.featured-album, .on-this-day) {
+  max-width: none;
+}
+
+.gallery-content > .featured-album {
+  margin-bottom: 28px;
+}
+
+/* The banner grows with a long title. As on the cards, the text is light on a dark tint of the palette
+   in both themes, and the tint alone keeps it readable on a white cover. */
+.featured-banner {
+  --shade: 0.17 0.035 var(--dark-hue);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: clamp(230px, 21vw, 330px);
+  overflow: hidden;
+  color: oklch(0.99 0.006 var(--dark-hue));
+  border-radius: 18px;
+  color-scheme: dark;
+  isolation: isolate;
+}
+
+.featured-cover,
+.featured-cover .album-cover {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  height: 100%;
+}
+
+.featured-cover span.album-cover {
+  padding: 24px 28px;
+  color: inherit;
+  font-size: 0.875rem;
+  text-align: right;
+  place-items: start end;
+}
+
+.featured-body {
+  display: flex;
+  gap: 20px 32px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 28px;
+  background: linear-gradient(90deg, oklch(var(--shade) / 88%), oklch(var(--shade) / 70%) 55%,
+    oklch(var(--shade) / 36%) 75%, oklch(var(--shade) / 10%) 92%, oklch(var(--shade) / 0%));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+  border-radius: inherit;
+}
+
+.featured-text {
+  display: grid;
+  flex: 0 1 55%;
+  gap: 10px;
+  align-self: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.featured-label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-self: start;
+  padding: 4px 12px 4px 9px;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.featured-label .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.featured-text h2 {
+  color: inherit;
+  font-size: clamp(1.875rem, 1.1rem + 2.1vw, 3.25rem);
+  line-height: 1.12;
+}
+
+.featured-facts {
+  color: oklch(0.94 0.014 var(--dark-hue));
+}
+
+.featured-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.featured-open {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding-inline: 20px;
+}
+
+/* The whole banner opens the album. */
+.featured-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.featured-remove {
+  position: relative;
+  color: inherit;
+  background: oklch(var(--shade) / 78%);
+  border-color: rgb(255 255 255 / 30%);
+}
+
+.featured-remove:hover {
+  background: oklch(var(--shade) / 94%);
+}
+
+.featured-problem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 14px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.featured-problem p {
+  flex: 1 1 16em;
+}
+
+.on-this-day .memory {
+  border-radius: 12px;
+}
+
+/* Choices for the collection */
+
+.albums-toolbar {
+  align-items: center;
+}
+
+.albums-toolbar h2 {
+  flex: 1 1 auto;
+}
+
+.albums-toolbar .segmented,
+#gallery .albums-toolbar select {
+  border-radius: 10px;
+}
+
+/* Large text needs a second row for the last layout. */
+.albums-toolbar .segmented {
+  flex-wrap: wrap;
+}
+
+@media (min-width: 721px) {
+  .albums-toolbar .field:has(select) {
+    display: flex;
+    flex: none;
+    gap: 10px;
+    align-items: center;
+  }
+}
+
+/* Covers, as small piles of photos */
+
+.album-pile {
+  position: relative;
+  display: block;
+}
+
+.album-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--subtle);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 7%)), 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.album-cover {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  color: var(--text);
+  background: linear-gradient(135deg,
+    light-dark(oklch(0.88 0.05 var(--light-hue)), oklch(0.43 0.075 var(--dark-hue))),
+    light-dark(oklch(0.78 0.075 var(--light-hue)), oklch(0.31 0.06 var(--dark-hue))));
+  text-align: center;
+  object-fit: cover;
+  place-items: center;
+}
+
+/* Edges of the photos underneath. */
+.album-pile:is(.is-pair, .is-deep)::before,
+.album-pile.is-deep::after {
+  position: absolute;
+  z-index: -1;
+  top: -5px;
+  right: 4%;
+  left: 4%;
+  height: 24px;
+  background: color-mix(in srgb, var(--accent) 34%, var(--active));
+  border-radius: 12px 12px 0 0;
+  content: "";
+}
+
+.album-pile.is-deep::after {
+  z-index: -2;
+  top: -10px;
+  right: 8%;
+  left: 8%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--subtle));
+}
+
+.album-tile,
+.album-row > .album-pile {
+  isolation: isolate;
+}
+
+.album-row,
+.album-tile {
+  width: 100%;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.album-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.album-title {
+  font-weight: 600;
+}
+
+.album-meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.album-role {
+  flex: none;
+  padding: 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Rows */
+
+.album-results .album-list {
+  max-width: none;
+}
+
+.album-list {
+  max-width: 1100px;
+}
+
+.album-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.album-list > li:has(> .album-action) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.album-row {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  min-height: 56px;
+  padding: 14px 10px;
+  border-radius: 12px;
+}
+
+.album-row:hover {
+  background: var(--hover);
+}
+
+.album-row > .icon {
+  color: var(--muted);
+}
+
+.album-row .album-text {
+  flex: 1;
+}
+
+.album-row .album-title {
+  font-size: 1.0625rem;
+}
+
+.album-row .album-role {
+  color: var(--muted);
+}
+
+.album-row > .album-pile {
+  flex: none;
+  width: 128px;
+}
+
+.album-row .album-frame {
+  border-radius: 8px;
+}
+
+.album-row .album-cover {
+  aspect-ratio: 3 / 2;
+  font-size: 0.75rem;
+}
+
+.album-row .album-pile:is(.is-pair, .is-deep)::before {
+  top: -3px;
+  border-radius: 7px 7px 0 0;
+}
+
+.album-row .album-pile.is-deep::after {
+  top: -6px;
+  border-radius: 7px 7px 0 0;
+}
+
+.closed-albums {
+  margin-top: 56px;
+}
+
+.closed-albums h2 {
+  margin-bottom: 8px;
+}
+
+.is-closed .album-title {
+  font-weight: 400;
+}
+
+/* Cards. The text is in the flow and the cover is not, so a long title makes the card taller. */
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(210px, 23vw, 380px)), 1fr));
+  gap: 34px 24px;
+  padding-top: 10px;
+}
+
+.album-grid > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.album-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+}
+
+.album-tile :is(.album-pile, .album-frame, .album-cover) {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+/* Whatever the theme, what lies on a photo is light on a dark tint of the palette. The tint alone
+   keeps it readable, even on a white cover. */
+.album-tile :is(.album-text, .album-role, .album-open) {
+  position: relative;
+  z-index: 1;
+  color: oklch(0.99 0.006 var(--dark-hue));
+  color-scheme: dark;
+}
+
+.album-tile .album-text {
+  --shade: 0.17 0.035 var(--dark-hue);
+  gap: 4px;
+  padding: 60px 72px 18px 18px;
+  background: linear-gradient(oklch(var(--shade) / 0%), oklch(var(--shade) / 68%) 60px, oklch(var(--shade) / 86%));
+  border-radius: 0 0 14px 14px;
+}
+
+.album-tile .album-title {
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.album-tile .album-meta {
+  color: oklch(0.94 0.014 var(--dark-hue));
+}
+
+.album-tile .album-role {
+  order: -1;
+  align-self: flex-start;
+  margin: 12px 112px auto 12px;
+  background: oklch(0.17 0.035 var(--dark-hue) / 78%);
+  border-color: rgb(255 255 255 / 14%);
+}
+
+.album-tile .album-open {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: 50%;
+  place-items: center;
+}
+
+.album-open .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.album-tile:is(:hover, :focus-visible) .album-open {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Says why there is no picture between the role and the title. */
+.album-tile span.album-cover {
+  padding: 52px 18px 0;
+  font-size: 0.875rem;
+  text-align: left;
+  place-items: start;
+}
+
+.album-tile:has(span.album-cover) .album-text {
+  margin-top: 28px;
+}
+
+@container (max-width: 15em) {
+  .album-tile .album-open {
+    display: none;
+  }
+
+  .album-tile .album-text {
+    padding-right: 18px;
+  }
+}
+
+/* Buttons beside a row, or on a card */
+
+.album-action {
+  display: grid;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  place-items: center;
+}
+
+.album-action:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.album-action.is-featured {
+  color: var(--accent);
+}
+
+.album-action.is-featured .icon {
+  fill: currentColor;
+}
+
+.album-action[aria-busy="true"] {
+  cursor: progress;
+}
+
+.album-action[aria-busy="true"] .icon {
+  opacity: 0.5;
+}
+
+.album-grid .album-action {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: #fff;
+  background: rgb(16 17 20 / 72%);
+  color-scheme: dark;
+}
+
+.album-grid .album-action:hover {
+  background: rgb(16 17 20 / 90%);
+}
+
+.album-grid .album-action:not(:last-child) {
+  right: 56px;
+}
+
+.album-grid .album-action.is-featured {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+@media (hover: hover) {
+  .album-grid .album-action:not(.is-featured) {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+
+  .album-grid > li:is(:hover, :focus-within) .album-action {
+    opacity: 1;
+  }
+
+  .album-frame .album-cover {
+    transition: transform 260ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  :is(.album-tile, .album-row):hover .album-frame .album-cover {
+    transform: scale(1.03);
+  }
+}
+
+/* Timeline: one line through all dated periods, with a circle at each. Both are borders, which
+   stay visible where forced colors remove backgrounds. */
+
+.timeline-period {
+  --indent: 0px;
+  --line-at: 192px;
+  --circle-at: 0.9rem;
+  --before: 0px;
+  position: relative;
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 14px 56px;
+  padding: var(--before) 0 0 var(--indent);
+  scroll-margin-top: calc(var(--covered, 0px) + 16px - var(--before));
+}
+
+.timeline-period + .timeline-period {
+  --before: 44px;
+}
+
+.timeline-period:not(.is-undated)::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--line-at) - 1px);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  content: "";
+}
+
+.timeline-period:first-child::before {
+  top: var(--circle-at);
+}
+
+.timeline-period h2 {
+  position: sticky;
+  top: 20px;
+  align-self: start;
+}
+
+.timeline-period:not(.is-undated) h2::after {
+  position: absolute;
+  top: var(--circle-at);
+  left: calc(var(--line-at) - var(--indent));
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  background: var(--page);
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  content: "";
+  translate: -50% -50%;
+}
+
+/* A new year stands out by its size and by a full circle. */
+.is-new-year {
+  --circle-at: 1.4rem;
+}
+
+.is-new-year h2 {
+  display: flex;
+  flex-direction: column;
+}
+
+.is-new-year .timeline-year {
+  order: -1;
+  color: var(--accent);
+  font-size: 2.5rem;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.timeline-period.is-new-year h2::after {
+  width: 18px;
+  height: 18px;
+  border-width: 9px;
+}
+
+.timeline-period .album-grid {
+  padding-top: 0;
+}
+
+.timeline-period .album-pile::before,
+.timeline-period .album-pile::after {
+  display: none;
+}
+
+/* Albums without a date are not a place in time, so the line ends before them. */
+.timeline-period + .is-undated {
+  margin-top: 44px;
+  border-top: 1px solid var(--border);
+}
+
+/* Footer */
+
+.collection-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  justify-content: space-between;
+  margin-top: 56px;
+  padding-top: 20px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+/* Changing the layout */
+
+::view-transition-group(*) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+
+/* Loading: nothing extra appears unless it takes noticeably long. */
+
+.album-skeletons {
+  animation: skeletons-in 240ms 500ms ease-out both;
+}
+
+.album-skeletons span {
+  background: var(--subtle);
+  border-radius: 14px;
+  animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
+}
+
+.album-skeletons span:first-child {
+  aspect-ratio: 16 / 9;
+}
+
+.album-skeletons.album-grid span:last-child {
+  display: none;
+}
+
+.album-skeletons.album-list li {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  padding: 14px 10px;
+}
+
+.album-skeletons.album-list span {
+  border-radius: 8px;
+}
+
+.album-skeletons.album-list span:first-child {
+  aspect-ratio: 3 / 2;
+}
+
+.album-skeletons.album-list span:last-child {
+  width: 60%;
+  height: 16px;
+}
+
+@keyframes skeletons-in {
+  from { opacity: 0; }
+}
+
+@keyframes skeleton-pulse {
+  to { opacity: 0.55; }
+}
+
+@media (max-width: 900px) {
+  .timeline-period {
+    --indent: 28px;
+    --line-at: 8px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .timeline-period h2 {
+    position: relative;
+    top: auto;
+  }
+
+  .is-new-year h2 {
+    flex-flow: row wrap;
+    gap: 0 12px;
+    align-items: baseline;
+  }
+
+  .is-undated {
+    --indent: 0px;
+  }
+}
+
+@media (max-width: 720px) {
+  .albums-header {
+    margin: 12px 0 28px;
+  }
+
+  .greeting::before {
+    width: 20px;
+  }
+
+  .albums-header .page-actions {
+    flex: 1 1 auto;
+  }
+
+  .albums-header .button {
+    flex: 1 1 auto;
+  }
+
+  /* The text lies on the lower part of the cover, which keeps the upper part clear. */
+  .featured-banner {
+    min-height: 400px;
+  }
+
+  .featured-body {
+    flex-direction: column;
+    align-items: stretch;
+    align-self: end;
+    padding: 88px 18px 18px;
+    background: linear-gradient(oklch(var(--shade) / 0%), oklch(var(--shade) / 68%) 88px, oklch(var(--shade) / 88%));
+    box-shadow: none;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+
+  .featured-text {
+    flex: none;
+    align-self: stretch;
+  }
+
+  .featured-actions {
+    flex-flow: row wrap;
+  }
+
+  .featured-actions .button {
+    flex: 1 1 auto;
+  }
+
+  .featured-cover span.album-cover {
+    padding: 18px;
+  }
+
+  .albums-toolbar h2,
+  .albums-toolbar > .segmented {
+    flex: 1 1 100%;
+  }
+
+  .albums-toolbar .field:has(select) {
+    flex: 1 1 8.75rem;
+  }
+
+  .album-row {
+    gap: 14px;
+    padding: 12px 0;
+  }
+
+  /* The button beside the row needs the space more than the arrow. */
+  .album-row:has(+ .album-action) > .icon {
+    display: none;
+  }
+
+  .album-row > .album-pile {
+    width: 96px;
+  }
+
+  .album-row .album-role {
+    display: none;
+  }
+
+  .album-grid {
+    gap: 28px 16px;
+  }
+
+  .album-skeletons.album-list li {
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px 0;
+  }
+
+  /* The line moves into the margin of the page, so the covers keep nearly all their width. */
+  .timeline-period {
+    --covered: var(--bar);
+    --indent: 22px;
+    --line-at: 5px;
+    margin-left: -4px;
+  }
+
+  .timeline-period + .timeline-period {
+    --before: 32px;
+  }
+
+  .is-undated {
+    --indent: 0px;
+    margin-left: 0;
+  }
+
+  .is-new-year .timeline-year {
+    font-size: 2.125rem;
+  }
+
+  .is-new-year {
+    --circle-at: 1.2rem;
+  }
+
+  .collection-footer {
+    margin-top: 40px;
+  }
+}
+
+@media (forced-colors: active) {
+  .featured-banner,
+  .album-tile,
+  .album-row .album-frame {
+    border: 1px solid;
+  }
+
+  .featured-body {
+    background: none;
+  }
+
+  .featured-text {
+    padding: 12px;
+    background: Canvas;
+  }
+
+  .featured-label {
+    border: 1px solid;
+  }
+
+  .album-tile :is(.album-text, .album-role) {
+    background: ButtonFace;
+  }
+
+  .album-tile .album-text {
+    padding-top: 12px;
+  }
+
+  .album-pile::before,
+  .album-pile::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-action,
+  .album-frame .album-cover {
+    transition: none;
+  }
+
+  :is(.album-tile, .album-row):hover .album-frame .album-cover {
+    transform: none;
+  }
+
+  .album-skeletons span {
+    animation: none;
+  }
+}

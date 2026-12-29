@@ -6,9 +6,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.AlbumInvitation
-import online.iric.galleb.gallery.InvitationState
+import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.MemberInput
+import online.iric.galleb.gallery.NamedAlbum
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.currentMembers
 import online.iric.galleb.gallery.inviteToAlbums
 
 /**
@@ -27,24 +29,29 @@ data class InvitationsState(
 )
 
 /**
- * Gives one person access to several albums.
+ * Gives one person access to several albums, or another role where they already have access.
  *
+ * @param members loads the people of one album.
  * @param add gives access to one album.
- * @param onAdded called after each attempt that gave access to an album.
+ * @param onAdded called after each attempt that settled an album: the person now has the role there.
  */
 class InvitationsController(
     private val scope: CoroutineScope,
-    private val add: suspend (albumId: String, input: MemberInput) -> Unit,
+    private val members: suspend (albumId: String) -> List<Member>,
+    private val add: suspend (albumId: String, input: MemberInput) -> Member,
     private val onAdded: suspend () -> Unit,
 ) {
     private val _state = MutableStateFlow<InvitationsState?>(null)
     val state = _state.asStateFlow()
 
+    /** What the person is in each album now. */
+    suspend fun current(albums: List<NamedAlbum>, email: String): Map<String, Member?> = currentMembers(albums, email, members)
+
     fun start(input: MemberInput, invitations: List<AlbumInvitation>) {
         if (_state.value?.isRunning != true) run(input, invitations)
     }
 
-    /** Tries the albums again in which the person was not added. */
+    /** Tries the albums again that are not done. */
     fun retry() {
         _state.value?.let { start(it.input, it.invitations) }
     }
@@ -63,10 +70,8 @@ class InvitationsController(
                 isStopped = { _state.value?.isStopping == true },
                 onProgress = { settled -> _state.update { it?.copy(settled = settled) } },
             ) { add(it, input) }
-            if (run.invitations.addedCount() > invitations.addedCount()) onAdded()
+            if (run.invitations.count { it.isOpen } < invitations.count { it.isOpen }) onAdded()
             _state.update { it?.copy(invitations = run.invitations, refusal = run.refusal, isRunning = false) }
         }
     }
 }
-
-private fun List<AlbumInvitation>.addedCount() = count { it.state == InvitationState.Added }

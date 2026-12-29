@@ -367,6 +367,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "GET") {
         return require("./favorites").listFavorites(request, identity, { liveAlbum, memberFor, findPhoto, page, photoDtos });
       }
+    } else if (!albumId && resource === "featured") {
+      return require("./featured").featuredRoute(request, identity, { table, access, liveAlbum, memberFor, body });
     } else if (!albumId && resource === "search") {
       if (method === "GET") {
         return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
@@ -375,6 +377,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       const { overview, listedPhotos } = require("./overview");
       if (method === "GET") return overview(request, identity, { table, liveAlbum, memberFor });
       if (method === "POST") return listedPhotos(await body(request), identity, { liveAlbum, memberFor, findPhoto, photoDtos });
+    } else if (!albumId && resource === "people") {
+      return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (!albumId) {
       if (method === "GET") {
         const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
@@ -388,6 +392,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
           // Tells clients that this service has favorites.
           favorites: true,
+          // The album this person chose for the top, on the first page. Also tells clients that they can choose one.
+          ...(!new URL(request.url).searchParams.get("cursor") &&
+            { featured: await require("./featured").featuredForList(identity, { table, liveAlbum, memberFor }) }),
           // Tells clients that they can search the photos of their albums.
           search: true,
           // Tells clients that they can ask for the dates and places of the photos in all their albums.
@@ -462,7 +469,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (resource === "recognition") {
       return require("./recognition").recognitionRoute(request, identity,
-        { table, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto });
+        { table, access, guard, readyPhoto, findPhoto, deletionRule, liveAlbum, memberFor, body, albumDto });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, liveAlbum, memberFor, findPhoto, page, body, albumDto });
     } else if (resource === "move" && method === "POST" && !recordId) {
@@ -510,21 +517,36 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "POST" && !recordId) {
         const input = membershipInput(await body(request));
         if (identity.emails.includes(input.email)) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
-        const alreadyMember = async () => {
-          if (!await get(memberKey(albumId, input.email))) return;
-          throw new ApiError(409, "This person already has access to this album. Their role was not changed.", "email", "already_member");
+        const rowKey = memberKey(albumId, input.email);
+        const add = async (album, admin) => {
+          const actor = { member: admin, identity };
+          const existing = await get(rowKey);
+          if (!existing) {
+            const member = { partitionKey, rowKey, kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
+            await record(album, [["create", member]], actor, [{ type: "member-added", ...memberFields(member), role: member.role }]);
+            return memberDto(await get(rowKey), identity);
+          }
+          // The email address of an account can change after it was bound.
+          if (existing.subject === identity.subject) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
+          const { role: previousRole } = existing;
+          const { role } = input;
+          const name = input.name || existing.name;
+          if (role === previousRole && name === existing.name) {
+            throw new ApiError(409, "This person already has this role in this album. Nothing was changed.", "email", "already_member");
+          }
+          await record(album, [["update", { ...existing, name, role }, "Replace", { etag: existing.etag }]], actor, role === previousRole ? [] :
+            [{ type: "member-role", ...memberFields(existing), role, previousRole }]);
+          // Clients tell from the previous role that nobody was added. It is the same role if only the name is new.
+          return { ...memberDto(await get(rowKey), identity), previousRole };
         };
-        await alreadyMember();
-        const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
         try {
-          await record(album, [["create", member]], { member: admin, identity },
-            [{ type: "member-added", ...memberFields(member), role: member.role }]);
+          return await add(album, admin);
         } catch (error) {
-          // Somebody else may have added the same person at the same time.
-          if (error.statusCode === 409) await alreadyMember();
-          throw error;
+          // Somebody else may have added or changed the same person at the same time. The latest role applies.
+          if (![409, 412].includes(error.statusCode) || !await get(rowKey)) throw error;
+          const latest = await access(albumId, identity, ["Admin"]);
+          return await add(latest.album, latest.member);
         }
-        return memberDto(await get(member.rowKey), identity);
       }
       if (recordId && ["PATCH", "DELETE"].includes(method)) {
         const members = table.listEntities({ queryOptions: {

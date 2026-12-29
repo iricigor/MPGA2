@@ -1,7 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { ApiError, partitionKey, personPrefix } = require("./gallery");
 const { allowed, listRows, withPrefix, retryConflict } = require("./photos");
-const { collect, conflict, describePeople, isUuid, missingPerson, nameKey, readPeople } = require("./faces");
+const { collect, conflict, describePeople, ignore, isUuid, missingPerson, nameKey, peopleIndex, readPeople } = require("./faces");
 const { candidates, inGroups } = require("./search");
 
 /**
@@ -10,10 +10,45 @@ const { candidates, inGroups } = require("./search");
  *
  * A connection counts for everybody, but nobody may learn about it from an album they cannot open.
  * Answers therefore leave out people of other albums silently, and refusals never say which album is the reason.
+ *
+ * Devices compare the people of several albums and ask whether two of them are the same. "No" is one row for
+ * the two people, `x!{personId}!{personId}` in the order of their IDs. It holds on all devices and ends with
+ * either person, and it keeps nobody from connecting them by hand.
  */
 
 /** Joining changes the album and the person of every connected album in one transaction of at most 100 changes. */
 const maxAlbums = 45;
+
+const differentPrefix = "x!";
+
+/** The row that says that two people are not the same human. */
+function differentRow(one, other) {
+  const [a, b] = [one, other].sort((x, y) => x.id < y.id ? -1 : 1);
+  return { partitionKey, rowKey: `${differentPrefix}${a.id}!${b.id}`, kind: "different",
+    personA: a.id, albumA: a.albumId, personB: b.id, albumB: b.albumId };
+}
+
+/** The answers about one person, or about everybody in one album. */
+const differentFilter = (field, id) => `${withPrefix(differentPrefix)} and (${field}A eq '${id}' or ${field}B eq '${id}')`;
+
+/** For a person who is removed. */
+async function forgetDifferent(table, personId) {
+  for await (const { rowKey } of listRows(table, differentFilter("person", personId))) {
+    await table.deleteEntity(partitionKey, rowKey).catch(ignore(404));
+  }
+}
+
+/** Moves the answers about merged people to who they are now, and removes those about people who are gone. */
+async function sweepDifferent(table, answers, people, attempt) {
+  for (const row of answers) {
+    const [a, b] = [people.live(row.personA), people.live(row.personB)];
+    if (a?.id === row.personA && b?.id === row.personB) continue;
+    await attempt(async () => {
+      if (a && b && a.id !== b.id) await table.upsertEntity(differentRow(a, b), "Replace");
+      await table.deleteEntity(partitionKey, row.rowKey);
+    });
+  }
+}
 
 const mayChange = ({ member }) => Boolean(member) && allowed.includes(member.role);
 const refused = () => new ApiError(403,
@@ -118,8 +153,22 @@ function connections(identity, { table, liveAlbum, memberFor, guard }) {
         undefined, "connect_refused");
     }
     const left = group.length - 1;
-    await submit(group.flatMap((entry) =>
-      write(entry, entry.person.id === person.id || left < 2 ? undefined : person.sharedId)));
+    const changes = group.flatMap((entry) =>
+      write(entry, entry.person.id === person.id || left < 2 ? undefined : person.sharedId));
+    // Otherwise devices would suggest at once to connect them again.
+    const answers = group.filter((entry) => entry.person.id !== person.id).slice(0, 100 - changes.length)
+      .map((entry) => ["upsert", differentRow(person, entry.person), "Replace"]);
+    await submit([...changes, ...answers]);
+  });
+
+  /** Remembers that two people are not the same human. */
+  const different = (albumId, personId, target) => retryConflict(async () => {
+    const other = await chosen(target);
+    const person = (await readPeople(table, albumId)).live(personId);
+    if (!person) throw missingPerson();
+    // Changing both people makes sure that neither is being removed at this moment.
+    await submit([person, other].map(({ rowKey, etag }) => ["update", { partitionKey, rowKey }, "Merge", { etag }])
+      .concat([["upsert", differentRow(person, other), "Replace"]]));
   });
 
   /** What the caller can see of a human: their person in each album they can open, with the photos on show. */
@@ -153,14 +202,9 @@ function connections(identity, { table, liveAlbum, memberFor, guard }) {
     };
   }
 
-  /**
-   * People of other albums whom the caller may connect with somebody in this one: with `personId`, or with whoever
-   * gets tagged. Only those with photos on show are listed, since others are of no interest to Contributors.
-   */
-  async function offers(albumId, personId) {
+  /** Everybody in the gallery, grouped by human, and whether the caller may change every album that a human is in. */
+  async function readHumans() {
     const rows = await collect(listRows(table, withPrefix("n!")));
-    const local = (await readPeople(table, albumId));
-    if (personId && !local.live(personId)) throw missingPerson();
     const populated = new Set(rows.filter(({ name }) => name).map((row) => row.albumId));
     const entries = new Map();
     await inGroups((await candidates(identity, undefined, { table, liveAlbum })).filter(({ album }) => populated.has(album.id)), 20,
@@ -171,12 +215,53 @@ function connections(identity, { table, liveAlbum, memberFor, guard }) {
     const groups = Map.groupBy(rows.filter(isLive), ({ id, sharedId }) => sharedId || id);
     const groupFor = (person) => groups.get(person.sharedId || person.id) ?? [person];
     const isOpen = (group) => group.every((person) => mayChange(entries.get(person.albumId) ?? {}));
+    return { rows, entries, groups, groupFor, isOpen };
+  }
+
+  /** The people of these albums by ID, with their photos on show. */
+  const describeAll = async (albumIds, entries) => new Map((await inGroups([...new Set(albumIds)], 5, async (id) =>
+    (await describePeople(table, id, entries.get(id).member)).map((person) => [person.id, person]))).flat());
+
+  /**
+   * Every human whom the caller may connect with others, so that their device can compare them. `albumIds` are
+   * all albums a human is in, because two people of one album cannot be connected. `different` has the pairs
+   * that somebody answered with no, as positions in the list.
+   */
+  async function list() {
+    const answers = await readDifferent(table);
+    const { rows, entries, groups, groupFor, isOpen } = await readHumans();
+    const open = [...groups.values()].filter(isOpen);
+    const described = await describeAll(open.flat().map((person) => person.albumId), entries);
+    const listed = open.map((group) => ({ group, item: {
+      albumIds: group.map((person) => person.albumId).sort(),
+      people: group.filter(({ id }) => described.get(id)?.photoCount).map(({ albumId, id }) => {
+        const { photoIds: _, ...person } = described.get(id);
+        return { albumId, albumTitle: entries.get(albumId).album.title, ...person };
+      }).sort((a, b) => a.albumTitle.localeCompare(b.albumTitle) || a.albumId.localeCompare(b.albumId)),
+    } })).filter(({ item }) => item.people.length);
+    const positions = new Map(listed.map(({ group }, index) => [group, index]));
+    const people = peopleIndex(rows);
+    const positionOf = (id) => { const person = people.live(id); return person && positions.get(groupFor(person)); };
+    const pairs = new Map();
+    for (const { personA, personB } of answers) {
+      const [a, b] = [positionOf(personA), positionOf(personB)];
+      if (a !== undefined && b !== undefined && a !== b) pairs.set(`${Math.min(a, b)} ${Math.max(a, b)}`, [Math.min(a, b), Math.max(a, b)]);
+    }
+    return { items: listed.map(({ item }) => item), different: [...pairs.values()] };
+  }
+
+  /**
+   * People of other albums whom the caller may connect with somebody in this one: with `personId`, or with whoever
+   * gets tagged. Only those with photos on show are listed, since others are of no interest to Contributors.
+   */
+  async function offers(albumId, personId) {
+    const { entries, groups, groupFor, isOpen } = await readHumans();
+    const local = await readPeople(table, albumId);
+    if (personId && !local.live(personId)) throw missingPerson();
     const own = personId && groupFor(local.live(personId));
     if (own && !isOpen(own)) return [];
     const wanted = [...groups.values()].filter((group) => isOpen(group) && (own ? group !== own : !group.some((person) => person.albumId === albumId)));
-    const sources = new Set(wanted.flat().map((person) => person.albumId).filter((id) => id !== albumId));
-    const described = new Map((await inGroups([...sources], 5, async (id) =>
-      (await describePeople(table, id, entries.get(id).member)).map((person) => [person.id, person]))).flat());
+    const described = await describeAll(wanted.flat().map((person) => person.albumId).filter((id) => id !== albumId), entries);
     return wanted.flatMap((group) => {
       const names = new Map();
       for (const person of group) {
@@ -199,7 +284,7 @@ function connections(identity, { table, liveAlbum, memberFor, guard }) {
     }).sort((a, b) => a.name.localeCompare(b.name) || a.albums[0].localeCompare(b.albums[0]));
   }
 
-  return { describe, groupOf, join, joinGroups, offers, resolve, separate, submit };
+  return { chosen, describe, different, groupOf, join, joinGroups, list, offers, resolve, separate, submit };
 }
 
 /** A person of another album, as clients name them. */
@@ -211,14 +296,17 @@ function joinInput(input, albumId) {
   return { albumId: input.albumId, personId: input.personId };
 }
 
-/** Lists the people of other albums that the caller may connect with somebody in this album. */
+/** Lists the people of other albums that the caller may connect with somebody in this album; without an album, everybody they may connect. */
 async function peopleRoute(request, identity, { access, ...services }) {
   const { albumId } = request.params;
   if (request.method !== "GET") throw new ApiError(405, "This method or route is not supported.");
+  if (!albumId) return connections(identity, services).list();
   await access(albumId, identity, allowed);
   const person = new URL(request.url).searchParams.get("person") || undefined;
   if (person && !isUuid(person)) throw new ApiError(400, "Invalid record ID.");
   return { items: await connections(identity, services).offers(albumId, person) };
 }
 
-module.exports = { connections, joinInput, peopleRoute };
+const readDifferent = (table) => collect(listRows(table, withPrefix(differentPrefix)));
+
+module.exports = { connections, differentFilter, forgetDifferent, joinInput, mayChange, peopleRoute, readDifferent, sweepDifferent };

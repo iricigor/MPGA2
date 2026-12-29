@@ -1,0 +1,245 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite";
+
+let server: ViteDevServer;
+let origin: string;
+
+test.beforeAll(async () => {
+  server = await createServer({
+    configFile: false,
+    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""' },
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls!.local[0]).origin;
+});
+test.afterAll(() => server.close());
+
+/** The page's own styles, which the sizes below depend on. */
+const styles = readFileSync(new URL("../index.html", import.meta.url), "utf8").match(/<style>.*?<\/style>/s)![0];
+
+const signedIn = (user: string) => `<!DOCTYPE html><html lang="en"><head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <link rel="stylesheet" href="/appearance.css">${styles}</head><body class="gallery-open">
+  <div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div>
+  <script type="module">
+    import { startGallery } from "/src/gallery.ts";
+    import { createApiStore } from "/src/gallery-api.ts";
+    const user = { id: "${user}", name: "${user}", email: "${user}@example.com", role: "Reader" };
+    startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => user.id));
+  </script></body></html>`;
+
+/** One service for every browser and account of a test. Everybody only reads its albums. */
+function newService() {
+  const album = (id: string, title: string, more = {}) => ({ id, title, description: "", location: "", date: "", createdAt: "2024-05-01T10:00:00.000Z",
+    role: "Reader", photoCount: 3, coverPhotoId: "cover", etag: "v1", ...more });
+  return {
+    albums: [
+      album("trip", "Trip", { date: "2023-08", location: "Alps" }),
+      album("garden", "Garden", { date: "2022-05", photoCount: 1 }),
+      album("bare", "An album with quite a long title and Donaudampfschifffahrtsgesellschaftskapitänsmützen", { createdAt: undefined, photoCount: 0, coverPhotoId: null }),
+    ],
+    choices: {} as Record<string, string | null>,
+    calls: [] as string[],
+    /** Whether the album list comes without the choice, and whether requests for the choice fail. */
+    unread: false,
+    failing: false,
+    old: false,
+    brokenCovers: false,
+  };
+}
+
+async function signIn(browser: Browser, service: ReturnType<typeof newService>, user = "bob", options = {}): Promise<Page> {
+  const context = await browser.newContext(options);
+  const visible = (id?: string | null) => service.albums.find((album) => album.id === id);
+  await context.route((url) => url.origin === origin && (url.pathname === "/" || url.pathname.startsWith("/albums/")),
+    (route) => route.fulfill({ contentType: "text/html", body: signedIn(user) }));
+  await context.route("**/api/featured", (route) => {
+    const request = route.request();
+    const account = request.headers().authorization.slice("Bearer ".length);
+    service.calls.push([request.method(), account, request.postDataJSON()?.albumId].filter(Boolean).join(" "));
+    if (service.failing) return route.fulfill({ status: 503, json: { error: "The gallery is not available right now." } });
+    if (request.method() !== "GET") service.choices[account] = request.method() === "PUT" ? request.postDataJSON().albumId : null;
+    if (request.method() === "DELETE") return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { albumId: visible(service.choices[account])?.id ?? null } });
+  });
+  await context.route("**/api/albums**", (route) => {
+    const account = route.request().headers().authorization.slice("Bearer ".length);
+    const path = new URL(route.request().url()).pathname.slice("/api/albums".length);
+    if (!path) {
+      return route.fulfill({ json: { items: service.albums, cursor: null, canCreate: false,
+        ...(!service.old && { featured: service.unread ? {} : { albumId: visible(service.choices[account])?.id ?? null } }) } });
+    }
+    const [, id, resource] = path.split("/");
+    if (!visible(id)) return route.fulfill({ status: 404, json: { error: "The album does not exist." } });
+    if (!resource) return route.fulfill({ json: visible(id)! });
+    if (path.endsWith("/photos") || path.endsWith("/users")) return route.fulfill({ json: { items: [], cursor: null } });
+    if (service.brokenCovers) return route.fulfill({ status: 404, json: { error: "The photo does not exist." } });
+    return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await context.route("https://test.blob.core.windows.net/**", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("../public/favicon-16.png", import.meta.url)) }));
+  const page = await context.newPage();
+  await page.goto(origin);
+  await expect(page.locator(".albums-toolbar")).toBeVisible();
+  return page;
+}
+
+const banner = (page: Page) => page.getByRole("region", { name: "Featured album" });
+const row = (page: Page, title: string) => page.locator(".album-results li").filter({ hasText: title });
+const titles = (page: Page) => page.locator(".album-results .album-title").allTextContents();
+
+test("a reader features, replaces and removes one album, and it follows the account to other browsers", async ({ browser }) => {
+  const service = newService();
+  const page = await signIn(browser, service);
+  await expect(banner(page)).toHaveCount(0);
+  const order = await titles(page);
+
+  // The action follows the album in the tab order.
+  await row(page, "Trip").locator(".album-row").focus();
+  await page.keyboard.press("Tab");
+  const pin = row(page, "Trip").getByRole("button", { name: "Feature album" });
+  await expect(pin).toBeFocused();
+  await expect(pin).toHaveAccessibleDescription("Trip");
+  await page.keyboard.press("Enter");
+  await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+  await expect(banner(page)).toContainText("August 2023 · Alps · 3 photos");
+  await expect(banner(page).locator("img")).toHaveJSProperty("complete", true);
+  await expect(row(page, "Trip").getByRole("button", { name: "Remove from featured" })).toBeFocused();
+  expect(await titles(page)).toEqual(order);
+  await page.reload();
+  await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+
+  const [other, stranger] = [await signIn(browser, service), await signIn(browser, service, "eve")];
+  await expect(banner(other).getByRole("heading", { name: "Trip" })).toBeVisible();
+  await expect(banner(stranger)).toHaveCount(0);
+  await other.locator(".albums-toolbar").getByRole("radio", { name: "Grid" }).check();
+  await row(other, "Garden").locator(".album-tile").click();
+  await other.getByRole("button", { name: "Feature album" }).click();
+  await expect(other.getByText("“Garden” is now featured at the top of All albums. Only you see this.")).toBeVisible();
+  await expect(other.getByRole("button", { name: "Remove from featured" })).toBeVisible();
+
+  // The first browser learns of it when the page is opened again.
+  await banner(page).getByRole("button", { name: "Open album" }).click();
+  await expect(page).toHaveURL(`${origin}/albums/trip`);
+  await page.goBack();
+  await expect(banner(page).getByRole("heading")).toHaveText("Garden");
+  await banner(page).getByRole("button", { name: "Remove from featured" }).press("Enter");
+  await expect(banner(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByText("“Garden” is no longer featured. The album itself did not change.")).toBeVisible();
+  await other.goto(origin);
+  await expect(other.locator(".album-results")).toBeVisible();
+  await expect(banner(other)).toHaveCount(0);
+  expect(service.calls).toEqual(["PUT bob trip", "PUT bob garden", "DELETE bob"]);
+});
+
+test("a featured album that was lost shows nothing of itself, and returns with the access", async ({ browser }) => {
+  const service = newService();
+  service.choices.bob = "garden";
+  const page = await signIn(browser, service);
+  await expect(banner(page).getByRole("heading", { name: "Garden" })).toBeVisible();
+  const [garden] = service.albums.splice(1, 1);
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.reload();
+  await expect(row(page, "Trip")).toBeVisible();
+  await expect(banner(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Garden");
+  expect(requests.filter((url) => url.includes("garden"))).toEqual([]);
+  service.albums.push(garden);
+  await page.reload();
+  await expect(banner(page).getByRole("heading", { name: "Garden" })).toBeVisible();
+});
+
+test("a choice that cannot be read or saved is reported, can be retried and leaves the albums usable", async ({ browser }) => {
+  const service = Object.assign(newService(), { unread: true, failing: true });
+  service.choices.bob = "trip";
+  const page = await signIn(browser, service);
+  await expect(banner(page)).toContainText("Your featured album could not be loaded. The albums below are not affected.");
+  await expect(page.locator(".album-results li")).toHaveCount(3);
+  const retry = banner(page).getByRole("button", { name: "Try again" });
+  await retry.press("Enter");
+  await expect(page.getByText("The gallery is not available right now.")).toBeVisible();
+  await expect(retry).toBeFocused();
+  service.failing = false;
+  await retry.press("Enter");
+  await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+  await expect(banner(page).getByRole("button", { name: "Open album" })).toBeFocused();
+  await expect(row(page, "Trip").getByRole("button", { name: "Remove from featured" })).toBeVisible();
+
+  service.failing = true;
+  await row(page, "Garden").getByRole("button", { name: "Feature album" }).click();
+  await expect(page.getByText("Your featured album was not changed. The gallery is not available right now.")).toBeVisible();
+  await banner(page).getByRole("button", { name: "Remove from featured" }).click();
+  await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+  service.failing = false;
+  await row(page, "Garden").getByRole("button", { name: "Feature album" }).click();
+  await expect(banner(page).getByRole("heading", { name: "Garden" })).toBeVisible();
+});
+
+test("on a phone the banner holds a long title, and a missing cover, date or photo is not made up", async ({ browser }) => {
+  const service = newService();
+  service.choices.bob = "bare";
+  const page = await signIn(browser, service, "bob", { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
+  await expect(banner(page).locator(".featured-facts")).toHaveText("No photos");
+  await expect(banner(page).locator("img")).toHaveCount(0);
+  const inside = await banner(page).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return document.documentElement.scrollWidth <= innerWidth && [...element.querySelectorAll(".featured-banner :is(h2, .featured-facts, button)")].every((part) => {
+      const { left, right, top, bottom } = part.getBoundingClientRect();
+      return left >= box.left && right <= box.right && top >= box.top && bottom <= box.bottom && part.scrollWidth <= part.clientWidth + 1;
+    });
+  });
+  expect(inside).toBe(true);
+  for (const name of ["Open album", "Remove from featured"]) {
+    expect((await banner(page).getByRole("button", { name }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+
+  service.brokenCovers = true;
+  await row(page, "Trip").getByRole("button", { name: "Feature album" }).tap();
+  await expect(banner(page)).toContainText("Cover unavailable");
+  await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+  await banner(page).getByRole("button", { name: "Open album" }).tap();
+  await expect(page).toHaveURL(`${origin}/albums/trip`);
+});
+
+test("an API that does not know featured albums yet leaves them out", async ({ browser }) => {
+  const service = Object.assign(newService(), { old: true });
+  const page = await signIn(browser, service);
+  await expect(page.getByRole("button", { name: "Feature album" })).toHaveCount(0);
+  await expect(banner(page)).toHaveCount(0);
+  await row(page, "Trip").locator(".album-row").click();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Feature album" })).toHaveCount(0);
+});
+
+test("the demo has a featured album of its own, next to On this day and without the gallery service", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/api\/(albums|featured)/.test(request.url())) requests.push(request.url());
+  });
+  const start = async () => {
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    await expect(page.locator(".albums-toolbar")).toBeVisible();
+  };
+  const memories = page.getByRole("region", { name: "On this day" });
+  await start();
+  await expect(memories).toBeVisible();
+  await expect(banner(page)).toHaveCount(0);
+  await row(page, "Sprite Fright").getByRole("button", { name: "Feature album" }).click();
+  await expect(banner(page).getByRole("heading", { name: "Sprite Fright" })).toBeVisible();
+  await expect(memories).toBeVisible();
+  await memories.getByRole("button", { name: "Hide" }).click();
+  await expect(banner(page).getByRole("heading", { name: "Sprite Fright" })).toBeVisible();
+  const [toolbar, box] = [await page.locator(".albums-toolbar").boundingBox(), await banner(page).boundingBox()];
+  expect(toolbar!.y - box!.y - box!.height).toBeGreaterThan(20);
+  await start();
+  await expect(banner(page)).toHaveCount(0);
+  expect(requests).toEqual([]);
+});

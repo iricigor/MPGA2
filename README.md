@@ -64,7 +64,7 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity, invitations, reactions, comments, captions, favorites,
+access" page, links, album activity, invitations, reactions, comments, captions, favorites, the featured album,
 tagged people, face recognition, the slideshow, the search, the map, the calendar, bulk actions, photo editing and the settings in the
 same browser, also without Clerk.
 
@@ -131,9 +131,11 @@ not edit your account or change any role.
 - **Sidebar:** all albums, a timeline of years and months, and your albums. It
   collapses with the menu button. On narrow screens it is a menu that opens over
   the page.
-- **Albums** has three views: **List**, **Grid** and **Timeline**, which groups albums
-  by month. Sorting applies to all of them. Albums that others have not
-  shared with you are listed below by title only.
+- **All albums** starts with how many albums and photos you can open. It has three views:
+  **List**, **Grid** and **Timeline**, which groups albums by month along a line, with a
+  circle at each month and larger numbers where a new year starts. Albums without a date
+  follow after the line. Sorting applies to all views. Albums that others have not shared
+  with you are listed below by title only and are not part of these numbers.
 - **Search** looks for photos in all your albums, or in one. It opens from the sidebar, the
   album list, and **Search this album** in an album. Every word you type must be in the
   album title or in the photo's file name, caption, tags or camera model. Letter case and
@@ -160,6 +162,12 @@ not edit your account or change any role.
   or given to the album. On 28 February of a year without a 29th it also shows photos from
   29 February. It is absent when there are none. **Hide** removes it in this browser, and
   [**Settings**](#settings) brings it back.
+- **Featured album** puts one album of your choice in a wide banner at the top of **All albums**.
+  Choose **Feature album**, the pin on a card or beside a row, or the button on the album's own
+  page. Featuring another album replaces it, and **Remove from featured** takes it away. Every
+  member can do this, including Readers. Only you see it, it follows your account to other
+  browsers, and the album also stays in its usual place below. The banner disappears when you
+  lose access to the album, and returns with it. The Android app does not show it.
 - **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
@@ -208,7 +216,10 @@ not edit your account or change any role.
   not connected to any account or member. A person without any tag left disappears.
 - **The same person in several albums** can be connected with **Connect with another album** on
   the page of the person, or while tagging, by choosing a suggestion such as "Igor, also in A1".
-  Typing the same name does not connect anybody. You need to be a Contributor or an Admin in
+  Typing the same name does not connect anybody. The **Faces** page also asks, for example
+  **Is this the same Anna?**, when faces of two albums look similar or two people have the same
+  name. **Yes** connects them, **No** is remembered for everybody, and **Later** asks again
+  another time. You need to be a Contributor or an Admin in
   every connected album. The page then shows the photos from all connected albums that you can
   open, by year, under the name used on most of them. Each album keeps its own name.
   Everybody sees only what is in their own albums, and nothing hints at others. **Not the same
@@ -224,7 +235,9 @@ not edit your account or change any role.
   **Faces** then shows similar faces together, so that one name tags all of them, and marks
   every guess with a question mark, as in **Mira?**. Confirm it, reject it or give another
   name, for a group or for one face; a rejected guess does not come back, and names that
-  people gave are never replaced. Admins and Contributors do this in
+  people gave are never replaced. A guess can also come from another of your albums, which it
+  names; confirming it connects the two people. Your device compares only albums that use face
+  recognition and where you are a Contributor or an Admin. Admins and Contributors do this in
   all photos. Readers see only confirmed names. Turning it off deletes all face data of the album and
   keeps the names. Without a suitable browser or phone, tagging by hand works as before.
 - **Favorites** are photos you marked with the star in the photo viewer. They are private,
@@ -290,8 +303,12 @@ not edit your account or change any role.
 - **Several albums at once:** Admins of more than one album can use **Add to several albums…**
   in **People** to give one person the same role in some or all of them. The gallery asks for
   confirmation, then shows what happened in each album and can retry the ones that failed.
-  Where the person already has access, nothing changes, including the role. Albums created
-  later are not included.
+  Albums created later are not included.
+- **Inviting somebody again:** a person who is already in the album gets the newly chosen role,
+  even if it is lower, and stays in the list once. This works the same with **Give access** and
+  with **Add to several albums…**. The gallery shows the current and the new role and asks before
+  it changes anything, and **Activity** lists a changed role, not a new member. An empty name
+  keeps the known one. Nobody can change their own role this way.
 - **Who has access:** this page in the sidebar lists everybody in the albums where you are
   Contributor or Admin, each person once, with their albums and roles. People are matched by
   email address. You can filter by name or email, album, role and unused invitations, and open
@@ -327,8 +344,8 @@ The page also opens while the gallery service cannot be reached.
 
 | Group | Choices |
 |---|---|
-| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet |
-| Dates and greeting | Date format; greeting |
+| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet; background effects: on (default) or off |
+| Dates | Date format |
 | Photos | On this day; who uploaded a photo |
 | Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
 | About Galleb | The version of the website that is running |
@@ -337,6 +354,13 @@ The accent color sets the whole palette of the gallery: page, sidebar, cards, bo
 buttons and what is selected. Every color has its own light and dark palette. The palettes are
 the tokens at the top of `src/gallery.css`, built from the two hues that each accent sets in
 `src/look.css`.
+
+**Background effects** are broad, soft pools of light and a few pale, blurred lights behind the
+gallery, in the colors of the accent. They stand still. Turning them off leaves a plain background
+in the same colors, also behind an open album, which otherwise has a blurred imprint of its cover.
+Devices set to more contrast, less transparency or forced colors never show them. How bright they
+can be is limited by the contrast of the text over them, which `tests/settings.spec.ts` measures
+for every accent and theme.
 
 Headings use Playfair Display and all other text Manrope. Both are under the SIL Open Font
 License 1.1 and are served by Galleb itself, not by a font service. Their licences are in
@@ -353,11 +377,13 @@ options, and permission to load the map.
 - **Date format** offers **dd.mm.yyyy** (the default, such as 28.12.2026), **yyyy-mm-dd** and
   **Browser language**. It changes only how full dates are shown, never what is stored. Dates
   known only by month or year keep that precision, such as "December 2026".
-- **Greeting** is the short line above the **Albums** heading. **Surprise me** (the default)
-  picks "Hello" or "Welcome back" at random, and from 5:00 to 12:00 local time also "Good
-  morning". It is picked once per visit and stays while you move around the gallery. A new one is
-  picked when you reload the page, change the choice, or the morning ends while "Good morning" is
-  shown. You can also always have **Hello** or **Welcome back**, or turn it **Off**.
+
+The greeting above the **All albums** heading is not a setting. Galleb picks "Hello" or "Welcome
+back" at random, and from 5:00 to 12:00 local time also "Good morning", and adds the first name
+from your profile, such as "Hello Igor!". Without a first name it is just "Hello!"; your email
+address is never used instead. It is picked once per visit and stays while you move around the
+gallery. A new one is picked when you reload the page, or when the morning ends while "Good
+morning" is shown. A greeting chosen in Settings before, also **Off**, no longer has any effect.
 
 #### Running version
 
@@ -479,7 +505,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened.
+- It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened. No album is featured until you choose one, and that choice is also only kept in memory.
 - A fourth album, **Sprite Fright**, is for trying [face recognition](#face-recognition). Its pictures are from the animated film of that name by Blender Studio, licensed under CC BY 4.0, so they show no real person. The demo really scans them on your device with the same recognition files, and keeps the results in memory.
 - Its map loads the same map pictures from OpenStreetMap, after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
@@ -712,8 +738,10 @@ ID is returned to clients; email hashes/partition keys stay server-side.
 Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
+`h!{account hash}`, again with a hash of its own, holds the album that a person features.
 People tagged in an album are `n!{albumId}!{personId}`, with the same `sharedId` for the same
-human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. [Face recognition](#face-recognition) uses `d!!{albumId}`,
+human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. `x!{personId}!{personId}`,
+with the smaller ID first, says that two people of different albums are not the same. [Face recognition](#face-recognition) uses `d!!{albumId}`,
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
 `l!{albumId}!photos` is the list of dates and places that the
 [map and the calendar](#overview-of-dates-and-places) read.
@@ -738,6 +766,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/photos/{photoId}/edit` | PUT `{version,edit}` to edit; `edit: null` reverts to the original |
 | `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
 | `/api/favorites` | GET your own favorites in all albums, paginated |
+| `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
@@ -755,6 +784,8 @@ The standalone API exposes:
 | `/api/albums/{albumId}/faces/{personId}/merge` | POST `{into}` to merge two people (Admin or Contributor) |
 | `/api/albums/{albumId}/faces/{personId}/join` | POST `{albumId,personId}` of the same human in another album (Contributor in every connected album) |
 | `/api/albums/{albumId}/faces/{personId}/separate` | POST to separate the person from other albums (the same right) |
+| `/api/albums/{albumId}/faces/{personId}/different` | POST `{albumId,personId}` to remember that the two are not the same human (the same right) |
+| `/api/people` | GET everybody whom you may connect with others, from all albums, and who is known to be different |
 | `/api/albums/{albumId}/faces/{personId}/correct` | POST `{photoIds,to}` for up to 50 photos, where `to` is `{name,join}` or absent to remove the person (Admin or Contributor) |
 | `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId,join}` |
 | `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area,join}`; DELETE |
@@ -762,7 +793,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet |
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
 | `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
-| `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces}` to say who they are not |
+| `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces,albumId}` to say who they are not, where `albumId` is that of a person in another album |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST `{email,role,name}` to add, where `name` is optional |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -911,6 +942,13 @@ writes its row in the same transaction, unchanged, so that a photo being deleted
 leave a favorite behind. Permanent deletion of a photo or album removes the favorites of
 everybody, and the hourly timer finishes interrupted cleanup.
 
+The album a person features works in the same way. The first page of albums returns
+`featured: {albumId}`, with `null` for none, or `featured: {}` if only that could not be read;
+clients then offer to retry with GET `/api/featured`, and clients that receive no `featured`
+hide the feature. An album that is gone, or that the person may no longer open, is given as
+`null`, never by its ID. PUT needs a membership in any role. Deleting an album removes it from
+everybody who featured it, and removing a member leaves that person's row, unseen.
+
 `/api/search` takes `q`, `album`, `from`, `to`, `uploader` (the public `id`), `person` (the `id`
 of somebody [tagged](#browsing-albums-and-photos) in one of the albums), `tag`, `camera`,
 `location=1`, `favorite=1` and `zone`, the time zone for dates that come from a timestamp. All
@@ -984,8 +1022,9 @@ cleanup. A write that meets a deletion is taken back and answers 404.
 
 Members can read who is tagged in an album's ready photos. Admins and
 Contributors write tags in every photo and merge people; renaming and deleting people is for Admins.
-Albums return `faces`, `{nameLength,connect}`, for members; clients that do not receive it hide
-everything about it. `connect` says that the service knows these rights and people in several albums. Nothing
+Albums return `faces`, `{nameLength,connect,compare}`, for members; clients that do not receive it hide
+everything about it. `connect` says that the service knows these rights and people in several albums, and
+`compare` that it has the routes for suggesting them. Nothing
 about people is on the photo row. The people routes return `{id,name,photoCount,face}`, where
 `face` is `{photoId,area}` with the largest box of the person, for clients to cut the face out
 of the thumbnail or preview they may see anyway. The tag routes return
@@ -1019,6 +1058,13 @@ two people of one album, the answer is 409 with `code: "connect_conflict"`. Merg
 connections of both people. `join`, `{albumId,personId}`, does the same while tagging or correcting:
 the tag goes to whoever is connected with that person in this album, or else to the given name, who
 is then connected. A name without `join` never connects.
+
+`/api/people` is for suggesting such connections, and returns `{items,different}`. An item is a human,
+`{albumIds,people}`, where `people` are `{albumId,albumTitle,id,name,photoCount,face}`. It lists only
+humans all of whose albums the caller may change, so it leaves out somebody who is connected to
+another album without saying so. `different` has pairs of positions in `items` who are not the same,
+as somebody said with `different` or by separating them. These answers follow a merge, are deleted
+with either person or album, and do not prevent a later `join`.
 
 `connected` is `{name,photoCount,face,people}` for the human as the caller may see them: `people` has
 an entry with `albumId`, `albumTitle`, `photoIds` and `mayChange` for each album the caller is a
@@ -1083,6 +1129,13 @@ Before a scan, each device also calculates one known face. The website finds fac
 describes them with WebGPU where that is available, otherwise on the CPU as well, in one thread.
 `src/recognition/match.ts` and `FaceMatching.kt` compare faces: a suggestion needs a similarity of 0.42
 to the average of the named faces of a person, a group of unnamed faces more than 0.5.
+`src/recognition/across.ts` and `AcrossAlbums.kt` do the same between albums, for the caller's albums
+where recognition is on with the same version, and need 0.5: all albums together have more people, so
+more strangers look alike. Measured with 5,749 people of the public
+[LFW](https://en.wikipedia.org/wiki/Labeled_Faces_in_the_Wild) pictures, two people known by 3 faces
+each were recognized as the same in 99.9 of 100 cases, and somebody was mistaken for one of 200 others in
+at most 1 of 100, instead of up to 8 with 0.42. People whose faces cannot be compared are suggested
+by the same name. Nothing of this is sent to the API before the user answers.
 
 To change a model or a step, change it on both platforms together with the version in
 `api/recognition.js`, `src/recognition/models.ts`, `FaceModels.kt` and
@@ -1149,19 +1202,25 @@ the name of the account when none was given. Activity calls people without a nam
 because it never shows an email address. Adding someone to several albums is one request per
 album; there is no permission beyond the single album.
 
+Adding an email address that is already a member updates that membership: the new role applies,
+and a new name replaces the known one unless it is empty. The response then also has
+`previousRole`, which equals `role` if only the name changed; it is missing for a new member.
+Older apps ignore it and report the person as added. Only a changed role is recorded, as
+`member-role`. Adding your own membership again returns 400.
+
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches, reactions, comments, favorites, tagged
-people, face data, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
+all members at once. Its photos, files, batches, reactions, comments, favorites, featured
+choices, tagged people, face data, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
 Every album/membership mutation updates the album's revision using its current
 ETag in the same Table transaction. This guards authorization against concurrent
 demotion/removal. Album PATCH/DELETE and membership PATCH/DELETE require the record's
-ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409
-(`already_member`) and leave the existing membership and role as they are.
+ETag in `If-Match` (428 if missing, 412 if stale). Adding a member who
+already has the same role and name returns 409 (`already_member`) and changes nothing.
 Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and
 future ingestion tools must also honor the album guard when editing memberships.
@@ -1257,7 +1316,7 @@ For local API development, install Node.js 22 and
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
 Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
-origin and proxies only `/api/health`, `/api/albums`, `/api/favorites`, `/api/search` and `/api/overview` routes to
+origin and proxies only `/api/health`, `/api/albums`, `/api/favorites`, `/api/featured`, `/api/search` and `/api/overview` routes to
 `http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
@@ -1302,7 +1361,8 @@ pending file cleanup separately from removal from the gallery. **Details** has t
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
 for exact copies before they are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
-one person can be added to several albums at once there too. **Who has access** is in the menu.
+one person can be added to several albums at once there too, and inviting somebody again changes
+their role after a question. **Who has access** is in the menu.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
 there too and open in a dialog for editing. **Edit photo** in the **More** menu of a photo has
@@ -1313,7 +1373,7 @@ website: draw the box with a finger, mouse or stylus, or choose **Add a box** an
 a keyboard or TalkBack's actions. While you tag, one finger draws, two fingers enlarge the
 photo, and the arrows next to **Done** lead to other photos. The same person can be connected
 across albums as on the website; touch and hold a photo of a person, or choose **Select**, to say
-that it shows somebody else. **Face recognition** works as on the
+that it shows somebody else. The **Faces** tab asks the same questions about people of other albums. **Face recognition** works as on the
 website, with the same models and results. A scan goes on in the background, with its progress in a
 notification that can pause or cancel it. The app downloads the models, about 39 MB, from the website
 when a scan starts. The star is in the photo viewer
@@ -1338,7 +1398,9 @@ with **Like this phone** as the third date format and examples as the names of t
 apart from any newer version that is available. The cover in the page background and the stacked
 album covers are only on the website.
 The menu button opens the same albums and timeline as the website's sidebar, with
-**Settings**, **Your profile** and **Log out** below. Albums have the same three views, albums show
+**Settings**, **Your profile** and **Log out** below. Albums have the same three views. In **Timeline**, a line runs
+along the albums with a circle at each month, larger and in the accent color where another year begins;
+albums without a date are not on the line. Albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
 Touching the screen brings the buttons back; Back leaves full screen first. Unlike the

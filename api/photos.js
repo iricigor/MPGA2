@@ -163,6 +163,8 @@ const withPrefix = (prefix) => `RowKey ge '${prefix}' and RowKey lt '${prefix}~'
 
 /** Everybody's favorites have keys of this form; see favorites.js. */
 const favorites = withPrefix("f!");
+/** The album each person chose for the top; see featured.js. */
+const featuredAlbums = withPrefix("h!");
 
 async function removeRows(table, filter, onRemoved = () => {}) {
   const rows = listRows(table, filter);
@@ -264,9 +266,13 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   await each(withPrefix(batchKey(marker.id, "")), remove);
   // After the photos, because marking one needs its row.
   await each(`${favorites} and albumId eq '${marker.id}'`, remove);
+  // Whoever chooses another album meanwhile keeps that choice.
+  await each(`${featuredAlbums} and albumId eq '${marker.id}'`, (row) =>
+    remove(row).catch((error) => { if (!isStatus(error, 412)) throw error; }));
   // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
   for (const prefix of ["r", "c", "t", "n", "l"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
+  await each(require("./connections").differentFilter("album", marker.id), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
   await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;

@@ -85,6 +85,9 @@ export function createRecognitionState(recognition: FaceRecognition) {
       return name === undefined ? undefined : { id, name };
     },
 
+    /** The names of everybody in the album. */
+    names: (): readonly string[] => [...known?.names.values() ?? []],
+
     named(faces: readonly FaceKey[], person: PersonName): void {
       changes++;
       known?.names.set(person.id, person.name);

@@ -2,7 +2,6 @@ import type { BuildIdentity } from "./build-identity";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { segmented } from "./forms";
-import { greetingChoice } from "./greetings";
 import { onThisDaySettings } from "./on-this-day";
 import { dateFormat, formatDate, formatMoment, localDay } from "./photo-dates";
 import { preference } from "./preferences";
@@ -30,6 +29,23 @@ function accentSettings(): HTMLElement {
   return el("section", { className: "account-section" }, el("h3", {}, "Accent color"), choices);
 }
 
+// public/appearance.js turns the effects off before the first paint, and src/look.css has what they are.
+const backgroundEffects = preference("background-effects", ["on", "off"], "on");
+
+function backgroundSettings(): HTMLElement {
+  const isOn = el("input", {
+    type: "checkbox", checked: backgroundEffects.value === "on",
+    onchange: () => {
+      backgroundEffects.value = isOn.checked ? "on" : "off";
+      document.documentElement.dataset.backgroundEffects = backgroundEffects.value;
+    },
+  });
+  return el("section", { className: "account-section" },
+    el("h3", {}, "Background effects"),
+    el("label", { className: "check-field" }, isOn, "Show soft lights behind the gallery"),
+    el("p", { className: "muted" }, "Turning this off also removes the blurred cover behind an open album. Your colors stay the same."));
+}
+
 function dateSettings(): HTMLElement {
   const example = el("p", { className: "muted" });
   example.setAttribute("aria-live", "polite");
@@ -45,13 +61,6 @@ function dateSettings(): HTMLElement {
     }),
     example);
 }
-
-const greetingSettings = () => el("section", { className: "account-section" },
-  el("h3", {}, "Greeting"),
-  segmented("Greeting", [["varied", "Surprise me"], ["hello", "Hello"], ["welcome-back", "Welcome back"], ["off", "Off"]], greetingChoice.value,
-    (next) => { greetingChoice.value = next; }),
-  el("p", { className: "muted" },
-    "Shown above your albums. A surprise is chosen once per visit, and says good morning only in the morning."));
 
 const buildNames = { production: "Production", preview: "Preview", development: "Local development" };
 
@@ -90,8 +99,9 @@ export function settingsView({ appearance, hasOverview, onStorage }: {
     el("p", { className: "muted settings-scope" }, "Every choice here is saved in this browser only."),
     group("Appearance",
       ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
-      accentSettings()),
-    group("Dates and greeting", dateSettings(), greetingSettings()),
+      accentSettings(),
+      backgroundSettings()),
+    group("Dates", dateSettings()),
     group("Photos", ...(hasOverview ? [onThisDaySettings()] : []), uploaderSettings()),
     ...(onStorage ? [group("Storage", storageSettings(), el("section", { className: "account-section" },
       el("p", {}, "See how much space each album uses."),

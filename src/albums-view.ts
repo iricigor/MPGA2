@@ -3,23 +3,30 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
+import type { IconName } from "./icons";
+import { counted } from "./overview-page";
 import { periodJump, showPeriod } from "./period-jump";
 import { albumDate, byPeriod, formatDate } from "./photo-dates";
 import { preference } from "./preferences";
-import type { Album } from "./store";
+import type { Album, Role } from "./store";
 
 const layouts = ["list", "grid", "timeline"] as const;
 const sorts = ["newest", "oldest", "name"] as const;
 
 const joinDetails = (...details: (string | undefined)[]) => details.filter(Boolean).join(" · ");
+const photosIn = (album: Album) => album.photoCount ?? album.photos.length;
 const photoTotal = (album: Album) => {
-  const total = album.photoCount ?? album.photos.length;
+  const total = photosIn(album);
   return total === 0 ? "No\u00a0photos" : `${total}\u00a0photo${total === 1 ? "" : "s"}`;
 };
 
+/** What the picture of an album depends on. The demo shows the first photo until somebody chooses another one. */
+export const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
+  [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
+
 /** Marks an album of several photos as a small pile, and clips its cover while that grows on hover. */
 const pile = (album: Album, cover: HTMLElement) => {
-  const total = album.photoCount ?? album.photos.length;
+  const total = photosIn(album);
   return el("span", { className: `album-pile${total > 2 ? " is-deep" : total > 1 ? " is-pair" : ""}` },
     el("span", { className: "album-frame" }, cover));
 };
@@ -33,15 +40,28 @@ export function albumDateLabel(album: Album): string {
   return best.source === "uploaded" || best.source === "created" ? `Added ${month}` : month;
 }
 
+/** The date, the place and the size of an album, as far as they are known. */
+export const albumFacts = (album: Album) => joinDetails(albumDateLabel(album), album.location, photoTotal(album));
+
 function openButton(album: Album, className: string, onOpen: (id: string) => void, ...children: Child[]): HTMLElement {
   const button = el("button", { type: "button", className, onclick: () => onOpen(album.id) }, ...children);
   button.dataset.albumId = album.id;
   return button;
 }
 
+/** A small round button next to an album, for something other than opening it. */
+function actionButton(album: Album, name: IconName, label: string, onClick: (button: HTMLElement) => void): HTMLElement {
+  const button = el("button", { type: "button", className: `album-action is-${name}`, title: label, onclick: () => onClick(button) }, icon(name));
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-description", album.title);
+  return button;
+}
+
 const albumText = (album: Album, ...details: (string | undefined)[]) => el("span", { className: "album-text" },
   el("span", { className: "album-title" }, album.title, ...activityMark(album)),
   el("span", { className: "album-meta" }, joinDetails(...details)));
+
+const roleMark = (role: Role | null | undefined) => role ? [el("span", { className: "album-role" }, role)] : [];
 
 /** Stands in for the albums. The styles show it only once loading takes noticeably long. */
 export function loadingAlbums(): HTMLElement {
@@ -53,22 +73,35 @@ export function loadingAlbums(): HTMLElement {
 }
 
 /** An album of the signed-in person as one line of a list. */
-export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) => void): HTMLElement =>
+export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) => void, role = album.role): HTMLElement =>
   openButton(album, "album-row", onOpen,
     pile(album, cover),
-    albumText(album, albumDateLabel(album), album.location, photoTotal(album)),
-    ...(album.role ? [el("span", { className: "album-role" }, album.role)] : []),
+    albumText(album, albumFacts(album)),
+    ...roleMark(role),
     icon("next"));
 
+/** Sets the year of a period apart from its month, so the stylesheet can turn it into a landmark. */
+function periodHeading(label: string, year: string): HTMLElement {
+  const at = year ? label.indexOf(year) : -1;
+  return el("h2", { tabIndex: -1 }, ...(at < 0 ? [label]
+    : [label.slice(0, at), el("span", { className: "timeline-year" }, year), label.slice(at + year.length)]));
+}
+
 /** The albums page: one collection shown as a list, a grid or a timeline. */
-export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, onOpen, onCopyLink, onCreate }: {
+export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, cover, featured, onOpen, onCopyLink, onCreate }: {
   albums: () => readonly Album[];
   /** Outlives this page, so a search is still there after visiting an album. */
   state: { query: string };
   /** The search page finds albums too. Only an older service without it needs a search field here. */
   hasSearch: boolean;
   canCreate: boolean;
+  roleOf: (album: Album) => Role | null | undefined;
   cover: (album: Album) => HTMLElement;
+  /** The album at the top of the page. An older service cannot keep this choice. */
+  featured?: {
+    id: () => string | null | undefined;
+    onChoose: (id: string | null, button: HTMLElement) => void;
+  };
   onOpen: (id: string) => void;
   onCopyLink: (id: string) => void;
   onCreate: () => void;
@@ -76,16 +109,14 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
   if (hasSearch) state.query = "";
   const layout = preference("albums-view", layouts, "list");
   const order = preference("albums-sort", sorts, "newest");
+  const summary = el("p", { className: "albums-summary" });
   const results = el("div", { className: "album-results" });
+  const footer = el("footer", { className: "collection-footer" });
   const found = el("p", { className: "visually-hidden" });
   found.setAttribute("aria-live", "polite");
   const jump = el("div", { className: "jump-position" });
   // Covers move between layouts with their loaded image instead of loading again.
   const covers = new Map<string, { album: Album; element: HTMLElement }>();
-
-  /** What the picture depends on. The demo shows the first photo until somebody chooses another one. */
-  const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
-    [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
 
   function coverOf(album: Album): HTMLElement {
     const known = covers.get(album.id);
@@ -95,23 +126,34 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
     return element;
   }
 
-  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen));
-  const tile = (album: Album) => {
-    const copy = el("button", { type: "button", className: "album-action", title: "Copy album link", onclick: () => onCopyLink(album.id) },
-      icon("link"));
-    copy.setAttribute("aria-label", "Copy album link");
-    copy.setAttribute("aria-description", album.title);
-    return el("li", {}, openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
-      albumText(album, albumDateLabel(album), photoTotal(album))), copy);
-  };
+  function featureButton(album: Album): HTMLElement[] {
+    if (!featured) return [];
+    const isFeatured = featured.id() === album.id;
+    const button = actionButton(album, "pin", isFeatured ? "Remove from featured" : "Feature album",
+      (pressed) => featured.onChoose(isFeatured ? null : album.id, pressed));
+    button.classList.toggle("is-featured", isFeatured);
+    return [button];
+  }
+
+  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, roleOf(album)), ...featureButton(album));
+  const tile = (album: Album) => el("li", {},
+    openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
+      albumText(album, albumDateLabel(album), photoTotal(album)), ...roleMark(roleOf(album)),
+      el("span", { className: "album-open" }, icon("arrow"))),
+    actionButton(album, "link", "Copy album link", () => onCopyLink(album.id)), ...featureButton(album));
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
     const periods = byPeriod(shown, albumDate, newestFirst);
     jump.replaceChildren(...periodJump(results, periods));
+    let lastYear = "";
     return periods.map(({ key, label, items }) => {
+      const year = key.slice(0, 4);
       const section = el("section", { className: "timeline-period" },
-        el("h2", { tabIndex: -1 }, label),
+        periodHeading(label, year),
         el("ul", { className: "album-grid" }, ...items.map(tile)));
+      if (!key) section.classList.add("is-undated");
+      else if (year !== lastYear) section.classList.add("is-new-year");
+      lastYear = year;
       section.dataset.period = key;
       return section;
     });
@@ -123,6 +165,7 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
     const matching = all.filter((album) => [album.title, album.location, album.description, albumDateLabel(album),
       formatDate(album.date.slice(0, 7))]
       .some((value) => value.toLocaleLowerCase().includes(query)));
+    const members = all.filter(({ role }) => role !== null);
     const byName = (a: Album, b: Album) => a.title.localeCompare(b.title);
     const mine = matching.filter(({ role }) => role !== null).sort(byName);
     const closed = matching.filter(({ role }) => role === null).sort(byName);
@@ -132,6 +175,11 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
     sortControl.value = sort;
     sortControl.querySelector<HTMLOptionElement>('[value="name"]')!.disabled = inTime;
     jump.replaceChildren();
+    // Without the search field nothing here would act on albums that only show their title.
+    toolbar.hidden = !(hasSearch ? members : all).length;
+    summary.hidden = !members.length;
+    summary.textContent = joinDetails(counted(members.length, "album"),
+      counted(members.reduce((total, album) => total + photosIn(album), 0), "photo"));
 
     const ordered = sort === "name" ? mine : byPeriod(mine, albumDate, sort === "newest").flatMap(({ items }) => items);
     const nodes: Node[] = inTime ? timeline(mine, sort === "newest")
@@ -156,27 +204,50 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
           type: "button", className: "button", onclick: () => { search.value = state.query = ""; refresh(); search.focus(); },
         }, "Clear search")));
     }
-    found.textContent = query && matching.length ? `${matching.length} of ${all.length} albums shown` : "";
-    const focused = results.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.albumId;
+    const partly = query && matching.length ? `${matching.length} of ${all.length} albums shown` : "";
+    found.textContent = partly;
+    footer.hidden = !matching.length;
+    footer.replaceChildren(...(query ? [el("p", {}, partly)] : [
+      el("p", {}, joinDetails(members.length ? counted(members.length, "album") : "",
+        closed.length ? `${closed.length.toLocaleString()} not shared with you` : "")),
+      el("p", {}, "End of collection")]));
+    // The album that has the focus, and which of its buttons.
+    const focused = results.contains(document.activeElement) ? document.activeElement : null;
+    const buttonsOf = (item?: Element | null) => [...item?.querySelectorAll("button") ?? []];
+    const focusedId = focused?.closest("li")?.querySelector<HTMLElement>("[data-album-id]")?.dataset.albumId;
+    const place = buttonsOf(focused?.closest("li")).findIndex((button) => button === focused);
     results.replaceChildren(...nodes);
-    if (focused) results.querySelector<HTMLElement>(`[data-album-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (focusedId) {
+      const item = results.querySelector(`[data-album-id="${CSS.escape(focusedId)}"]`)?.closest("li");
+      buttonsOf(item)[place]?.focus({ preventScroll: true });
+    }
     // An image that was still being authorized when its album was filtered out never loads.
     for (const [id, { element }] of covers) {
       if (!element.isConnected && element.matches("img:not([src])")) covers.delete(id);
     }
   }
 
-  /** Changes the layout, letting covers travel to their new places where the browser can. */
+  /** What is seen moving when the layout changes: a whole card, with the text on it, or the cover of a row. */
+  function nameMoving(): HTMLElement[] {
+    const moving = [...results.querySelectorAll<HTMLElement>(".album-tile, .album-row .album-frame")]
+      .filter((element) => element.getBoundingClientRect().top < window.innerHeight).slice(0, 24);
+    for (const element of moving) {
+      element.style.viewTransitionName = `album-${CSS.escape(element.closest<HTMLElement>("[data-album-id]")!.dataset.albumId!)}`;
+    }
+    return moving;
+  }
+
+  /** Changes the layout, letting albums travel to their new places where the browser can. */
   function change(): void {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reduced && typeof document.startViewTransition === "function") {
-      let named = 0;
-      for (const { album, element } of covers.values()) {
-        element.style.viewTransitionName = element.getBoundingClientRect().top < window.innerHeight && ++named <= 24
-          ? `cover-${CSS.escape(album.id)}` : "";
-      }
-      void document.startViewTransition(refresh).finished.finally(() => {
-        for (const { element } of covers.values()) element.style.viewTransitionName = "";
+      nameMoving();
+      let arrived: HTMLElement[] = [];
+      void document.startViewTransition(() => {
+        refresh();
+        arrived = nameMoving();
+      }).finished.finally(() => {
+        for (const element of arrived) element.style.viewTransitionName = "";
       });
     } else refresh();
   }
@@ -195,11 +266,14 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, cover, o
       layout.value, (next) => { layout.value = next; change(); });
   }
 
-  const toolbar = el("div", { className: "toolbar", hidden: albums().length === 0 },
-    ...(hasSearch ? [] : [field("Search albums", search)]), field("Sort", sortControl), view, jump);
+  const toolbar = el("div", { className: "toolbar albums-toolbar" },
+    el("h2", {}, "Your collection"),
+    ...(hasSearch ? [] : [field("Search albums", search)]), field("Sort", sortControl), jump, view);
   refresh();
   return {
-    nodes: [toolbar, found, results] as const,
+    /** How much the person has here, for the page header. */
+    summary,
+    nodes: [toolbar, found, results, footer] as const,
     refresh,
     /** Opens the timeline at one month. */
     jump(key: string): void {

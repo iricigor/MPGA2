@@ -12,8 +12,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,7 +29,9 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumInvitation
 import online.iric.galleb.gallery.EMAIL
 import online.iric.galleb.gallery.InvitationState
+import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.MemberInput
+import online.iric.galleb.gallery.NamedAlbum
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.ui.theme.palette
 
@@ -67,7 +71,18 @@ fun InviteDialogs(
     val chosen = albums.filter { it.id in chosenIds }
     val input = MemberInput(name.trim(), email.trim(), role)
     if (isConfirming && chosen.isNotEmpty()) {
-        InviteConfirmation(input, chosen, onBack = { isConfirming = false }) {
+        var known by remember { mutableStateOf<Map<String, Member?>?>(null) }
+        LaunchedEffect(Unit) {
+            val found = invitations.current(chosen.map { NamedAlbum(it.id, it.title) }, input.email)
+            // The user may have signed in with another address than the one they were invited with.
+            if (found.values.any { it?.isSelf == true }) {
+                error = R.string.invite_email_own
+                isConfirming = false
+            } else {
+                known = found
+            }
+        }
+        InviteConfirmation(input, chosen, known, onBack = { isConfirming = false }) {
             // A refusal leads back to the form.
             isConfirming = false
             invitations.start(input, chosen.map { AlbumInvitation(it.id, it.title) })
@@ -114,20 +129,39 @@ fun InviteDialogs(
     }
 }
 
+/** @param known what the person is in each album now, or null while that is being checked. */
 @Composable
-private fun InviteConfirmation(input: MemberInput, albums: List<Album>, onBack: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+private fun InviteConfirmation(
+    input: MemberInput,
+    albums: List<Album>,
+    known: Map<String, Member?>?,
+    onBack: () -> Unit,
+    onConfirm: () -> Unit,
+) = AlertDialog(
     onDismissRequest = onBack,
     title = { Text(pluralStringResource(R.plurals.invite_question, albums.size, albums.size)) },
     text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val who = if (input.name.isEmpty()) input.email else stringResource(R.string.invite_name_and_email, input.name, input.email)
             Text(pluralStringResource(R.plurals.invite_who, albums.size, who, input.role.label()))
-            Column { albums.forEach { Text("• ${it.title}") } }
+            albums.forEach { album ->
+                Column {
+                    Text(album.title, fontWeight = FontWeight.SemiBold)
+                    val member = known?.get(album.id)
+                    when {
+                        known == null -> MutedText(stringResource(R.string.invite_checking))
+                        album.id !in known -> MutedText(stringResource(R.string.invite_unchecked))
+                        member == null -> MutedText(stringResource(R.string.invite_new))
+                        member.role == input.role -> MutedText(stringResource(R.string.invite_same, input.role.label()))
+                        else -> Text(stringResource(R.string.invite_changes, member.role.label(), input.role.label()))
+                    }
+                }
+            }
             MutedText(input.role.meaning())
             MutedText(stringResource(R.string.invite_note))
         }
     },
-    confirmButton = { Button(onConfirm) { Text(stringResource(R.string.give_access)) } },
+    confirmButton = { Button(onConfirm, enabled = known != null) { Text(stringResource(R.string.give_access)) } },
     dismissButton = { TextButton(onBack) { Text(stringResource(R.string.invite_back)) } },
 )
 
@@ -153,6 +187,7 @@ private fun InviteProgress(state: InvitationsState, onStop: () -> Unit) = AlertD
 private fun InviteResult(state: InvitationsState, onRetry: () -> Unit, onClose: () -> Unit) {
     val input = state.input
     val added = state.invitations.filter { it.state == InvitationState.Added }
+    val isChanged = state.invitations.any { it.state == InvitationState.Changed }
     val left = state.invitations.count { it.isOpen }
     val isStopped = state.invitations.any { it.state == InvitationState.Waiting }
     AlertDialog(
@@ -163,7 +198,8 @@ private fun InviteResult(state: InvitationsState, onRetry: () -> Unit, onClose: 
                     when {
                         isStopped -> R.string.bulk_stopped
                         left > 0 -> R.string.bulk_incomplete
-                        added.isNotEmpty() -> R.string.invite_done
+                        added.isNotEmpty() -> if (isChanged) R.string.invite_updated else R.string.invite_done
+                        isChanged -> R.string.invite_role_changed
                         else -> R.string.invite_unchanged
                     },
                 ),
@@ -202,7 +238,8 @@ private fun InviteResult(state: InvitationsState, onRetry: () -> Unit, onClose: 
 @Composable
 private fun resultText(invitation: AlbumInvitation, role: Role): String = when (invitation.state) {
     InvitationState.Added -> stringResource(R.string.invite_added, role.label())
-    InvitationState.Known -> stringResource(R.string.invite_known)
+    InvitationState.Changed -> stringResource(R.string.invite_changed, invitation.previousRole?.label().orEmpty(), role.label())
+    InvitationState.Known -> stringResource(R.string.invite_known, role.label())
     InvitationState.Failed -> stringResource(R.string.invite_failed, invitation.problem?.text().orEmpty())
     InvitationState.Waiting -> stringResource(R.string.invite_waiting)
 }

@@ -198,11 +198,16 @@ export class ValidationError extends Error {
   }
 }
 
-/** The person already has access to the album. Nothing was changed. */
+/** The person already has the chosen role in the album. Nothing was changed. */
 export class AlreadyMember extends ValidationError {
-  constructor(message = "This person already has access to this album. Their role was not changed.") {
+  constructor(message = "This person already has this role in this album. Nothing was changed.") {
     super("email", message);
   }
+}
+
+export interface AddedUser extends User {
+  /** For somebody who was a member before: their role until now. It is the same one if only their name is new. */
+  readonly previousRole?: Role;
 }
 
 /** The name of a person, or empty when only the email address is known, which then also stands in for the name. */
@@ -281,6 +286,14 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   loadFavorites?(): Promise<void>;
   /** Whether the service keeps favorites; always true when absent. */
   hasFavorites?(): boolean;
+  /** The album the signed-in person chose for the top of All albums. Undefined when the choice could not be read. */
+  featuredAlbumId(): string | null | undefined;
+  /** Replaces the choice, or removes it. The album itself does not change, and nobody else sees the choice. */
+  featureAlbum(id: string | null): void | Promise<void>;
+  /** Reads the choice again after `load` could not. */
+  loadFeatured?(): Promise<void>;
+  /** Whether the service keeps this choice; always true when absent. */
+  hasFeatured?(): boolean;
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
@@ -302,8 +315,11 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
-  /** An empty name is allowed. Throws AlreadyMember when the person already has access. */
-  addUser(id: string, input: Omit<User, "id">): User | Promise<User>;
+  /**
+   * Gives a person access, or another role when they already have access. An empty name is allowed and keeps the one
+   * that is known. Throws AlreadyMember when nothing would change.
+   */
+  addUser(id: string, input: Omit<User, "id">): AddedUser | Promise<AddedUser>;
   setRole(albumId: string, userId: string, role: Role): void | Promise<void>;
   removeUser(albumId: string, userId: string): void | Promise<void>;
   /** What happened in the album, as last loaded. */
@@ -370,6 +386,7 @@ export function createStore(
   const moved = new Map<string, Place>();
   const uploader: Uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
   const log = createActivityLog(uploader);
+  let featured: string | null = null;
 
   function requireAlbum(id: string): Album {
     const album = albums.find((candidate) => candidate.id === id);
@@ -579,6 +596,7 @@ export function createStore(
     deleteAlbum(albumId: string): Deletion {
       forgetPhotos(requireAlbum(albumId).photos);
       albums = albums.filter(({ id }) => id !== albumId);
+      if (featured === albumId) featured = null;
       forgetBinned((photo) => photo.albumId === albumId);
       log.remove(albumId);
       return { cleanupPending: false };
@@ -632,14 +650,25 @@ export function createStore(
     favorites: (): readonly FavoritePhoto[] => albums.flatMap(({ id, title, photos }) => photos
       .filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: id, albumTitle: title }))),
 
-    addUser(albumId: string, input: Omit<User, "id">): User {
+    featuredAlbumId: (): string | null => featured,
+
+    featureAlbum(id: string | null): void {
+      featured = id && requireAlbum(id).id;
+    },
+
+    addUser(albumId: string, input: Omit<User, "id">): AddedUser {
       const { users } = requireAlbum(albumId);
       const email = checkEmail(input.email);
-      const name = input.name.trim() || email;
-      if (
-        users.some((user) => user.email.toLowerCase() === email.toLowerCase())
-      ) {
-        throw new AlreadyMember();
+      const known = users.find((user) => user.email.toLowerCase() === email.toLowerCase());
+      const name = input.name.trim() || known?.name || email;
+      if (known) {
+        const { role } = input;
+        if (known.id === currentUser.id) throw new ValidationError("email", "You cannot add another membership for yourself.");
+        if (role === known.role && name === known.name) throw new AlreadyMember();
+        const changed = { ...known, name, role };
+        changeAlbum(albumId, { users: users.map((user) => user === known ? changed : user) });
+        if (role !== known.role) log.add(albumId, { type: "member-role", person: personOf(changed), role, previousRole: known.role });
+        return { ...changed, previousRole: known.role };
       }
       const user: User = {
         id: createDemoId(), name, email, role: input.role,

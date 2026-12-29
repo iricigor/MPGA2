@@ -13,8 +13,9 @@
   try {
     const accent = localStorage.getItem("galleb.accent");
     if (["teal", "green", "amber", "rose", "violet"].includes(accent)) root.dataset.accent = accent;
+    if (localStorage.getItem("galleb.background-effects") === "off") root.dataset.backgroundEffects = "off";
   } catch {
-    // The default accent stays.
+    // The default accent and the background effects stay.
   }
   const savePreference = () => {
     try {

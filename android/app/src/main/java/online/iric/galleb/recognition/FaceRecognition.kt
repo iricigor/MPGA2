@@ -72,8 +72,12 @@ interface FaceRecognition {
     /** Gives the faces a name. Names that somebody gave before stay as they are. */
     suspend fun name(albumId: String, name: String, faces: List<FaceKey>): NamingResult
 
-    /** Remembers that the faces are not this person. */
-    suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>): NamingResult
+    /**
+     * Remembers that the faces are not this person.
+     *
+     * @param personAlbumId when the person is in another album.
+     */
+    suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>, personAlbumId: String? = null): NamingResult
 
     companion object {
         /** Somebody else gave the face another name meanwhile. */

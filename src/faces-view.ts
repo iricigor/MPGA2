@@ -2,7 +2,7 @@ import { el } from "./dom";
 import { faceCrop } from "./face-areas";
 import type { FaceArea } from "./face-areas";
 import { samePerson, tidyName } from "./faces";
-import type { ConnectedPerson, NewName, Offer, Person, PersonPhotos } from "./faces";
+import type { ConnectedPerson, NewName, Offer, Person, PersonPhotos, PersonPlace } from "./faces";
 import { field, submitForm } from "./forms";
 import { icon } from "./icons";
 import { ValidationError } from "./store";
@@ -129,18 +129,20 @@ export function fittingOffers(offers: readonly Offer[], typed: string): readonly
 }
 
 /** A field for the name of a person, with suggestions. Only choosing somebody of another album connects the two. */
-export function nameInput({ known, offers, nameLength, suggested = "" }: {
+export function nameInput({ known, offers, nameLength, suggested = "", from }: {
   /** Names of the album, most used first. */
   known: readonly string[];
   offers?: Promise<readonly Offer[]>;
   nameLength: number;
   suggested?: string;
+  /** Who has the suggested name in another album. */
+  from?: PersonPlace;
 }) {
   let others: readonly Offer[] = [];
-  let chosen: Offer | undefined;
+  let chosen: PersonPlace | undefined = from;
   const input = el("input", {
     type: "text", autocomplete: "off", enterKeyHint: "done", maxLength: nameLength, value: suggested,
-    autofocus: !suggested, oninput: () => { chosen = undefined; suggest(); },
+    autofocus: !suggested, oninput: () => { chosen = samePerson(input.value, suggested) ? from : undefined; suggest(); },
   });
   const suggestions = el("div", { className: "tag-suggestions" });
   suggestions.setAttribute("role", "group");

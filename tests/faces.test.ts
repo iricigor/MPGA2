@@ -108,10 +108,31 @@ test("a photo that moves to another album leaves its people behind", async () =>
   assert.deepEqual(await people(), [["Nora", 1]], "coming back does not bring the names back");
 });
 
+test("in the demo, a no between people of two albums is remembered until one of them is gone", async () => {
+  const { store, id, create, tag, photos: [a] } = album("a.png");
+  const other = create("Second");
+  store.addPhotos(other, [{ name: "b.png", url: "blob:b", file: new File([], "b.png") }]);
+  const { person } = (await tag(a, "Anna"))[0];
+  const place = store.album(other)!.photos[0].id;
+  const add = async (request: string) => ({ albumId: other, personId: (await store.faces.addTag(other, place, "mum", null, request))[0].person.id });
+  const mum = await add("one");
+  const asked = async () => {
+    const { humans, different } = await store.faces.everybody();
+    return [humans.map(({ people }) => people.map(({ name }) => name)), different.length];
+  };
+  assert.deepEqual(await asked(), [[["Anna"], ["mum"]], 0]);
+  await store.faces.different(id, person.id, mum);
+  assert.deepEqual(await asked(), [[["Anna"], ["mum"]], 1]);
+  await store.faces.remove(other, mum.personId);
+  assert.deepEqual(await asked(), [[["Anna"]], 0]);
+  await store.faces.join(id, person.id, await add("two"));
+  assert.deepEqual(await asked(), [[["Anna", "mum"]], 0]);
+});
+
 test("the demo starts with fictional people, some of them not tagged yet", async () => {
   const store = createDemoStore(ada);
   const [{ id, photos, faces }] = store.albums();
-  assert.deepEqual(faces, { nameLength: 80, connect: true });
+  assert.deepEqual(faces, { nameLength: 80, connect: true, compare: true });
   assert.deepEqual((await store.faces.people(id)).map(({ name, photoCount, face }) => [name, photoCount, Boolean(face?.area)]),
     [["Luka", 3, true], ["Nora", 3, true], ["Grandma Ida", 1, true]]);
   const tags = await Promise.all(photos.map(async (photo) => [photo.name, (await store.faces.tags(id, photo.id)).map(({ person }) => person.name)]));
@@ -172,6 +193,8 @@ test("people in photos are read and changed through the service, and the album s
     const tags = { items: [{ id: "t1", person: { id: "p 1", name: "Nora" }, area: null }] };
     if (refuse) return Response.json({ error: "“Luka” is already a person in this album.", field: "name", code: "name_taken" }, { status: 409 });
     if (path.startsWith("/albums?") || path === "/albums") return Response.json({ items: [{ ...row, faces: { nameLength: 80 } }], cursor: null, canCreate: false });
+    if (path === "/people") return Response.json({ items: [{ albumIds: ["one"], people: [{ albumId: "one", albumTitle: "Album", ...person }] }], different: [] });
+    if (path.endsWith("/different")) return new Response(null, { status: 204 });
     if (path.endsWith("/faces")) return Response.json({ items: [person] });
     if (path.includes("/face-tags/")) return Response.json(method === "GET" ? tags : { ...tags, album: changed });
     if (path.includes("/people?")) return Response.json({ items: [{ albumId: "two", personId: "p9", name: "Mum", albums: ["Two"], face: null }] });
@@ -213,6 +236,8 @@ test("people in photos are read and changed through the service, and the album s
   const other = { albumId: "two", personId: "p9" };
   await store.faces.join("one", "p 1", { ...other });
   await store.faces.separate("one", "p 1");
+  await store.faces.different("one", "p 1", { ...other });
+  assert.deepEqual((await store.faces.everybody()).humans.map(({ people }) => people[0].name), ["Nora"]);
   await store.faces.addTag("one", "a", "Nora", null, "r3", undefined, other);
   assert.deepEqual(await store.faces.offers("one", "p 1"), [{ ...other, name: "Mum", albums: ["Two"], face: null }]);
   assert.deepEqual(await store.faces.correct("one", "p 1", ["a", "b"], { name: "Mum", join: other }),
@@ -220,6 +245,8 @@ test("people in photos are read and changed through the service, and the album s
   assert.deepEqual(calls, [
     'POST /albums/one/faces/p%201/join {"albumId":"two","personId":"p9"}',
     "POST /albums/one/faces/p%201/separate",
+    'POST /albums/one/faces/p%201/different {"albumId":"two","personId":"p9"}',
+    "GET /people",
     'POST /albums/one/face-tags/a {"name":"Nora","requestId":"r3","join":{"albumId":"two","personId":"p9"}}',
     "GET /albums/one/people?person=p%201",
     'POST /albums/one/faces/p%201/correct {"photoIds":["a","b"],"to":{"name":"Mum","join":{"albumId":"two","personId":"p9"}}}',

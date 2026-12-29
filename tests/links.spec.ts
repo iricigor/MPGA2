@@ -88,7 +88,7 @@ test("albums and photos open from their addresses, and the address follows the g
   await expect(page.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(`${origin}/albums/one`);
   await page.getByRole("button", { name: "← All albums" }).click();
-  await expect(heading(page, "Albums")).toBeFocused();
+  await expect(heading(page, "All albums")).toBeFocused();
   await expect(page).toHaveURL(`${origin}/`);
   await page.locator(".gallery-content").getByRole("button", { name: "Trip" }).click();
   await page.getByAltText("Hill.jpg").click();
@@ -191,7 +191,7 @@ test("the start page explains a link, and demo addresses work until the demo end
   await page.reload();
   await expect(note).toContainText("demo content, which is temporary");
   await page.locator("#demo-login").click();
-  await expect(heading(page, "Albums")).toBeVisible();
+  await expect(heading(page, "All albums")).toBeVisible();
   await page.goBack();
   await expect(heading(page, "Album not found")).toBeVisible();
   await expect(page.locator(".gallery-content")).toContainText("demo content, which is temporary");

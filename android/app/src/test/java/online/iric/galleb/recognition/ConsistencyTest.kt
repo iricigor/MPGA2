@@ -1,6 +1,7 @@
 package online.iric.galleb.recognition
 
 import java.io.File
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.runBlocking
+import online.iric.galleb.gallery.Everybody
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.PersonName
@@ -72,6 +74,42 @@ class ConsistencyTest {
         assertEquals(
             matching.getValue("groups").jsonArray.map { group -> group.jsonArray.map { it.jsonPrimitive.content } },
             groupFaces(others).map { group -> group.map { it.face.id } },
+        )
+    }
+
+    @Test
+    fun `compares the people of several albums like the website`() {
+        val example = sharedJson("matching.json")
+        val data = example.items("photos").flatMap { it.items("faces") }.associateBy { it.text("id") }
+        val across = example.getValue("across").jsonObject
+        fun JsonObject.ids(name: String) = getValue(name).jsonArray.map { it.jsonPrimitive.content }
+        val everybody = Json.decodeFromString<Everybody>(
+            JsonObject(mapOf("items" to across.getValue("humans"), "different" to across.getValue("different"))).toString(),
+        )
+        val result = compareAlbums(
+            albumId = across.text("albumId"),
+            names = across.ids("names"),
+            everybody = everybody,
+            photos = across.getValue("photos").jsonObject.mapValues { (_, photos) ->
+                photos.jsonArray.map { it.jsonObject }.map { photo ->
+                    RecognizedPhoto(photo.text("photoId"), 0, photo.items("faces").map { face ->
+                        val known = data.getValue(face.text("id"))
+                        val person = face["personId"]?.takeIf { it != JsonNull }?.jsonPrimitive?.content
+                        RecognizedFace(face.text("id"), known.area(), FaceData.decode(known.text("data")), person, face.ids("rejected"))
+                    })
+                }
+            },
+            suggested = across.ids("suggested").toSet(),
+            later = across.getValue("later").jsonArray.map { pair -> pair.jsonArray.map { it.jsonPrimitive.content }.toSet() }.toSet(),
+        )
+        val answer = expected.getValue("across").jsonObject
+        assertEquals(
+            answer.items("questions").map { Triple(it.text("own").toInt(), it.text("other").toInt(), it.text("byName").toBoolean()) },
+            result.questions.map { Triple(everybody.humans.indexOf(it.own), everybody.humans.indexOf(it.other), it.byName) },
+        )
+        assertEquals(
+            answer.getValue("suggestions").jsonObject.texts(),
+            result.suggestions.mapValues { everybody.humans.indexOf(it.value).toString() },
         )
     }
 

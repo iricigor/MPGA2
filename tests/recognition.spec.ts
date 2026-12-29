@@ -180,3 +180,107 @@ test("on a phone, a scan can be paused, cancelled and finished later, and the vi
   await panel.getByRole("button", { name: "Add", exact: true }).click();
   await expect(panel.locator(".face-names:visible button")).toHaveText(["Vicky"]);
 });
+
+/** Opens a tab of an album of the demo, also from another album. */
+async function openTab(page: Page, album: string, name: string) {
+  const back = content(page).getByRole("button", { name: "All albums" });
+  if (await back.count()) await back.click();
+  await content(page).getByRole("button", { name: album }).first().click();
+  await tab(page, name).click();
+}
+
+async function scan(page: Page, download = true) {
+  await page.getByRole("button", { name: "Set up face recognition" }).click();
+  await dialog(page).getByRole("button", { name: /turn on/i }).click();
+  await page.getByRole("button", { name: "Scan photos" }).click();
+  if (download) await dialog(page).getByRole("button", { name: /and scan$/ }).click();
+  await complete(page);
+  await notices(page).getByRole("button", { name: "Close" }).click();
+}
+
+test("on a phone, a name in two albums is asked about once, and every answer is kept", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const questions = page.locator(".same-people > li");
+  const start = async () => {
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    await openTab(page, "Autumn in Šarac", "Faces");
+    await expect(questions).toHaveCount(1);
+  };
+  await start();
+  // The drawings have no face data, so only the names are the same.
+  await expect(questions).toContainText("Is this the same Nora?");
+  await expect(questions).toContainText("Only the names are the same.");
+  await expect(questions.locator(".face-image img")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await questions.getByRole("button", { name: /^Ask later/ }).click();
+  await expect(questions).toHaveCount(0);
+  await expect(content(page).getByRole("heading", { level: 1 })).toBeFocused();
+
+  await start();
+  await questions.getByRole("button", { name: /^No,/ }).click();
+  await expect(notices(page)).toContainText("You will not be asked again.");
+  await expect(questions).toHaveCount(0);
+
+  await start();
+  await questions.getByRole("button", { name: /^Yes,/ }).click();
+  await expect(notices(page)).toContainText("“Nora” is now connected with “Nora”");
+  await expect(questions).toHaveCount(0);
+  await page.locator(".face-card").filter({ hasText: "Nora" }).click();
+  await expect(content(page)).toContainText("4 photos · Autumn in Šarac, Sample weekend");
+});
+
+test("faces of one album are recognized in another one, and nobody is connected without a yes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const calls = await openDemo(page);
+  await tab(page, "Faces").click();
+  await scan(page);
+  await page.locator(".face-card.is-unnamed").first().click();
+  await dialog(page).getByLabel("Name", { exact: true }).fill("Rex");
+  await page.keyboard.press("Enter");
+  await expect(notices(page)).toContainText("tagged as “Rex”.");
+
+  await openTab(page, "Autumn in Šarac", "Photos");
+  await page.locator('input[type="file"]').setInputFiles(["ellie", "looking-up", "victoria-and-rex"].map((name) =>
+    fileURLToPath(new URL(`../public/demo/sprite-fright/${name}.webp`, import.meta.url))));
+  await tab(page, "Faces").click();
+  await scan(page, false);
+  await expect(cards(page)).toHaveText(["Nora", "Rex?", "Victoria?"]);
+  const guess = (name: string) => page.locator(".face-card.is-suggestion").filter({ hasText: name });
+  await expect(guess("Rex?")).toContainText("from Sprite Fright");
+
+  // Another name in this album: the person is only connected after the question.
+  await guess("Victoria?").click();
+  await expect(dialog(page)).toContainText("Sprite Fright");
+  await dialog(page).getByLabel("Name", { exact: true }).fill("mum");
+  await page.keyboard.press("Enter");
+  const questions = page.locator(".same-people > li");
+  await expect(questions.first()).toContainText("Are mum and Victoria the same person?");
+  await expect(questions.first()).toContainText("Their faces look similar.");
+  await expect(questions.first().locator(".face-image img")).toHaveCount(2);
+
+  // The viewer makes the same suggestion, and saving it connects the person.
+  await tab(page, "Photos").click();
+  await content(page).getByRole("button", { name: /victoria-and-rex\.webp/ }).click();
+  const guesses = page.locator(".viewer-faces .face-guesses > li");
+  await expect(guesses).toContainText("Rex?");
+  await expect(guesses).toContainText("from Sprite Fright");
+  await guesses.getByRole("button", { name: /^Yes/ }).click();
+  await expect(guesses).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await tab(page, "Faces").click();
+  await page.locator(".face-card[data-person-id]").filter({ hasText: "Rex" }).click();
+  await expect(content(page)).toContainText("Autumn in Šarac, Sprite Fright");
+  await page.goBack();
+
+  // Without recognition in the other album, nothing is left to compare. What was connected stays so.
+  await openTab(page, "Sprite Fright", "Details");
+  await content(page).getByRole("button", { name: /Turn off face recognition/ }).click();
+  await dialog(page).getByRole("button", { name: "Turn off and delete" }).click();
+  await openTab(page, "Autumn in Šarac", "Faces");
+  await expect(cards(page).filter({ hasText: "mum" })).toHaveCount(1);
+  await expect(questions.filter({ hasText: "mum" })).toHaveCount(0);
+  await page.locator(".face-card[data-person-id]").filter({ hasText: "Rex" }).click();
+  await expect(content(page)).toContainText("Autumn in Šarac, Sprite Fright");
+  expect(calls.filter((url) => url.includes("/api/"))).toEqual([]);
+});

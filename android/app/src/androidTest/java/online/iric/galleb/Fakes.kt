@@ -50,7 +50,14 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
 
     companion object {
         val ADA = AuthStatus.SignedIn(
-            Account("ada", "Ada Lovelace", "ada@example.com", imageUrl = null, listOf("oauth_google", "oauth_microsoft")),
+            Account(
+                "ada",
+                "Ada Lovelace",
+                "ada@example.com",
+                imageUrl = null,
+                listOf("oauth_google", "oauth_microsoft"),
+                firstName = "Ada",
+            ),
         )
     }
 }

@@ -3,12 +3,13 @@ const { ApiError, partitionKey, personPrefix, faceTagPrefix, photoKey, photoPref
 const { allowed, listRows, withPrefix, retryConflict } = require("./photos");
 const { editOf, faceAreas } = require("./edits");
 const { areaInput, areaOf, collect, conflict, ignore, isUuid, maxTags, nameInput, readPeople, readTags, visibleTags } = require("./faces");
+const { connections, joinInput, mayChange } = require("./connections");
 
 /**
  * Face recognition, which an Admin can turn on for an album. The devices of its members find the
  * faces and calculate the face data; this service only stores the results and never sees a photo
  * being recognized. Face data stays in its album, is given only to Admins and Contributors, and
- * must never reach the log.
+ * must never reach the log. Only the device of someone who may read several albums compares them.
  *
  * `d!!{albumId}` exists while recognition is on or its data is being removed. Every scan changes this
  * row, so that no face data can arrive once the removal has begun.
@@ -17,7 +18,8 @@ const { areaInput, areaOf, collect, conflict, ignore, isUuid, maxTags, nameInput
  * Confirmed tags alone decide who is on a photo; see faces.js. A face counts as named when such a tag
  * covers it, no matter whether somebody drew the area by hand or confirmed a suggestion. Suggestions
  * are not stored: every device calculates the same ones from the face data. A face only remembers
- * who it is not (`rejected`), so that a rejected suggestion does not come back.
+ * who it is not (`rejected`), so that a rejected suggestion does not come back. That can also be a
+ * person of another album, as `{albumId}!{personId}`.
  *
  * Devices scan the unedited photo, and the rows keep areas of it, as those of tags do; see faces.js.
  * An edit therefore needs no new scan. Only the answers turn the areas into those of the photo that
@@ -80,6 +82,7 @@ function matchTags(faces, tags) {
 
 const readFaces = (table, albumId, photoId) => collect(listRows(table, withPrefix(photoPrefix(albumId, photoId))));
 const rejectedBy = (face) => JSON.parse(face.rejected || "[]");
+/** `personId`, or `albumId!personId` for somebody of another album. */
 const reject = (face, personId) => JSON.stringify([...rejectedBy(face).filter((id) => id !== personId), personId].slice(-maxRejected));
 
 /** Runs the action for all items, a few at a time, and keeps the order of the results. */
@@ -195,18 +198,35 @@ function selectionInput(faces) {
   return faces;
 }
 
-async function describePhoto(photo, faces, tags, people) {
+/**
+ * Finds who a face was said not to be. People of other albums count only for callers who may change that album,
+ * since only they get these suggestions.
+ */
+async function rejectedPeople(table, faces, people, identity, { liveAlbum, memberFor }) {
+  const others = new Set(faces.flatMap((face) => rejectedBy(face).filter((id) => id.includes("!")).map((id) => id.split("!")[0])));
+  const known = new Map(await mapSome([...others], async (albumId) => {
+    const album = await liveAlbum(albumId);
+    const member = album && await memberFor(album, identity);
+    return [albumId, mayChange({ member }) ? await readPeople(table, albumId) : undefined];
+  }));
+  return (id) => {
+    const [albumId, personId] = id.split("!");
+    return (personId ? known.get(albumId)?.live(personId) : people.live(id))?.id;
+  };
+}
+
+async function describePhoto(photo, faces, tags, rejected) {
   const { shown } = await faceAreas(photo);
   const matches = matchTags(faces, tags.map(({ row }) => row));
   const owner = new Map(tags.map(({ row, person }) => [row.id, person.id]));
   return { photoId: photo.id, editVersion: editOf(photo).editVersion, faces: faces.map((face) => ({
     id: face.id, area: shown(areaOf(face)), data: face.data, personId: owner.get(matches.get(face.id)?.id) ?? null,
-    rejected: [...new Set(rejectedBy(face).map((id) => people.live(id)?.id).filter(Boolean))],
+    rejected: [...new Set(rejectedBy(face).map(rejected).filter(Boolean))],
   })) };
 }
 
 /** The scanned photos in the order of their IDs, as many as fit in one answer. */
-async function readPage(table, albumId, after) {
+async function readPage(table, albumId, after, identity, services) {
   const start = after ? `${photoPrefix(albumId, after)}~` : albumPrefix(albumId);
   const pages = listRows(table, `RowKey ge '${start}' and RowKey lt '${albumPrefix(albumId)}~'`).byPage({ maxPageSize: 1000 });
   const rows = [];
@@ -231,13 +251,14 @@ async function readPage(table, albumId, after) {
   ]);
   const current = Map.groupBy(rows.filter((row) => row.version === version), ({ photoId }) => photoId);
   const named = Map.groupBy(visibleTags(tags, people), ({ row }) => row.photoId);
+  const rejected = await rejectedPeople(table, rows.filter(isFace), people, identity, services);
   const items = await Promise.all(photos.filter(({ id }) => current.get(id)?.some(isScan))
-    .map((photo) => describePhoto(photo, current.get(photo.id).filter(isFace), named.get(photo.id) ?? [], people)));
+    .map((photo) => describePhoto(photo, current.get(photo.id).filter(isFace), named.get(photo.id) ?? [], rejected)));
   return { items, people: list, next: more ? last : null };
 }
 
 /** Only an Admin decides whether an album uses recognition. Its data is for Admins and Contributors. */
-async function recognitionRoute(request, identity, { table, access, guard, readyPhoto, findPhoto, deletionRule, body, albumDto }) {
+async function recognitionRoute(request, identity, { table, access, guard, readyPhoto, findPhoto, deletionRule, liveAlbum, memberFor, body, albumDto }) {
   const { albumId, recordId, variant } = request.params;
   const { method } = request;
   await access(albumId, identity, allowed);
@@ -285,7 +306,7 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     await authorize();
     const after = new URL(request.url).searchParams.get("after");
     if (after && !/^[a-zA-Z0-9_-]{1,100}$/.test(after)) throw new ApiError(400, "Invalid record ID.");
-    return readPage(table, albumId, after);
+    return readPage(table, albumId, after, identity, { liveAlbum, memberFor });
   }
 
   if (variant === "pending" && method === "GET") {
@@ -340,7 +361,8 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
       throw new ApiError(404, "Photo not found.");
     }
     const [people, tags, rows] = await Promise.all([readPeople(table, albumId), readTags(table, albumId, photoId), readFaces(table, albumId, photoId)]);
-    return describePhoto(photo, rows.filter(isFace), visibleTags(tags, people), people);
+    return describePhoto(photo, rows.filter(isFace), visibleTags(tags, people),
+      await rejectedPeople(table, rows, people, identity, { liveAlbum, memberFor }));
   }
 
   /** Reads the chosen faces with their photos. The result of each face says why it was skipped. */
@@ -426,19 +448,22 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
 
   if (variant === "rejections" && method === "POST") {
     await authorize();
-    const { personId, faces, ...rest } = await body(request);
-    if (!isUuid(personId) || Object.keys(rest).length) throw new ApiError(400, "Supply only a personId and faces.", "personId");
+    const { personId, albumId: otherId = albumId, faces, ...rest } = await body(request);
+    if (!isUuid(personId) || Object.keys(rest).length) throw new ApiError(400, "Supply only a personId and faces, and the albumId of a person in another album.", "personId");
+    const other = otherId === albumId ? undefined : joinInput({ albumId: otherId, personId }, albumId);
     const selection = selectionInput(faces);
     const results = new Map();
     await retryConflict(async () => {
       await authorize();
-      const person = (await readPeople(table, albumId)).live(personId);
+      const person = other ? await connections(identity, { table, liveAlbum, memberFor, guard }).chosen(other)
+        : (await readPeople(table, albumId)).live(personId);
       if (!person) throw new ApiError(404, "This person is no longer in the album.");
+      const rejectedId = other ? `${other.albumId}!${person.id}` : person.id;
       const found = await readSelection(selection, results);
       for (const { face } of found) results.set(face.id, { status: "rejected" });
       if (found.length) {
         await table.submitTransaction(found.map(({ face }) =>
-          ["update", { partitionKey, rowKey: face.rowKey, rejected: reject(face, person.id) }, "Merge", { etag: face.etag }])).catch(startOver);
+          ["update", { partitionKey, rowKey: face.rowKey, rejected: reject(face, rejectedId) }, "Merge", { etag: face.etag }])).catch(startOver);
       }
     });
     return answer(selection, results);
