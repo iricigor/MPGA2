@@ -9,7 +9,7 @@ import { azurite } from "./azurite.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const {
-  bytesPerFingerprint, fingerprintKey, listFingerprints, messageFrom, packFingerprint, queuePhoto, registerPhotoSearch, saveFingerprint, scoreAt,
+  bytesPerFingerprint, fingerprintKey, listFingerprints, messageFrom, packFingerprint, photoSearchQueue, registerPhotoSearch, saveFingerprint, scoreAt,
 } = require("./photo-search");
 
 const loaded = (name: string) => Object.keys(require.cache).some((file) => file.replaceAll("\\", "/").includes(name));
@@ -24,11 +24,11 @@ function registered(env: Record<string, string>) {
   return triggers;
 }
 
-test("photo search does nothing unless its setting is on", async () => {
+test("photo search does nothing unless its setting is on", () => {
   for (const value of ["", "false", "1", "TRUE"]) {
     assert.deepEqual(registered({ GALLERY_ENVIRONMENT: "development", GALLERY_PHOTO_SEARCH: value }), []);
   }
-  await queuePhoto("album", "photo", {});
+  assert.equal(photoSearchQueue({}), undefined);
   assert.equal(loaded("/onnxruntime-node/") || loaded("/storage-queue/"), false);
 });
 
@@ -47,6 +47,7 @@ test("fingerprints are listed per album, and only those of the current version",
   await saveFingerprint(table, "a", "two", axis(3));
   await saveFingerprint(table, "ab", "other", axis(4));
   await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "old"), kind: "fingerprint", version: 0, data: Buffer.alloc(1) });
+  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "failed"), kind: "fingerprint-failed", version: 1 });
   const found = [];
   for await (const { photoId, data } of listFingerprints(table, "a")) {
     assert.equal(data.length, bytesPerFingerprint);
@@ -57,7 +58,8 @@ test("fingerprints are listed per album, and only those of the current version",
 
 test("the queue accepts only messages of its own form", () => {
   assert.deepEqual(messageFrom({ version: 1, albumId: "a-1", photoId: "b_2" }), { albumId: "a-1", photoId: "b_2" });
-  for (const value of [undefined, "a", { version: 2, albumId: "a", photoId: "b" }, { version: 1, albumId: "a" },
+  assert.deepEqual(messageFrom({ version: 1, albumId: "a-1" }), { albumId: "a-1", photoId: undefined });
+  for (const value of [undefined, "a", { version: 2, albumId: "a", photoId: "b" }, { version: 1, photoId: "b" },
     { version: 1, albumId: "a!b", photoId: "b" }, { version: 1, albumId: "a", photoId: "" }]) {
     assert.throws(() => messageFrom(value), /Unexpected/);
   }

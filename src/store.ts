@@ -12,6 +12,7 @@ import type { PhotoSearch } from "./photo-search.ts";
 import { captionLimit, tagLength, tagLimit, tidyTag, uniqueTags } from "./tags.ts";
 import { createFaces, faceOptions } from "./faces.ts";
 import type { FaceOptions, PhotoFaces } from "./faces.ts";
+import type { AlbumSearch, AlbumSearchSetting } from "./album-search.ts";
 import { createRecognition } from "./recognition/memory-recognition.ts";
 import { recognitionVersion } from "./recognition/models.ts";
 import type { FaceRecognition, RecognitionOptions } from "./recognition/recognition.ts";
@@ -176,6 +177,8 @@ export interface Album extends AlbumDetails {
   readonly faces?: FaceOptions;
   /** Absent when the service does not know face recognition. */
   readonly recognition?: RecognitionOptions;
+  /** Absent when the service cannot find photos by what they show. */
+  readonly photoSearch?: AlbumSearchSetting;
   /** How long activity is kept; absent when the service does not record any. */
   readonly activityDays?: number;
   /** How many photos can be moved to another album at once; absent when the service cannot move photos. */
@@ -262,6 +265,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   readonly responses: PhotoResponses;
   readonly faces: PhotoFaces;
   readonly recognition: FaceRecognition;
+  /** Absent from the demo, which has no server to process photos. */
+  readonly photoSearch?: AlbumSearch;
   albums(): readonly Album[];
   album(id: string): Album | undefined;
   canCreateAlbum?(): boolean;

@@ -754,7 +754,7 @@ with the smaller ID first, says that two people of different albums are not the 
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
 `l!{albumId}!photos` is the list of dates and places that the
 [map and the calendar](#overview-of-dates-and-places) read. `g!{albumId}!{photoId}` is the fingerprint
-of a photo for [photo search](#photo-search).
+of a photo for [photo search](#photo-search), and `g!!{albumId}` exists while it is on for an album.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -805,6 +805,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
 | `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
 | `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces,albumId}` to say who they are not, where `albumId` is that of a person in another album |
+| `/api/albums/{albumId}/photo-search` | PUT `{enabled}` to turn [photo search](#photo-search) on or off (Admin); GET `{total,done,failed}`, how many photos are processed. Only while the server setting is on |
 | `/api/albums/{albumId}/users` | GET paginated memberships; POST `{email,role,name}` to add, where `name` is optional |
 | `/api/albums/{albumId}/users/{membershipId}` | PATCH role; DELETE membership |
 | `/api/albums/{albumId}/activity` | GET paginated activity, newest first; PUT `{seen}` to remember what was seen |
@@ -1197,12 +1198,13 @@ rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
 #### Photo search
 
 In development, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
-search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. Nothing in
-the website uses this yet.
+search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. An Admin turns this on for
+an album in its details; searching itself does not exist yet.
 
 `GALLERY_PHOTO_SEARCH` is the only setting. Unless it is `true`, the API has no queue trigger, loads no model and
-its package has neither the model library nor the queue extension. `api/photo-search.js` has the queue and the
-fingerprint format, `api/photo-search-model.js` the model.
+its package has neither the model library nor the queue extension. Only deletion works without it, so that nothing is left
+behind when the setting is turned off after it was used. `api/photo-search.js` has the queue and the fingerprint format,
+`api/photo-search-model.js` the model, and `api/photo-search-albums.js` the setting of an album and the processing.
 
 - **Model:** [SigLIP 2 base](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)
   (Apache 2.0). Its files are in the private `models` container of the storage account of the Functions host, not in the
@@ -1210,10 +1212,19 @@ fingerprint format, `api/photo-search-model.js` the model.
   script moves the weights of the text model to a file of their own, `text_model.data`, so that the server does not need all
   of them in memory. `describePhoto` takes the stored 2048 px
   copy of a photo and `describeText` a search text; compare the two with a dot product.
-- **Queue:** `queuePhoto(albumId, photoId)` puts `{"version":1,"albumId":…,"photoId":…}` on the queue `photo-search` as
-  Base64. Each server takes one message at a time, and after five failed attempts a message goes to
-  `photo-search-poison`. A message can arrive more than once. Processing the photos is
-  [#181](https://github.com/iricigor/MPGA2/issues/181); until then nothing sends messages, and the handler rejects them.
+- **Setting of an album:** albums return `photoSearch`, `{on}`, for members, and clients that do not receive it hide the
+  setting. It is off by default. `g!!{albumId}` exists while it is on or its data is being deleted, as for face recognition;
+  see `api/album-switch.js`. Turning it off deletes the fingerprints of the album, and `cleanupPending` tells that the
+  hourly timer has to finish that.
+- **Queue:** `photoSearchQueue()` puts `{"version":1,"albumId":…,"photoId":…}` on the queue `photo-search` as Base64: for
+  every photo that is uploaded to, moved to or restored in an album that is on. Turning an album on sends one message without
+  `photoId`, whose handler asks for all its photos. Each server takes one message at a time. A message can arrive more than
+  once; photos that are processed already are skipped.
+- **Failures:** the fifth attempt on a photo is its last one and marks it as failed, with a row of the kind
+  `fingerprint-failed` instead of `fingerprint`. The hourly timer asks for failed photos again after a day, at most twice. While
+  the queue is empty, it also asks for photos that have no row of the current version, for example because a message was lost.
+- **Photos:** fingerprints are made from the unedited photo, so edits need nothing. Photos in the recycle bin keep
+  theirs. Deleting a photo or an album for good deletes them, and a moved photo is processed again in its new album.
 - **Fingerprint:** one table row per photo, `g!{albumId}!{photoId}`, with `version` and `data`, written by `saveFingerprint`
   and read by `listFingerprints`. `data` is 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
   `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new

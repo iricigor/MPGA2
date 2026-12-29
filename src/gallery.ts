@@ -54,6 +54,7 @@ import { readMetadata } from "./photo-properties";
 import { createResponsesPanel } from "./photo-responses";
 import { createPhotoViewer } from "./photo-viewer";
 import type { PhotoViewer } from "./photo-viewer";
+import { createAlbumSearchSetting } from "./album-search-view";
 import { createRecognitionPages } from "./recognition/recognition-pages";
 import { binView } from "./recycle-bin";
 import { settingsView } from "./settings-view";
@@ -1094,15 +1095,21 @@ export function startGallery(
     : `will be permanently deleted from "${title}" for all members. This cannot be undone.`;
 
   const download = createAlbumDownload({ openDialog });
+  /** Shows a page of an album again after one of its settings changed. */
+  function showSwitched(albumId: string): void {
+    if (!active || (view.name !== "details" && view.name !== "faces") || view.albumId !== albumId) return;
+    render();
+    content.querySelector<HTMLElement>("h1")?.focus();
+  }
+  const albumSearch = createAlbumSearchSetting({
+    search: store.photoSearch, isAdmin, openDialog, onSwitched: showSwitched,
+    announce: (message) => { if (active) announce(message); },
+  });
   const recognition = createRecognitionPages({
     store, albums: () => memberAlbums(), isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
     announce: (message, isError) => { if (active) announce(message, isError); },
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
-    onSwitched(albumId) {
-      if (!active || (view.name !== "details" && view.name !== "faces") || view.albumId !== albumId) return;
-      render();
-      content.querySelector<HTMLElement>("h1")?.focus();
-    },
+    onSwitched: showSwitched,
   });
   const bulk = createBulkActions({
     store,
@@ -1921,6 +1928,7 @@ export function startGallery(
         link("Duplicates", "Find photos that were added more than once.", "Find duplicates", "duplicates"),
       ] : []),
       ...recognition.details(album),
+      ...albumSearch.details(album),
       ...(isAdmin(album) ? [el("section", { className: "danger-section" },
         el("h2", {}, "Delete this album"),
         el("p", { className: "muted" },

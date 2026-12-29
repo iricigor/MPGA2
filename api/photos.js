@@ -172,6 +172,7 @@ async function finishPhoto(table, media, { rowKey, albumId, id, blobPrefix, edit
   await removeRows(table, withPrefix(commentPrefix(albumId, id)));
   await removeRows(table, withPrefix(faceTagPrefix(albumId, id)), ({ personId }) => people.add(personId));
   await require("./recognition").forgetPhoto(table, albumId, id);
+  await require("./photo-search-albums").forgetPhoto(table, albumId, id);
   await removeRows(table, `${favorites} and albumId eq '${albumId}' and photoId eq '${id}'`);
   await removeRows(table, withPrefix(overviewPrefix(albumId)));
   await require("./activity").forgetPhoto(table, albumId, id);
@@ -253,7 +254,9 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   await each(`${featuredAlbums} and albumId eq '${marker.id}'`, (row) =>
     remove(row).catch((error) => { if (!isStatus(error, 412)) throw error; }));
   // After the photos: whoever responds to one or tags someone meanwhile checks it again and removes their own row.
-  for (const prefix of ["r", "c", "t", "n", "l"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
+  // Without the switch of photo search, no fingerprint can be added after them.
+  await require("./photo-search-albums").forgetSwitch(table, marker.id);
+  for (const prefix of ["r", "c", "t", "n", "l", "g"]) await each(withPrefix(`${prefix}!${marker.id}!`), remove);
   if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
   await each(require("./connections").differentFilter("album", marker.id), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
@@ -290,7 +293,7 @@ async function deleteAlbum(request, identity, { table, media, access, guard, req
   }
 }
 
-async function sweep(table, media, now = Date.now()) {
+async function sweep(table, media, now = Date.now(), photoSearch) {
   const cutoff = new Date(now - 3600_000).toISOString();
   let failure;
   // One failing record must not keep the others from being cleaned up.
@@ -319,6 +322,7 @@ async function sweep(table, media, now = Date.now()) {
   await attempt(() => require("./activity").sweepActivity(table, now, attempt));
   await attempt(() => require("./faces").sweepFaces(table, now, attempt));
   await attempt(() => require("./recognition").sweepRecognition(table, attempt));
+  await attempt(() => require("./photo-search-albums").sweepPhotoSearch(table, photoSearch, now, attempt));
   await attempt(() => require("./overview").sweepOverviews(table, attempt));
   if (failure) throw failure;
 }
@@ -339,7 +343,7 @@ function fileDate(value) {
   return time > 0 && time < Date.now() + 86_400_000 ? new Date(time).toISOString() : "";
 }
 
-async function upload(request, identity, { table, media, get, access, guard }) {
+async function upload(request, identity, { table, media, get, access, guard, photoSearch }) {
   const { albumId } = request.params;
   const authorize = () => access(albumId, identity, allowed);
   const { member } = await authorize();
@@ -395,13 +399,15 @@ async function upload(request, identity, { table, media, get, access, guard }) {
     await media.write(blobPrefix, "original", data, metadata.contentType);
     await media.write(blobPrefix, "preview", preview, "image/webp");
     await media.write(blobPrefix, "thumbnail", thumbnail, "image/webp");
-    await retryConflict(async () => {
+    const album = await retryConflict(async () => {
       const { album, member } = await authorize();
       addToAlbum(album, id);
       // Read after the album: its guard then lets only one photo of the upload add the entry.
       await require("./activity").recordPhoto({ table, guard }, album, [["update", { ...photo, state: "ready" }, "Replace", { etag }]],
         { member, identity }, id, await get(batchRow));
+      return album;
     });
+    await require("./photo-search-albums").photosAdded(photoSearch, album, [id]);
     return { id };
   } catch (error) {
     const current = await get(rowKey);

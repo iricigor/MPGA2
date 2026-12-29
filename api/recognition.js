@@ -4,6 +4,7 @@ const { allowed, listRows, withPrefix, retryConflict } = require("./photos");
 const { editOf, faceAreas } = require("./edits");
 const { areaInput, areaOf, collect, conflict, ignore, isUuid, maxTags, nameInput, readPeople, readTags, visibleTags } = require("./faces");
 const { connections, joinInput, mayChange } = require("./connections");
+const { albumSwitch } = require("./album-switch");
 
 /**
  * Face recognition, which an Admin can turn on for an album. The devices of its members find the
@@ -11,8 +12,7 @@ const { connections, joinInput, mayChange } = require("./connections");
  * being recognized. Face data stays in its album, is given only to Admins and Contributors, and
  * must never reach the log. Only the device of someone who may read several albums compares them.
  *
- * `d!!{albumId}` exists while recognition is on or its data is being removed. Every scan changes this
- * row, so that no face data can arrive once the removal has begun.
+ * `d!!{albumId}` is the switch of the album; see album-switch.js. Every scan changes this row.
  * `d!{albumId}!{photoId}!scan` marks a scanned photo, and each of its faces has a row next to it.
  *
  * Confirmed tags alone decide who is on a photo; see faces.js. A face counts as named when such a tag
@@ -42,13 +42,15 @@ const maxRejected = 200;
 /** A drawn area is usually larger than the found one, so a moderate overlap is enough. */
 const minOverlap = 0.2;
 
-const switchPrefix = "d!!";
-const switchKey = (albumId) => switchPrefix + albumId;
 const albumPrefix = (albumId) => `d!${albumId}!`;
 const photoPrefix = (albumId, photoId) => `${albumPrefix(albumId)}${photoId}!`;
 const isFace = ({ kind }) => kind === "face-data";
 const isScan = ({ kind }) => kind === "face-scan";
 const off = () => new ApiError(409, "Face recognition is turned off for this album.", undefined, "recognition_off");
+const recognitionSwitch = albumSwitch({
+  field: "recognition", kind: "recognition", prefix: "d!!", dataPrefix: albumPrefix,
+  removing: { message: "The earlier face data is still being deleted. Please try again in a few minutes.", code: "recognition_removing" },
+});
 
 const describeRecognition = (album) => ({ version, on: Boolean(album.recognition) });
 
@@ -114,38 +116,12 @@ async function removeFaces(table, filter, deadline = Infinity) {
   return (await Promise.all(Array.from({ length: 4 }, worker))).every(Boolean);
 }
 
-const readSwitch = (table, albumId) => table.getEntity(partitionKey, switchKey(albumId))
-  .catch((error) => { ignore(404)(error); return undefined; });
-
-/**
- * Deletes the face data of an album whose recognition was turned off. Returns false if time ran out.
- * Another request can finish the same removal first and turn recognition on again. Its data must stay,
- * so every step also requires that the switch is unchanged, as a scan does.
- */
-async function finishRemoval(table, albumId, deadline = Infinity) {
-  while (Date.now() <= deadline) {
-    const row = await readSwitch(table, albumId);
-    if (row?.state !== "removing") return true;
-    let faces = [];
-    for await (const page of listRows(table, withPrefix(albumPrefix(albumId))).byPage({ maxPageSize: 99 })) {
-      faces = page;
-      if (faces.length) break;
-    }
-    const step = faces.length
-      ? table.submitTransaction([["update", { partitionKey, rowKey: row.rowKey }, "Merge", { etag: row.etag }],
-        ...faces.map(({ rowKey }) => ["delete", { partitionKey, rowKey }])])
-      : table.deleteEntity(partitionKey, row.rowKey, { etag: row.etag });
-    await step.catch(ignore(404, 409, 412));
-  }
-  return false;
-}
-
 /** For photos that are deleted for good or moved to another album. */
 const forgetPhoto = (table, albumId, photoId) => removeFaces(table, withPrefix(photoPrefix(albumId, photoId)));
 
 /** For an album that is being deleted. Without the first row, no scan can add another. Returns false if time ran out. */
 async function forgetAlbum(table, albumId, deadline) {
-  await table.deleteEntity(partitionKey, switchKey(albumId)).catch(ignore(404));
+  await recognitionSwitch.forget(table, albumId);
   return removeFaces(table, withPrefix(albumPrefix(albumId)), deadline);
 }
 
@@ -279,26 +255,7 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     const { enabled, version: value, ...rest } = await body(request);
     if (typeof enabled !== "boolean" || Object.keys(rest).length) throw new ApiError(400, "Supply whether recognition is enabled, and its version.", "enabled");
     if (enabled) requireVersion(value);
-    let cleanupPending = false;
-    await retryConflict(async () => {
-      const { album } = await access(albumId, identity, ["Admin"]);
-      const row = await readSwitch(table, albumId);
-      if (enabled) {
-        if (row?.state === "on") return;
-        if (row && !await finishRemoval(table, albumId, Date.now() + 6000)) {
-          throw new ApiError(409, "The earlier face data is still being deleted. Please try again in a few minutes.", undefined, "recognition_removing");
-        }
-        await table.submitTransaction([guard({ ...album, recognition: true }),
-          ["create", { partitionKey, rowKey: switchKey(albumId), kind: "recognition", albumId, state: "on" }]]);
-      } else if (row?.state === "on") {
-        await table.submitTransaction([guard({ ...album, recognition: false }),
-          ["update", { partitionKey, rowKey: switchKey(albumId), kind: "recognition", albumId, state: "removing" }, "Replace", { etag: row.etag }]]);
-      }
-    });
-    if (!enabled) {
-      // Stay within the request limit; the hourly sweep removes the rest.
-      cleanupPending = !await finishRemoval(table, albumId, Date.now() + 6000).catch(() => false);
-    }
+    const { cleanupPending } = await recognitionSwitch.turn(table, albumId, enabled, { admin: () => access(albumId, identity, ["Admin"]), guard });
     return { cleanupPending, album: await currentAlbum() };
   }
 
@@ -334,7 +291,7 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     const faces = scanInput(await body(request, 65_536));
     await retryConflict(async () => {
       await authorizePhoto();
-      const [lock, stored] = await Promise.all([readSwitch(table, albumId), readFaces(table, albumId, photoId)]);
+      const [lock, stored] = await Promise.all([recognitionSwitch.read(table, albumId), readFaces(table, albumId, photoId)]);
       if (lock?.state !== "on") throw off();
       // Another device was faster, or the request is repeated after a lost response.
       if (stored.some((row) => isScan(row) && row.version === version)) return;
@@ -349,7 +306,7 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
       const old = stored.filter(isFace).map(({ rowKey }) => ["delete", { partitionKey, rowKey }]);
       if (old.length + created.length > 98) await table.submitTransaction(old.splice(0));
       await table.submitTransaction([
-        ["update", { partitionKey, rowKey: lock.rowKey }, "Merge", { etag: lock.etag }],
+        recognitionSwitch.unchanged(lock),
         ["upsert", { ...place, rowKey: `${photoPrefix(albumId, photoId)}scan`, kind: "face-scan" }, "Replace"],
         ...old, ...created,
       ]).catch(startOver);
@@ -473,9 +430,9 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
 
 /** Finishes interrupted removals, and deletes the face data of photos that no longer exist. */
 async function sweepRecognition(table, attempt) {
-  const rows = await collect(listRows(table, withPrefix(switchPrefix)));
+  const rows = await collect(recognitionSwitch.all(table));
   for (const { albumId, state } of rows) {
-    if (state !== "on") { await attempt(() => finishRemoval(table, albumId)); continue; }
+    if (state !== "on") { await attempt(() => recognitionSwitch.finishRemoval(table, albumId)); continue; }
     await attempt(async () => {
       // The scans first: a photo always exists before its scan.
       const scans = await collect(listRows(table, `${withPrefix(albumPrefix(albumId))} and kind eq 'face-scan'`));

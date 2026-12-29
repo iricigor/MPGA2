@@ -9,6 +9,7 @@ import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
 import { galleryOrigin } from "./api-origin.ts";
 import { createFacesApi, faceOptionsFrom } from "./faces-api.ts";
+import { albumSearchFrom, createAlbumSearch } from "./album-search.ts";
 import { createRecognitionApi, recognitionFrom } from "./recognition/recognition-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 import type { CoverFraming } from "./cover-framing.ts";
@@ -330,6 +331,7 @@ export function createApiStore(
       cover: value.coverPhotoId ? media(id, value.coverPhotoId, `cover-${coverVersion}`) : undefined, coverVersion,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
       faces: faceOptionsFrom(value.faces), recognition: recognitionFrom(value.recognition),
+      photoSearch: albumSearchFrom(value.photoSearch),
       activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos), editPhotos: value.editPhotos === true,
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
@@ -489,7 +491,7 @@ export function createApiStore(
   const recognition = createRecognitionApi(request, takeAlbum);
 
   return {
-    persistent: true, currentUser, responses, faces, recognition,
+    persistent: true, currentUser, responses, faces, recognition, photoSearch: createAlbumSearch(request, takeAlbum),
     albums: () => albums,
     album: (id) => albums.find((candidate) => candidate.id === id),
     canCreateAlbum: () => canCreate,

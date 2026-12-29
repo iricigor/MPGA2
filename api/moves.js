@@ -3,6 +3,7 @@ const { ApiError, batchKey, partitionKey, photoKey } = require("./gallery");
 const { addToAlbum, allowed, deletingRow, discard, finishPhoto, removeFromAlbum, retryConflict } = require("./photos");
 const { movedIn, movedOut, recordAll, withEntries } = require("./activity");
 const { removeUnused } = require("./faces");
+const { photosAdded } = require("./photo-search-albums");
 
 /** At most this many photos per request, so that it finishes within the browser's 15-second limit. */
 const maxPhotos = 20;
@@ -182,6 +183,7 @@ async function movePhotos(albumId, input, identity, tools) {
   });
   await removeUnused(table, albumId, people).catch(() => { cleanupPending = true; });
   const { source, target } = await authorize();
+  await photosAdded(tools.photoSearch, target.album, [...results.values()].flatMap(({ newId }) => newId ?? []));
   return {
     items: photoIds.map((id) => results.get(id)), cleanupPending,
     album: albumDto(source.album, source.member), target: albumDto(target.album, target.member),
