@@ -1324,7 +1324,9 @@ with **Like this phone** as the third date format and examples as the names of t
 apart from any newer version that is available. The cover in the page background and the stacked
 album covers are only on the website.
 The menu button opens the same albums and timeline as the website's sidebar, with
-**Settings**, **Your profile** and **Log out** below. Albums have the same three views, albums show
+**Settings**, **Your profile** and **Log out** below. Albums have the same three views. In **Timeline**, a line runs
+along the albums with a circle at each month, larger and in the accent color where another year begins;
+albums without a date are not on the line. Albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
 Touching the screen brings the buttons back; Back leaves full screen first. Unlike the

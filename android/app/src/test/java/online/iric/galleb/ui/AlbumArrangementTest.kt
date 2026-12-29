@@ -49,6 +49,15 @@ class AlbumArrangementTest {
     }
 
     @Test
+    fun `begins a year at its first month in either order, but not without a date`() {
+        val dates = listOf("2026-06-14", "2026-01-02", "2025-12-24", "1987-05-01", null)
+        fun starts(sort: AlbumSort) = arrangeAlbums(dates.map { album(it ?: "Attic", it) }, "", sort) { it?.value.orEmpty() }
+            .periods.run { indices.filter { startsYear(it) }.map { get(it).key } }
+        assertEquals(listOf("2026-06", "2025-12", "1987-05"), starts(AlbumSort.Newest))
+        assertEquals(listOf("1987-05", "2025-12", "2026-01"), starts(AlbumSort.Oldest))
+    }
+
+    @Test
     fun `finds albums by title, place and date, and closed ones by title`() {
         assertEquals(listOf("Winter"), arrange(" oslo ").own.map { it.album.title })
         assertEquals(listOf("Scans"), arrange("1987").own.map { it.album.title })
