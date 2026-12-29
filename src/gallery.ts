@@ -1324,7 +1324,7 @@ export function startGallery(
     const album = store.album(albumId);
     if (!album || !mayEdit(album) || !store.loadCoverFraming || !store.saveCoverFraming) return;
     openDialog(coverAdjustment({
-      album, load: () => store.loadCoverFraming!(albumId),
+      album, featured: store.featuredAlbumId() === albumId, load: () => store.loadCoverFraming!(albumId),
       save: (basedOn, focus) => store.saveCoverFraming!(albumId, basedOn, focus),
       onSaved: () => {
         if (!active) return;
