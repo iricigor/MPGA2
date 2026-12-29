@@ -20,6 +20,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
     hidden: boolean;
     textContent: string;
     clicks: number;
+    dataset: Record<string, string>;
     click(): void;
     classList: { toggle(): void };
     setAttribute(): void;
@@ -33,6 +34,7 @@ async function signedInPage(path: string, provider = "google", returningUser = t
         hidden: true,
         textContent: "",
         clicks: 0,
+        dataset: {},
         click() { this.clicks++; },
         classList: { toggle() {} },
         setAttribute() {},
@@ -113,6 +115,10 @@ async function signedInPage(path: string, provider = "google", returningUser = t
       return galleryLogout;
     },
     showApiHealth: () => () => {},
+    checkApiHealth: async () => ({ alive: true, message: "API is alive" }),
+    waitForApi: async () => ({ alive: true, message: "API is alive" }),
+    renderApiHealth: () => {},
+    AbortController,
     console: { ...console, error() {} },
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -217,6 +223,7 @@ test("a session changed in another tab closes the previous user's gallery withou
   assert.deepEqual(page.galleryState.albums, ["Existing album"]);
 
   page.changeAccount("user_blair");
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(page.galleryState.albums, []);
   assert.equal(page.galleryStarts(), 2);
   assert.equal(page.node("#gallery").hidden, false);

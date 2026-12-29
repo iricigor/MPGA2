@@ -3,7 +3,7 @@ import { Clerk } from "@clerk/clerk-js";
 import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
-import { checkApiHealth, showApiHealth } from "./api-health";
+import { checkApiHealth, renderApiHealth, showApiHealth, waitForApi } from "./api-health";
 import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
@@ -86,7 +86,7 @@ async function main(): Promise<void> {
 
   // ── Restore session ─────────────────────────────────────────────────────────
   if (clerk.user) {
-    openSignedInGallery();
+    await openSignedInGallery();
     return;
   }
 
@@ -114,7 +114,7 @@ async function completeOAuth(): Promise<void> {
   window.history.replaceState(null, "", takeDestination());
 
   if (clerk.user) {
-    openSignedInGallery();
+    await openSignedInGallery();
     return;
   }
   showLoginSection();
@@ -207,8 +207,7 @@ async function startOAuth(provider: Provider): Promise<void> {
 // ── Signed-in user ────────────────────────────────────────────────────────────
 
 /** Full name, or primary email when the provider shares no name. */
-function displayName(): string {
-  const user = clerk.user!;
+function displayName(user = clerk.user!): string {
   return (
     [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
     user.primaryEmailAddress?.emailAddress ||
@@ -216,14 +215,14 @@ function displayName(): string {
   );
 }
 
-function currentSignInProvider(): string {
+function currentSignInProvider(user = clerk.user!): string {
   let selectedProvider: string | null = null;
   try {
     selectedProvider = sessionStorage.getItem(PROVIDER_SESSION_KEY);
   } catch {
     // The linked account information remains available without sessionStorage.
   }
-  return signInProvider(clerk.user!.externalAccounts ?? [], selectedProvider);
+  return signInProvider(user.externalAccounts ?? [], selectedProvider);
 }
 
 // ── Gallery ───────────────────────────────────────────────────────────────────
@@ -236,30 +235,76 @@ function showGallery(open: boolean): void {
 }
 
 /**
- * Opens the gallery for the Clerk user and returns its logout function.
+ * Waits for the HTTP host before opening the gallery for the Clerk user.
  * Album roles and all access decisions are loaded from the server.
  */
-function openSignedInGallery(): () => void {
-  const userId = clerk.user!.id;
+async function openSignedInGallery(): Promise<void> {
+  cancelApiStartup();
+  stopWatchingAccount();
+  if (!clerk.user) return;
+  const user = clerk.user;
+  const userId = user.id;
   let accountChanged = false;
+  let close = (): void => {};
+  const controller = new AbortController();
+  apiStartup = controller;
+  apiPolling = false;
+  showGallery(false);
+  setVisible("#login-section", false);
+  setVisible("#service-startup", true);
+  setVisible("#service-retry", false);
+  setStatusMessage("#service-status", "Starting the service...");
+  getElement<HTMLElement>("#service-status").dataset.state = "starting";
+  stopWatchingAccount = clerk.addListener(({ user }) => {
+    if (user === undefined || user?.id === userId) return;
+    accountChanged = true;
+    stopWatchingAccount();
+    cancelApiStartup();
+    close();
+    apiPolling = false;
+    if (user) {
+      void openSignedInGallery();
+      return;
+    }
+    showGallery(false);
+    showLoginSection();
+    setStatusMessage("#login-error", "Your session ended. Please sign in again.", true);
+  }, { skipInitialEmit: true });
+
+  const result = await waitForApi(controller.signal).catch((error: unknown) => {
+    if (!controller.signal.aborted) throw error;
+    return undefined;
+  });
+  if (!result || controller.signal.aborted) return;
+  apiStartup = undefined;
+  if (!result.alive) {
+    getElement<HTMLElement>("#service-status").dataset.state = "unavailable";
+    setStatusMessage("#service-status", result.message, true);
+    setVisible("#service-retry", true);
+    getElement<HTMLButtonElement>("#service-retry").focus();
+    return;
+  }
+  setVisible("#service-startup", false);
+  renderApiHealth(getElement<HTMLElement>("#api-health"), result);
+  apiPolling = true;
   showGallery(true);
-  const close = startGallery(
+  close = startGallery(
     getElement<HTMLElement>("#gallery"),
     {
-      name: displayName(),
-      firstName: clerk.user!.firstName,
-      lastName: clerk.user!.lastName,
-      email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
+      name: displayName(user),
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
-      imageUrl: clerk.user!.imageUrl,
-      provider: currentSignInProvider(),
-      providerBadgeNeeded: clerk.user!.publicMetadata.providerBadgeNeeded === true,
+      imageUrl: user.imageUrl,
+      provider: currentSignInProvider(user),
+      providerBadgeNeeded: user.publicMetadata.providerBadgeNeeded === true,
     },
     () => { if (!accountChanged) void signOut(); },
     createApiStore({
-      id: clerk.user!.id,
-      name: displayName(),
-      email: clerk.user!.primaryEmailAddress?.emailAddress ?? "",
+      id: user.id,
+      name: displayName(user),
+      email: user.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
     }, () => clerk.session?.getToken() ?? Promise.resolve(null)),
     {
@@ -268,28 +313,25 @@ function openSignedInGallery(): () => void {
       },
     },
   );
-  // Another tab can end the session or switch accounts. Never leave this user's
-  // gallery open for the next one. The user is undefined while Clerk is switching.
-  stopWatchingAccount = clerk.addListener(({ user }) => {
-    if (user === undefined || user?.id === userId) return;
-    accountChanged = true;
-    stopWatchingAccount();
-    close();
-    if (user) {
-      openSignedInGallery();
-      return;
-    }
-    showGallery(false);
-    showLoginSection();
-    setStatusMessage("#login-error", "Your session ended. Please sign in again.", true);
-  }, { skipInitialEmit: true });
-  return close;
 }
 
 let stopWatchingAccount = (): void => {};
+let apiStartup: AbortController | undefined;
+let apiPolling = false;
+
+function cancelApiStartup(): void {
+  apiStartup?.abort();
+  apiStartup = undefined;
+  setVisible("#service-startup", false);
+}
+
+getElement<HTMLButtonElement>("#service-retry").addEventListener("click", () => void openSignedInGallery());
+getElement<HTMLButtonElement>("#service-signout").addEventListener("click", () => void signOut());
 
 /** Returns whether the session ended. */
 async function signOut(): Promise<boolean> {
+  cancelApiStartup();
+  apiPolling = false;
   stopWatchingAccount();
   showGallery(false);
   window.history.replaceState(null, "", "/");
@@ -322,6 +364,9 @@ async function signOut(): Promise<boolean> {
 
 const demoLogin = getElement<HTMLButtonElement>("#demo-login");
 demoLogin.addEventListener("click", () => {
+  cancelApiStartup();
+  stopWatchingAccount();
+  apiPolling = false;
   window.history.replaceState(null, "", "/");
   showGallery(true);
   startGallery(
@@ -343,11 +388,16 @@ demoLogin.addEventListener("click", () => {
 
 window.addEventListener("popstate", noteLink);
 
-let stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"));
-window.addEventListener("pagehide", () => stopApiHealth());
+const healthOptions = { shouldPoll: () => apiPolling };
+let stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"), healthOptions);
+window.addEventListener("pagehide", () => {
+  stopApiHealth();
+  apiStartup?.abort();
+});
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
-    stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"));
+    stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"), healthOptions);
+    if (clerk?.user && !apiPolling) void openSignedInGallery();
   }
 });
 

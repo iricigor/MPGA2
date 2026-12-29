@@ -16,3 +16,9 @@
 .api-health[data-state="unavailable"] {
   background: var(--error);
 }
+
+#service-status[data-state="starting"] {
+  color: light-dark(#9a4800, #ffc078);
+  background: light-dark(#fff4e5, #3b2818);
+  border: 1px solid light-dark(#bb6000, #d9934d);
+}
