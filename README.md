@@ -141,9 +141,11 @@ not edit your account or change any role.
   album title or in the photo's file name, caption, tags or camera model. Letter case and
   accents make no difference, so "sarac" finds "Šarac". **Filters** narrow the results by
   date, album, uploader, tagged person, tag, camera, **Has a location** and **My favorites**,
-  alone or together, and each one is a label that you can remove. Names of tagged people
-  belong to one album, so with all albums chosen each name is followed by its album. Only
-  this filter finds people; typing a name does not. Albums whose own text matches are
+  alone or together, and each one is a label that you can remove. A person connected
+  across albums appears once with all albums selected and finds their photos in every
+  connected album you can open. With one album selected, the filter uses that album's
+  name; people who are not connected stay separate and their names include the album.
+  Only this filter finds people; typing a name does not. Albums whose own text matches are
   listed above the photos. The page shows results while it is still searching and how many
   photos it has looked at. After 100 photos it waits for **Show more results**. Photos open
   in the normal viewer and stay within the results. Photos in a recycle bin are not found,

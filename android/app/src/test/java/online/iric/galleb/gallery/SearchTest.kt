@@ -83,6 +83,25 @@ class SearchTest {
         demo.deletePhoto(weekend, demo.searchPhotos(SearchQuery(personId = ida.id)).photos.single().photo.id)
         assertEquals(emptyList<String>(), found(SearchQuery(personId = ida.id)))
         assertEquals(listOf("Luka", "Nora"), people(weekend).map { it.name })
+
+        val connectedWeekend = people(weekend).first { it.name == "Nora" }
+        val connectedAutumn = people(autumn).single()
+        demo.faces.join(weekend, connectedWeekend.id, PersonPlace(autumn, connectedAutumn.id))
+        demo.faces.rename(autumn, connectedAutumn.id, "Mum")
+        val grouped = people().single { it.name == "Nora" }
+        assertEquals(1, people().count { it.name == "Nora" })
+        assertEquals(setOf(weekend, autumn), grouped.people.map { it.albumId }.toSet())
+        assertEquals(listOf("Morning hills", "Pine ridge", "Chestnut woods"), found(SearchQuery(personId = grouped.id)))
+        assertEquals(listOf("Chestnut woods"), found(SearchQuery(albumId = autumn, personId = connectedWeekend.id)))
+        val local = people(autumn).single()
+        assertEquals("Mum", local.name)
+        assertEquals(listOf("Chestnut woods"), found(SearchQuery(albumId = autumn, personId = local.id)))
+
+        demo.faces.separate(weekend, connectedWeekend.id)
+        assertEquals(listOf("Mum", "Nora"), people().filter { it.id in listOf(connectedWeekend.id, connectedAutumn.id) }
+            .map { it.name }.sorted())
+        assertEquals(listOf("Morning hills", "Pine ridge"), found(SearchQuery(personId = connectedWeekend.id)))
+        assertEquals(listOf("Chestnut woods"), found(SearchQuery(personId = connectedAutumn.id)))
     }
 
     @Test
@@ -95,6 +114,24 @@ class SearchTest {
         assertEquals(listOf("Hills", "Lake", "Pines", "Sunrise", "Swimming"), weekend.tags)
         assertEquals(emptyList<String>(), weekend.cameras)
         assertEquals(SearchChoices(tags = listOf("Čaj", "Lake")), SearchChoices(listOf("Lake")) + SearchChoices(listOf("LAKE", "Čaj")))
+        val joined = SearchChoices(people = listOf(AlbumPerson(
+            "shared", "Nora", "one", listOf(
+                AlbumPersonPart("n1", "Nora", "one", 2),
+                AlbumPersonPart("n2", "Mum", "two", 0),
+            ),
+        ))) + SearchChoices(people = listOf(AlbumPerson(
+            "shared", "Mum", "two", listOf(
+                AlbumPersonPart("n1", "Nora", "one", 0),
+                AlbumPersonPart("n2", "Mum", "two", 1),
+            ),
+        )))
+        assertEquals(
+            listOf(AlbumPerson(
+                "shared", "Nora", "one",
+                listOf(AlbumPersonPart("n1", "Nora", "one", 2), AlbumPersonPart("n2", "Mum", "two", 1)),
+            )),
+            joined.people,
+        )
     }
 
     @Test

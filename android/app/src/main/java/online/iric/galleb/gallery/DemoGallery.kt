@@ -319,8 +319,13 @@ class DemoGallery(
 
     override suspend fun searchPhotos(query: SearchQuery, cursor: String?): SearchStep {
         val searched = searched(query.albumId)
+        val selected = query.personId.takeIf(String::isNotEmpty)?.let { id ->
+            albums.flatMap { album -> album.photos.flatMap { faces.searchPeopleIn(it.photo.id) } }
+                .find { person -> person.id == id }
+        }
+        val wanted = selected?.let { query.copy(personId = it.searchId) } ?: query
         val found = searched.flatMap { album ->
-            matchingPhotos(query, album.toAlbum(), album.photos.map { it.toSearch() })
+            matchingPhotos(wanted, album.toAlbum(), album.photos.map { it.toSearch() })
                 .map { Favorite(responses.counted(it), album.id, album.input.title) }
         }
         return SearchStep(found, searched.sumOf { it.photos.size }, cursor = null)
@@ -329,12 +334,22 @@ class DemoGallery(
     override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
         val searched = searched(albumId)
         val photos = searched.flatMap { it.photos }.map { it.toSearch() }
+        fun peopleOf(inAlbums: List<StoredAlbum>): List<AlbumPerson> = inAlbums.flatMap { album ->
+            album.photos.flatMap { faces.searchPeopleIn(it.photo.id) }.map { person ->
+                val searchId = if (inAlbums.size > 1) person.searchId else person.id
+                val parts = listOf(AlbumPersonPart(person.id, person.name, album.id))
+                AlbumPerson(searchId, person.name, album.id, parts.takeIf { searchId != person.id }.orEmpty())
+            }
+        }
+        val connected = if (albumId.isEmpty()) emptyList()
+        else (SearchChoices() + SearchChoices(people = peopleOf(albums))).people
         val choices = SearchChoices() + SearchChoices(
             photos.flatMap { it.photo.description?.tags.orEmpty() },
             photos.map { it.camera }.filter { it.isNotEmpty() },
             photos.mapNotNull { it.photo.uploader },
-            searched.flatMap { album ->
-                album.photos.flatMap { faces.peopleIn(it.photo.id) }.map { AlbumPerson(it.id, it.name, album.id) }
+            peopleOf(searched).map { person ->
+                connected.find { group -> group.people.any { it.id == person.id } }
+                    ?.let { group -> person.copy(people = group.people, groupId = group.id) } ?: person
             },
         )
         return ChoicesStep(choices, cursor = null)
@@ -346,7 +361,7 @@ class DemoGallery(
         photo,
         camera = properties.find { it.first == CAMERA }?.second.orEmpty(),
         hasLocation = properties.any { it.first == LOCATION },
-        people = faces.peopleIn(photo.id),
+        people = faces.searchPeopleIn(photo.id),
     )
 
     override suspend fun addPhoto(

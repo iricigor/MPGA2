@@ -56,12 +56,23 @@ class SearchApiTest {
     fun `asks for the choices of one album or of all`() = runBlocking {
         val body = """{"tags":["Sea"],"cameras":["X 1"],"uploaders":[{"id":"u1","name":"Ana","imageUrl":"","isSelf":true}],"checked":5,"cursor":"next"}"""
         reply(body)
-        reply(body.replace("\"checked\"", "\"people\":[{\"id\":\"p1\",\"name\":\"Ida\",\"albumId\":\"a\"}],\"checked\""))
+        reply(body.replace(
+            "\"checked\"",
+            "\"people\":[{\"id\":\"shared\",\"name\":\"Ida\",\"albumId\":\"a\",\"groupId\":\"group\",\"people\":" +
+                "[{\"id\":\"p1\",\"name\":\"Ida\",\"albumId\":\"a\",\"photoCount\":2}," +
+                "{\"id\":\"p2\",\"name\":\"Mum\",\"albumId\":\"b\",\"photoCount\":1}]}],\"checked\"",
+        ))
         val step = api.searchChoices("")
         assertEquals(SearchChoices(listOf("Sea"), listOf("X 1"), listOf(Uploader("u1", "Ana", isSelf = true))), step.choices)
         assertEquals("next", step.cursor)
         assertEquals(mapOf("choices" to "1"), asked())
-        assertEquals(listOf(AlbumPerson("p1", "Ida", "a")), api.searchChoices("a", "next").choices.people)
+        assertEquals(
+            listOf(AlbumPerson(
+                "shared", "Ida", "a",
+                listOf(AlbumPersonPart("p1", "Ida", "a", 2), AlbumPersonPart("p2", "Mum", "b", 1)), "group",
+            )),
+            api.searchChoices("a", "next").choices.people,
+        )
         assertEquals(mapOf("choices" to "1", "album" to "a", "cursor" to "next"), asked())
     }
 

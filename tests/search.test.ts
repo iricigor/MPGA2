@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createDemoStore } from "../src/demo-store.ts";
 import { createApiStore } from "../src/gallery-api.ts";
 import {
-  activeFilters, fold, matchingAlbums, parseSearch, searchAddress, searchQuery, withoutFilters,
+  activeFilters, fold, joinChoices, matchingAlbums, parseSearch, searchAddress, searchQuery, withoutFilters,
 } from "../src/search.ts";
 import type { SearchChoices, SearchQuery } from "../src/search.ts";
 
@@ -32,6 +32,42 @@ test("labels name the filters, and removing one keeps the rest of the search", (
     ["Album: not found", "From 01.10.2025", "Added by Nora Sample", "Person: Ida", "Tag: Fog", "My favorites"]);
   assert.deepEqual(labels[4].rest, { ...used, tag: "" });
   assert.deepEqual(withoutFilters(used), query({ q: "lake" }));
+});
+
+test("choice pages join connected aliases and keep unrelated namesakes separate", () => {
+  const first: SearchChoices = {
+    tags: [], cameras: [], uploaders: [],
+    people: [{
+      id: "shared", name: "Nora", albumId: "one",
+      people: [
+        { id: "n1", name: "Nora", albumId: "one", photoCount: 2 },
+        { id: "n2", name: "Mum", albumId: "two", photoCount: 0 },
+      ],
+    }],
+  };
+  const second: SearchChoices = {
+    tags: [], cameras: [], uploaders: [],
+    people: [
+      {
+        id: "shared", name: "Mum", albumId: "two",
+        people: [
+          { id: "n1", name: "Nora", albumId: "one", photoCount: 0 },
+          { id: "n2", name: "Mum", albumId: "two", photoCount: 1 },
+        ],
+      },
+      { id: "other", name: "Nora", albumId: "three" },
+    ],
+  };
+  assert.deepEqual(joinChoices(first, second).people, [
+    {
+      id: "shared", name: "Nora", albumId: "one",
+      people: [
+        { id: "n1", name: "Nora", albumId: "one", photoCount: 2 },
+        { id: "n2", name: "Mum", albumId: "two", photoCount: 1 },
+      ],
+    },
+    { id: "other", name: "Nora", albumId: "three" },
+  ]);
 });
 
 test("every filter finds photos of the demo alone and together with others", () => {
@@ -64,7 +100,7 @@ test("every filter finds photos of the demo alone and together with others", () 
   assert.deepEqual(matchingAlbums(store.albums(), query({ q: "sarac", tag: "Hills" }), () => ""), []);
 });
 
-test("a person is searched for in one album, also when another album has the same name", () => {
+test("a person is searched for in one album, and connected people are searched across albums", async () => {
   const store = createDemoStore({ name: "Demo Admin", email: "demo@example.com", role: "Admin" });
   const [weekend, autumn] = store.albums();
   const find = (values: Partial<SearchQuery>) => {
@@ -87,6 +123,28 @@ test("a person is searched for in one album, also when another album has the sam
   store.deletePhoto(weekend.id, store.found().photos[0].id);
   assert.deepEqual(find({ person: ida.id }), []);
   assert.deepEqual(people().map(({ name }) => name), ["Luka", "Nora", "Nora", "Victoria"], "nobody is offered who is only in the bin");
+
+  const weekendNora = people(weekend.id).find(({ name }) => name === "Nora")!;
+  const autumnNora = people(autumn.id)[0];
+  await store.faces.join(weekend.id, weekendNora.id, { albumId: autumn.id, personId: autumnNora.id });
+  await store.faces.rename(autumn.id, autumnNora.id, "Mum");
+  const connected = people().find(({ name }) => name === "Nora")!;
+  assert.equal(people().filter(({ name }) => name === "Nora").length, 1);
+  assert.deepEqual(new Set(connected.people?.map(({ albumId }) => albumId)), new Set([weekend.id, autumn.id]));
+  assert.deepEqual(find({ person: connected.id }).sort(),
+    ["Chestnut woods", "Morning hills", "Pine ridge"]);
+  assert.deepEqual(find({ person: weekendNora.id, album: autumn.id }), ["Chestnut woods"],
+    "old addresses with an album-local ID keep working");
+  const [inAutumn] = people(autumn.id);
+  assert.equal(inAutumn.name, "Mum");
+  assert.deepEqual(find({ person: inAutumn.id, album: autumn.id }), ["Chestnut woods"]);
+
+  const weekendPart = connected.people!.find(({ albumId }) => albumId === weekend.id)!;
+  await store.faces.separate(weekend.id, weekendPart.id);
+  assert.deepEqual(people().filter(({ id }) => [weekendPart.id, autumnNora.id].includes(id)).map(({ name }) => name).sort(),
+    ["Mum", "Nora"]);
+  assert.deepEqual(find({ person: weekendPart.id }), ["Morning hills", "Pine ridge"]);
+  assert.deepEqual(find({ person: autumnNora.id }), ["Chestnut woods"]);
 });
 
 test("results follow a removed star and a deleted photo", () => {
@@ -136,12 +194,25 @@ test("a search of the gallery service goes on where it stopped, and an older one
 
   const parts = [
     { tags: ["Sea"], cameras: [], uploaders: [{ id: "u1", name: "Bob", imageUrl: "", isSelf: false }], checked: 1, cursor: "more" },
-    { tags: ["sea", "Boat"], cameras: ["Cam"], uploaders: [], people: [{ id: "p1", name: "Ida", albumId: "one" }, { id: "p2" }], checked: 1, cursor: null },
+    {
+      tags: ["sea", "Boat"], cameras: ["Cam"], uploaders: [],
+      people: [
+        {
+          id: "shared", name: "Ida", albumId: "one",
+          people: [{ id: "p1", name: "Ida", albumId: "one", photoCount: 2 }, { id: "p2", name: "Mum", albumId: "two", photoCount: 1 }],
+        },
+        { id: "p3" },
+      ],
+      checked: 1, cursor: null,
+    },
   ];
   answer = () => Response.json(parts.shift());
   const choices: SearchChoices[] = [];
   for await (const known of store.searchChoices("one")) choices.push(known);
   assert.deepEqual(choices.map(({ tags }) => tags), [["Sea"], ["Boat", "Sea"]]);
   assert.deepEqual(choices[1].uploaders.map(({ name }) => name), ["Bob"]);
-  assert.deepEqual(choices.map(({ people }) => people), [[], [{ id: "p1", name: "Ida", albumId: "one" }]], "an older service has no people");
+  assert.deepEqual(choices.map(({ people }) => people), [[], [{
+    id: "shared", name: "Ida", albumId: "one",
+    people: [{ id: "p1", name: "Ida", albumId: "one", photoCount: 2 }, { id: "p2", name: "Mum", albumId: "two", photoCount: 1 }],
+  }]], "an older service has no people");
 });

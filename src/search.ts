@@ -1,4 +1,5 @@
 import { formatDate, photoDate } from "./photo-dates.ts";
+import { nameKey } from "./faces.ts";
 import type { PersonName } from "./faces.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
@@ -53,9 +54,16 @@ export function searchAddress(query: SearchQuery): string {
 
 export const isEmptyQuery = (query: SearchQuery): boolean => names.every((name) => !query[name]);
 
-/** Somebody in the photos of one album. The same name in another album is somebody else. */
-export interface AlbumPerson extends PersonName {
+/** The album-local part of a person offered by the search filter. */
+export interface AlbumPersonPart extends PersonName {
   readonly albumId: string;
+  readonly photoCount?: number;
+}
+
+/** Somebody in the photos, grouped across albums only when the same human is connected. */
+export interface AlbumPerson extends AlbumPersonPart {
+  readonly groupId?: string;
+  readonly people?: readonly AlbumPersonPart[];
 }
 
 /** What the filters can be set to. */
@@ -89,8 +97,9 @@ export interface SearchNames {
   readonly person: (id: string) => string | undefined;
 }
 
-/** Tells who is in a photo. */
-export type PeopleIn = (photoId: string) => readonly PersonName[];
+/** Tells who is in a photo. `searchId` is shared by connected people in memory-backed stores. */
+export type SearchPerson = PersonName & { readonly searchId?: string };
+export type PeopleIn = (photoId: string) => readonly SearchPerson[];
 
 interface Filter {
   readonly fields: readonly SearchField[];
@@ -127,7 +136,8 @@ const filters: readonly Filter[] = [
       const name = nameOf(person);
       return name === undefined ? "One person" : `Person: ${name}`;
     },
-    test: ({ person }, _, peopleIn) => ({ id }) => peopleIn(id).some((candidate) => candidate.id === person),
+    test: ({ person }, _, peopleIn) => ({ id }) =>
+      peopleIn(id).some((candidate) => candidate.id === person || candidate.searchId === person),
   },
   {
     fields: ["tag"],
@@ -183,15 +193,54 @@ function unique<T>(items: readonly T[], keyOf: (item: T) => string, textOf: (ite
 
 const same = (text: string) => text;
 
+function joinPeople(items: readonly AlbumPerson[]): AlbumPerson[] {
+  const known = new Map<string, { people: Map<string, AlbumPersonPart>; fallback: AlbumPerson }>();
+  for (const item of items) {
+    const group = known.get(item.id) ?? { people: new Map(), fallback: item };
+    const parts = item.people ?? [{ id: item.id, name: item.name, albumId: item.albumId, photoCount: 1 }];
+    for (const part of parts) {
+      const before = group.people.get(part.id);
+      group.people.set(part.id, {
+        ...part, photoCount: (before?.photoCount ?? 0) + (part.photoCount ?? 1),
+      });
+    }
+    known.set(item.id, group);
+  }
+  return [...known].map(([id, { people, fallback }]) => {
+    const parts = [...people.values()];
+    if (parts.length === 1 && !fallback.people) return fallback;
+    const names = new Map<string, { name: string; count: number }>();
+    for (const { name, photoCount = 0 } of parts) {
+      const key = nameKey(name);
+      const found = names.get(key);
+      if (found) found.count += photoCount;
+      else names.set(key, { name, count: photoCount });
+    }
+    const own = people.get(id);
+    const name = own?.name ?? [...names.values()].sort((a, b) => b.count - a.count)[0].name;
+    const albumId = own?.albumId ??
+      [...parts].sort((a, b) => (b.photoCount ?? 0) - (a.photoCount ?? 0))[0].albumId;
+    return { id, name, albumId, ...(fallback.groupId && { groupId: fallback.groupId }), people: parts };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export const joinChoices = (...parts: readonly SearchChoices[]): SearchChoices => ({
   tags: unique(parts.flatMap(({ tags }) => tags), fold, same),
   cameras: unique(parts.flatMap(({ cameras }) => cameras), fold, same),
   uploaders: unique(parts.flatMap(({ uploaders }) => uploaders), ({ id }) => id, ({ name }) => name),
-  people: unique(parts.flatMap(({ people }) => people), ({ id }) => id, ({ name }) => name),
+  people: joinPeople(parts.flatMap(({ people }) => people)),
 });
 
-export const choicesOf = (albums: readonly Album[], peopleIn: PeopleIn = () => []): SearchChoices =>
-  joinChoices(...albums.flatMap(({ id: albumId, photos }) => photos.map(({ id, tags = [], camera, uploader }) => ({
+export const choicesOf = (albums: readonly Album[], peopleIn: PeopleIn = () => []): SearchChoices => {
+  const acrossAlbums = new Set(albums.map(({ id }) => id)).size > 1;
+  return joinChoices(...albums.flatMap(({ id: albumId, photos }) => photos.map(({ id, tags = [], camera, uploader }) => ({
     tags, cameras: camera ? [camera] : [], uploaders: uploader ? [uploader] : [],
-    people: peopleIn(id).map((person) => ({ ...person, albumId })),
+    people: peopleIn(id).map(({ id: personId, name, searchId }) => {
+      const choiceId = acrossAlbums && searchId ? searchId : personId;
+      return {
+        id: choiceId, name, albumId,
+        ...(choiceId !== personId && { people: [{ id: personId, name, albumId, photoCount: 1 }] }),
+      };
+    }),
   }))));
+};

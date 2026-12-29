@@ -173,13 +173,16 @@ class SearchController(private val scope: CoroutineScope, private val api: Galle
 
     /** Somebody whom an album had among its [choices], also while those of another album are still loading. */
     fun person(id: String): AlbumPerson? = choices.values.firstNotNullOfOrNull { loader ->
-        loader.state.value.data?.choices?.people?.find { it.id == id }
+        loader.state.value.data?.choices?.people?.find { person ->
+            person.id == id || person.groupId == id || person.people.any { it.id == id }
+        }
     }
 
-    /** People belong to one album, so nobody of the album before can be in the photos of another one. */
+    /** A connected person can stay selected while the search moves to another of their albums. */
     fun chooseAlbum(albumId: String) = change { query ->
         val person = person(query.personId)
-        val isElsewhere = albumId.isNotEmpty() && person != null && person.albumId != albumId
+        val isElsewhere = albumId.isNotEmpty() && person != null && person.albumId != albumId &&
+            person.people.none { it.albumId == albumId }
         query.copy(albumId = albumId, personId = if (isElsewhere) "" else query.personId)
     }
 

@@ -99,10 +99,11 @@ export function createSearchView({
 
   const useText = () => apply({}, true);
 
-  /** People belong to one album, so nobody of the album before can be in the photos of another one. */
+  /** A connected person can stay selected while the search moves to another of their albums. */
   function chooseAlbum(id: string): void {
     const known = findPerson(query.person);
-    apply({ album: id, ...(id && known && known.albumId !== id && { person: "" }) });
+    const hasPart = (person: AlbumPerson) => id === "" || person.albumId === id || person.people?.some(({ albumId }) => albumId === id);
+    apply({ album: id, ...(id && known && !hasPart(known) && { person: "" }) });
   }
 
   /** Changes a part of the query. What was typed last counts, even if it was not searched yet. */
@@ -132,9 +133,10 @@ export function createSearchView({
     let shown = "";
     return {
       select,
-      fill(any: string, known: readonly (readonly [value: string, label: string])[]): void {
+      fill(any: string, known: readonly (readonly [value: string, label: string, aliases?: readonly string[]])[]): void {
         const wantedValue = fold(query[name]);
-        const used = known.find(([value]) => fold(value) === wantedValue);
+        const used = known.find(([value, , aliases]) =>
+          fold(value) === wantedValue || aliases?.some((alias) => fold(alias) === wantedValue));
         // The address can ask for something that is not in the list, or not yet.
         const all = !query[name] || used ? known
           : [[query[name], missing[name] ?? query[name]] as const, ...known];
@@ -221,12 +223,19 @@ export function createSearchView({
   let lastPerson: AlbumPerson | undefined;
   /** Also while the choices of another album are still loading. */
   function findPerson(id: string): AlbumPerson | undefined {
-    const known = choices.people.find((candidate) => candidate.id === id);
+    const known = choices.people.find((candidate) =>
+      candidate.id === id || candidate.groupId === id || candidate.people?.some((part) => part.id === id));
     if (known) lastPerson = known;
-    return known ?? (lastPerson?.id === id ? lastPerson : undefined);
+    return known ?? (lastPerson?.id === id || lastPerson?.groupId === id ||
+      lastPerson?.people?.some((part) => part.id === id) ? lastPerson : undefined);
   }
-  /** Names belong to one album, so those from several albums say which. */
-  const taggedName = ({ name, albumId }: AlbumPerson) => query.album ? name : `${name} (${albumTitle(albumId) ?? "Album not found"})`;
+  /** Connected people use the chosen album's name there, otherwise the name on their person page. */
+  const taggedName = (person: AlbumPerson) => {
+    const local = query.album ? person.people?.find(({ albumId }) => albumId === query.album) : undefined;
+    if (query.album) return local?.name ?? person.name;
+    if (person.people && new Set(person.people.map(({ albumId }) => albumId)).size > 1) return person.name;
+    return `${person.name} (${albumTitle(person.albumId) ?? "Album not found"})`;
+  };
 
   const clearButton = () => el("button", {
     type: "button", className: "button", onclick: () => { text.focus(); apply({ ...withoutFilters(query), q: text.value }); },
@@ -253,7 +262,10 @@ export function createSearchView({
     const sorted = [...memberAlbums()].sort((a, b) => a.title.localeCompare(b.title));
     album.fill("All albums", sorted.map(({ id, title }) => [id, title]));
     uploader.fill("Anyone", choices.uploaders.map((person) => [person.id, personName(person)]));
-    person.fill("Any person", choices.people.map((known) => [known.id, taggedName(known)] as const)
+    person.fill("Any person", choices.people.map((known) =>
+      [known.id, taggedName(known), [
+        ...(known.groupId ? [known.groupId] : []), ...(known.people?.map(({ id }) => id) ?? []),
+      ]] as const)
       .sort(([, first], [, second]) => first.localeCompare(second)));
     tag.fill("Any tag", choices.tags.map((value) => [value, value]));
     camera.fill("Any camera", choices.cameras.map((value) => [value, value]));

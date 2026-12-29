@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import online.iric.galleb.gallery.AlbumPerson
+import online.iric.galleb.gallery.AlbumPersonPart
 import online.iric.galleb.gallery.ChoicesStep
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Favorite
@@ -41,7 +42,13 @@ class SearchControllerTest {
 
         override suspend fun searchChoices(albumId: String, cursor: String?): ChoicesStep {
             problem?.let { throw GalleryException(it) }
-            val people = listOf(AlbumPerson("p1", "Ida", "a"))
+            val people = listOf(
+                AlbumPerson("p1", "Ida", "a"),
+                AlbumPerson(
+                    "shared", "Nora", "a",
+                    listOf(AlbumPersonPart("nora-a", "Nora", "a"), AlbumPersonPart("nora-b", "Mum", "b")),
+                ),
+            )
             return ChoicesStep(SearchChoices(tags = listOf(if (cursor == null) "Sea" else "Lake"), people = people), "1".takeIf { cursor == null })
         }
     }
@@ -225,6 +232,17 @@ class SearchControllerTest {
         assertEquals(SearchQuery("lake", personId = "p1"), search.state.value.query)
         search.chooseAlbum("b")
         assertEquals(SearchQuery("lake", "b"), search.state.value.query)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `keeps a connected person selected in another of their albums`() = runTest {
+        val search = SearchController(this, api)
+        search.show(SearchQuery("lake", "a", personId = "nora-a"), isNew = true)
+        search.choices("a").refresh()
+        advanceUntilIdle()
+        search.chooseAlbum("b")
+        assertEquals(SearchQuery("lake", "b", personId = "nora-a"), search.state.value.query)
         advanceUntilIdle()
     }
 }

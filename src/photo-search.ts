@@ -1,5 +1,5 @@
 import { choicesOf, joinChoices, matchingPhotos, noResults, searchParams } from "./search.ts";
-import type { AlbumPerson, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
+import type { AlbumPerson, AlbumPersonPart, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
 /** The part of a gallery store that finds photos in all albums of the signed-in person. */
@@ -32,12 +32,28 @@ export function createMemorySearch(albums: () => readonly Album[], peopleIn?: Pe
     search(query) {
       if (!query) return;
       const searched = chosen(query.album);
+      const selected = query.person ? albums().flatMap(({ photos }) =>
+        photos.flatMap(({ id }) => peopleIn?.(id) ?? [])).find(({ id }) => id === query.person) : undefined;
+      const wanted = selected?.searchId ? { ...query, person: selected.searchId } : query;
       latest = {
         query, checked: searched.reduce((sum, { photos }) => sum + photos.length, 0),
-        ids: new Set(searched.flatMap((album) => matchingPhotos(query, album, peopleIn)).map(({ id }) => id)),
+        ids: new Set(searched.flatMap((album) => matchingPhotos(wanted, album, peopleIn)).map(({ id }) => id)),
       };
     },
-    searchChoices: (albumId) => [choicesOf(chosen(albumId), peopleIn)],
+    searchChoices: (albumId) => {
+      const known = choicesOf(chosen(albumId), peopleIn);
+      if (!albumId) return [known];
+      const groups = choicesOf(albums(), peopleIn).people;
+      return [{
+        ...known,
+        people: known.people.map((person) => {
+          const connected = groups.find((group) => group.people?.some(({ id }) => id === person.id));
+          return connected?.people
+            ? { ...person, groupId: connected.id, people: connected.people }
+            : person;
+        }),
+      }];
+    },
   };
 }
 
@@ -63,8 +79,19 @@ function taggedPeople(value: unknown): AlbumPerson[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return invalid();
   return value.flatMap((item: Partial<Record<keyof AlbumPerson, unknown>> | null) => {
-    const { id, name, albumId } = item ?? {};
-    return typeof id === "string" && typeof name === "string" && typeof albumId === "string" ? [{ id, name, albumId }] : [];
+    const { id, name, albumId, groupId, people } = item ?? {};
+    if (typeof id !== "string" || typeof name !== "string" || typeof albumId !== "string") return [];
+    const aliases = Array.isArray(people) ? people.flatMap((part: Partial<Record<keyof AlbumPersonPart, unknown>> | null) => {
+      const { id: partId, name: partName, albumId: partAlbum, photoCount } = part ?? {};
+      return typeof partId === "string" && typeof partName === "string" && typeof partAlbum === "string"
+        ? [{ id: partId, name: partName, albumId: partAlbum, ...(typeof photoCount === "number" && { photoCount }) }]
+        : [];
+    }) : [];
+    return [{
+      id, name, albumId,
+      ...(typeof groupId === "string" && { groupId }),
+      ...(aliases.length && { people: aliases }),
+    }];
   });
 }
 
