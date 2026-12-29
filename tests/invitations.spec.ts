@@ -46,7 +46,9 @@ test("in the demo a person is added with only an email address, and another role
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel("Email")).toHaveValue("IVO@example.com");
   await expect(ivo.getByRole("combobox")).toHaveValue("Reader");
+  await expect(give).toBeEnabled();
   await give.press("Enter");
+  await expect(dialog).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("role-change.png") });
   await dialog.getByRole("button", { name: "Change role" }).press("Enter");
   await expect(ivo.getByRole("combobox")).toHaveValue("Contributor");
