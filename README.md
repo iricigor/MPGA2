@@ -160,7 +160,9 @@ not edit your account or change any role.
   Where the server has [photo search](#photo-search), **Photos that may match** below the
   results shows photos by what is in them, for albums that have it turned on. These are
   guesses, the best first, 12 at a time with **Show more**. They appear only for text without
-  filters. The page says how many photos are still being processed.
+  filters. The page says how many photos are still being processed. Words can be combined with
+  `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
+  how it understood them.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -1265,6 +1267,20 @@ best first, how many photos are still being processed, and where the next 12 sta
 some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
 the setting the address gives 404. The code is in `api/photo-content-search.js`.
 
+**Combining words.** `api/photo-search-query.js` reads `AND`, `OR` and `NOT` in capitals, `!` in front of a word or
+bracket, and brackets. `NOT` comes before `AND`, and `AND` before `OR`; between two parts without an operator, `AND` is
+meant. A search without operators is one phrase, exactly as typed. The search of names, captions and tags has no operators.
+
+- A combined search also returns `understood`, such as `(child or dog), without cat`, to show to the person. Clients must
+  accept answers without it.
+- A search that cannot be understood, has more than 8 words or phrases, or says only what not to show, gives 400 with
+  `code: "unclear_search"` and an `error` to show as it is. Trying again does not help. It is found before any photo is read.
+- `AND` compares photos with one text, "a and b". For `NOT`, half of the fingerprint of the unwanted text is taken off. This
+  moves photos down and hides none.
+- For `OR`, the scores of each side are measured against the average and spread of that side, and the best one counts. The two
+  best photos of each side are always among the first 12, or fewer with many sides. Only photos that the person can open
+  count. No rule depends on the scores of a certain model.
+
 - **Access:** only albums that the person can open and whose row has `photoSearch: true` take part, also in the number of
   photos still being processed. Albums and memberships are read again before the answer, and each photo in it too, so a lost
   membership or a photo moved to the recycle bin counts at once. A cursor holds a position and no rights.
@@ -1288,6 +1304,10 @@ Then run the Gallery API workflow and leave its reset field blank.
 **Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (412 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
 `api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
+
+**Quality:** `node scripts/photo-search-quality.mjs <folder>` measures plain and combined searches on a folder of labelled
+photos, with the model in `api/models/` and the code of the server. It prints only totals and sends nothing. Its first
+comment describes the files of the folder. Run it before and after a change of the model or of the rules.
 
 GET `/activity` returns `{items,cursor,latest}` to members of the album. An item has
 `type`, `at`, `actor` and, depending on the type, `person`, `role`, `previousRole`,

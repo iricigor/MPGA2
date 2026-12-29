@@ -83,8 +83,13 @@ async function signIn(page: Page, modern = true) {
     service.guessSearches.push(search);
     if (service.guessGate) await service.guessGate;
     if (service.guessFails) return route.fulfill({ status: 503, json: { error: "The gallery is busy." } });
+    const q = searchParams.get("q")!;
+    if (q.endsWith(" OR")) {
+      return route.fulfill({ status: 400, json: { error: "Something is missing.", field: "q", code: "unclear_search" } });
+    }
     const from = Number(searchParams.get("cursor") ?? 0);
     await route.fulfill({ json: {
+      ...(q.includes(" OR ") && { understood: q.replace(" OR ", " or ") }),
       items: guessed.slice(from, from + 12).map((id) => photos.find((photo) => photo.id === id)),
       waiting: service.waiting,
       cursor: from + 12 < guessed.length ? String(from + 12) : null,
@@ -312,6 +317,29 @@ test("a search by what is in the photos can fail and be retried while the other 
   await guesses(page).getByRole("button", { name: "Retry" }).click();
   await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
   expect(await idsOf(guesses(page))).toEqual(guessed.slice(0, 24));
+});
+
+test("a combined search says how it was understood, and an unclear one what to change", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await expect(guesses(page)).toContainText("Combine words with AND, OR and NOT");
+  await expect(guesses(page)).not.toContainText("Looking for");
+
+  await field(page).fill("lake OR hill");
+  await expect(guesses(page).getByRole("status")).toContainText("Looking for: lake or hill");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+
+  await field(page).fill("lake OR");
+  await expect(guesses(page).getByRole("status")).toHaveText("Something is missing.");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(0);
+  await expect(guesses(page).locator(".is-error")).toHaveCount(0);
+  await expect(guesses(page).getByRole("button", { name: "Retry" })).toBeHidden();
+
+  await field(page).fill("lake");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await expect(guesses(page)).not.toContainText("Something is missing");
 });
 
 test("guesses for an earlier text never appear", async ({ page }) => {
