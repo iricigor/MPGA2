@@ -719,13 +719,9 @@
   border-width: 9px;
 }
 
-.timeline-period .album-grid {
-  padding-top: 0;
-}
-
-.timeline-period .album-pile::before,
-.timeline-period .album-pile::after {
-  display: none;
+/* Keep the gallery's list reset from removing the back sheets' clearance. */
+#gallery .timeline-period .album-grid {
+  padding-top: 10px;
 }
 
 /* Albums without a date are not a place in time, so the line ends before them. */
