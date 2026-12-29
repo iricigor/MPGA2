@@ -362,7 +362,9 @@ date** removes them. Files uploaded before file dates were kept have none.
 
 **Settings** is the last item of the sidebar, which is a menu on narrow screens. **Your profile**
 has a link to it. Choices apply at once and are saved in this browser only, not in your account.
-The page also opens while the gallery service cannot be reached.
+The page also opens while the gallery service cannot be reached. On the web, Settings shares
+its content width with **Storage overview** and **Who has access**. Settings uses side-by-side
+groups when there is room and stacks them on narrower screens.
 
 | Group | Choices |
 |---|---|

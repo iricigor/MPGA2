@@ -143,8 +143,12 @@ body.gallery-open {
   opacity: 0.6;
 }
 
+.admin-page,
 .gallery-content > section {
   max-width: 1000px;
+}
+
+:is(.gallery-content, .admin-page) > section {
   margin-top: 32px;
 }
 
@@ -2144,10 +2148,6 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .access-problem .is-error {
   color: var(--error);
-}
-
-.access-list {
-  max-width: 1000px;
 }
 
 .access-list > li {

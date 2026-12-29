@@ -47,6 +47,59 @@ async function demo(page: Page) {
 
 const members = { items: [{ id: "one", title: "Trip", role: null }], cursor: null, canCreate: false };
 
+for (const width of [320, 1600]) {
+  test(`administrative pages share a width and Settings adapts at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const sizes = { original: 1, preview: 0, thumbnail: 0, total: 1 };
+    await page.route("**/api/storage?*", (route) => route.fulfill({ json: {
+      measuredAt: "2026-12-28T00:00:00Z", blobs: sizes, tableEstimate: 0,
+      unassigned: { original: 0, preview: 0, thumbnail: 0, total: 0 },
+      albums: [{ id: "one", title: "Trip", photoCount: 1, ...sizes }],
+    } }));
+    await page.route("**/api/albums/one/users*", (route) => route.fulfill({ json: { items: [], cursor: null } }));
+    await signIn(page, { json: { ...members, canViewStorage: true, items: [{
+      id: "one", title: "Trip", description: "", location: "", date: "",
+      role: "Admin", photoCount: 1, coverPhotoId: null, etag: "v1",
+    }] } });
+    const open = async (name: string, title = name) => {
+      if (width === 320) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await nav(page, name).click();
+      await expect(heading(page)).toHaveText(title);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    };
+    const bounds = async (element: ReturnType<Page["locator"]>) => {
+      const { x, width } = (await element.boundingBox())!;
+      return { x, width };
+    };
+
+    await open("Settings");
+    const appearance = page.locator(".settings-group", { has: page.getByRole("heading", { name: "Appearance", exact: true }) });
+    const accent = appearance.getByRole("heading", { name: "Accent color" }).locator("..");
+    const background = appearance.getByRole("heading", { name: "Background effects" }).locator("..");
+    const accentBox = (await accent.boundingBox())!;
+    const backgroundBox = (await background.boundingBox())!;
+    if (width === 320) {
+      expect(backgroundBox.x).toBe(accentBox.x);
+      expect(backgroundBox.y).toBeGreaterThanOrEqual(accentBox.y + accentBox.height);
+    } else {
+      expect(backgroundBox.x).toBeGreaterThanOrEqual(accentBox.x + accentBox.width);
+      expect(backgroundBox.y).toBe(accentBox.y);
+    }
+    const settingsBounds = await bounds(appearance);
+    expect(await bounds(heading(page))).toEqual(settingsBounds);
+
+    await page.getByRole("button", { name: "Open storage overview" }).click();
+    await expect(heading(page)).toHaveText("Storage by album");
+    expect(await bounds(heading(page))).toEqual(settingsBounds);
+    const ledger = page.getByRole("region", { name: "Storage by album" });
+    expect(await bounds(ledger)).toEqual(settingsBounds);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    await open("Who has access");
+    expect(await bounds(heading(page))).toEqual(settingsBounds);
+  });
+}
+
 for (const width of [360, 1280]) {
   test(`choices apply at once and survive a reload at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

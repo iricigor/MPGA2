@@ -113,21 +113,25 @@ export function settingsView({ appearance, hasOverview, onStorage }: {
   onStorage?: () => void;
 }): Node[] {
   const group = (title: string, ...sections: Node[]) =>
-    el("section", { className: "settings-group" }, el("h2", {}, title), ...sections);
+    el("section", { className: "settings-group" },
+      el("h2", {}, title), el("div", { className: "settings-sections" }, ...sections));
+  const appearanceGroup = group("Appearance",
+    ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
+    accentSettings(),
+    backgroundSettings(),
+    albumShadowSettings());
+  appearanceGroup.classList.add("settings-appearance");
   const build: BuildIdentity = typeof __GALLEB_BUILD__ === "undefined"
     ? { version: "unknown", environment: "development", builtAt: "" } : __GALLEB_BUILD__;
   return [
     el("p", { className: "muted settings-scope" }, "Every choice here is saved in this browser only."),
-    group("Appearance",
-      ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
-      accentSettings(),
-      backgroundSettings(),
-      albumShadowSettings()),
-    group("Dates", dateSettings()),
-    group("Photos", ...(hasOverview ? [onThisDaySettings()] : []), uploaderSettings()),
-    ...(onStorage ? [group("Storage", storageSettings(), el("section", { className: "account-section" },
-      el("p", {}, "See how much space each album uses."),
-      el("button", { type: "button", className: "button", onclick: onStorage }, "Open storage overview")))] : []),
-    group("About Galleb", versionDetails(build)),
+    el("div", { className: "settings-groups" },
+      appearanceGroup,
+      group("Dates", dateSettings()),
+      group("Photos", ...(hasOverview ? [onThisDaySettings()] : []), uploaderSettings()),
+      ...(onStorage ? [group("Storage", storageSettings(), el("section", { className: "account-section" },
+        el("p", {}, "See how much space each album uses."),
+        el("button", { type: "button", className: "button", onclick: onStorage }, "Open storage overview")))] : []),
+      group("About Galleb", versionDetails(build))),
   ];
 }

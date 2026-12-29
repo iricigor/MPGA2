@@ -544,7 +544,7 @@ export function startGallery(
     if (view.name === "profile") {
       setContent(...profileView(view.returnTo));
     } else if (view.name === "settings") {
-      setContent(
+      setAdminContent(
         backButton("Return to gallery", view.returnTo),
         pageHeader("Settings"),
         ...settingsView({
@@ -554,7 +554,7 @@ export function startGallery(
         }),
       );
     } else if (view.name === "access") {
-      setContent(
+      setAdminContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Who has access"),
         ...accessView({
@@ -566,7 +566,7 @@ export function startGallery(
         }),
       );
     } else if (view.name === "storage" && usage) {
-      setContent(
+      setAdminContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Storage by album"),
         ...storageView(usage, {
@@ -730,6 +730,10 @@ export function startGallery(
       el("h1", { tabIndex: -1 }, title),
       ...actions,
     );
+  }
+
+  function setAdminContent(...nodes: Child[]): void {
+    setContent(el("div", { className: "admin-page" }, ...nodes));
   }
 
   function profileView(returnTo: GalleryView): Node[] {
