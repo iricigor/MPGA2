@@ -97,6 +97,7 @@ function albumDto(album, member) {
     movePhotos: require("./moves").maxPhotos,
     // Tells clients that photos can be edited, and when to load the cover again because a photo looks different now.
     editPhotos: true, coverVersion: album.editCount || 0,
+    coverFraming: require("./cover-framing").framingOf(album),
   };
 }
 
@@ -477,6 +478,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
+    } else if (resource === "cover-framing") {
+      return require("./cover-framing").coverFramingRoute(request, identity,
+        { table, access, readyPhoto, guard, body, requireMatch, albumDto });
     } else if (resource === "cover" && method === "PUT" && !recordId) {
       await access(albumId, identity, ["Admin", "Contributor"]);
       const { photoId, ...rest } = await body(request);

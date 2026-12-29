@@ -21,8 +21,8 @@ const photoTotal = (album: Album) => {
 };
 
 /** What the picture of an album depends on. The demo shows the first photo until somebody chooses another one. */
-export const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
-  [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
+export const coverKey = ({ coverPhotoId, coverVersion, coverFraming, photos }: Album) =>
+  [coverPhotoId, coverVersion, JSON.stringify(coverFraming), photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
 
 /** Marks an album of several photos as a small pile, and clips its cover while that grows on hover. */
 const pile = (album: Album, cover: HTMLElement) => {
@@ -79,6 +79,11 @@ export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) 
     albumText(album, albumFacts(album)),
     ...roleMark(role),
     icon("next"));
+
+export const albumTile = (album: Album, cover: HTMLElement, onOpen: (id: string) => void, role = album.role): HTMLElement =>
+  openButton(album, "album-tile", onOpen, pile(album, cover),
+    albumText(album, albumDateLabel(album), photoTotal(album)), ...roleMark(role),
+    el("span", { className: "album-open" }, icon("arrow")));
 
 /** Sets the year of a period apart from its month, so the stylesheet can turn it into a landmark. */
 function periodHeading(label: string, year: string): HTMLElement {
@@ -137,9 +142,7 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
 
   const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, roleOf(album)), ...featureButton(album));
   const tile = (album: Album) => el("li", {},
-    openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
-      albumText(album, albumDateLabel(album), photoTotal(album)), ...roleMark(roleOf(album)),
-      el("span", { className: "album-open" }, icon("arrow"))),
+    albumTile(album, coverOf(album), onOpen, roleOf(album)),
     actionButton(album, "link", "Copy album link", () => onCopyLink(album.id)), ...featureButton(album));
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {

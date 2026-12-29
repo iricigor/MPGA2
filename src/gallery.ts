@@ -16,6 +16,8 @@ import { createAlbumImprint } from "./album-imprint";
 import { albumDateLabel, createAlbumsView, loadingAlbums } from "./albums-view";
 import { createBulkActions } from "./bulk-dialogs";
 import { createCalendarPage } from "./calendar-view";
+import { coverAdjustment } from "./cover-adjustment";
+import { frameCover } from "./cover-framing";
 import { dateDialog } from "./date-dialog";
 import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
@@ -898,20 +900,26 @@ export function startGallery(
     const missing = (text: string) => el("span", { className: "album-cover" }, text);
     if (album.cover) {
       const image = el("img", { className: "album-cover", alt: "" });
+      frameCover(image, album.coverFraming);
       load(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
       return image;
     }
     const url = coverPhoto(album)?.url;
-    if (url) return el("img", { className: "album-cover", src: url, alt: "" });
+    if (url) {
+      const image = el("img", { className: "album-cover", src: url, alt: "" });
+      frameCover(image, album.coverFraming);
+      return image;
+    }
     return missing((album.photoCount ?? album.photos.length) > 0 ? "Cover unavailable" : "No photos");
   }
 
   function sidebarCover(album: Album): HTMLElement {
     const photo = coverPhoto(album);
-    const source = [album.coverPhotoId ?? photo?.id, album.coverVersion, photo?.editVersion].join();
+    const source = [album.coverPhotoId ?? photo?.id, album.coverVersion, photo?.editVersion, JSON.stringify(album.coverFraming)].join();
     const known = sidebarCovers.get(album.id);
     if (known?.source === source) return known.element;
     const image = el("img", { alt: "" });
+    frameCover(image, album.coverFraming);
     const element = el("span", { className: "nav-cover" });
     if (album.cover) {
       element.append(image);
@@ -1292,6 +1300,24 @@ export function startGallery(
     if (active) announce(message, !copied);
   }
 
+  function adjustCover(albumId: string): void {
+    const album = store.album(albumId);
+    if (!album || !mayEdit(album) || !store.loadCoverFraming || !store.saveCoverFraming) return;
+    openDialog(coverAdjustment({
+      album, load: () => store.loadCoverFraming!(albumId),
+      save: (basedOn, focus) => store.saveCoverFraming!(albumId, basedOn, focus),
+      onSaved: () => {
+        if (!active) return;
+        updateShell();
+        refreshAlbums();
+        const image = content.querySelector<HTMLImageElement>(".album-imprint img");
+        if (image && albumIdOf(view) === albumId) frameCover(image, store.album(albumId)?.coverFraming);
+        announce("Cover positioning saved.");
+      },
+      onFailure: (message) => { if (active) announce(message, true); },
+    }));
+  }
+
   /** The title, facts and tabs shared by the pages of one album. */
   function albumHeader(album: Album, page: "album" | "faces" | "users" | "activity" | "details", ...actions: Child[]): Node[] {
     const tab = (label: string, name: typeof page, ...marks: Child[]) => {
@@ -1318,6 +1344,9 @@ export function startGallery(
           onclick: () => void copyAlbumLink(album.id),
         }, "Copy link"),
         ...featureButton(album),
+        ...(mayEdit(album) && album.coverFraming && (album.coverPhotoId || album.photos.length) ? [
+          el("button", { type: "button", className: "button", onclick: () => adjustCover(album.id) }, "Adjust cover"),
+        ] : []),
         ...actions)),
       el("p", { className: "muted album-facts" }, joinDetails(
         albumDateLabel(album),
@@ -2035,6 +2064,7 @@ export function startGallery(
       }),
       photoId,
       coverId: () => coverPhoto(store.album(albumId))?.id,
+      onAdjustCover: canEdit && store.album(albumId)?.coverFraming ? () => adjustCover(albumId) : undefined,
       onSetCover: canEdit ? async (chosenId) => {
         try {
           await store.setCover(albumId, chosenId);

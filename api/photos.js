@@ -197,6 +197,7 @@ function addToAlbum(album, id) {
   if (!album.coverPhotoId || (position && album.coverPosition && position < album.coverPosition)) {
     album.coverPhotoId = id;
     album.coverPosition = position;
+    album.coverFraming = "";
   }
   album.photoCount++;
 }
@@ -213,6 +214,7 @@ async function removeFromAlbum(table, album, ids) {
   }
   album.coverPhotoId = cover;
   album.coverPosition = orderedPhotoId.test(cover) ? cover.slice(0, 21) : "";
+  album.coverFraming = "";
 }
 
 /**
@@ -414,10 +416,13 @@ async function setCover(albumId, photoId, identity, { table, access, readyPhoto,
   return retryConflict(async () => {
     const { album, member } = await access(albumId, identity, allowed);
     // Read after the album: its guard then rejects a photo removed in the meantime.
-    if (!await readyPhoto(albumId, photoId, true)) throw new ApiError(404, "Photo not found in this album, or its upload is incomplete.");
+    const photo = await readyPhoto(albumId, photoId, true);
+    if (!photo) throw new ApiError(404, "Photo not found in this album, or its upload is incomplete.");
     if (album.coverPhotoId === photoId && !album.coverPosition) return { album, member };
+    const framing = album.coverPhotoId === photoId ? album.coverFraming || ""
+      : JSON.stringify(await require("./cover-framing").automaticFraming(table, albumId, photo));
     // Only automatic covers have a position, so uploads never replace a chosen one.
-    await table.submitTransaction([guard({ ...album, coverPhotoId: photoId, coverPosition: "" })]);
+    await table.submitTransaction([guard({ ...album, coverPhotoId: photoId, coverPosition: "", coverFraming: framing })]);
     return access(albumId, identity);
   });
 }

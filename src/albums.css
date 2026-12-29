@@ -303,6 +303,68 @@
   place-items: center;
 }
 
+/* Cover positioning previews */
+.cover-adjustment {
+  width: min(1100px, calc(100vw - 24px));
+  max-width: none;
+}
+
+.cover-adjustment-previews {
+  display: grid;
+  gap: 12px;
+  margin-block: 20px;
+}
+
+.cover-adjustment-card {
+  width: min(100%, 380px);
+  margin-inline: auto;
+  padding-top: 10px;
+}
+
+.cover-adjustment fieldset {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 480px);
+  min-width: 0;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+}
+
+.cover-positioning {
+  min-width: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.cover-positioning:active {
+  cursor: grabbing;
+}
+
+.cover-positioning:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.cover-positioning button {
+  pointer-events: none;
+}
+
+.cover-adjustment .form-actions {
+  position: sticky;
+  bottom: -24px;
+  padding-block: 12px;
+  background: var(--surface);
+}
+
+.cover-adjustment input[type="range"] {
+  min-height: 44px;
+}
+
+.cover-adjustment-previews.is-hovered .album-frame .album-cover {
+  transform: scale(1.03);
+}
+
 /* Edges of the photos underneath. */
 .album-pile:is(.is-pair, .is-deep)::before,
 .album-pile.is-deep::after {
