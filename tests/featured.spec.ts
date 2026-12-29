@@ -33,10 +33,10 @@ const signedIn = (user: string) => `<!DOCTYPE html><html lang="en"><head>
     startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => user.id));
   </script></body></html>`;
 
-/** One service for every browser and account of a test. Everybody only reads its albums. */
+/** One service for every browser and account of a test. */
 function newService() {
   const album = (id: string, title: string, more = {}) => ({ id, title, description: "", location: "", date: "", createdAt: "2024-05-01T10:00:00.000Z",
-    role: "Reader", photoCount: 3, coverPhotoId: "cover", etag: "v1", ...more });
+    role: "Reader" as string | null, photoCount: 3, coverPhotoId: "cover", etag: "v1", ...more });
   return {
     albums: [
       album("trip", "Trip", { date: "2023-08", location: "Alps" }),
@@ -92,6 +92,69 @@ async function signIn(browser: Browser, service: ReturnType<typeof newService>, 
 const banner = (page: Page) => page.getByRole("region", { name: "Featured album" });
 const row = (page: Page, title: string) => page.locator(".album-results li").filter({ hasText: title });
 const titles = (page: Page) => page.locator(".album-results .album-title").allTextContents();
+
+for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
+  test(`collection badges keep exceptional access and state, not routine Admin labels, at ${width}px`, async ({ browser }) => {
+    const service = newService();
+    Object.assign(service.albums[0], { role: "Admin", newActivity: true });
+    Object.assign(service.albums[1], { role: "Contributor", newActivity: true });
+    Object.assign(service.albums[2], { newActivity: true });
+    service.albums.push({ ...service.albums[0], id: "closed", title: "Not shared", role: null });
+    service.choices.bob = "trip";
+    const page = await signIn(browser, service, "bob", { viewport: { width, height: 800 }, colorScheme, reducedMotion: "reduce" });
+    const collection = page.locator(".album-results");
+    const card = (id: string) => collection.locator(`[data-album-id="${id}"]`);
+
+    // This is a collection-only display rule, not a change to membership or shared renderers.
+    for (const layout of ["List", "Grid", "Timeline"]) {
+      await page.locator(".albums-toolbar").getByRole("radio", { name: layout, exact: true }).check();
+      await expect(card("trip").locator(".album-role")).toHaveCount(0);
+      await expect(card("garden").locator(".album-role")).toHaveText("Contributor");
+      await expect(card("bare").locator(".album-role")).toHaveText("Reader");
+      for (const id of ["garden", "bare"]) await expect(card(id).locator(".album-role")).toBeVisible();
+      for (const id of ["trip", "garden", "bare"]) {
+        await expect(card(id).locator(".activity-mark")).toBeVisible();
+        await expect(card(id)).toHaveAccessibleName(/New activity/);
+      }
+      await expect(row(page, "Trip").getByRole("button", { name: "Remove from featured" })).toHaveClass(/is-featured/);
+      await expect(banner(page).getByRole("heading", { name: "Trip" })).toBeVisible();
+      await expect(card("closed")).toHaveText("Not sharedNot a member · title only");
+      await expect(card("closed").locator(".album-role, .activity-mark, .album-pile, img")).toHaveCount(0);
+      await expect(card("closed").locator("..").getByRole("button")).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+
+    await card("trip").press("Enter");
+    await expect(page.locator(".album-facts")).toContainText("Admin");
+    await expect(page.getByRole("button", { name: "Add photos", exact: true })).toBeVisible();
+    await page.context().close();
+  });
+}
+
+test("unknown roles stay unlabelled and standalone album renderers retain Admin badges", async ({ page }) => {
+  await page.goto(`${origin}/privacy.html`);
+  await page.evaluate(async () => {
+    const load = (path: string) => import(path);
+    const { albumRow, albumTile, createAlbumsView } = await load("/src/albums-view.ts");
+    const album = { id: "unknown", title: "Unknown access", description: "", location: "", date: "", photos: [], users: [] };
+    const cover = () => document.createElement("span");
+    const collection = createAlbumsView({
+      albums: () => [album], state: { query: "" }, hasSearch: false, canCreate: false,
+      roleOf: () => undefined, cover, onOpen: () => {}, onCopyLink: () => {}, onCreate: () => {},
+    });
+    const standalone = document.createElement("div");
+    standalone.id = "standalone";
+    const admin = { ...album, id: "admin", role: "Admin" };
+    standalone.append(albumRow(admin, cover(), () => {}), albumTile(admin, cover(), () => {}));
+    document.body.replaceChildren(...collection.nodes, standalone);
+  });
+  for (const layout of ["List", "Grid", "Timeline"]) {
+    await page.getByRole("radio", { name: layout, exact: true }).check();
+    await expect(page.locator('.album-results [data-album-id="unknown"]')).toBeVisible();
+    await expect(page.locator(".album-results .album-role")).toHaveCount(0);
+  }
+  await expect(page.locator("#standalone .album-role")).toHaveText(["Admin", "Admin"]);
+});
 
 for (const mobile of [false, true]) {
   for (const colorScheme of ["light", "dark"] as const) {
