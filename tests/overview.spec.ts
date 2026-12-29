@@ -205,30 +205,38 @@ test("the demo calendar shows each day with photos, and those without a day next
   await expect(page.getByRole("button", { name: "2004, month not known, 1 photo" })).toBeVisible();
 });
 
-test("the start page of the demo looks back, until the person hides that", async ({ page }) => {
-  // On other days, photos of the other demo albums can be from this day too.
-  await page.clock.setFixedTime(new Date("2026-12-28T12:00:00"));
-  await page.goto(origin);
-  await page.locator("#demo-login").click();
-  await expect(memories(page).getByRole("listitem")).toHaveCount(3);
-  await memories(page).getByRole("button", { name: /^3 years ago/ }).click();
-  await expect(photos(page)).toHaveCount(2);
-  await page.goBack();
-  await memories(page).getByRole("button", { name: "Hide" }).click();
-  await expect(memories(page)).toHaveCount(0);
-  await expect(title(page)).toBeFocused();
+for (const width of [320, 1280]) {
+  test(`the start page of the demo looks back, until the person hides that at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    // On other days, photos of the other demo albums can be from this day too.
+    await page.clock.setFixedTime(new Date("2026-12-28T12:00:00"));
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    await expect(memories(page).getByRole("listitem")).toHaveCount(3);
+    await memories(page).getByRole("button", { name: /^3 years ago/ }).click();
+    await expect(photos(page)).toHaveCount(2);
+    await page.goBack();
+    await memories(page).getByRole("button", { name: "Hide" }).click();
+    await expect(memories(page)).toHaveCount(0);
+    await expect(title(page)).toHaveAccessibleName("All albums");
+    await expect(title(page)).toBeFocused();
 
-  const again = page.getByLabel("Show photos from the same day in earlier years on the start page");
-  await menu(page, "Settings").click();
-  await expect(again).not.toBeChecked();
-  await menu(page, "All albums").click();
-  await expect(title(page)).toHaveText("All albums");
-  await expect(memories(page)).toHaveCount(0);
-  await menu(page, "Settings").click();
-  await again.check();
-  await menu(page, "All albums").click();
-  await expect(memories(page)).toBeVisible();
-});
+    const open = async (name: string) => {
+      if (width === 320) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await menu(page, name).click();
+    };
+    const again = page.getByLabel("Show photos from the same day in earlier years on the start page");
+    await open("Settings");
+    await expect(again).not.toBeChecked();
+    await open("All albums");
+    await expect(title(page)).toHaveText("All albums");
+    await expect(memories(page)).toHaveCount(0);
+    await open("Settings");
+    await again.check();
+    await open("All albums");
+    await expect(memories(page)).toBeVisible();
+  });
+}
 
 test("the service answers in steps, a stopped reading goes on, and many photos open some at a time", async ({ page }) => {
   await answerTiles(page);

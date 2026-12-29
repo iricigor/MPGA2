@@ -872,8 +872,9 @@ export function startGallery(
     });
     setContent(
       el("div", { className: "page-header albums-header" },
-        el("p", { className: "greeting" }, el("span", {}, greeting())),
-        el("div", { className: "albums-heading" }, el("h1", { tabIndex: -1 }, "All albums"), page.summary),
+        el("h1", { tabIndex: -1 }, "All albums"),
+        el("div", { className: "albums-heading" },
+          el("p", { className: "greeting" }, el("span", {}, greeting())), page.summary),
         el("div", { className: "page-actions" },
           ...(hasSearch() ? [el("button", {
             type: "button", className: "button", onclick: () => navigate({ name: "search", query: searchQuery() }),
