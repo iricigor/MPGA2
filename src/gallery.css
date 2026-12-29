@@ -143,8 +143,12 @@ body.gallery-open {
   opacity: 0.6;
 }
 
+.admin-page,
 .gallery-content > section {
   max-width: 1000px;
+}
+
+:is(.gallery-content, .admin-page) > section {
   margin-top: 32px;
 }
 
@@ -2155,7 +2159,6 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 .access-list {
   display: grid;
   gap: 12px;
-  max-width: 1000px;
 }
 
 .access-card {
