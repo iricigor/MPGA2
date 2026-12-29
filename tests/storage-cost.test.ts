@@ -39,15 +39,18 @@ test("monthly capacity costs use binary GB and charge each volume band only once
   assert.equal(blobMonthlyCost(512001 * GiB, pricing), 51200 * 0.0196 + 460800 * 0.018816 + 0.018032);
 });
 
-test("costs use only short currency labels, including sub-cent and zero amounts", () => {
-  for (const currency of ["USD", "EUR", "CZK"] as const) {
-    const symbol = { USD: "$", EUR: "\u20ac", CZK: "K\u010d" }[currency];
-    for (const value of [0, 0.001, 12.34]) {
-      const text = formatStorageCost(value, currency);
-      assert.ok(text.includes(symbol));
-      assert.ok(!text.includes(currency));
-      assert.ok(text.startsWith(value === 0.001 ? "<" : "~"));
-    }
+test("month/year costs share one currency symbol and annualize before rounding", () => {
+  const number = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  for (const [amount, month, year] of [
+    [0, `~${number(0)}`, `~${number(0)}`],
+    [0.0001, `<${number(0.01)}`, `<${number(0.01)}`],
+    [0.001, `<${number(0.01)}`, `~${number(0.01)}`],
+    [0.0196, `~${number(0.02)}`, `~${number(0.24)}`],
+    [0.1, `~${number(0.1)}`, `~${number(1.2)}`],
+  ] as const) {
+    assert.equal(formatStorageCost(amount, "USD"), `${month[0]}$${month.slice(1)} / ${year}`);
+    assert.equal(formatStorageCost(amount, "EUR"), `${month[0]}\u20ac${month.slice(1)} / ${year}`);
+    assert.equal(formatStorageCost(amount, "CZK"), `${month} / ${year} K\u010d`);
   }
 });
 

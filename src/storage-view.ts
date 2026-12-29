@@ -83,7 +83,7 @@ export function storageView(
   const scroll = el("div", { className: "storage-scroll", tabIndex: 0 },
     el("table", { className: "storage-table" },
       el("thead", {}, el("tr", {}, ...headings.map(({ heading }) => heading),
-        ...(showCosts ? [el("th", { scope: "col" }, "Est. cost / month")] : []))), rows, totals));
+        ...(showCosts ? [el("th", { scope: "col" }, "Est. cost / month/year")] : []))), rows, totals));
   scroll.setAttribute("role", "region");
   scroll.setAttribute("aria-label", "Storage by album");
   const ledger = el("div", {},
@@ -135,13 +135,12 @@ export function storageView(
       ["Approximate total", `~${formatSize(usage.blobs.total + usage.tableEstimate)}`],
       ["Blob Storage", formatSize(usage.blobs.total)],
       ["Table records", `${table} estimated`],
-      ...(showCosts ? [["Estimated cost / month", pricing
+      ...(showCosts ? [["Estimated cost / month/year", pricing
         ? formatCost(blobMonthlyCost(usage.blobs.total, pricing) + tableMonthlyCost(usage.tableEstimate, pricing))
         : "Unavailable"]] : []),
-      ["Blob account capacity", "No fixed published limit"],
     ].map(([term, value]) => el("div", {}, el("dt", {}, term), el("dd", {}, value))));
     tableLine.textContent = `Gallery Table records: ${table} estimated` +
-      (pricing ? ` (${formatCost(tableMonthlyCost(usage.tableEstimate, pricing))} / month)` : "") +
+      (pricing ? ` (${formatCost(tableMonthlyCost(usage.tableEstimate, pricing))} / month/year)` : "") +
       ", application-wide; not assigned to individual albums.";
     pricingLine.hidden = !showCosts;
     pricingMethod.hidden = !showCosts;
@@ -195,9 +194,6 @@ export function storageView(
       empty,
       tableLine,
       pricingLine,
-      el("p", {}, "Azure publishes no fixed maximum capacity for standard Blob Storage accounts, so a usage percentage is not available. " +
-        "This is not a measurement of an account-specific quota. ",
-      el("a", { href: "https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account" }, "Azure capacity guidance")),
       el("p", {}, "Album sizes include photos in their recycle bins."),
       el("div", { className: "storage-measured" }, measuredAt, refresh),
       el("details", { className: "storage-method muted" }, el("summary", {}, "How this is measured"), el("p", {},
@@ -205,10 +201,12 @@ export function storageView(
         "Photos in recycle bins count until they are removed for good. " +
         "Files outside current albums belong to deleted albums and are awaiting cleanup. " +
         "Excluded: storage service overhead." +
-        (showCosts ? " Monthly costs assume these sizes remain stored for a full month. " +
+        (showCosts ? " Month/year costs assume unchanged sizes and rates; yearly estimates are 12 months. " +
           "Transactions, data transfer, taxes, negotiated discounts and other Azure services are excluded. " +
           "Estimates are not an Azure bill." : "")),
       pricingMethod,
+      el("p", {}, "Account capacity is not measured. ",
+        el("a", { href: "https://learn.microsoft.com/azure/storage/common/scalability-targets-standard-account" }, "Azure capacity guidance")),
       el("p", {},
         "1 GiB = 1,073,741,824 bytes. The Table estimate is application data, not physical Azure allocation. " +
         "Each measurement reads storage when requested; changes made while it runs may be missed."))),

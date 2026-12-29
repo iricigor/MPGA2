@@ -3,11 +3,14 @@ import type { StorageCurrency, StoragePricing } from "./store.ts";
 export const currencySymbol: Record<StorageCurrency, string> = { USD: "$", EUR: "\u20ac", CZK: "K\u010d" };
 
 export function formatStorageCost(amount: number, currency: StorageCurrency): string {
-  const money = (value: number) => {
-    const number = value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return currency === "CZK" ? `${number} ${currencySymbol[currency]}` : `${currencySymbol[currency]}${number}`;
+  const estimate = (value: number, symbol = "") => {
+    const tiny = value > 0 && value < 0.01;
+    const number = (tiny ? 0.01 : value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `${tiny ? "<" : "~"}${symbol}${number}`;
   };
-  return amount > 0 && amount < 0.01 ? `<${money(0.01)}` : `~${money(amount)}`;
+  const symbol = currencySymbol[currency];
+  return `${estimate(amount, currency === "CZK" ? "" : symbol)} / ${estimate(amount * 12)}` +
+    (currency === "CZK" ? ` ${symbol}` : "");
 }
 
 /** Azure storage's billed GB is binary (GiB), despite the retail meter's label. */
