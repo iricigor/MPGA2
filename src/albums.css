@@ -855,6 +855,8 @@
     padding: 88px 18px 18px;
     background: linear-gradient(oklch(var(--shade) / 0%), oklch(var(--shade) / 68%) 88px, oklch(var(--shade) / 88%));
     box-shadow: none;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
   }
 
   .featured-text {
