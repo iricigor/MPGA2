@@ -131,9 +131,11 @@ not edit your account or change any role.
 - **Sidebar:** all albums, a timeline of years and months, and your albums. It
   collapses with the menu button. On narrow screens it is a menu that opens over
   the page.
-- **Albums** has three views: **List**, **Grid** and **Timeline**, which groups albums
-  by month. Sorting applies to all of them. Albums that others have not
-  shared with you are listed below by title only.
+- **All albums** starts with how many albums and photos you can open. It has three views:
+  **List**, **Grid** and **Timeline**, which groups albums by month along a line, with a
+  circle at each month and larger numbers where a new year starts. Albums without a date
+  follow after the line. Sorting applies to all views. Albums that others have not shared
+  with you are listed below by title only and are not part of these numbers.
 - **Search** looks for photos in all your albums, or in one. It opens from the sidebar, the
   album list, and **Search this album** in an album. Every word you type must be in the
   album title or in the photo's file name, caption, tags or camera model. Letter case and
@@ -353,7 +355,7 @@ options, and permission to load the map.
 - **Date format** offers **dd.mm.yyyy** (the default, such as 28.12.2026), **yyyy-mm-dd** and
   **Browser language**. It changes only how full dates are shown, never what is stored. Dates
   known only by month or year keep that precision, such as "December 2026".
-- **Greeting** is the short line above the **Albums** heading. **Surprise me** (the default)
+- **Greeting** is the short line above the **All albums** heading. **Surprise me** (the default)
   picks "Hello" or "Welcome back" at random, and from 5:00 to 12:00 local time also "Good
   morning". It is picked once per visit and stays while you move around the gallery. A new one is
   picked when you reload the page, change the choice, or the morning ends while "Good morning" is

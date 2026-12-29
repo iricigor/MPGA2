@@ -5,6 +5,7 @@ import "./faces.css";
 import "./photo-editor.css";
 import "./overview.css";
 import "./look.css";
+import "./albums.css";
 import { noFilter, seesAccess } from "./access";
 import { accessView } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
@@ -768,6 +769,7 @@ export function startGallery(
       state: albumsState,
       hasSearch: hasSearch(),
       canCreate,
+      roleOf: roleIn,
       cover: albumCover,
       onOpen: (id) => navigate({ name: "album", id }),
       onCopyLink: (id) => void copyAlbumLink(id),
@@ -784,12 +786,15 @@ export function startGallery(
     });
     const welcome = greeting();
     setContent(
-      ...(welcome ? [el("p", { className: "greeting" }, welcome)] : []),
-      pageHeader("Albums", el("div", { className: "page-actions" },
-        ...(hasSearch() ? [el("button", {
-          type: "button", className: "button", onclick: () => navigate({ name: "search", query: searchQuery() }),
-        }, "Search")] : []),
-        el("button", { type: "button", className: "button primary", onclick: create, disabled: !canCreate }, "Create album"))),
+      el("div", { className: "page-header albums-header" },
+        ...(welcome ? [el("p", { className: "greeting" }, welcome)] : []),
+        el("div", { className: "albums-heading" }, el("h1", { tabIndex: -1 }, "All albums"), page.summary),
+        el("div", { className: "page-actions" },
+          ...(hasSearch() ? [el("button", {
+            type: "button", className: "button", onclick: () => navigate({ name: "search", query: searchQuery() }),
+          }, icon("search"), "Search")] : []),
+          el("button", { type: "button", className: "button primary", onclick: create, disabled: !canCreate },
+            icon("plus"), "Create album"))),
       memories.element,
       ...page.nodes,
     );

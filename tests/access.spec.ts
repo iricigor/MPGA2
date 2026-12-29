@@ -184,7 +184,7 @@ test("the gallery closes when access is missing or lost, unlike an outage", asyn
 
   await start();
   await expect(page.getByText("Secret album")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Albums", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "All albums" })).toBeFocused();
 
   // Losing the last membership removes what was on screen at the next load.
   status = 403;
@@ -928,6 +928,147 @@ test("the album view is remembered, and a search lasts through a visit to an alb
   await expect(titles).toHaveText(["Trip"]);
 });
 
+/** Albums of every kind: dated by month and by year, without a date, and closed to the person. */
+async function mockCollection(page: import("@playwright/test").Page, view: string, titles: Record<string, string> = {}) {
+  const album = (id: string, date: string, photoCount: number) => ({
+    id, title: titles[id] ?? id, description: "", location: "", date, role: "Contributor", photoCount, coverPhotoId: "a", etag: "v1",
+  });
+  const items = [album("Garden", "2026-05", 1), album("Lake", "2026-06", 1200), album("Scans", "", 4), album("Trip", "2024", 2),
+    { id: "closed", title: "Closed album", role: null }];
+  await page.addInitScript((value) => localStorage.setItem("galleb.albums-view", value), view);
+  await page.route("**/api/albums**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path.endsWith("/albums") ? { items, cursor: null, canCreate: true }
+      : { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await page.route("https://test.blob.core.windows.net/**", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#fff"/></svg>',
+  }));
+}
+
+for (const width of [360, 1280]) {
+  test(`one line joins the dated periods of the album timeline, with a circle at each, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ forcedColors: "active" });
+    await mockCollection(page, "timeline");
+    await startGallery(page);
+    const headings = page.locator(".timeline-period h2");
+    const drawn = () => page.locator(".timeline-period").evaluateAll((periods) => periods.map((period) => {
+      const heading = period.querySelector("h2")!;
+      const line = getComputedStyle(period, "::before");
+      const circle = getComputedStyle(heading, "::after");
+      const top = period.getBoundingClientRect().top + parseFloat(line.top);
+      return {
+        line: line.content !== "none" && line.borderLeftStyle === "solid" ? [top, top + parseFloat(line.height)] : null,
+        circle: circle.content !== "none" && circle.borderTopStyle === "solid"
+          ? heading.getBoundingClientRect().top + parseFloat(circle.top) : null,
+        newYear: parseFloat(getComputedStyle(heading.querySelector(".timeline-year") ?? heading).fontSize)
+          > parseFloat(getComputedStyle(heading).fontSize),
+      };
+    }));
+    const expectOneLine = async (newYears: boolean[]) => {
+      const periods = await drawn();
+      const dated = periods.slice(0, newYears.length);
+      expect(dated.map(({ newYear }) => newYear)).toEqual(newYears);
+      for (const [index, { line, circle }] of dated.entries()) {
+        expect(circle).toBeGreaterThanOrEqual(line![0]);
+        expect(circle).toBeLessThan(line![1]);
+        if (index) expect(Math.abs(line![0] - dated[index - 1].line![1])).toBeLessThan(1);
+      }
+      // Albums without a date are not a place in time.
+      for (const { line, circle, newYear } of periods.slice(newYears.length)) expect([line, circle, newYear]).toEqual([null, null, false]);
+    };
+
+    await expect(headings).toHaveText(["June 2026", "May 2026", "2024", "No date yet"]);
+    await expectOneLine([true, false, true]);
+    await page.getByLabel("Sort", { exact: true }).selectOption("oldest");
+    await expect(headings).toHaveText(["2024", "May 2026", "June 2026", "No date yet"]);
+    await expectOneLine([true, true, false]);
+    await page.getByLabel("Search albums").fill("trip");
+    await expect(headings).toHaveText(["2024"]);
+    await expectOneLine([true]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test("the albums page counts only what is shared with the person, and ends only once it has loaded", async ({ page }) => {
+  await mockCollection(page, "list");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/albums", async (route) => { await held; await route.fallback(); });
+  await startGallery(page);
+  const content = page.locator(".gallery-content");
+  await expect(page.locator(".album-skeletons")).toBeAttached();
+  await expect(content).not.toContainText("End of collection");
+  answer();
+  await expect(page.locator(".albums-summary")).toHaveText(`4 albums · ${(1207).toLocaleString()} photos`);
+  const footer = page.locator(".collection-footer");
+  await expect(footer).toHaveText("4 albums · 1 not shared with youEnd of collection");
+  await expect(openAlbum(page, "Closed album")).toHaveText("Closed albumNot a member · title only");
+  await page.getByLabel("Search albums").fill("a");
+  await expect(footer).toHaveText("4 of 5 albums shown");
+  await page.getByLabel("Search albums").fill("nothing like this");
+  await expect(footer).toBeHidden();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(footer).toContainText("End of collection");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the text on an album card stays whole and readable over a white cover in ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await mockCollection(page, "grid", { Lake: "Three generations at the lake, with everybody who could make it to the old house this summer" });
+    await startGallery(page);
+    // The palette is on the page body, which this page did not get from index.html.
+    await page.locator("body").evaluate((body) => body.classList.add("gallery-open"));
+    const card = page.locator(".album-tile").first();
+    await expect(card.locator("img")).toHaveJSProperty("complete", true);
+    await expect(card.locator("img")).toHaveAttribute("src", /thumbnail$/);
+    const parts = card.locator(".album-title, .album-meta, .album-role");
+    await expect(parts).toHaveCount(3);
+    const outer = (await card.boundingBox())!;
+    const text = await parts.evaluateAll((elements) => elements.map((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const color = getComputedStyle(element).color;
+      element.setAttribute("style", "color: transparent");
+      return { name: element.className, x, y, width, height, color,
+        whole: element.scrollWidth <= element.clientWidth + 1 };
+    }));
+    for (const { name, x, y, width, height, whole } of text) {
+      expect(whole, name).toBe(true);
+      expect(x, name).toBeGreaterThanOrEqual(outer.x);
+      expect(y, name).toBeGreaterThanOrEqual(outer.y);
+      expect(x + width, name).toBeLessThanOrEqual(outer.x + outer.width);
+      expect(y + height, name).toBeLessThanOrEqual(outer.y + outer.height);
+    }
+    const picture = (await page.screenshot({ scale: "css" })).toString("base64");
+    const contrasts = await page.evaluate(async ({ picture, text }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${picture}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      const luminance = ([...color]: ArrayLike<number> & Iterable<number>) => color.slice(0, 3).map((value) => value / 255)
+        .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      return text.map(({ name, x, y, width, height, color }) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const front = luminance(context.getImageData(0, 0, 1, 1).data);
+        context.drawImage(image, 0, 0);
+        let lowest = 21;
+        // The middle of the text: the corners of the role mark are round.
+        for (let row = Math.ceil(y) + 1; row < y + height - 1; row++) {
+          const back = luminance(context.getImageData(Math.round(x + width / 2), row, 1, 1).data);
+          lowest = Math.min(lowest, (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05));
+        }
+        return { name, lowest };
+      });
+    }, { picture, text });
+    for (const { name, lowest } of contrasts) expect(lowest, name).toBeGreaterThanOrEqual(4.5);
+  });
+}
 test("editors date the photos without a camera date together; readers are not asked", async ({ page }) => {
   const changes = await mockLibrary(page, { date: "" });
   await startGallery(page);
