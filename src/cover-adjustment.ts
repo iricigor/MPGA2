@@ -1,10 +1,12 @@
 import { albumRow, albumTile } from "./albums-view";
-import { centeredCover, dragCover, frameCover } from "./cover-framing";
+import { centeredCover, coverMedia, dragCover, frameCover } from "./cover-framing";
 import type { CoverAdjustment, CoverFocus } from "./cover-framing";
 import { el } from "./dom";
 import { createFeaturedAlbum } from "./featured-album";
 import { field, segmented, submitForm } from "./forms";
+import { icon } from "./icons";
 import { loadMedia } from "./media";
+import { albumDate } from "./photo-dates";
 import type { Album } from "./store";
 
 export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
@@ -24,13 +26,22 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
   const images: HTMLImageElement[] = [];
   const heading = el("h2", { id: "cover-adjustment-heading" }, "Adjust cover");
   const message = el("p", { id: "cover-adjustment-help" },
-    "Drag the photo, use arrow keys (Shift for larger steps), or adjust the sliders. One position is shared by all cover shapes. The original photo is unchanged.");
+    "Drag the photo, use arrow keys (Shift for larger steps), or adjust the position and zoom controls. Blurred photo colors fill exposed edges. One framing is shared by all cover shapes; check each preview. The original photo is unchanged.");
   const error = el("p", { className: "form-error", role: "alert" });
   const status = el("p", { role: "status" }, "Loading cover…");
-  const x = el("input", { type: "range", min: "0", max: "100", step: "1", value: "50",
-    oninput: () => change({ x: Number(x.value) / 100, y: focus.y }) });
-  const y = el("input", { type: "range", min: "0", max: "100", step: "1", value: "50",
-    oninput: () => change({ x: focus.x, y: Number(y.value) / 100 }) });
+  const x = el("input", { type: "range", min: "-100", max: "200", step: "1", value: "50",
+    oninput: () => change({ ...focus, x: Number(x.value) / 100 }) });
+  const y = el("input", { type: "range", min: "-100", max: "200", step: "1", value: "50",
+    oninput: () => change({ ...focus, y: Number(y.value) / 100 }) });
+  const zoom = el("input", { type: "range", min: "25", max: "300", step: "1", value: "100",
+    oninput: () => changeZoom(Number(zoom.value) / 100) });
+  const zoomValue = el("output", {}, "100%");
+  const zoomOut = el("button", { type: "button", className: "button icon-button", title: "Zoom out",
+    onclick: () => changeZoom((focus.zoom ?? 1) - 0.1) }, icon("minus"));
+  const zoomIn = el("button", { type: "button", className: "button icon-button", title: "Zoom in",
+    onclick: () => changeZoom((focus.zoom ?? 1) + 0.1) }, icon("plus"));
+  zoomOut.setAttribute("aria-label", "Zoom out");
+  zoomIn.setAttribute("aria-label", "Zoom in");
   const reset = el("button", { type: "button", className: "button", onclick: () => {
     if (!basedOn) return;
     automatic = true;
@@ -40,30 +51,39 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
   } }, "Reset to automatic");
   const cancel = el("button", { type: "button", className: "button", onclick: () => dialog.close() }, "Cancel");
   const confirm = el("button", { type: "submit", className: "button primary", disabled: true }, "Save");
-  const controls = el("fieldset", { disabled: true }, field("Horizontal position", x), field("Vertical position", y), reset);
+  const controls = el("fieldset", { disabled: true },
+    field("Zoom", zoom), el("div", { className: "cover-zoom-actions" }, zoomOut, zoomValue, zoomIn),
+    field("Horizontal position", x), field("Vertical position", y), reset);
 
   function refresh(): void {
     x.value = String(focus.x * 100);
     y.value = String(focus.y * 100);
+    zoom.value = String((focus.zoom ?? 1) * 100);
+    zoomValue.value = `${Math.round((focus.zoom ?? 1) * 100)}%`;
+    zoomOut.disabled = (focus.zoom ?? 1) <= 0.25;
+    zoomIn.disabled = (focus.zoom ?? 1) >= 3;
     for (const image of images) frameCover(image, focus);
     status.textContent = automatic ? "Automatic position (face-region hint or centered default)."
       : "Custom cover position";
   }
+  function changeZoom(value: number): void {
+    change({ ...focus, zoom: Math.max(0.25, Math.min(3, Math.round(value * 100) / 100)) });
+  }
   function change(next: CoverFocus): void {
-    if (!basedOn || saving || !loaded) return;
-    focus = next;
+    if (!basedOn || saving || !loaded || failedCover) return;
+    focus = { x: next.x, y: next.y, ...(next.zoom !== undefined && { zoom: next.zoom }) };
     dirty = true;
     automatic = false;
     refresh();
   }
-  function cover(): HTMLImageElement {
+  function cover(): HTMLElement {
     const image = el("img", { className: "album-cover", alt: "", draggable: false,
       onload: () => {
         loaded++;
         if (basedOn && !saving && !failedCover) confirm.disabled = controls.disabled = false;
       } });
     images.push(image);
-    return image;
+    return coverMedia(image);
   }
   function adjustable(element: HTMLElement, name: string): HTMLElement {
     element.setAttribute("aria-hidden", "true");
@@ -75,11 +95,11 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
       event.preventDefault();
       const step = event.shiftKey ? 0.1 : 0.01;
-      const clamp = (n: number) => Math.max(0, Math.min(1, n));
-      change({ x: clamp(focus.x + (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0)),
+      const clamp = (n: number) => Math.max(-1, Math.min(2, n));
+      change({ ...focus, x: clamp(focus.x + (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0)),
         y: clamp(focus.y + (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0)) });
     };
-    let drag: { id: number; x: number; y: number; focus: CoverFocus; image: HTMLImageElement } | undefined;
+    let drag: { id: number; x: number; y: number; focus: CoverFocus; image: HTMLImageElement; scale: number } | undefined;
     surface.onpointerdown = (event) => {
       if (event.button !== 0 || !basedOn || saving || !loaded) return;
       const image = surface.querySelector<HTMLImageElement>("img");
@@ -87,11 +107,12 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
       event.preventDefault();
       surface.focus({ preventScroll: true });
       surface.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, focus, image };
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, focus, image,
+        scale: surface.getBoundingClientRect().width / surface.offsetWidth };
     };
     surface.onpointermove = (event) => {
       if (!drag || drag.id !== event.pointerId) return;
-      change(dragCover(drag.focus, event.clientX - drag.x, event.clientY - drag.y,
+      change(dragCover(drag.focus, (event.clientX - drag.x) / drag.scale, (event.clientY - drag.y) / drag.scale,
         { width: drag.image.naturalWidth, height: drag.image.naturalHeight },
         { width: drag.image.clientWidth, height: drag.image.clientHeight }));
     };
@@ -100,19 +121,86 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
     if (element instanceof HTMLButtonElement) element.tabIndex = -1;
     return surface;
   }
-  const tile = adjustable(albumTile(album, cover(), () => {}), "Card");
-  const row = adjustable(albumRow(album, cover(), () => {}), "List");
+  const collectionRole = album.role === "Admin" ? null : album.role;
+  const tile = adjustable(albumTile(album, cover(), () => {}, collectionRole), "Card");
+  const timelineTile = adjustable(albumTile(album, cover(), () => {}, collectionRole), "Timeline card");
+  const row = adjustable(albumRow(album, cover(), () => {}, collectionRole), "List");
   const featured = createFeaturedAlbum({ featured: () => album, cover, onOpen: () => {}, onRemove: () => {}, onRetry: async () => true });
   const banner = adjustable(featured.element, "Featured banner");
-  const hover = el("input", { type: "checkbox", onchange: () => previews.classList.toggle("is-hovered", hover.checked) });
-  const cardPanel = el("div", { className: "cover-adjustment-card" }, tile);
-  const panels = { card: cardPanel, banner, list: row };
-  banner.hidden = row.hidden = true;
+  const hover = el("button", { type: "button", className: "button icon-button cover-hover-preview",
+    title: "Hold to preview hover zoom",
+    onpointerdown: (event) => {
+      if (event.button !== 0) return;
+      hover.setPointerCapture(event.pointerId);
+      previewHover(true);
+    },
+    onpointerup: () => previewHover(false),
+    onpointercancel: () => previewHover(false),
+    onlostpointercapture: () => previewHover(false),
+    onblur: () => previewHover(false),
+    onkeydown: (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      previewHover(true);
+    },
+    onkeyup: (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      previewHover(false);
+    },
+    oncontextmenu: (event) => event.preventDefault(),
+  }, icon("original"));
+  hover.setAttribute("aria-label", "Hold to preview hover zoom");
+  hover.setAttribute("aria-pressed", "false");
+  function previewHover(pressed: boolean): void {
+    previews.classList.toggle("is-hovered", pressed);
+    hover.setAttribute("aria-pressed", String(pressed));
+  }
+  function cardPreview(surface: HTMLElement, timeline = false) {
+    const track = el("li");
+    const grid = el("ul", { className: "album-grid" }, track);
+    const sizing = el("div", { className: "album-results cover-adjustment-sizing" },
+      timeline ? el("section", { className: `timeline-period${albumDate(album) ? "" : " is-undated"}` }, el("h2"), grid) : grid);
+    sizing.setAttribute("aria-hidden", "true");
+    const panel = el("div", { className: timeline ? "cover-adjustment-timeline" : "cover-adjustment-card" }, sizing, surface);
+    return { panel, resize(width: number, available: number): void {
+      if (panel.hidden) return;
+      sizing.style.width = `${width}px`;
+      const cardWidth = track.clientWidth;
+      if (!cardWidth) return;
+      panel.style.width = `${cardWidth}px`;
+      panel.style.zoom = String(Math.min(1, available / cardWidth));
+    } };
+  }
+  const cardPreviewer = cardPreview(tile);
+  const timelinePreviewer = cardPreview(timelineTile, true);
+  const cardPanel = cardPreviewer.panel;
+  const panels = { card: cardPanel, timeline: timelinePreviewer.panel, banner, list: row };
+  banner.hidden = row.hidden = timelinePreviewer.panel.hidden = true;
+  const previewImage = el("div", { className: "cover-adjustment-image" }, ...Object.values(panels));
+  const stage = el("div", { className: "cover-adjustment-stage is-card" }, previewImage, hover);
+  function sizePreviews(): void {
+    const width = document.querySelector<HTMLElement>(".gallery-content")?.clientWidth;
+    if (!width || !previewImage.clientWidth) return;
+    // Lay out at the collection's width, then scale the whole preview without changing its crop.
+    banner.style.width = `${width}px`;
+    banner.style.zoom = String(Math.min(1, previewImage.clientWidth / width));
+    cardPreviewer.resize(width, previewImage.clientWidth);
+    timelinePreviewer.resize(width, previewImage.clientWidth);
+  }
+  const sizing = new ResizeObserver(sizePreviews);
+  const events = new AbortController();
+  window.addEventListener("blur", () => previewHover(false), { signal: events.signal });
   const previews = el("div", { className: "cover-adjustment-previews" },
-    segmented("Preview", [["card", "Card"], ["banner", "Featured banner"], ["list", "List"]], "card",
-      (chosen) => { for (const [name, panel] of Object.entries(panels)) panel.hidden = chosen !== name; }),
-    cardPanel, banner, row,
-    el("label", {}, hover, " Preview card/list hover zoom"));
+    segmented("Preview", [["card", "Card"], ["timeline", "Timeline card"], ["banner", "Featured banner"], ["list", "List"]], "card",
+      (chosen) => {
+        previewHover(false);
+        hover.hidden = chosen === "banner";
+        stage.classList.toggle("is-card", chosen === "card" || chosen === "timeline");
+        for (const [name, panel] of Object.entries(panels)) panel.hidden = chosen !== name;
+        sizePreviews();
+      }),
+    stage);
   const dialog = el("dialog", {
     className: "dialog cover-adjustment",
     oncancel: (event) => { if (saving) event.preventDefault(); },
@@ -141,6 +229,10 @@ export function coverAdjustment({ album, load, save, onSaved, onFailure }: {
   el("p", { className: "muted" }, "Reset uses currently confirmed face regions, not subject detection. Some crops cannot show everyone. Editing or replacing the cover resets its position."),
   error, status, previews, controls, el("div", { className: "form-actions" }, cancel, confirm)));
   dialog.setAttribute("aria-labelledby", heading.id);
+  dialog.addEventListener("close", () => { sizing.disconnect(); events.abort(); });
+  sizing.observe(previewImage);
+  const collection = document.querySelector<HTMLElement>(".gallery-content");
+  if (collection) sizing.observe(collection);
   void (async () => {
     try {
       basedOn = await load();

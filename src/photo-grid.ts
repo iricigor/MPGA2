@@ -2,17 +2,17 @@ import { el } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
-import { loadMedia, loadUrl } from "./media";
 import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources } from "./photo-dates";
 import type { BestDate, DateSource } from "./photo-dates";
 import { responsesBadge } from "./photo-responses";
 import { photoRows } from "./photo-rows";
+import { photoTile } from "./photo-tile";
+import type { LoadThumbnail } from "./photo-tile";
 import { preference } from "./preferences";
-import type { MediaLink, Photo } from "./store";
-import { uploaderBadge } from "./uploader";
+import type { Photo } from "./store";
 
-const sizes = ["120", "160", "200", "240", "280", "320"] as const;
+export const photoSizes = ["120", "160", "200", "240", "280", "320"] as const;
 const estimates: readonly (DateSource | undefined)[] = [undefined, "file", "uploaded", "created"];
 
 /** Kept by the caller, so a refresh after an upload does not lose the choice. */
@@ -43,8 +43,7 @@ export function createPhotoGrid({
   /** What else can be done with selected photos. */
   actions?: readonly SelectionAction[];
   selection: PhotoSelection;
-  /** Loads a thumbnail once it comes near the visible area. */
-  load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  load: LoadThumbnail;
   /** Shapes known from their images, for a page that builds its grid more than once. */
   ratios?: Map<string, number>;
   onOpen: (photoId: string) => void;
@@ -52,7 +51,7 @@ export function createPhotoGrid({
   /** Reports the period being looked at. */
   onPeriod: (key: string) => void;
 }) {
-  const size = preference("photo-size", sizes, "200");
+  const size = preference("photo-size", photoSizes, "200");
   const shape = preference("photo-shape", ["fit", "fill"], "fit");
   const unit = byYear ? "year" : "month";
   const periods = byPeriod(photos, dateOf, false, unit);
@@ -95,20 +94,6 @@ export function createPhotoGrid({
   };
 
   function photoItem(photo: Photo): HTMLElement {
-    const mark = el("span", { className: "photo-check" }, icon("check"));
-    const star = el("span", { className: "photo-star", hidden: !photo.favorite }, icon("star"),
-      el("span", { className: "visually-hidden" }, "Favorite"));
-    stars.set(photo.id, star);
-    const button = el("button", {
-      type: "button", className: "photo-button",
-      onclick: (event) => {
-        if (!selection.active) return onOpen(photo.id);
-        choose(photo.id, event.shiftKey || (event.detail === 0 && shiftHeld));
-      },
-    }, mark, ...uploaderBadge(photo), el("span", { className: "photo-marks" }, star, ...responsesBadge(photo)));
-    button.dataset.photoId = photo.id;
-    buttons.set(photo.id, button);
-    const item = el("li", {}, button);
     const setRatio = (width: number, height: number) => {
       // Very long panoramas and scrolls would leave no usable thumbnail.
       const ratio = Math.min(3, Math.max(0.5, width / height));
@@ -116,32 +101,18 @@ export function createPhotoGrid({
       ratios.set(photo.id, ratio);
       layOutSoon();
     };
+    const { item, button, star } = photoTile(photo, {
+      load,
+      onShape: setRatio,
+      onclick: (event) => {
+        if (!selection.active) return onOpen(photo.id);
+        choose(photo.id, event.shiftKey || (event.detail === 0 && shiftHeld));
+      },
+    }, el("span", { className: "photo-check" }, icon("check")));
+    stars.set(photo.id, star);
+    buttons.set(photo.id, button);
     const [width, height] = [photo.shownWidth ?? photo.width, photo.shownHeight ?? photo.height];
     if (width && height) setRatio(width, height);
-
-    function place(link: MediaLink | undefined, retry: boolean): void {
-      const image = el("img", { alt: photo.name });
-      image.onload = () => setRatio(image.naturalWidth, image.naturalHeight);
-      button.querySelector(".photo-missing")?.remove();
-      button.prepend(image);
-      const failed = (message: string) => {
-        image.replaceWith(el("span", { className: "photo-missing" }, photo.name, el("span", {}, message)));
-        const again = el("button", {
-          type: "button", className: "button photo-retry",
-          onclick: () => {
-            button.focus();
-            again.remove();
-            place(link, true);
-          },
-        }, "Retry");
-        again.setAttribute("aria-label", `Retry ${photo.name}`);
-        item.append(again);
-      };
-      if (!link) loadUrl(image, photo.url, failed);
-      else if (retry) void loadMedia(image, link, "thumbnail", failed, true);
-      else load(image, link, failed);
-    }
-    place(photo.media, false);
     return item;
   }
 
@@ -264,7 +235,7 @@ export function createPhotoGrid({
   showSelection();
 
   const range = el("input", {
-    type: "range", min: sizes[0], max: sizes[sizes.length - 1], step: "40", value: size.value,
+    type: "range", min: photoSizes[0], max: photoSizes[photoSizes.length - 1], step: "40", value: size.value,
     oninput: () => { size.value = range.value as typeof size.value; display(); },
   });
   const toolbar = el("div", { className: "toolbar" },

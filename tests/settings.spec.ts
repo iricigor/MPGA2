@@ -208,6 +208,77 @@ for (const width of [360, 1280]) {
   });
 }
 
+for (const width of [360, 1280]) {
+  test(`stronger album shadows are an immediate browser preference across themes and reloads at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await demo(page);
+    await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
+    await page.getByRole("radio", { name: "Grid", exact: true }).check();
+    const shadows = () => page.locator(".featured-album, .album-tile").evaluateAll((elements) =>
+      elements.map((element) => getComputedStyle(element).boxShadow));
+    const standard = await shadows();
+    expect(standard.length).toBeGreaterThan(1);
+    for (const shadow of standard) expect(shadow).not.toBe("none");
+    const openSettings = async () => {
+      if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await nav(page, "Settings").click();
+    };
+    const back = () => page.getByRole("button", { name: "Return to gallery" }).click();
+    const stronger = page.getByRole("switch", { name: "Stronger album shadows", exact: true });
+
+    await openSettings();
+    await expect(stronger).not.toBeChecked();
+    await expect(stronger).toHaveAccessibleDescription(/Off keeps the standard shadows; List rows stay flat/);
+    await expect(page.locator(".settings-group").filter({ has: stronger }).getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    await stronger.focus();
+    await page.keyboard.press("Space");
+    await expect(stronger).toBeChecked();
+    await expect(page.locator("html")).toHaveAttribute("data-album-shadows", "stronger");
+    expect(await page.evaluate(() => localStorage.getItem("galleb.album-shadows"))).toBe("stronger");
+    await page.screenshot({ path: testInfo.outputPath("stronger-shadow-setting.png"), fullPage: true });
+    await back();
+    const strong = await shadows();
+    expect(strong).toHaveLength(standard.length);
+    for (const [index, shadow] of strong.entries()) expect(shadow).not.toBe(standard[index]);
+
+    await openSettings();
+    await page.locator("#appearance").click();
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", "dark");
+    await expect(stronger).toBeChecked();
+    await back();
+    const darkStrong = await shadows();
+    for (const [index, shadow] of darkStrong.entries()) expect(shadow).not.toBe(strong[index]);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-album-shadows", "stronger");
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", "dark");
+    await page.locator("#demo-login").click();
+    // The demo's albums reset on reload; browser Appearance preferences do not.
+    await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
+    await expect.poll(shadows).toEqual(darkStrong);
+
+    await openSettings();
+    await expect(stronger).toBeChecked();
+    await stronger.uncheck();
+    await back();
+    for (const [index, shadow] of (await shadows()).entries()) {
+      expect(shadow).not.toBe("none");
+      expect(shadow).not.toBe(darkStrong[index]);
+    }
+    await openSettings();
+    await page.locator("#appearance").click();
+    await back();
+    expect(await shadows()).toEqual(standard);
+    await page.reload();
+    await page.locator("#demo-login").click();
+    await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
+    await expect.poll(shadows).toEqual(standard);
+    await openSettings();
+    await expect(stronger).not.toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
 const luminance = (color: number[]) => color.map((value) => value / 255)
   .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
   .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);

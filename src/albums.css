@@ -1,6 +1,20 @@
 /* The start page: its header, the featured album, the albums as a list, a grid or a timeline, and the footer.
    Album rows are also what the search page shows. */
 
+:root {
+  --album-card-elevation: 0 4px 8px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 75%)),
+    0 16px 28px -2px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
+  --album-banner-elevation: 0 6px 16px -2px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 65%)),
+    0 24px 44px -6px light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 70%));
+}
+
+:root[data-album-shadows="stronger"] {
+  --album-card-elevation: 0 5px 10px light-dark(rgb(0 0 0 / 42%), rgb(0 0 0 / 90%)),
+    0 20px 32px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
+  --album-banner-elevation: 0 8px 18px -2px light-dark(rgb(0 0 0 / 36%), rgb(0 0 0 / 80%)),
+    0 30px 52px -4px light-dark(rgb(0 0 0 / 44%), rgb(0 0 0 / 88%));
+}
+
 /* Header */
 
 .albums-header {
@@ -85,7 +99,7 @@
 /* Resolve the shadow in the page's theme, not the banner's always-dark photo overlay. */
 .featured-album:has(> .featured-banner:not([hidden])) {
   border-radius: 18px;
-  box-shadow: 0 12px 28px -14px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 30%));
+  box-shadow: var(--album-banner-elevation);
 }
 
 /* The banner grows with a long title. As on the cards, the text is light on a dark tint of the palette
@@ -285,6 +299,7 @@
   position: relative;
   display: block;
   overflow: hidden;
+  isolation: isolate;
   background: var(--subtle);
   border-radius: 14px;
   box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 7%)), 0 1px 3px rgb(0 0 0 / 18%);
@@ -305,6 +320,23 @@
 
 .album-cover-media {
   display: contents;
+}
+
+.album-cover-media::before {
+  position: absolute;
+  z-index: -1;
+  inset: -24px;
+  display: none;
+  background-image: var(--cover-source);
+  background-position: center;
+  background-size: cover;
+  filter: blur(18px);
+  pointer-events: none;
+  content: "";
+}
+
+.album-cover-media:has(> [data-edge-fill])::before {
+  display: block;
 }
 
 .album-cover.is-empty {
@@ -359,10 +391,59 @@
   margin-block: 20px;
 }
 
-.cover-adjustment-card {
+.cover-adjustment-card,
+.cover-adjustment-timeline {
   width: min(100%, 380px);
   margin-inline: auto;
   padding-top: 10px;
+  container-type: inline-size;
+}
+
+.cover-adjustment-sizing {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cover-adjustment-stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cover-adjustment-stage.is-card {
+  width: min(100%, 436px);
+  margin-inline: auto;
+}
+
+.cover-adjustment-image {
+  flex: 1;
+  min-width: 0;
+}
+
+.cover-hover-preview {
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.cover-hover-preview[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.cover-zoom-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.cover-zoom-actions output {
+  min-width: 5ch;
+  text-align: center;
 }
 
 .cover-adjustment fieldset {
@@ -405,7 +486,15 @@
   min-height: 44px;
 }
 
-.cover-adjustment-previews.is-hovered .album-frame .album-cover {
+.cover-adjustment .cover-adjustment-previews .album-frame .album-cover {
+  transition: none;
+}
+
+.cover-adjustment .cover-adjustment-previews:not(.is-hovered) .album-frame .album-cover {
+  transform: none;
+}
+
+.cover-adjustment .cover-adjustment-previews.is-hovered .album-frame .album-cover {
   transform: scale(1.03);
 }
 
@@ -584,7 +673,7 @@
   aspect-ratio: 16 / 9;
   border-radius: 14px;
   box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 14%)),
-    0 6px 14px -5px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 46%));
+    var(--album-card-elevation);
 }
 
 .album-tile .album-frame {

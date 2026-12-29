@@ -1,5 +1,5 @@
 import { el } from "./dom";
-import { frameCover } from "./cover-framing";
+import { coverMedia, frameCover } from "./cover-framing";
 import type { Album } from "./store";
 import type { LoadThumbnail } from "./thumbnails";
 
@@ -15,10 +15,10 @@ export function createAlbumImprint(load: LoadThumbnail) {
     if (current?.source !== source) {
       const image = el("img", { alt: "", onload: () => image.classList.add("is-loaded") });
       frameCover(image, album.coverFraming);
-      const element = el("div", { className: "album-imprint" }, image);
+      const element = el("div", { className: "album-imprint" }, coverMedia(image));
       element.setAttribute("aria-hidden", "true");
       current = { source, element };
-      if (album.cover) load(image, album.cover, () => { image.remove(); current = undefined; });
+      if (album.cover) load(image, album.cover, () => { element.remove(); current = undefined; });
       else image.src = url!;
     }
     return [current.element];

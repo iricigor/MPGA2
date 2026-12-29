@@ -44,8 +44,10 @@ export const isMissing = (reason: unknown): boolean =>
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
 function framingFrom(value: unknown): CoverFraming {
   if (!object(value) || (value.mode !== "manual" && value.mode !== "automatic") ||
-      ![value.x, value.y].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1)) invalid();
-  return { x: Number(value.x), y: Number(value.y), mode: value.mode };
+      ![value.x, value.y].every((n) => typeof n === "number" && Number.isFinite(n) && n >= -1 && n <= 2) ||
+      (value.zoom !== undefined && (typeof value.zoom !== "number" || !Number.isFinite(value.zoom) || value.zoom < 0.25 || value.zoom > 3))) invalid();
+  return { x: Number(value.x), y: Number(value.y), mode: value.mode,
+    ...(value.zoom !== undefined && { zoom: Number(value.zoom) }) };
 }
 function string(value: unknown): string { return typeof value === "string" ? value : invalid(); }
 function bytes(value: unknown): number {
@@ -372,7 +374,9 @@ export function createApiStore(
     return { ...photoFrom(albumId, value), albumId, albumTitle: string(value.albumTitle) };
   }
 
-  const search = createApiSearch({ request, photoFrom: favoriteFrom, personFrom: uploaderFrom });
+  const search = createApiSearch({
+    request: (path, timeout) => request(path, "GET", undefined, undefined, timeout), photoFrom: favoriteFrom, personFrom: uploaderFrom,
+  });
   const overview = createApiOverview({ request, photoFrom: favoriteFrom, media });
 
   function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
@@ -508,7 +512,9 @@ export function createApiStore(
         measuredAt,
         albums: value.albums.map((album: unknown) => {
           if (!object(album)) invalid();
-          return { id: string(album.id), title: string(album.title), ...mediaUsage(album) };
+          const photoCount = album.photoCount === undefined ? undefined : tally(album.photoCount) ?? invalid();
+          return { id: string(album.id), title: string(album.title), ...mediaUsage(album),
+            ...(photoCount !== undefined && { photoCount }) };
         }),
         unassigned: mediaUsage(value.unassigned),
         blobs: mediaUsage(value.blobs),
@@ -629,6 +635,8 @@ export function createApiStore(
     found: search.found,
     search: search.search,
     searchChoices: search.searchChoices,
+    guesses: search.guesses,
+    guess: search.guess,
     hasOverview: () => hasOverview,
     overview: overview.overview,
     onThisDay: overview.onThisDay,

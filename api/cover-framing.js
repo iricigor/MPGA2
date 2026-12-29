@@ -3,7 +3,9 @@ const { ApiError } = require("./gallery");
 const center = { x: 0.5, y: 0.5 };
 const framingOf = (album) => album.coverFraming ? JSON.parse(album.coverFraming) : { ...center, mode: "automatic" };
 const validFocus = (focus) => focus && typeof focus === "object" && !Array.isArray(focus) &&
-  Object.keys(focus).length === 2 && ["x", "y"].every((key) => Number.isFinite(focus[key]) && focus[key] >= 0 && focus[key] <= 1);
+  Object.keys(focus).every((key) => ["x", "y", "zoom"].includes(key)) &&
+  ["x", "y"].every((key) => Number.isFinite(focus[key]) && focus[key] >= -1 && focus[key] <= 2) &&
+  (focus.zoom === undefined || Number.isFinite(focus.zoom) && focus.zoom >= 0.25 && focus.zoom <= 3);
 
 /** Only explicit cover actions read confirmed tags; collection reads use the stored, non-identifying snapshot. */
 async function automaticFraming(table, albumId, photo) {
@@ -32,8 +34,8 @@ async function coverFramingRoute(request, identity, { table, access, readyPhoto,
   requireMatch(request, album);
   const { photoId, editVersion, focus, automatic, ...rest } = await body(request);
   if (Object.keys(rest).length || typeof photoId !== "string" || !Number.isInteger(editVersion) || editVersion < 0 ||
-      (focus === null ? !validFocus(automatic) : !validFocus(focus) || automatic !== undefined)) {
-    throw new ApiError(400, "Supply photoId, editVersion and a focus (x and y between 0 and 1), or null and the previewed automatic position.");
+      (focus === null ? !validFocus(automatic) || automatic.zoom !== undefined : !validFocus(focus) || automatic !== undefined)) {
+    throw new ApiError(400, "Supply photoId, editVersion and a focus (x and y between -1 and 2, optional zoom between 0.25 and 3), or null and the previewed automatic position.");
   }
   if (photoId !== photo.id || editVersion !== version) {
     throw new ApiError(412, "The cover photo changed. Reopen Adjust cover before saving.");

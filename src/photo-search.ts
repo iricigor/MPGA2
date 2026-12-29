@@ -2,6 +2,15 @@ import { choicesOf, joinChoices, matchingPhotos, noResults, searchParams } from 
 import type { AlbumPerson, AlbumPersonPart, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
+/** Photos that may show what somebody typed, best first. */
+export interface PhotoGuesses {
+  readonly q: string;
+  readonly photos: readonly FavoritePhoto[];
+  /** How many photos cannot be found this way yet. */
+  readonly waiting: number;
+  readonly isComplete: boolean;
+}
+
 /** The part of a gallery store that finds photos in all albums of the signed-in person. */
 export interface PhotoSearch {
   /** Whether the service can search; always true when absent. */
@@ -12,6 +21,10 @@ export interface PhotoSearch {
   search(query?: SearchQuery): void | Promise<void>;
   /** What the filters can be set to in one album, or in every album when empty; more complete each time. */
   searchChoices(albumId: string): Iterable<SearchChoices> | AsyncIterable<SearchChoices>;
+  /** What the latest `guess` found so far; undefined until it has an answer. */
+  guesses?(): PhotoGuesses | undefined;
+  /** Looks for photos by what is in them, or for more of them when there is no text. Absent when the store cannot. */
+  guess?(q?: string): Promise<void>;
 }
 
 /** Searches the albums of a store that holds everything in memory. */
@@ -58,7 +71,7 @@ export function createMemorySearch(albums: () => readonly Album[], peopleIn?: Pe
 }
 
 interface Service {
-  readonly request: (path: string) => Promise<unknown>;
+  readonly request: (path: string, timeout?: number) => Promise<unknown>;
   readonly photoFrom: (value: unknown) => FavoritePhoto;
   readonly personFrom: (value: unknown) => Uploader | undefined;
 }
@@ -69,6 +82,16 @@ interface Search {
   cursor: string | null;
   running?: Promise<void>;
 }
+
+interface Guess {
+  readonly q: string;
+  found?: PhotoGuesses;
+  cursor: string | null;
+  running?: Promise<void>;
+}
+
+/** After a quiet period, the service first has to start and load what it needs. */
+const guessTimeout = 60_000;
 
 const invalid = (): never => { throw new Error("The gallery API returned an invalid response."); };
 const texts = (value: unknown): string[] =>
@@ -98,10 +121,12 @@ function taggedPeople(value: unknown): AlbumPerson[] {
 /** Lets the gallery service search, which answers in steps so that no request takes long. */
 export function createApiSearch({ request, photoFrom, personFrom }: Service) {
   let latest: Search | undefined;
+  let latestGuess: Guess | undefined;
 
-  async function step(params: URLSearchParams, cursor: string | null): Promise<Record<string, unknown> & { cursor: string | null }> {
+  async function step(params: URLSearchParams, cursor: string | null, path = "/search", timeout?: number):
+    Promise<Record<string, unknown> & { cursor: string | null }> {
     if (cursor) params.set("cursor", cursor);
-    const value = await request(`/search?${params}`);
+    const value = await request(`${path}?${params}`, timeout);
     if (typeof value !== "object" || value === null || !("cursor" in value)) return invalid();
     if (value.cursor !== null && (typeof value.cursor !== "string" || value.cursor === cursor)) return invalid();
     return { ...value, cursor: value.cursor };
@@ -121,8 +146,22 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
     search.cursor = cursor;
   }
 
+  async function continueGuess(guess: Guess): Promise<void> {
+    const { items, waiting, cursor } = await step(new URLSearchParams({ q: guess.q }), guess.cursor, "/photo-search", guessTimeout);
+    if (!Array.isArray(items) || typeof waiting !== "number") return invalid();
+    const before = guess.found?.photos ?? [];
+    // The order can change between two answers.
+    const known = new Set(before.map(({ id }) => id));
+    guess.found = {
+      q: guess.q, photos: [...before, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
+      waiting, isComplete: cursor === null,
+    };
+    guess.cursor = cursor;
+  }
+
   function change(update: (photos: readonly FavoritePhoto[]) => readonly FavoritePhoto[]): void {
     if (latest) latest.results = { ...latest.results, photos: update(latest.results.photos) };
+    if (latestGuess?.found) latestGuess.found = { ...latestGuess.found, photos: update(latestGuess.found.photos) };
   }
 
   return {
@@ -138,6 +177,15 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
       if (!search || search.results.isComplete) return;
       search.running ??= continueWith(search).finally(() => { search.running = undefined; });
       await search.running;
+    },
+    guesses: (): PhotoGuesses | undefined => latestGuess?.found,
+    /** A failed call keeps what was found, and the next call repeats it. */
+    async guess(q?: string): Promise<void> {
+      if (q) latestGuess = { q, cursor: null };
+      const guess = latestGuess;
+      if (!guess || guess.found?.isComplete) return;
+      guess.running ??= continueGuess(guess).finally(() => { guess.running = undefined; });
+      await guess.running;
     },
     async *searchChoices(albumId: string): AsyncGenerator<SearchChoices> {
       let known: SearchChoices = joinChoices();
@@ -160,6 +208,9 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
     /** Forgets one photo, or every photo of an album. */
     forget: (albumId: string, photoId?: string): void => change((photos) =>
       photos.filter((photo) => photo.albumId !== albumId || (photoId !== undefined && photo.id !== photoId))),
-    clear(): void { latest = undefined; },
+    clear(): void {
+      latest = undefined;
+      latestGuess = undefined;
+    },
   };
 }

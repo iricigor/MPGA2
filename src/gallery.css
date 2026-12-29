@@ -780,6 +780,11 @@ progress {
   margin: 16px 0;
 }
 
+.search-status .quiet {
+  margin-left: -12px;
+  padding-inline: 12px;
+}
+
 .search-status .is-error {
   color: var(--error);
 }
@@ -796,8 +801,17 @@ progress {
   opacity: 0.6;
 }
 
-.search-results + .button {
+.search-results + .button,
+.search-guesses > .button {
   margin-top: 24px;
+}
+
+.search-guesses {
+  margin-top: 40px;
+}
+
+.search-guesses h2 {
+  scroll-margin-top: 16px;
 }
 
 /* Photos of an album */
@@ -2448,19 +2462,20 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .storage-table {
   width: 100%;
-  min-width: 720px;
+  min-width: 640px;
   border-collapse: collapse;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .storage-table :is(th, td) {
-  padding: 8px 12px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
 }
 
 .storage-table tbody th {
-  min-width: 180px;
+  min-width: 140px;
   font-weight: 400;
   overflow-wrap: anywhere;
 }
@@ -2474,8 +2489,20 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 }
 
 .storage-table .back-link {
+  min-height: 32px;
   margin-left: 0;
-  padding: 8px 0;
+  padding: 6px 0;
+}
+
+.storage-album {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.storage-album .muted {
+  white-space: nowrap;
 }
 
 .storage-table thead .back-link {
@@ -2502,7 +2529,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .storage-total {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
 }
 
@@ -2512,7 +2539,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
 .storage-bar {
   flex: 1;
-  min-width: 120px;
+  min-width: 48px;
   height: 6px;
   overflow: hidden;
   background: var(--subtle);
@@ -2604,6 +2631,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   }
 
   .photo-period,
+  .search-guesses h2,
   .tabs button {
     scroll-margin-top: calc(var(--bar) + 16px);
   }

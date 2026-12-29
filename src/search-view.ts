@@ -9,6 +9,7 @@ import {
   activeFilters, fold, isEmptyQuery, joinChoices, matchingAlbums, searchAddress, searchQuery, withoutFilters,
 } from "./search";
 import type { AlbumPerson, SearchChoices, SearchField, SearchQuery } from "./search";
+import { createGuesses } from "./search-guesses";
 import type { Album, FavoritePhoto, GalleryStore, MediaLink, Uploader } from "./store";
 
 /** How many results to collect before waiting for "Show more results". */
@@ -19,6 +20,8 @@ interface Place {
   readonly photoId: string;
   /** Where it was in the window. */
   readonly top: number;
+  /** Among the guesses. */
+  readonly isGuess: boolean;
 }
 
 /** Outlives the page, so that going back leads to the same place in the same results. */
@@ -37,14 +40,16 @@ const personName = ({ name, isSelf }: Uploader) => isSelf ? `${name} (you)` : na
 
 /** The search page: one field, filters, and the albums and photos that were found. */
 export function createSearchView({
-  store, state, query: opened, wantedId = "", cover, load, prune, dateOf,
-  onQuery, onOpen, onWanted, onAlbum, onPeriod, onResults,
+  store, state, query: opened, wantedId = "", wantsGuess = false, cover, load, prune, dateOf,
+  onQuery, onOpen, onOpenGuess, onWanted, onWantedGuess, onAlbum, onPeriod, onResults,
 }: {
   store: GalleryStore;
   state: SearchState;
   query: SearchQuery;
   /** A photo that was open before the page was reloaded. The search goes on until it is found. */
   wantedId?: string;
+  /** Whether that photo was one of the guesses. */
+  wantsGuess?: boolean;
   cover: (album: Album) => HTMLElement;
   /** Loads a thumbnail once it comes near the visible area. */
   load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
@@ -54,13 +59,15 @@ export function createSearchView({
   /** Reports a change of the address. Typing replaces it, so that Back does not go through every letter. */
   onQuery: (query: SearchQuery, replace: boolean) => void;
   onOpen: (photoId: string, slideshow?: boolean) => void;
+  onOpenGuess: (photoId: string) => void;
   onWanted: (photoId: string) => void;
+  onWantedGuess: (photoId: string) => void;
   onAlbum: (id: string) => void;
   onPeriod: (key: string) => void;
   onResults: () => void;
 }) {
   let query = opened;
-  let wanted = wantedId;
+  let wanted = wantsGuess ? "" : wantedId;
   let grid: ReturnType<typeof createPhotoGrid> | undefined;
   let photos: readonly FavoritePhoto[] = [];
   let shownPhotos = "";
@@ -120,7 +127,9 @@ export function createSearchView({
     query = next;
     if (text.value.trim() !== query.q) text.value = query.q;
     showControls();
-    if (searchAddress(query) !== state.address) start();
+    if (searchAddress(query) === state.address) return;
+    start();
+    guesses.start(query, 400);
   }
 
   // Filters.
@@ -323,6 +332,18 @@ export function createSearchView({
     type: "button", className: "button", hidden: true,
     onclick: () => { if (photos.length) onOpen(photos[0].id, true); },
   }, "Slideshow");
+  const guesses = createGuesses({
+    store, wantedId: wantsGuess ? wantedId : "", load, prune, onOpen: onOpenGuess, onWanted: onWantedGuess,
+    onChange: showWayToGuesses,
+  });
+  const toGuesses = el("button", {
+    type: "button", className: "button quiet", hidden: true, onclick: () => guesses.goTo(),
+  }, "See photos that may match");
+
+  /** The guesses are below the results, which can be long. */
+  function showWayToGuesses(): void {
+    toGuesses.hidden = !photos.length || !guesses.hasPhotos();
+  }
 
   function coverOf(found: Album): HTMLElement {
     const known = covers.get(found.id);
@@ -466,23 +487,27 @@ export function createSearchView({
     more.hidden = idle || isComplete || problem !== "" || !photos.length || (running && !hadFocus);
     more.setAttribute("aria-disabled", String(running));
     if (hadFocus && more.hidden) status.focus({ preventScroll: true });
+    showWayToGuesses();
   }
 
-  const buttonOf = (photoId: string) => results.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(photoId)}"]`);
+  const buttonOf = (photoId: string, isGuess = false) =>
+    (isGuess ? guesses.element : results).querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(photoId)}"]`);
 
   /** The first photo in the window, or nothing at the top of the page. */
   function currentPlace(): Place | undefined {
     if (!window.scrollY) return undefined;
-    for (const button of results.querySelectorAll<HTMLElement>("[data-photo-id]")) {
-      const { top, bottom } = button.getBoundingClientRect();
-      if (bottom > 0) return { photoId: button.dataset.photoId!, top };
+    for (const list of [results, guesses.element]) {
+      for (const button of list.querySelectorAll<HTMLElement>("[data-photo-id]")) {
+        const { top, bottom } = button.getBoundingClientRect();
+        if (bottom > 0) return { photoId: button.dataset.photoId!, top, isGuess: list !== results };
+      }
     }
     return undefined;
   }
 
-  function goTo({ photoId, top }: Place): boolean {
+  function goTo({ photoId, top, isGuess }: Place): boolean {
     grid?.layOut();
-    const button = buttonOf(photoId);
+    const button = buttonOf(photoId, isGuess);
     if (button) window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
     return button !== null;
   }
@@ -492,17 +517,20 @@ export function createSearchView({
   showPanel();
 
   return {
-    nodes: [form, panel, inUse, el("div", { className: "search-status" }, status, progress, retry), albums, results, more] as const,
+    nodes: [form, panel, inUse, el("div", { className: "search-status" }, status, progress, retry, toGuesses), albums, results, more,
+      guesses.element] as const,
     slideshow,
     /** Begins once the page is in the document. */
     begin(): void {
       showControls();
       if (state.address !== searchAddress(query)) {
         start();
+        guesses.begin(query, false);
         return;
       }
       showAlbums();
       showResults();
+      guesses.begin(query, true);
       restore();
       const { photos: found, isComplete } = store.found();
       if (!isEmptyQuery(query) && !isComplete && (found.length < state.goal || wanted)) void run();
@@ -511,13 +539,21 @@ export function createSearchView({
     /** Another query from the browser's history. */
     change,
     /** Shows changes made in the viewer, such as a removed star. */
-    refresh: showResults,
+    refresh(): void {
+      showResults();
+      guesses.refresh();
+    },
     /** Shows what became known about the albums, such as the dates of their covers. */
     refreshAlbums: showAlbums,
     photos: () => photos,
+    /** The best first. */
+    guesses: guesses.photos,
     focus: () => text.focus(),
     jump: (key: string): void => grid?.jump(key),
-    markFavorite: (photoId: string, isFavorite: boolean): void => grid?.markFavorite(photoId, isFavorite),
+    markFavorite(photoId: string, isFavorite: boolean): void {
+      grid?.markFavorite(photoId, isFavorite);
+      guesses.markFavorite(photoId, isFavorite);
+    },
     /** Finds more before the viewer runs out of photos. */
     follow(photoId: string): void {
       const index = photos.findIndex(({ id }) => id === photoId);
@@ -526,6 +562,7 @@ export function createSearchView({
     dispose(): void {
       window.clearTimeout(typing);
       state.place = currentPlace();
+      guesses.stop();
       latestRun++;
       choicesFor = undefined;
       grid?.dispose();

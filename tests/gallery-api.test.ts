@@ -115,7 +115,7 @@ test("cover framing sends the preview token, preserves cached photos, and reject
     calls.push({ url: String(url), options });
     if (options?.method === "PUT") return conflict
       ? Response.json({ error: "This record changed." }, { status: 412 })
-      : Response.json({ ...covered, coverFraming: { x: 0.1, y: 0.2, mode: "manual" }, etag: "saved" });
+      : Response.json({ ...covered, coverFraming: { x: -0.1, y: 1.2, zoom: 0.5, mode: "manual" }, etag: "saved" });
     if (String(url).endsWith("/cover-framing")) return Response.json(snapshot);
     if (String(url).endsWith("/albums")) return Response.json({ items: [covered], cursor: null, canCreate: false });
     if (String(url).endsWith("/photos")) return Response.json({ items: [{ id: "photo", name: "a.jpg" }], cursor: null });
@@ -127,12 +127,12 @@ test("cover framing sends the preview token, preserves cached photos, and reject
   await store.loadAlbum!("one");
   const photos = store.album("one")!.photos;
   const basedOn = await store.loadCoverFraming!("one");
-  await store.saveCoverFraming!("one", basedOn, { x: 0.1, y: 0.2 });
+  await store.saveCoverFraming!("one", basedOn, { x: -0.1, y: 1.2, zoom: 0.5 });
   assert.equal(store.album("one")!.photos, photos);
-  assert.deepEqual(store.album("one")!.coverFraming, { x: 0.1, y: 0.2, mode: "manual" });
+  assert.deepEqual(store.album("one")!.coverFraming, { x: -0.1, y: 1.2, zoom: 0.5, mode: "manual" });
   const put = calls.at(-1)!;
   assert.equal(new Headers(put.options?.headers).get("If-Match"), "preview-etag");
-  assert.deepEqual(JSON.parse(String(put.options?.body)), { photoId: "photo", editVersion: 3, focus: { x: 0.1, y: 0.2 } });
+  assert.deepEqual(JSON.parse(String(put.options?.body)), { photoId: "photo", editVersion: 3, focus: { x: -0.1, y: 1.2, zoom: 0.5 } });
   conflict = true;
   await assert.rejects(store.saveCoverFraming!("one", basedOn, null), /This record changed/);
   assert.equal(store.album("one")!.coverFraming!.mode, "manual");
@@ -353,7 +353,7 @@ test("a restored photo is shown again by the next load, and digests are looked u
 
 test("storage usage is offered only when the server says so, and malformed sizes are never shown as zero", async (t) => {
   const sizes = { original: 5, preview: 3, thumbnail: 1, total: 9 };
-  const usage = { measuredAt: "2026-01-02T03:04:05.000Z", albums: [{ id: "one", title: "Album", ...sizes }],
+  const usage = { measuredAt: "2026-01-02T03:04:05.000Z", albums: [{ id: "one", title: "Album", photoCount: 17, ...sizes }],
     unassigned: { original: 0, preview: 0, thumbnail: 0, total: 0 }, blobs: sizes, tableEstimate: 100 };
   let list: object = { items: [album], cursor: null, canCreate: true };
   let body: object = usage;
@@ -365,6 +365,14 @@ test("storage usage is offered only when the server says so, and malformed sizes
   await store.load!();
   assert.equal(store.canViewStorage!(), true);
   assert.deepEqual(await store.storageUsage!(), { ...usage, measuredAt: new Date(usage.measuredAt) });
+  for (const photoCount of [0, undefined]) {
+    body = { ...usage, albums: [{ id: "one", title: "Album", ...sizes, ...(photoCount !== undefined && { photoCount }) }] };
+    assert.equal((await store.storageUsage!()).albums[0].photoCount, photoCount);
+  }
+  for (const photoCount of [-1, 0.5, "17", null, Number.MAX_SAFE_INTEGER + 1]) {
+    body = { ...usage, albums: [{ ...usage.albums[0], photoCount }] };
+    await assert.rejects(store.storageUsage!(), /invalid response/, JSON.stringify(photoCount));
+  }
   for (const change of [{ blobs: undefined }, { tableEstimate: -1 }, { tableEstimate: null }, { measuredAt: "soon" },
     { albums: [{ id: "one", title: "Album", ...sizes, preview: "3" }] }]) {
     body = { ...usage, ...change };

@@ -196,8 +196,8 @@ test("demo cover positioning survives reads, rejects stale saves and resets with
   const [first, second] = store.album(album.id)!.photos;
   const snapshot = await store.loadCoverFraming(album.id);
   assert.equal(snapshot.photoId, first.id);
-  await store.saveCoverFraming(album.id, snapshot, { x: 0.1, y: 0.2 });
-  assert.deepEqual(store.album(album.id)!.coverFraming, { x: 0.1, y: 0.2, mode: "manual" });
+  await store.saveCoverFraming(album.id, snapshot, { x: -0.1, y: 1.2, zoom: 0.5 });
+  assert.deepEqual(store.album(album.id)!.coverFraming, { x: -0.1, y: 1.2, zoom: 0.5, mode: "manual" });
   await assert.rejects(store.saveCoverFraming(album.id, snapshot, { x: 1, y: 1 }), /cover changed/i);
   const beforeReplacement = await store.loadCoverFraming(album.id);
   store.setCover(album.id, second.id);

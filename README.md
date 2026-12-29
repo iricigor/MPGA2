@@ -157,6 +157,10 @@ not edit your account or change any role.
   photos it has looked at. After 100 photos it waits for **Show more results**. Photos open
   in the normal viewer and stay within the results. Photos in a recycle bin are not found,
   comments are not searched, and albums of other people are never mentioned.
+  Where the server has [photo search](#photo-search), **Photos that may match** below the
+  results shows photos by what is in them, for albums that have it turned on. These are
+  guesses, the best first, 12 at a time with **Show more**. They appear only for text without
+  filters. The page says how many photos are still being processed.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -462,7 +466,10 @@ device remembers and the map page can undo.
 ### Storage overview
 
 The global administrator sees **Storage overview** in the sidebar. It lists the originals,
-previews and thumbnails stored for each album, with search and sorting. An edited photo has
+previews and thumbnails stored for each album in a compact table, with search and sorting.
+Each album name includes its current photo count, excluding recycle-bin photos; stored sizes
+still include recycle bins and unfinished uploads. Older services show an unavailable count
+rather than a misleading zero. An edited photo has
 a second preview and thumbnail, which are included. Files left by deleted albums and
 awaiting cleanup are shown separately.
 
@@ -475,12 +482,14 @@ awaiting cleanup are shown separately.
   hides all cost summaries, columns and pricing details and skips the price lookup.
   The global administrator can choose **USD ($)**, **EUR (€)** or **CZK (Kč)**.
   This preference is saved in this browser only; costs display only the short symbol.
-- Estimated month/year costs share one column and currency symbol and cover all blobs and estimated Table data. Each album's
+- **Costs per month/year** share one column and currency symbol and cover all blobs and estimated Table data. Each album's
   cost is its share of the blob total, including the account-wide volume discount;
   Table costs remain application-wide. Yearly estimates use 12 months before rounding,
   assuming unchanged sizes and rates. These are estimates at the measured size,
   not actual billed usage. Transactions, transfer, overhead, taxes, negotiated discounts
   and other Azure services are excluded.
+- Concise notes below the table explain counts, application-wide Table usage and pricing.
+  Pricing warnings stay visible; **How this is measured** holds the full estimate assumptions.
 - The API reads public Azure Retail Prices for Hot LRS Blob Storage and Standard LRS
   Tables in `GALLERY_STORAGE_REGION` (set by Bicep), requesting the selected currency
   directly from Azure (not merely relabelling USD), caching each currency for 24 hours.
@@ -610,7 +619,8 @@ Azurite is free for local development.
 
 Static Web Apps hosts the frontend only. The built-in managed Functions do not
 support managed identity, so `infra/gallery.bicep` deploys standalone Node 22
-Flex Consumption Function Apps, one per environment. Each has a dedicated
+Flex Consumption Function Apps, one per environment. Servers have 4 GB of memory
+in production and 2 GB in development. Each app has a dedicated
 user-assigned managed identity, gallery account and separate host/package
 storage. Shared keys are disabled. The app gets Storage Table Data Contributor
 on its gallery table only and Storage Blob Data Owner on its own host account.
@@ -780,6 +790,7 @@ The standalone API exposes:
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
+| `/api/photo-search` | GET photos of your own albums by what is in them, the best first; only with [photo search](#photo-search) |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
@@ -832,13 +843,27 @@ transaction sets both fields to the first remaining photo, or empties both.
 
 On the web, **Adjust cover** in the album actions or the cover photo's information
 lets Admins and Contributors drag with a pointer or touch, use arrow keys (Shift
-for larger steps), or use labeled position sliders. Live List, Card and Featured
+for larger steps), or use labeled position and zoom sliders. Zoom in/out buttons
+adjust from 25% to 300% of the full-bleed fit. Position sliders range from -100%
+to 200%, allowing movement beyond the photo edges. An enlarged, blurred copy of
+the same authorized image fills exposed space with matching colors; no photo
+content is generated and no canvas pixel access or extra authorization is needed.
+The magnifying-glass button beside the Card, Timeline card and List previews shows the existing hover
+zoom only while held (pointer, touch, Space or Enter); releasing it restores the
+normal preview. Live List, Card, Timeline card and Featured
 previews keep the existing full-bleed shapes, overlays, stacks and 1.03 hover zoom.
-Save shares one normalized position across cover presentations; Cancel changes
+Each tab has its corresponding collection shape. Card previews use the actual
+Grid/Timeline track widths, including narrow cards whose text makes them taller.
+The Featured preview lays out at the actual collection width before scaling to
+fit the dialog, so its aspect ratio and crop match All albums rather than the
+narrower dialog.
+Save shares one normalized position and zoom across cover presentations; Cancel changes
 nothing. Positioning never changes photo bytes, derivatives, or explicit photo edits.
 
-Album summaries add `coverFraming:{x,y,mode}`. The separate stored `coverFraming`
-JSON is image alignment, **not** the upload-order `coverPosition`. GET
+Album summaries add `coverFraming:{x,y,mode,zoom?}`; missing zoom means 1x.
+Manual PUT focus accepts finite `x,y` from -1 to 2 and optional finite `zoom`
+from 0.25 to 3; Reset also resets zoom to 1x.
+The separate stored `coverFraming` JSON is image alignment, **not** the upload-order `coverPosition`. GET
 `cover-framing` returns `{photoId,editVersion,etag,framing,automatic}` only to cover
 editors. PUT requires that exact album ETag and photo version: a concurrent change
 returns 412 without overwriting it. Reopen the album/dialog after a conflict.
@@ -1200,7 +1225,7 @@ rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
 
 In development, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
 search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. An Admin turns this on for
-an album in its details; searching itself does not exist yet.
+an album in its details.
 
 `GALLERY_PHOTO_SEARCH` is the only setting. Unless it is `true`, the API has no queue trigger, loads no model and
 its package has neither the model library nor the queue extension. Only deletion works without it, so that nothing is left
@@ -1230,6 +1255,20 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
   and read by `listFingerprints`. `data` is 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
   `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new
   version, and every photo then has to be processed again.
+
+**Searching.** GET `/api/photo-search?q=` returns `{items,waiting,cursor}`: 12 photos with `albumId` and `albumTitle`, the
+best first, how many photos are still being processed, and where the next 12 start, or `null` at the end. Every photo has
+some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
+the setting the address gives 404. The code is in `api/photo-content-search.js`.
+
+- **Access:** only albums that the person can open and whose row has `photoSearch: true` take part, also in the number of
+  photos still being processed. Albums and memberships are read again before the answer, and each photo in it too, so a lost
+  membership or a photo moved to the recycle bin counts at once. A cursor holds a position and no rights.
+- **Cost:** each call, also for the next 12, reads the photo rows and fingerprint rows of those albums, about 2 KB per photo,
+  and compares them all. At most 8 pages of 1,000 fingerprints are in memory per search, and none are kept.
+- After a quiet period the server first loads the text model, which takes most of the time of the first search. Meanwhile the
+  website shows the other results.
+- Searching writes nothing, and the API logs neither the words nor the fingerprints.
 
 **Setup of an environment.** An operator does this once, before turning the setting on. The person who
 uploads the model also needs the role Storage Blob Data Contributor on that account.
@@ -1366,12 +1405,22 @@ To override the public development defaults, set `VITE_CLERK_PUBLISHABLE_KEY`
 ### API health
 
 The small circle to the left of the gallery's Log out button is hidden on the
-welcome screen. The app checks public `GET /api/health` immediately and every
-15 seconds, independently of sign-in. It is gray while checking, green for HTTP
+welcome screen. The app checks public `GET /api/health` once on page entry, and every
+15 seconds only while an API-backed signed-in gallery is visible. Anonymous and
+browser-local demo views do not poll; hidden tabs pause polling, and returning to
+a visible signed-in gallery checks immediately. It is gray while checking, green for HTTP
 200 JSON `{"status":"ok"}`, and red for failure (including a five-second timeout).
 Hover over it or use its accessible label for the status. Each result triggers a
 one-second pulse unless reduced motion is enabled. This is API liveness only,
 not a storage-readiness check, and exposes no user or infrastructure details.
+
+Clicking either provider sign-in button also sends a small best-effort health
+request with `keepalive`, without delaying or blocking authentication. After
+sign-in or session restoration, the app waits up to 30 seconds for valid health
+before requesting gallery data, showing orange **Starting the service...**.
+If startup times out, **Try again** retries without ending the session; **Log out**
+remains available. This is best-effort HTTP-host pre-warming, not Always Ready,
+storage readiness, or photo-search model initialization.
 
 The health endpoint runs on the same standalone Function App as the gallery,
 without accessing application storage. Clerk remains

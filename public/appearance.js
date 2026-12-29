@@ -17,6 +17,11 @@
   } catch {
     // The default accent and the background effects stay.
   }
+  try {
+    if (localStorage.getItem("galleb.album-shadows") === "stronger") root.dataset.albumShadows = "stronger";
+  } catch (error) {
+    console.warn("Could not read album shadow preference.", error);
+  }
   const savePreference = () => {
     try {
       localStorage.setItem(key, preference);

@@ -115,14 +115,16 @@ test("keyboard positioning changes the actual crop, saves across layouts/reloads
   await page.keyboard.press("Shift+ArrowUp");
   await expect(dialog(page).getByLabel("Vertical position", { exact: true })).toHaveValue("40");
   await dialog(page).getByLabel("Vertical position", { exact: true }).focus();
-  await page.keyboard.press("Home");
+  await dialog(page).getByLabel("Vertical position", { exact: true }).fill("0");
   await expect(dialog(page).getByLabel("Vertical position", { exact: true })).toHaveValue("0");
   expect(await markerPixels(await card.screenshot())).toBeGreaterThan(100);
-  await page.keyboard.press("End");
+  await dialog(page).getByLabel("Vertical position", { exact: true }).fill("100");
   expect(await markerPixels(await card.screenshot(), "orange")).toBeGreaterThan(100);
-  await page.keyboard.press("Home");
-  await dialog(page).getByLabel("Preview card/list hover zoom").check();
+  await dialog(page).getByLabel("Vertical position", { exact: true }).fill("0");
+  await dialog(page).getByRole("button", { name: "Hold to preview hover zoom" }).focus();
+  await page.keyboard.down(" ");
   expect(await markerPixels(await card.screenshot())).toBeGreaterThan(100);
+  await page.keyboard.up(" ");
   await dialog(page).screenshot({ path: testInfo.outputPath("desktop-cover-framing.png") });
   await dialog(page).getByRole("radio", { name: "Featured banner", exact: true }).check();
   await expect(dialog(page).getByRole("group", { name: "Featured banner positioning", exact: true })).toBeVisible();
@@ -151,6 +153,175 @@ test("keyboard positioning changes the actual crop, saves across layouts/reloads
   expect(state.puts).toHaveLength(1);
   await open(page);
   await expect(dialog(page).getByLabel("Vertical position", { exact: true })).toHaveValue("0");
+});
+
+test("zoom controls and edge fill save across previews and reload, while reset and cancel preserve their contract", async ({ browser }, testInfo) => {
+  const state = service();
+  const page = await signIn(browser, state);
+  await open(page);
+  const editor = dialog(page);
+  const zoom = editor.getByLabel("Zoom", { exact: true });
+  const card = editor.locator(".cover-adjustment-card .album-cover");
+  await expect(zoom).toHaveValue("100");
+  await editor.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(zoom).toHaveValue("110");
+  await expect(card).toHaveCSS("scale", "1.1");
+  await editor.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await zoom.fill("25");
+  await expect(editor.getByRole("button", { name: "Zoom out", exact: true })).toBeDisabled();
+  await zoom.fill("300");
+  await expect(editor.getByRole("button", { name: "Zoom in", exact: true })).toBeDisabled();
+  await zoom.fill("50");
+  await editor.getByLabel("Horizontal position", { exact: true }).fill("-25");
+  await editor.getByLabel("Vertical position", { exact: true }).fill("125");
+  await expect(card).toHaveCSS("object-position", "-25% 125%");
+  await expect(card).toHaveCSS("scale", "0.5");
+  const frame = editor.locator(".cover-adjustment-card .album-frame");
+  const withFill = await frame.screenshot();
+  const hideFill = await page.addStyleTag({ content: ".album-cover-media::before { display: none !important; }" });
+  const withoutFill = await frame.screenshot();
+  expect(Buffer.compare(withFill, withoutFill)).not.toBe(0);
+  await hideFill.evaluate((element) => element.remove());
+  await editor.screenshot({ path: testInfo.outputPath("edge-fill-cover.png") });
+  for (const name of ["List", "Featured banner"]) {
+    await editor.getByRole("radio", { name, exact: true }).check();
+    const image = editor.getByRole("group", { name: `${name} positioning`, exact: true }).locator("img");
+    await expect(image).toHaveCSS("scale", "0.5");
+    await expect(image).toHaveCSS("object-position", "-25% 125%");
+  }
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  expect(state.puts[0].focus).toEqual({ x: -0.25, y: 1.25, zoom: 0.5 });
+  await page.reload();
+  await open(page);
+  await expect(zoom).toHaveValue("50");
+  await editor.getByRole("button", { name: "Reset to automatic" }).click();
+  await expect(zoom).toHaveValue("100");
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await open(page);
+  await expect(zoom).toHaveValue("50");
+  await editor.getByRole("button", { name: "Reset to automatic" }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  expect(state.puts[1].focus).toBeNull();
+  await page.context().close();
+});
+
+test("hover preview is momentary for pointer, touch and keyboard and does not change framing", async ({ browser }) => {
+  for (const phone of [false, true]) {
+    const state = service();
+    const page = await signIn(browser, state, phone);
+    await open(page);
+    const editor = dialog(page);
+    const button = editor.getByRole("button", { name: "Hold to preview hover zoom" });
+    const card = editor.locator(".cover-adjustment-card .album-cover");
+    await editor.locator(".cover-adjustment-card").hover();
+    await expect(card).toHaveCSS("transform", "none");
+    await button.focus();
+    for (const key of [" ", "Enter"]) {
+      await page.keyboard.down(key);
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(card).toHaveCSS("transform", "matrix(1.03, 0, 0, 1.03, 0, 0)");
+      await page.keyboard.up(key);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await expect(card).toHaveCSS("transform", "none");
+    }
+    await button.scrollIntoViewIfNeeded();
+    const box = (await button.boundingBox())!;
+    if (phone) {
+      const session = await page.context().newCDPSession(page);
+      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 10, y: box.y + 10 }] });
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await button.hover();
+      await page.mouse.down();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+    }
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    for (const event of ["pointercancel", "lostpointercapture", "blur"]) {
+      await button.focus();
+      await page.keyboard.down(" ");
+      await button.dispatchEvent(event);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.up(" ");
+    }
+    await button.focus();
+    await page.keyboard.down(" ");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.up(" ");
+    await editor.getByRole("radio", { name: "List", exact: true }).check();
+    await button.focus();
+    await page.keyboard.down(" ");
+    await expect(editor.locator(".album-row img")).toHaveCSS("transform", "matrix(1.03, 0, 0, 1.03, 0, 0)");
+    await editor.getByRole("radio", { name: "Featured banner", exact: true }).check();
+    await page.keyboard.up(" ");
+    await expect(button).toBeHidden();
+    await expect(editor.locator(".cover-adjustment-previews")).not.toHaveClass(/is-hovered/);
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    expect(state.puts).toHaveLength(0);
+    await page.context().close();
+  }
+});
+
+test("preview crops match the real Card, List and Featured presentations at desktop and phone widths", async ({ browser }, testInfo) => {
+  for (const phone of [false, true]) {
+    const state = service();
+    const page = await signIn(browser, state, phone);
+    await open(page);
+    const editor = dialog(page);
+    await editor.getByLabel("Zoom", { exact: true }).fill("150");
+    await editor.getByLabel("Vertical position", { exact: true }).fill("10");
+    const hideOverlays = await page.addStyleTag({ content:
+      ".album-text, .album-role, .album-open, .featured-body, .featured-remove, .album-action { visibility: hidden !important; }" });
+    let cropIndex = 0;
+    const cyanShare = async (selector: string) => {
+      await page.mouse.move(0, 0);
+      await expect(page.locator(".album-results [style*='view-transition-name']")).toHaveCount(0);
+      await expect(page.locator(selector).locator("img")).toHaveCSS("transform", "none");
+      const screenshot = await page.locator(selector).screenshot({ path: testInfo.outputPath(`${phone ? "phone" : "desktop"}-crop-${cropIndex++}.png`) });
+      const { width, height } = await sharp(screenshot).metadata();
+      return await markerPixels(screenshot) / (width! * height!);
+    };
+    const ratio = async (selector: string) => page.locator(selector).evaluate((element) =>
+      element.clientWidth / element.clientHeight);
+    const cardRatio = await ratio(".cover-adjustment-card .album-cover");
+    const cardCyan = await cyanShare(".cover-adjustment-card .album-frame");
+    await editor.getByRole("radio", { name: "Timeline card", exact: true }).check();
+    const timelineRatio = await ratio(".cover-adjustment-timeline .album-cover");
+    const timelineCyan = await cyanShare(".cover-adjustment-timeline .album-frame");
+    await editor.getByRole("radio", { name: "List", exact: true }).check();
+    const rowRatio = await ratio(".cover-adjustment .album-row img");
+    await editor.getByRole("radio", { name: "Featured banner", exact: true }).check();
+    const bannerRatio = await ratio(".cover-adjustment .featured-cover img");
+    const bannerCyan = await cyanShare(".cover-adjustment .featured-banner");
+    await hideOverlays.evaluate((element) => element.remove());
+    await editor.screenshot({ path: testInfo.outputPath(phone ? "phone-banner-crop.png" : "desktop-banner-crop.png") });
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await page.locator(".back-link").click();
+    await expect(page.locator(".featured-cover img")).toHaveCSS("scale", "1.5");
+    expect(await ratio(".featured-cover img")).toBeCloseTo(bannerRatio, 2);
+    await page.addStyleTag({ content:
+      ".album-text, .album-role, .album-open, .featured-body, .featured-remove, .album-action { visibility: hidden !important; }" });
+    expect(await cyanShare(".featured-banner")).toBeCloseTo(bannerCyan, 2);
+    await page.locator(".albums-toolbar").getByRole("radio", { name: "Grid" }).check();
+    await expect(page.locator(".album-results .album-tile")).toBeVisible();
+    expect(await ratio(".album-results .album-tile .album-cover")).toBeCloseTo(cardRatio, 2);
+    expect(await cyanShare(".album-results .album-frame")).toBeCloseTo(cardCyan, 2);
+    await page.locator(".albums-toolbar").getByRole("radio", { name: "Timeline" }).check();
+    await expect(page.locator(".album-results .timeline-period")).toBeVisible();
+    expect(await ratio(".album-results .album-cover")).toBeCloseTo(timelineRatio, 2);
+    expect(await cyanShare(".album-results .album-frame")).toBeCloseTo(timelineCyan, 2);
+    await page.locator(".albums-toolbar").getByRole("radio", { name: "List" }).check();
+    await expect(page.locator(".album-results .album-row")).toBeVisible();
+    expect(await ratio(".album-results .album-row .album-cover")).toBeCloseTo(rowRatio, 2);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.locator(".album-results .album-row").hover();
+    await expect(page.locator(".album-results .album-cover")).toHaveCSS("scale", "1.5");
+    await expect(page.locator(".album-results .album-cover")).toHaveCSS("transform", "none");
+    await page.context().close();
+  }
 });
 
 test("reset is previewed, cancellation is harmless, and failed/stale saves remain explicit and retryable", async ({ browser }) => {

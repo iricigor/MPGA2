@@ -46,7 +46,8 @@ test("cover framing is additive, permission checked, transactional and independe
   assert.equal((await send(outsider, "GET")).status, 403);
   assert.equal((await send(reader, "PUT", "cover-framing", input(base), base.etag)).status, 403);
   assert.equal((await send(admin, "PUT", "cover-framing", input(base))).status, 428);
-  for (const focus of [{ x: -0.1, y: 0 }, { x: 0, y: 1.1 }, { x: "0", y: 0 }, { x: 0 }, [0, 0], {}, { x: 0, y: 0, z: 0 }]) {
+  for (const focus of [{ x: -1.1, y: 0 }, { x: 0, y: 2.1 }, { x: "0", y: 0 }, { x: 0 }, [0, 0], {}, { x: 0, y: 0, z: 0 },
+    ...[0, 0.24, 3.01, "2", null].map((zoom) => ({ x: 0, y: 0, zoom }))]) {
     assert.equal((await send(admin, "PUT", "cover-framing", input(base, focus), base.etag)).status, 400);
   }
   const saved = await send(contributor, "PUT", "cover-framing", input(base), base.etag);
@@ -61,6 +62,14 @@ test("cover framing is additive, permission checked, transactional and independe
   const outcomes = await Promise.all([0.3, 0.7].map((x) =>
     send(admin, "PUT", "cover-framing", input(fresh, { x, y: 0.8 }), fresh.etag)));
   assert.deepEqual(outcomes.map(({ status }) => status).sort(), [200, 412]);
+  for (const zoom of [0.25, 1, 3]) {
+    const current = await snapshot();
+    const focus = { x: -1, y: 2, zoom };
+    const result = await send(admin, "PUT", "cover-framing", input(current, focus), current.etag);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.jsonBody.coverFraming, { ...focus, mode: "manual" });
+    assert.deepEqual((await snapshot()).framing, result.jsonBody.coverFraming);
+  }
   // Choosing another cover does not carry a manual position to it.
   assert.equal((await send(contributor, "PUT", "cover", { photoId: second })).status, 200);
   assert.deepEqual((await snapshot()).framing, base.framing);

@@ -185,7 +185,8 @@ function nextCursor(scope, token) {
  * One environment-specific table/partition keeps permission checks and writes atomic.
  * `photoSearch` is the queue for photos to process, and undefined while that feature is off.
  */
-function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing, photoSearch }) {
+function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing, photoSearch,
+  describeText = (text) => require("./photo-search-model").describeText(text) }) {
   const albumDto = (album, member) => describeAlbum(album, member, photoSearch);
   const globalAdmin = globalAdminEmail?.trim().toLowerCase();
   /** Set by the operator, never by an album role. Identity emails are verified; without a setting nobody qualifies. */
@@ -379,6 +380,11 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (!albumId && resource === "search") {
       if (method === "GET") {
         return require("./search").search(request, identity, { table, liveAlbum, memberFor, photoDtos, describePeople });
+      }
+    } else if (!albumId && resource === "photo-search") {
+      if (!photoSearch) throw new ApiError(404, "Photo search is not available.");
+      if (method === "GET") {
+        return require("./photo-content-search").searchByContent(request, identity, { table, get, liveAlbum, memberFor, photoDtos, describeText });
       }
     } else if (!albumId && resource === "overview") {
       const { overview, listedPhotos } = require("./overview");
