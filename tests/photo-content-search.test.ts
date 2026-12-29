@@ -5,7 +5,7 @@ import { azurite } from "./azurite.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { createGalleryApi, partitionKey, albumKey, memberKey, photoKey } = require("./gallery");
-const { fingerprintKey, saveFingerprint } = require("./photo-search");
+const { fingerprintKey, fingerprintVersion, saveFingerprint } = require("./photo-search");
 const { readSearch } = require("./photo-search-query");
 const { TableClient } = require("@azure/data-tables");
 
@@ -135,9 +135,9 @@ test("only photos on show are found, and the others are not counted as being pro
   await addPhoto("sea", id(4), undefined, { state: "pending" });
   await saveFingerprint(table, "sea", id(5), scoring(0.9));
   await addPhoto("sea", id(6));
-  await add(fingerprintKey("sea", id(6)), { kind: "fingerprint-failed", version: 1 });
+  await add(fingerprintKey("sea", id(6)), { kind: "fingerprint-failed", version: fingerprintVersion });
   await addPhoto("sea", id(7));
-  await add(fingerprintKey("sea", id(7)), { kind: "fingerprint", version: 0, data: Buffer.alloc(2) });
+  await add(fingerprintKey("sea", id(7)), { kind: "fingerprint", version: fingerprintVersion - 1, data: Buffer.alloc(2) });
   await addPhoto("sea", id(8));
   const { items, waiting, cursor } = await find(ada);
   assert.deepEqual(items.map((photo: { id: string }) => photo.id), [id(1)]);
@@ -156,7 +156,7 @@ test("an album with more photos than one page is compared completely", { timeout
       partitionKey, rowKey: photoKey("large", id(index)), kind: "photo", state: "ready", albumId: "large", id: id(index), name: "x", tags: "[]", properties: "[]",
     }]));
     await table.submitTransaction(indexes.filter((index) => index % 1000).map((index) => ["create", {
-      partitionKey, rowKey: fingerprintKey("large", id(index)), kind: "fingerprint", version: 1, data: low,
+      partitionKey, rowKey: fingerprintKey("large", id(index)), kind: "fingerprint", version: fingerprintVersion, data: low,
     }]));
   }
   await addPhoto("large", id(5000), 0.8);
