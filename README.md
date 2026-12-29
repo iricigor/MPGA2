@@ -2023,6 +2023,12 @@ To redeploy the infrastructure, API and website from the current `main` branch w
 
 The workflow type-checks with `tsc` and bundles with Vite, then deploys the complete `dist/` output; Azure's internal app build is disabled as described in the [Static Web Apps build configuration](https://learn.microsoft.com/azure/static-web-apps/build-configuration). The frontend artifact contains `index.html` and all referenced JavaScript and image assets — no source files, `node_modules`, or unrelated repository files. About 50 MB of it are the [face recognition](#face-recognition) files.
 
+Artifact transfer and PR comments use Node.js 24 action releases. Both Azure
+uploads set `INPUT_PRODUCTION_BRANCH=main` in the step environment: the tagged
+Azure deployment container reads it, but its `v1` action metadata does not declare
+`production_branch` as an input. This preserves production/preview selection
+without an unexpected-input warning.
+
 The separate Gallery API workflow packages the Node.js 22 runtime dependencies
 and deploys to Azure Functions using OIDC. Full deployments use the Function App
 origin returned by Bicep. Otherwise the workflows use the existing production
