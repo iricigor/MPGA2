@@ -1157,7 +1157,9 @@ fingerprint format, `api/photo-search-model.js` the model.
 
 - **Model:** [SigLIP 2 base](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)
   (Apache 2.0). Its files are in the private `models` container of the storage account of the Functions host, not in the
-  repository or the package. The API checks their SHA-256 each time it loads them. `describePhoto` takes the stored 2048 px
+  repository or the package. The API copies them to its temporary disk and checks their SHA-256 each time it loads them. The
+  script moves the weights of the text model to a file of their own, `text_model.data`, so that the server does not need all
+  of them in memory. `describePhoto` takes the stored 2048 px
   copy of a photo and `describeText` a search text; compare the two with a dot product.
 - **Queue:** `queuePhoto(albumId, photoId)` puts `{"version":1,"albumId":…,"photoId":…}` on the queue `photo-search` as
   Base64. Each server takes one message at a time, and after five failed attempts a message goes to
@@ -1177,7 +1179,7 @@ gh variable set GALLERY_PHOTO_SEARCH --env development --body true
 
 Then run the Gallery API workflow and leave its reset field blank.
 
-**Locally:** `node scripts/photo-search-models.mjs` downloads the model (412 MB) into `api/models/`, which Git
+**Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (412 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
 `api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
 

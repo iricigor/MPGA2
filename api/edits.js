@@ -1,7 +1,6 @@
 const { randomUUID } = require("node:crypto");
-const sharp = require("sharp");
 const { ApiError, partitionKey, editKey, editPrefixOf } = require("./gallery");
-const { allowed, retryConflict, listRows, withPrefix, storedImage, derivatives } = require("./photos");
+const { allowed, retryConflict, listRows, withPrefix, renderEdit } = require("./photos");
 
 const sliders = ["brightness", "contrast", "saturation"];
 const isWhole = (value, least, most) => Number.isInteger(value) && value >= least && value <= most;
@@ -53,31 +52,6 @@ const mediaLink = (media, photo, variant) => variant === "unedited" ? media.link
   : media.link(variant === "original" ? photo.blobPrefix : photo.editPrefix || photo.blobPrefix, variant);
 
 const linkVariants = ["original", "preview", "thumbnail", "unedited"];
-
-/** Where a place of the upright photo is in a file with this EXIF orientation. Both are fractions. */
-const placements = {
-  1: ({ x, y }) => ({ x, y }), 2: ({ x, y }) => ({ x: 1 - x, y }),
-  3: ({ x, y }) => ({ x: 1 - x, y: 1 - y }), 4: ({ x, y }) => ({ x, y: 1 - y }),
-  5: ({ x, y }) => ({ x: y, y: x }), 6: ({ x, y }) => ({ x: y, y: 1 - x }),
-  7: ({ x, y }) => ({ x: 1 - y, y: 1 - x }), 8: ({ x, y }) => ({ x: 1 - y, y: x }),
-};
-
-/** Creates the preview and thumbnail of an edited photo from the original file, which is only read. */
-async function renderEdit(data, edit) {
-  const { planEdit, drawEdit } = await import("./edit-math.mjs");
-  return storedImage(data, async ({ image, width, height, orientation }) => {
-    const stored = { width, height };
-    const upright = orientation >= 5 ? { width: height, height: width } : stored;
-    const plan = planEdit(upright, edit, { stored, place: placements[orientation] ?? placements[1] });
-    const { region } = plan;
-    if (region.width < width || region.height < height) image.extract(region);
-    if (plan.width !== region.width || plan.height !== region.height) image.resize(plan.width, plan.height, { fit: "fill" });
-    const { data: pixels, info } = await image.raw().toBuffer({ resolveWithObject: true });
-    const result = sharp(drawEdit(plan, edit, pixels, info.channels), { raw: { ...plan.size, channels: 4 } });
-    if (info.channels % 2) result.removeAlpha();
-    return { upright, size: plan.size, ...await derivatives(result) };
-  });
-}
 
 /**
  * Takes over the files of an unfinished save and removes them. If the save was published after all,

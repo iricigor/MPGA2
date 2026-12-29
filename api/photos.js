@@ -3,6 +3,7 @@ const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
 const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId } = require("./gallery");
+const { derivatives, editedDerivatives } = require("./pictures");
 const { uploaderFields } = require("./uploaders");
 
 const maxBytes = 25_000_000;
@@ -59,9 +60,9 @@ function oneHeic(action) {
   return job;
 }
 
-/** The pixels of a HEIC photo, and whether libheif has turned them upright already. */
-async function decodeHeic(data, width, height) {
-  const worker = new Worker(require.resolve("./heic-worker"), { workerData: { data, width, height, maxPixels } });
+/** The preview and thumbnail of a HEIC photo. `orientation` is the one of its EXIF data. */
+async function convertHeic(data, { width, height, orientation, edit }) {
+  const worker = new Worker(require.resolve("./heic-worker"), { workerData: { data, width, height, maxPixels, orientation, edit } });
   let timeout;
   const result = await new Promise((resolve, reject) => {
     timeout = setTimeout(() => reject(new ApiError(503, "HEIC decoding timed out. Please retry.")), 60_000);
@@ -76,38 +77,19 @@ async function decodeHeic(data, width, height) {
     return worker.terminate();
   });
   if (result.overLimit) throw new ApiError(413, "Photos must be at most 50 megapixels.");
-  return { image: sharp(result.pixels, { raw: { width, height, channels: 4 } }), transformed: result.transformed };
+  // Buffers arrive from a worker as plain byte arrays.
+  const asBuffer = ({ buffer, byteOffset, byteLength }) => Buffer.from(buffer, byteOffset, byteLength);
+  return { ...result, preview: asBuffer(result.preview), thumbnail: asBuffer(result.thumbnail) };
 }
 
-async function processHeic(data, width, height, orientation) {
-  const { image, transformed } = await decodeHeic(data, width, height);
-  // libheif applies container transforms. Use EXIF only when these are absent.
-  if (!transformed) {
-    if ([2, 5, 7].includes(orientation)) image.flop();
-    if (orientation === 4) image.flip();
-    if (orientation === 3) image.rotate(180);
-    if ([6, 7].includes(orientation)) image.rotate(90);
-    if ([5, 8].includes(orientation)) image.rotate(270);
-  }
-  return derivatives(image);
-}
+const openPhoto = (data) => sharp(data, { limitInputPixels: maxPixels, failOn: "warning" });
 
-/** Opens the original of an uploaded photo as it is in the file, with the EXIF orientation that still has to be applied. */
-async function storedImage(data, action) {
-  const image = sharp(data, { limitInputPixels: maxPixels, failOn: "warning" });
-  const { format, width, height, orientation = 1, exif } = await image.metadata();
-  if (format !== "heif") return action({ image, width, height, orientation });
-  return oneHeic(async () => {
-    const { image: decoded, transformed } = await decodeHeic(data, width, height);
-    const tag = !transformed && exif ? readExif(exif).exif?.Orientation?.value : 1;
-    return action({ image: decoded, width, height, orientation: tag || 1 });
-  });
-}
-
-async function derivatives(image) {
-  const resize = (size, quality) => image.clone()
-    .resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality }).toBuffer();
-  return { preview: await resize(2048, 85), thumbnail: await resize(512, 80) };
+/** Creates the preview and thumbnail of an edited photo from the original file, which is only read. */
+async function renderEdit(data, edit) {
+  const { format, width, height, orientation = 1, exif } = await openPhoto(data).metadata();
+  if (format !== "heif") return editedDerivatives(() => openPhoto(data), { width, height, orientation }, edit);
+  const tags = exif ? readExif(exif) : {};
+  return oneHeic(() => convertHeic(data, { width, height, orientation: tags.exif?.Orientation?.value, edit }));
 }
 
 async function processPhoto(data) {
@@ -116,8 +98,7 @@ async function processPhoto(data) {
   try {
     const container = data.toString("latin1", 4, 8) === "ftyp";
     if (container) validateHeic(data);
-    const image = sharp(data, { limitInputPixels: maxPixels, failOn: "warning" });
-    const { format, compression, width, height, pages, exif } = await image.metadata();
+    const { format, compression, width, height, pages, exif } = await openPhoto(data).metadata();
     const heic = container && format === "heif" && compression === "hevc";
     if ((!heic && !["jpeg", "png", "webp"].includes(format)) || pages > 1) {
       throw new ApiError(415, "Choose a single still JPEG, PNG, WebP or HEIC photo.");
@@ -126,8 +107,8 @@ async function processPhoto(data) {
     const properties = describeMetadata(tags);
     if (properties.some(([, value]) => value.length > 1024)) throw new ApiError(400, "Photo metadata is too long.");
     let variants;
-    if (heic) variants = await oneHeic(() => processHeic(data, width, height, tags.exif?.Orientation?.value));
-    else variants = await derivatives(image.autoOrient());
+    if (heic) variants = await oneHeic(() => convertHeic(data, { width, height, orientation: tags.exif?.Orientation?.value }));
+    else variants = await derivatives(() => openPhoto(data).autoOrient());
     return {
       metadata: { width, height, contentType: heic ? "image/heic" : `image/${format}`, size: data.length, properties: JSON.stringify(properties) },
       ...variants,
@@ -458,6 +439,6 @@ async function setDate(albumId, photoIds, date, identity, { table, access, guard
 }
 
 module.exports = {
-  processPhoto, storedImage, derivatives, upload, setCover, setDate, deleteAlbum, sweep,
+  processPhoto, renderEdit, upload, setCover, setDate, deleteAlbum, sweep,
   allowed, deletingRow, discard, finishPhoto, listRows, withPrefix, retryConflict, addToAlbum, removeFromAlbum,
 };
