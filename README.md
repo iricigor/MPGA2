@@ -157,6 +157,10 @@ not edit your account or change any role.
   photos it has looked at. After 100 photos it waits for **Show more results**. Photos open
   in the normal viewer and stay within the results. Photos in a recycle bin are not found,
   comments are not searched, and albums of other people are never mentioned.
+  Where the server has [photo search](#photo-search), **Photos that may match** below the
+  results shows photos by what is in them, for albums that have it turned on. These are
+  guesses, the best first, 12 at a time with **Show more**. They appear only for text without
+  filters. The page says how many photos are still being processed.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -615,7 +619,8 @@ Azurite is free for local development.
 
 Static Web Apps hosts the frontend only. The built-in managed Functions do not
 support managed identity, so `infra/gallery.bicep` deploys standalone Node 22
-Flex Consumption Function Apps, one per environment. Each has a dedicated
+Flex Consumption Function Apps, one per environment. Servers have 4 GB of memory
+in production and 2 GB in development. Each app has a dedicated
 user-assigned managed identity, gallery account and separate host/package
 storage. Shared keys are disabled. The app gets Storage Table Data Contributor
 on its gallery table only and Storage Blob Data Owner on its own host account.
@@ -785,6 +790,7 @@ The standalone API exposes:
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
+| `/api/photo-search` | GET photos of your own albums by what is in them, the best first; only with [photo search](#photo-search) |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
@@ -1219,7 +1225,7 @@ rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
 
 In development, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
 search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. An Admin turns this on for
-an album in its details; searching itself does not exist yet.
+an album in its details.
 
 `GALLERY_PHOTO_SEARCH` is the only setting. Unless it is `true`, the API has no queue trigger, loads no model and
 its package has neither the model library nor the queue extension. Only deletion works without it, so that nothing is left
@@ -1249,6 +1255,20 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
   and read by `listFingerprints`. `data` is 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
   `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new
   version, and every photo then has to be processed again.
+
+**Searching.** GET `/api/photo-search?q=` returns `{items,waiting,cursor}`: 12 photos with `albumId` and `albumTitle`, the
+best first, how many photos are still being processed, and where the next 12 start, or `null` at the end. Every photo has
+some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
+the setting the address gives 404. The code is in `api/photo-content-search.js`.
+
+- **Access:** only albums that the person can open and whose row has `photoSearch: true` take part, also in the number of
+  photos still being processed. Albums and memberships are read again before the answer, and each photo in it too, so a lost
+  membership or a photo moved to the recycle bin counts at once. A cursor holds a position and no rights.
+- **Cost:** each call, also for the next 12, reads the photo rows and fingerprint rows of those albums, about 2 KB per photo,
+  and compares them all. At most 8 pages of 1,000 fingerprints are in memory per search, and none are kept.
+- After a quiet period the server first loads the text model, which takes most of the time of the first search. Meanwhile the
+  website shows the other results.
+- Searching writes nothing, and the API logs neither the words nor the fingerprints.
 
 **Setup of an environment.** An operator does this once, before turning the setting on. The person who
 uploads the model also needs the role Storage Blob Data Contributor on that account.

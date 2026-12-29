@@ -374,7 +374,9 @@ export function createApiStore(
     return { ...photoFrom(albumId, value), albumId, albumTitle: string(value.albumTitle) };
   }
 
-  const search = createApiSearch({ request, photoFrom: favoriteFrom, personFrom: uploaderFrom });
+  const search = createApiSearch({
+    request: (path, timeout) => request(path, "GET", undefined, undefined, timeout), photoFrom: favoriteFrom, personFrom: uploaderFrom,
+  });
   const overview = createApiOverview({ request, photoFrom: favoriteFrom, media });
 
   function binnedFrom(albumId: string, value: unknown): BinnedPhoto {
@@ -633,6 +635,8 @@ export function createApiStore(
     found: search.found,
     search: search.search,
     searchChoices: search.searchChoices,
+    guesses: search.guesses,
+    guess: search.guess,
     hasOverview: () => hasOverview,
     overview: overview.overview,
     onThisDay: overview.onThisDay,

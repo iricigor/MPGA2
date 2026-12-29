@@ -81,7 +81,7 @@ type GalleryView =
   | { name: "activity" | "details" | "bin" | "duplicates" | "faces"; albumId: string }
   | { name: "face"; albumId: string; personId: string; photoId?: string }
   | { name: "favorites"; photoId?: string }
-  | { name: "search"; query: SearchQuery; photoId?: string }
+  | { name: "search"; query: SearchQuery; photoId?: string; isGuess?: boolean }
   // Without an album they are about all of them.
   | { name: "map"; photoId?: string } & MapQuery
   | { name: "calendar"; photoId?: string } & CalendarQuery
@@ -110,7 +110,8 @@ function viewHere(): View {
   const known = history.state as View | null;
   if (window.location.pathname === searchPath) {
     return {
-      name: "search", query: parseSearch(window.location.search), photoId: known?.name === "search" ? known.photoId : undefined,
+      name: "search", query: parseSearch(window.location.search),
+      ...(known?.name === "search" && { photoId: known.photoId, isGuess: known.isGuess }),
     };
   }
   if (window.location.pathname === mapPath) {
@@ -697,8 +698,11 @@ export function startGallery(
     });
   }
 
-  const thumbnailOf = (photoId: string) =>
-    visibleThumbnail(content.querySelector<HTMLImageElement>(`[data-photo-id="${CSS.escape(photoId)}"] img`));
+  /** The search page can show a photo twice: among the results and among the guesses. */
+  const photoButton = (photoId: string, isGuess = view.name === "search" && view.isGuess) =>
+    content.querySelector<HTMLElement>(`${isGuess ? ".search-guesses " : ""}[data-photo-id="${CSS.escape(photoId)}"]`);
+  const thumbnailOf = (photoId: string, isGuess?: boolean) =>
+    visibleThumbnail(photoButton(photoId, isGuess)?.querySelector("img") ?? null);
 
   function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
     openDialog(viewer.dialog);
@@ -1782,17 +1786,24 @@ export function startGallery(
     (content.querySelector<HTMLElement>(`[data-photo-id="${photoId}"]`) ?? content.querySelector<HTMLElement>("h1"))?.focus();
   }
 
-  function showSearch({ query, photoId }: Extract<View, { name: "search" }>): void {
+  function showSearch({ query, photoId, isGuess }: Extract<View, { name: "search" }>): void {
     if (!hasSearch()) {
       setContent(pageHeader("Search"),
         el("p", { className: "empty-state" }, "This gallery service cannot search yet. Please try again later."));
       return;
     }
+    const open = (id: string, slideshow = false, isGuess = false) => {
+      if (view.name !== "search") return;
+      view = { ...view, photoId: id, isGuess };
+      history.pushState(view, "", addressOfView(view));
+      openFound(id, slideshow, isGuess);
+    };
     const page = createSearchView({
       store,
       state: searchState,
       query,
       wantedId: photoId,
+      wantsGuess: isGuess,
       cover: albumCover,
       load: thumbnails.add,
       prune: thumbnails.prune,
@@ -1802,13 +1813,10 @@ export function startGallery(
         if (replace) history.replaceState(view, "", addressOfView(view));
         else history.pushState(view, "", addressOfView(view));
       },
-      onOpen: (id, slideshow) => {
-        if (view.name !== "search") return;
-        view = { ...view, photoId: id };
-        history.pushState(view, "", addressOfView(view));
-        openFound(id, slideshow);
-      },
+      onOpen: open,
+      onOpenGuess: (id) => open(id, false, true),
       onWanted: openFound,
+      onWantedGuess: (id) => openFound(id, false, true),
       onAlbum: (id) => navigate({ name: "album", id }),
       onPeriod: (key) => shell.setPeriod(key),
       onResults: updateShell,
@@ -1945,11 +1953,12 @@ export function startGallery(
     viewOf: (id) => ({ name: "favorites", photoId: id }),
   });
 
-  const openFound = (photoId: string, slideshow = false) => openAcrossAlbums(photoId, slideshow, {
-    collection: "Search results",
-    found: () => searchPage?.photos() ?? [],
+  const openFound = (photoId: string, slideshow = false, isGuess = false) => openAcrossAlbums(photoId, slideshow, {
+    collection: isGuess ? "Photos that may match" : "Search results",
+    keepsOrder: isGuess,
+    found: () => (isGuess ? searchPage?.guesses() : searchPage?.photos()) ?? [],
     viewOf: (id) => {
-      searchPage?.follow(id);
+      if (!isGuess) searchPage?.follow(id);
       return view.name === "search" ? { ...view, photoId: id } : view;
     },
   });
@@ -1971,8 +1980,10 @@ export function startGallery(
   }
 
   /** Opens a photo of a page that shows photos of several albums. */
-  function openAcrossAlbums(photoId: string, slideshow: boolean, { collection, person: name = "", found, viewOf }: {
+  function openAcrossAlbums(photoId: string, slideshow: boolean, { collection, person: name = "", keepsOrder = false, found, viewOf }: {
     collection: string;
+    /** Shows the photos in the order given, not by date. */
+    keepsOrder?: boolean;
     /** Whom all the photos show. */
     person?: string;
     found: () => readonly FavoritePhoto[];
@@ -1983,7 +1994,10 @@ export function startGallery(
     const current = () => {
       const known = new Set(photos.map(({ id }) => id));
       const added = found().filter(({ id }) => !known.has(id));
-      if (added.length) photos = byPeriod([...photos, ...added], favoriteDate).flatMap(({ items }) => items);
+      if (added.length) {
+        const all = [...photos, ...added];
+        photos = keepsOrder ? all : byPeriod(all, favoriteDate).flatMap(({ items }) => items);
+      }
       return photos;
     };
     const shown = (id: string) => current().find((photo) => photo.id === id);
@@ -2439,15 +2453,15 @@ export function startGallery(
       return;
     }
     // Only the viewer closed: keep the page as it was, including scrolling.
+    const wasGuess = view.name === "search" && view.isGuess;
     view = next;
     openedViewer?.beginClose();
     closeDialogs();
     // Unless a photo is no longer one of the favorites shown there.
     if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
     searchPage?.refresh();
-    (content.querySelector<HTMLElement>(`[data-photo-id="${closedPhotoId}"]`) ??
-      content.querySelector<HTMLElement>("h1"))?.focus();
-    openedViewer?.finishClose(thumbnailOf(closedPhotoId));
+    (photoButton(closedPhotoId, wasGuess) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    openedViewer?.finishClose(thumbnailOf(closedPhotoId, wasGuess));
     openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
   }
