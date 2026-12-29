@@ -5,9 +5,12 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { azurite } from "./azurite.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
-const { bytesPerFingerprint, messageFrom, packFingerprint, queuePhoto, registerPhotoSearch, scoreAt } = require("./photo-search");
+const {
+  bytesPerFingerprint, fingerprintKey, listFingerprints, messageFrom, packFingerprint, queuePhoto, registerPhotoSearch, saveFingerprint, scoreAt,
+} = require("./photo-search");
 
 const loaded = (name: string) => Object.keys(require.cache).some((file) => file.replaceAll("\\", "/").includes(name));
 
@@ -26,13 +29,30 @@ test("photo search does nothing unless its setting is on", async () => {
     assert.deepEqual(registered({ GALLERY_ENVIRONMENT: "development", GALLERY_PHOTO_SEARCH: value }), []);
   }
   await queuePhoto("album", "photo", {});
-  assert.equal(loaded("/onnxruntime-node/") || loaded("/storage-queue/") || loaded("photo-search-measure"), false);
+  assert.equal(loaded("/onnxruntime-node/") || loaded("/storage-queue/"), false);
 });
 
-test("production never gets the measurement endpoint", () => {
-  assert.deepEqual(registered({ GALLERY_ENVIRONMENT: "production", GALLERY_PHOTO_SEARCH: "true" }),
-    [["photoSearch", "photo-search", "AzureWebJobsStorage"]]);
-  assert.equal(loaded("/onnxruntime-node/") || loaded("photo-search-measure"), false);
+test("with the setting on, only the queue is added and the model waits for its first use", () => {
+  assert.deepEqual(registered({ GALLERY_PHOTO_SEARCH: "true" }), [["photoSearch", "photo-search", "AzureWebJobsStorage"]]);
+  assert.equal(loaded("/onnxruntime-node/"), false);
+});
+
+test("fingerprints are listed per album, and only those of the current version", { timeout: 60_000 }, async (t) => {
+  const { TableClient } = require("@azure/data-tables");
+  const table = TableClient.fromConnectionString(await azurite(t, "table"), "Gallery", { allowInsecureConnection: true });
+  await table.createTable();
+  const axis = (at: number) => Float32Array.from({ length: 768 }, (_, index) => index === at ? 1 : 0);
+  await saveFingerprint(table, "a", "one", axis(1));
+  await saveFingerprint(table, "a", "one", axis(2));
+  await saveFingerprint(table, "a", "two", axis(3));
+  await saveFingerprint(table, "ab", "other", axis(4));
+  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "old"), kind: "fingerprint", version: 0, data: Buffer.alloc(1) });
+  const found = [];
+  for await (const { photoId, data } of listFingerprints(table, "a")) {
+    assert.equal(data.length, bytesPerFingerprint);
+    found.push([photoId, scoreAt(data, 0, axis(2))]);
+  }
+  assert.deepEqual(found, [["one", 1], ["two", 0]]);
 });
 
 test("the queue accepts only messages of its own form", () => {

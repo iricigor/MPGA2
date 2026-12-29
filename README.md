@@ -746,7 +746,8 @@ human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. `x!{per
 with the smaller ID first, says that two people of different albums are not the same. [Face recognition](#face-recognition) uses `d!!{albumId}`,
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
 `l!{albumId}!photos` is the list of dates and places that the
-[map and the calendar](#overview-of-dates-and-places) read.
+[map and the calendar](#overview-of-dates-and-places) read. `g!{albumId}!{photoId}` is the fingerprint
+of a photo for [photo search](#photo-search).
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
 the `a!` RowKey range. A single partition permits atomic membership/permission
@@ -1163,8 +1164,10 @@ fingerprint format, `api/photo-search-model.js` the model.
   copy of a photo and `describeText` a search text; compare the two with a dot product.
 - **Queue:** `queuePhoto(albumId, photoId)` puts `{"version":1,"albumId":…,"photoId":…}` on the queue `photo-search` as
   Base64. Each server takes one message at a time, and after five failed attempts a message goes to
-  `photo-search-poison`. A message can arrive more than once.
-- **Fingerprint:** 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
+  `photo-search-poison`. A message can arrive more than once. Processing the photos is
+  [#181](https://github.com/iricigor/MPGA2/issues/181); until then nothing sends messages, and the handler rejects them.
+- **Fingerprint:** one table row per photo, `g!{albumId}!{photoId}`, with `version` and `data`, written by `saveFingerprint`
+  and read by `listFingerprints`. `data` is 1,536 bytes, 768 signed 16-bit numbers, little-endian, each the value times 32,767.
   `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new
   version, and every photo then has to be processed again.
 
