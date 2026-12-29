@@ -1,0 +1,64 @@
+name: Bug
+description: Report reproducible incorrect behavior.
+title: "🐛 Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Add this bug to the proper open epic. If its proper epic is closed, add it to the Backlog epic (#167).
+        Enter the epic below, then add this bug as a GitHub sub-issue of that epic after creation.
+        A reference in the description does not create the parent relationship automatically.
+  - type: input
+    id: epic
+    attributes:
+      label: Epic
+      description: Issue number or URL of the parent epic. Use #167 if the proper epic is closed or no specific epic fits.
+      placeholder: "#167"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the incorrect behavior and its impact.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Describe the correct behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest reliable set of steps that reproduces the bug.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and environment
+      description: Include the web or Android version, browser or device, frequency, logs, screenshots, and other relevant details.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: List measurable acceptance criteria, including a focused regression test.
+      placeholder: |
+        - [ ] The bug no longer reproduces.
+        - [ ] A regression test covers the failure.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Link any issues required to fix this bug, or write "None".
