@@ -619,7 +619,8 @@ Azurite is free for local development.
 
 Static Web Apps hosts the frontend only. The built-in managed Functions do not
 support managed identity, so `infra/gallery.bicep` deploys standalone Node 22
-Flex Consumption Function Apps, one per environment. Each has a dedicated
+Flex Consumption Function Apps, one per environment. Servers have 4 GB of memory
+in production and 2 GB in development. Each app has a dedicated
 user-assigned managed identity, gallery account and separate host/package
 storage. Shared keys are disabled. The app gets Storage Table Data Contributor
 on its gallery table only and Storage Blob Data Owner on its own host account.

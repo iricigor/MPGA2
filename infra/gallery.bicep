@@ -17,6 +17,8 @@ param globalAdminEmail string = ''
 
 var suffix = uniqueString(resourceGroup().id, mode)
 var tableName = mode == 'production' ? 'Mpga2Production' : 'Mpga2Development'
+// Photo search needs the larger size when search and HEIC uploads meet on one server.
+var instanceMemory = mode == 'production' ? 4096 : 2048
 var tableContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
 var blobOwner = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b')
 var blobContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
@@ -160,7 +162,7 @@ resource api 'Microsoft.Web/sites@2024-04-01' = {
       runtime: { name: 'node', version: '22' }
       scaleAndConcurrency: {
         maximumInstanceCount: 40
-        instanceMemoryMB: 2048
+        instanceMemoryMB: instanceMemory
         triggers: { http: { perInstanceConcurrency: 3 } }
       }
       deployment: {
