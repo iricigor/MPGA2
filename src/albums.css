@@ -971,6 +971,26 @@
     display: none;
   }
 
+  .album-results .album-row:has(> .album-role) {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    row-gap: 4px;
+  }
+
+  .album-results .album-row:has(> .album-role) > :is(.album-pile, .icon) {
+    grid-row: 1 / span 2;
+  }
+
+  .album-results .album-row:has(> .album-role) > .icon {
+    grid-column: 3;
+  }
+
+  .album-results .album-row .album-role {
+    display: block;
+    grid-column: 2;
+    justify-self: start;
+  }
+
   .album-grid {
     gap: 28px 16px;
   }
