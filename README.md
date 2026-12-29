@@ -34,7 +34,7 @@ use. The standalone pages do not load Clerk or require a session:
 Vite copies `public/privacy.html`, `public/terms.html` and `public/legal.css` to
 the build output. `public/staticwebapp.config.json` maps the extensionless policy
 paths to those files and preserves the OAuth callback rewrite. It also answers
-`/albums/*` with the gallery page, for [links to albums and photos](#links-to-albums-and-photos).
+`/a/*` and `/albums/*` with the gallery page, for [links to albums and photos](#links-to-albums-and-photos).
 There is no fallback for other addresses, so an unknown file stays a 404. Vite preview
 does not emulate Azure routing; use the `.html` paths for a local static-page preview.
 
@@ -432,7 +432,7 @@ fails. These values are public; never add secrets to them.
 
 | Opens | Address |
 |---|---|
-| An album | `/albums/{albumId}` |
+| An album | `/a/{alias}`; existing `/albums/{albumId}` links still work |
 | A photo in its album | `/albums/{albumId}/photos/{photoId}` |
 | Your own favorites | `/favorites` |
 | A search | `/search?q={words}`, with `album`, `from`, `to`, `uploader`, `person`, `tag`, `camera`, `location=1` and `favorite=1` |
@@ -440,10 +440,16 @@ fails. These values are public; never add secrets to them.
 | The calendar | `/calendar`, with `album`, `month={yyyy-mm}` and `date` for the photos of a day |
 
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
-**Copy link** in an album and in the photo viewer copies the address.
+**Copy link** in an album and album invitations use the short address. Photo links retain
+the album UUID. Existing albums get an alias the first time a member opens or lists them.
 
-- **A link gives no access.** The API checks membership as always. Someone who is not a
-  member sees the title of the album and that they have no access.
+Aliases start at four random characters, using `23456789abcdefghjkmnpqrstuvwxyz`.
+Once about 1% of the aliases of a given length have been reserved (9,236 at four
+characters), new aliases are one character longer. Renaming does not change an alias.
+Reservations remain after deletion, so an old link cannot open a different album.
+
+- **A link gives no access.** Only members can resolve a short link. An old UUID link
+  still shows an admitted gallery user the album title if they aren't a member of it.
 - **Signed out:** the sign-in page says what the link needs, and the album or photo opens
   after sign-in, also after going through Google or Microsoft. Only the addresses above
   are remembered.
@@ -792,6 +798,7 @@ The standalone API exposes:
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
 | `/api/storage` | GET storage usage in bytes; optional `currency=USD`, `EUR` or `CZK` includes price estimates; omitted or `none` skips pricing (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
+| `/api/a/{alias}` | GET `{id}` for a live album the signed-in user is a member of |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/cover-framing` | GET an adjustment snapshot; PUT `{photoId,editVersion,focus}` with its `If-Match` to save positioning, or `focus:null` to reset |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |

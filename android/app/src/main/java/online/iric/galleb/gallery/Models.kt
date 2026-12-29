@@ -10,7 +10,7 @@ import online.iric.galleb.recognition.RecognitionRules
 enum class Role { Admin, Contributor, Reader }
 
 /** @property details null when the user is not a member, who may only see the title. */
-data class Album(val id: String, val title: String, val details: AlbumDetails?)
+data class Album(val id: String, val title: String, val details: AlbumDetails?, val alias: String? = null)
 
 data class AlbumDetails(
     val role: Role,

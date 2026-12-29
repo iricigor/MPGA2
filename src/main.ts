@@ -4,7 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { checkApiHealth, renderApiHealth, showApiHealth, waitForApi } from "./api-health";
-import { demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
+import { albumAliasAt, demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
 
@@ -132,9 +132,9 @@ function noteLink(): void {
   const place = placeAt(window.location.pathname);
   setStatusMessage("#link-note", window.location.pathname === favoritesAddress ? "Sign in to see your favorites."
     : window.location.pathname === searchPath ? "Sign in to search your photos."
-    : !place ? ""
-    : isDemoPlace(place) ? demoIsTemporary
-    : `Sign in to open the linked ${place.photoId ? "photo" : "album"}. Only members of the album can see it.`);
+    : place && isDemoPlace(place) ? demoIsTemporary
+    : place || albumAliasAt(window.location.pathname)
+      ? `Sign in to open the linked ${place?.photoId ? "photo" : "album"}. Only members of the album can see it.` : "");
 }
 
 function showLoginSection(): void {

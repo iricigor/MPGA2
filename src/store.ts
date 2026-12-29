@@ -160,6 +160,7 @@ export interface AlbumDetails {
 
 export interface Album extends AlbumDetails {
   readonly id: string;
+  readonly alias?: string;
   readonly photos: readonly Photo[];
   readonly users: readonly User[];
   readonly role?: Role | null;
@@ -278,6 +279,7 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   canViewStorage?(): boolean;
   storageUsage?(currency?: StorageCurrency | "none"): Promise<StorageUsage>;
   load?(): Promise<void>;
+  resolveAlbumAlias?(alias: string): Promise<string>;
   loadAlbum?(id: string): Promise<void>;
   /** Reads only the people of an album. Without it, `album` has them. */
   loadUsers?(id: string): Promise<readonly User[]>;

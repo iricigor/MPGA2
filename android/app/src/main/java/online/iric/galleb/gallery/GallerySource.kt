@@ -28,6 +28,8 @@ interface GallerySource {
 
     suspend fun album(id: String): Album
 
+    suspend fun resolveAlbumAlias(alias: String): String
+
     suspend fun members(albumId: String): List<Member>
 
     suspend fun addMember(albumId: String, input: MemberInput): Member

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, createDemoId, isDemoPlace, keepDestination, placeAt, takeDestination } from "../src/addresses.ts";
+import { addressOf, albumAliasAt, createDemoId, isDemoPlace, keepDestination, placeAt, takeDestination } from "../src/addresses.ts";
 
 const album = "6f1f3b0a-7a55-4b0c-9d0e-0d6f3f1b2a11";
 const photo = `000000001798411243029-${album}`;
@@ -25,6 +25,15 @@ test("nothing else is an address inside the gallery", () => {
   ]) assert.equal(placeAt(path), undefined, path);
 });
 
+test("album aliases are recognized without mistaking them for internal IDs", () => {
+  assert.equal(addressOf({ albumId: album }, "k7m4"), "/a/k7m4");
+  assert.equal(addressOf({ albumId: album, photoId: photo }, "k7m4"), `/albums/${album}/photos/${photo}`);
+  assert.equal(albumAliasAt("/a/z8x7w/"), "z8x7w");
+  for (const path of ["/a/z8x", "/a/z0x7", "/a/Z8X7", "/a/z8x7/extra", "/a/%7a8x7", "//evil/a/z8x7"]) {
+    assert.equal(albumAliasAt(path), undefined);
+  }
+});
+
 test("sign-in returns once to a page inside the gallery, and only to those", () => {
   const values = new Map<string, string>();
   const storage = {
@@ -38,6 +47,8 @@ test("sign-in returns once to a page inside the gallery, and only to those", () 
   assert.equal(takeDestination(), `/albums/${album}/photos/${photo}`);
   assert.equal(takeDestination(), "/");
 
+  keepDestination("/a/k7m4/?next=https://evil.example/");
+  assert.equal(takeDestination(), "/a/k7m4");
   keepDestination("/favorites");
   assert.equal(takeDestination(), "/favorites");
   keepDestination("/search?q=%C5%A0arac&tag=Lake&next=https://evil.example/");
