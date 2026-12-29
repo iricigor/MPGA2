@@ -476,9 +476,19 @@
 
 .cover-zoom-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 16px;
+}
+
+.cover-zoom-actions .button {
+  white-space: nowrap;
+}
+
+.cover-zoom-actions + p {
+  margin: 0;
+  text-align: center;
 }
 
 .cover-zoom-actions output {

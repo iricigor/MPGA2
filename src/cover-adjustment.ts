@@ -1,5 +1,5 @@
 import { albumRow, albumTile } from "./albums-view";
-import { centeredCover, coverMedia, dragCover, frameCover } from "./cover-framing";
+import { centeredCover, coverMedia, dragCover, fitCover, frameCover, minimumZoom } from "./cover-framing";
 import type { CoverAdjustment, CoverFocus } from "./cover-framing";
 import { el } from "./dom";
 import { createFeaturedAlbum } from "./featured-album";
@@ -24,6 +24,8 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
   let saving = false;
   let loaded = 0;
   let failedCover = false;
+  const previewNames = [["card", "Card"], ["timeline", "Timeline card"], ["banner", "Featured banner"], ["list", "List"]] as const;
+  let preview: typeof previewNames[number][0] = isFeatured ? "banner" : "card";
   const images: HTMLImageElement[] = [];
   const heading = el("h2", { id: "cover-adjustment-heading" }, "Adjust cover");
   const message = el("p", { id: "cover-adjustment-help" },
@@ -34,7 +36,7 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
     oninput: () => change({ ...focus, x: Number(x.value) / 100 }) });
   const y = el("input", { type: "range", min: "-100", max: "200", step: "1", value: "50",
     oninput: () => change({ ...focus, y: Number(y.value) / 100 }) });
-  const zoom = el("input", { type: "range", min: "25", max: "300", step: "1", value: "100",
+  const zoom = el("input", { type: "range", min: String(minimumZoom * 100), max: "300", step: "1", value: "100",
     oninput: () => changeZoom(Number(zoom.value) / 100) });
   const zoomValue = el("output", {}, "100%");
   const zoomOut = el("button", { type: "button", className: "button icon-button", title: "Zoom out",
@@ -43,6 +45,7 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
     onclick: () => changeZoom((focus.zoom ?? 1) + 0.1) }, icon("plus"));
   zoomOut.setAttribute("aria-label", "Zoom out");
   zoomIn.setAttribute("aria-label", "Zoom in");
+  const fit = el("button", { type: "button", className: "button", onclick: fitPhoto }, "Fit whole photo");
   const reset = el("button", { type: "button", className: "button", onclick: () => {
     if (!basedOn) return;
     automatic = true;
@@ -53,7 +56,7 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
   const cancel = el("button", { type: "button", className: "button", onclick: () => dialog.close() }, "Cancel");
   const confirm = el("button", { type: "submit", className: "button primary", disabled: true }, "Save");
   const controls = el("fieldset", { disabled: true },
-    field("Zoom", zoom), el("div", { className: "cover-zoom-actions" }, zoomOut, zoomValue, zoomIn),
+    field("Zoom", zoom), el("div", { className: "cover-zoom-actions" }, zoomOut, zoomValue, zoomIn, fit), status,
     field("Horizontal position", x), field("Vertical position", y), reset);
 
   function refresh(): void {
@@ -61,14 +64,14 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
     y.value = String(focus.y * 100);
     zoom.value = String((focus.zoom ?? 1) * 100);
     zoomValue.value = `${Math.round((focus.zoom ?? 1) * 100)}%`;
-    zoomOut.disabled = (focus.zoom ?? 1) <= 0.25;
+    zoomOut.disabled = (focus.zoom ?? 1) <= minimumZoom;
     zoomIn.disabled = (focus.zoom ?? 1) >= 3;
     for (const image of images) frameCover(image, focus);
     status.textContent = automatic ? "Automatic position (face-region hint or centered default)."
       : "Custom cover position";
   }
   function changeZoom(value: number): void {
-    change({ ...focus, zoom: Math.max(0.25, Math.min(3, Math.round(value * 100) / 100)) });
+    change({ ...focus, zoom: Math.max(minimumZoom, Math.min(3, Math.round(value * 100) / 100)) });
   }
   function change(next: CoverFocus): void {
     if (!basedOn || saving || !loaded || failedCover) return;
@@ -76,6 +79,18 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
     dirty = true;
     automatic = false;
     refresh();
+  }
+  /** One zoom serves every layout, so the photo is fitted to the preview being looked at. */
+  function fitPhoto(): void {
+    const image = panels[preview].querySelector<HTMLImageElement>("img.album-cover");
+    // Exact size: whole pixels are too coarse for the small previews.
+    const frame = image?.parentElement?.getBoundingClientRect();
+    if (!image?.naturalWidth || !frame?.width || !frame.height) return;
+    const fitted = fitCover({ width: image.naturalWidth, height: image.naturalHeight }, frame);
+    change(fitted.focus);
+    const name = previewNames.find(([value]) => value === preview)![1];
+    status.textContent = fitted.whole ? `The whole photo fits the ${name} preview. Other layouts may still crop it.`
+      : `The whole photo cannot fit the ${name} preview. It is zoomed out as far as possible.`;
   }
   function cover(): HTMLElement {
     const image = el("img", { className: "album-cover", alt: "", draggable: false,
@@ -204,8 +219,9 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
   const events = new AbortController();
   window.addEventListener("blur", () => previewHover(false), { signal: events.signal });
   const previews = el("div", { className: "cover-adjustment-previews" },
-    segmented("Preview", [["card", "Card"], ["timeline", "Timeline card"], ["banner", "Featured banner"], ["list", "List"]], isFeatured ? "banner" : "card",
+    segmented("Preview", previewNames, preview,
       (chosen) => {
+        preview = chosen;
         previewHover(false);
         hover.hidden = chosen === "banner";
         stage.classList.toggle("is-card", chosen === "card" || chosen === "timeline");
@@ -237,7 +253,7 @@ export function coverAdjustment({ album, featured: isFeatured = false, load, sav
     saving = false;
     controls.disabled = confirm.disabled = cancel.disabled = false;
     confirm.textContent = "Save";
-  } }, heading, message, error, status, previews, controls,
+  } }, heading, message, error, previews, controls,
   el("p", { className: "muted" }, "Reset uses currently confirmed face regions, not subject detection. Some crops cannot show everyone. Editing or replacing the cover resets its position."),
   el("div", { className: "form-actions" }, cancel, confirm)));
   dialog.setAttribute("aria-labelledby", heading.id);

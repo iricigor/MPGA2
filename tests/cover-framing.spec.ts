@@ -309,6 +309,53 @@ test("zoomed-out portrait covers reveal both ends and arrows and dragging move t
   await page.context().close();
 });
 
+test("fit whole photo centers it at the largest zoom that crops nothing in the chosen preview, and says when it cannot", async ({ browser }, testInfo) => {
+  for (const phone of [false, true]) {
+    for (const wide of [false, true]) {
+      const state = service();
+      state.landscape = wide;
+      const page = await signIn(browser, state, phone);
+      await open(page);
+      const editor = dialog(page);
+      const zoom = editor.getByLabel("Zoom", { exact: true });
+      await zoom.fill("200");
+      await editor.getByLabel("Horizontal position", { exact: true }).fill("-40");
+      await editor.getByLabel("Vertical position", { exact: true }).fill("130");
+      for (const name of ["Card", "Timeline card", "List", "Featured banner"]) {
+        await editor.getByRole("radio", { name, exact: true }).check();
+        const media = editor.getByRole("group", { name: `${name} positioning`, exact: true }).locator(".album-cover-media");
+        const overflow = () => media.evaluate((frame) => {
+          const [outer, inner] = [frame, frame.querySelector("img")!].map((element) => element.getBoundingClientRect());
+          return { across: inner.width / outer.width, down: inner.height / outer.height,
+            left: (inner.left - outer.left) / outer.width, right: (outer.right - inner.right) / outer.width,
+            top: (inner.top - outer.top) / outer.height, bottom: (outer.bottom - inner.bottom) / outer.height };
+        });
+        await editor.getByRole("button", { name: "Fit whole photo", exact: true }).click();
+        const fitted = await overflow();
+        expect(fitted.left).toBeCloseTo(fitted.right, 2);
+        expect(fitted.top).toBeCloseTo(fitted.bottom, 2);
+        const tooNarrow = !phone && !wide && name === "Featured banner";
+        await expect(editor.locator("p[role=status]")).toContainText(tooNarrow ? "cannot fit the Featured banner preview" : `fits the ${name} preview`);
+        if (tooNarrow) {
+          await expect(zoom).toHaveValue("25");
+        } else {
+          expect(Math.max(fitted.across, fitted.down)).toBeLessThanOrEqual(1.001);
+          expect(Math.max(fitted.across, fitted.down)).toBeGreaterThan(0.95);
+        }
+        await editor.screenshot({ path: testInfo.outputPath(`${phone ? "phone" : "desktop"}-${wide ? "wide" : "tall"}-${name}.png`) });
+      }
+      await editor.getByRole("radio", { name: "Card", exact: true }).check();
+      await editor.getByRole("button", { name: "Fit whole photo", exact: true }).click();
+      const chosen = Number(await zoom.inputValue()) / 100;
+      await expect.poll(() => editor.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await editor.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(editor).toHaveCount(0);
+      expect(state.puts[0].focus).toEqual({ x: 0.5, y: 0.5, zoom: chosen });
+      await page.context().close();
+    }
+  }
+});
+
 test("hover preview is momentary for pointer, touch and keyboard and does not change framing", async ({ browser }) => {
   for (const phone of [false, true]) {
     const state = service();
