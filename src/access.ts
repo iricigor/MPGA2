@@ -117,7 +117,7 @@ export function filterPeople(people: readonly PersonAccess[], { text, albumId, r
     .filter(({ albums }) => albums.length > 0);
 }
 
-const peopleText = (count: number) => count === 1 ? "1 person" : `${count} people`;
+export const peopleText = (count: number) => count === 1 ? "1 person" : `${count} people`;
 
 /** Says how many people are shown, and never passes off an incomplete list as complete. */
 export function describePeople(total: number, shown: number, filtered: boolean, isComplete: boolean): string {

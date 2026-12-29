@@ -9,6 +9,7 @@ import "./look.css";
 import "./albums.css";
 import { noFilter, seesAccess } from "./access";
 import { accessView } from "./access-view";
+import type { AccessViewState } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, albumAliasAt, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
@@ -199,6 +200,7 @@ export function startGallery(
   /** The album on screen that takes dropped and pasted photos. */
   let dropAlbumId = "";
   let openedViewer: PhotoViewer | undefined;
+  let afterViewerClose: (() => void) | undefined;
   const thumbnails = createThumbnails();
   // The sidebar outlives each page, and so do its small covers.
   const sidebarThumbnails = createThumbnails();
@@ -218,7 +220,7 @@ export function startGallery(
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
   const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
-  const accessState = { filter: noFilter };
+  const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** Comments that were not sent yet. */
   const commentDrafts = new Map<string, string>();
@@ -302,10 +304,18 @@ export function startGallery(
     if (message && !isError && !quiet) clearStatus = window.setTimeout(() => announce(""), 8000);
   }
 
+  /** A closed dialog still owns its history entry until the browser reports Back. */
+  function navigateAfterViewerClose(action: () => void): void {
+    if (openedViewer?.dialog.isConnected && !openedViewer.dialog.open) afterViewerClose = action;
+    else action();
+  }
+
   function navigate(next: View, period?: string): void {
-    pendingPeriod = period;
-    history.pushState(next, "", addressOfView(next));
-    void show(next);
+    navigateAfterViewerClose(() => {
+      pendingPeriod = period;
+      history.pushState(next, "", addressOfView(next));
+      void show(next);
+    });
   }
 
   /** Replaces the page and ends whatever belonged to the previous one. */
@@ -1230,11 +1240,11 @@ export function startGallery(
   function activityPage(album: Album): Node[] {
     return activityView({
       album, activity: store.activity(album.id), load: thumbnails.add,
-      onOpen: (photoId) => {
+      onOpen: (photoId) => navigateAfterViewerClose(() => {
         view = { name: "album", id: album.id, photoId };
         history.pushState(view, "", addressOfView(view));
         openViewer(album.id, photoId);
-      },
+      }),
       onOlder: async () => {
         const page = view;
         const rows = () => content.querySelectorAll<HTMLElement>(".activity-list > li");
@@ -1412,11 +1422,11 @@ export function startGallery(
         void addPhotos(album.id, files);
       },
     });
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "album", id: album.id, photoId };
       history.pushState(view, "", addressOfView(view));
       openViewer(album.id, photoId, slideshow);
-    };
+    });
     const dateOf = (photo: Photo) => photoDate(photo, album);
     const periods = byPeriod(album.photos, dateOf);
     const shown = periods.flatMap(({ items }) => items);
@@ -1502,11 +1512,11 @@ export function startGallery(
 
   function showFavorites(): void {
     const favorites = store.favorites();
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "favorites", photoId };
       history.pushState(view, "", addressOfView(view));
       openFavorite(photoId, slideshow);
-    };
+    });
     const albums = new Set(favorites.map(({ albumId }) => albumId)).size;
     const header = [
       pageHeader("Favorites", el("div", { className: "page-actions" },
@@ -1552,11 +1562,11 @@ export function startGallery(
     const otherNames = parts.filter(({ name }) => !samePerson(name, title)).map(({ name, albumTitle }) => `${name} in ${albumTitle}`);
     const canConnect = Boolean(album.faces?.connect) && mayEdit(album);
     const canCorrect = Boolean(album.faces?.connect) && parts.some(({ mayChange, photoCount }) => mayChange && photoCount > 0);
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "face", albumId: album.id, personId: shown.id, photoId };
       history.pushState(view, "", addressOfView(view));
       openPersonPhoto(album, shown, photoId, slideshow);
-    };
+    });
     const action = (label: string, onclick: () => void, danger = false) =>
       el("button", { type: "button", className: `button${danger ? " danger" : ""}`, onclick }, label);
     const header = [
@@ -1811,12 +1821,12 @@ export function startGallery(
         el("p", { className: "empty-state" }, "This gallery service cannot search yet. Please try again later."));
       return;
     }
-    const open = (id: string, slideshow = false, isGuess = false) => {
+    const open = (id: string, slideshow = false, isGuess = false) => navigateAfterViewerClose(() => {
       if (view.name !== "search") return;
       view = { ...view, photoId: id, isGuess };
       history.pushState(view, "", addressOfView(view));
       openFound(id, slideshow, isGuess);
-    };
+    });
     const page = createSearchView({
       store,
       state: searchState,
@@ -1866,7 +1876,7 @@ export function startGallery(
         if (replace) history.replaceState(view, "", addressOfView(view));
         else history.pushState(view, "", addressOfView(view));
       },
-      onOpen: (photoId, slideshow = false) => {
+      onOpen: (photoId, slideshow = false) => navigateAfterViewerClose(() => {
         if (view.name !== "map" && view.name !== "calendar") return;
         if (view.photoId !== photoId) {
           view = { ...view, photoId };
@@ -1881,7 +1891,7 @@ export function startGallery(
             return { ...view, photoId: id } as View;
           },
         });
-      },
+      }),
       onPeriod: (key) => shell.setPeriod(key),
       onChange: updateShell,
     });
@@ -2053,7 +2063,7 @@ export function startGallery(
         history.replaceState(view, "", addressOfView(view));
       },
       onCopyLink: async (id) => (await copyLink({ albumId: shown(id)?.albumId ?? "", photoId: id })).message,
-      onClose: () => history.back(),
+      onClose: () => { if (openedViewer === viewer) history.back(); },
     });
     showViewer(viewer, photoId, slideshow);
   }
@@ -2142,7 +2152,7 @@ export function startGallery(
         if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
       },
       // Opening added a history entry, so closing goes back over it.
-      onClose: () => history.back(),
+      onClose: () => { if (openedViewer === viewer) history.back(); },
     });
     showViewer(viewer, photoId, slideshow);
   }
@@ -2447,6 +2457,8 @@ export function startGallery(
   }
 
   function onPopState(): void {
+    const pending = afterViewerClose;
+    afterViewerClose = undefined;
     const next = viewHere(addressOfView);
     // The viewer opens over the photos or over the activity, unless a change has replaced that page.
     const behind = content.querySelector(".activity-list") ? "activity" : "album";
@@ -2483,6 +2495,7 @@ export function startGallery(
     openedViewer?.finishClose(thumbnailOf(closedPhotoId, wasGuess));
     openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
+    pending?.();
   }
 
   const notice = el("p", { className: "session-notice", hidden: true },
