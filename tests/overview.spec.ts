@@ -222,7 +222,7 @@ test("the start page of the demo looks back, until the person hides that", async
   await menu(page, "Settings").click();
   await expect(again).not.toBeChecked();
   await menu(page, "All albums").click();
-  await expect(title(page)).toHaveText("Albums");
+  await expect(title(page)).toHaveText("All albums");
   await expect(memories(page)).toHaveCount(0);
   await menu(page, "Settings").click();
   await again.check();
@@ -278,7 +278,7 @@ test("an album has its own map and calendar, and an account asks for this day on
   await expect(photos(page)).toHaveCount(3);
   expect(service.opened).toEqual([]);
   await menu(page, "All albums").click();
-  await expect(title(page)).toHaveText("Albums");
+  await expect(title(page)).toHaveText("All albums");
 });
 
 test("a service that cannot tell yet has neither the pages nor the way to them", async ({ page }) => {

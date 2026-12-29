@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -144,9 +143,7 @@ class PhotoSearchTest {
         assertEquals("split" to "IMG_30", asked.queryParameter("album") to asked.queryParameter("q"))
 
         compose.onNodeWithContentDescription("Menu").performClick()
-        val item = hasText("Search") and hasAnyAncestor(hasScrollToIndexAction() and hasAnyDescendant(hasText("All albums")))
-        waitFor(item)
-        compose.onNode(item).performClick()
+        compose.menuItem("Search").performClick()
         waitFor(hasText("Type a word or choose a filter.", substring = true))
     }
 

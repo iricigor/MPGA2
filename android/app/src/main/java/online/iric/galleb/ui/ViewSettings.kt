@@ -43,6 +43,10 @@ class ViewSettings(context: Context) {
 
     var greeting by Choice(preferences, "greeting", GreetingChoice.entries, GreetingChoice.Varied)
 
+    /** Which sections of the menu are open. */
+    var menuTimeline by Choice(preferences, "menu-timeline", listOf(false, true), true)
+    var menuAlbums by Choice(preferences, "menu-albums", listOf(false, true), true)
+
     private var savedDateStyle by Choice(preferences, "date-style", DateStyle.entries, DateStyle.European)
     var dates: DateStyle
         get() = savedDateStyle

@@ -5,8 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -113,10 +111,7 @@ class OverviewTest {
 
     private fun chooseInMenu(text: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        val menu = hasScrollToIndexAction() and hasAnyDescendant(hasText("All albums"))
-        compose.waitUntilExactlyOneExists(menu, TIMEOUT)
-        compose.onNode(menu).performScrollToNode(hasText(text))
-        compose.onNode(hasText(text) and hasAnyAncestor(menu)).performClick()
+        compose.menuItem(text).performClick()
     }
 
     private fun scrollTo(matcher: SemanticsMatcher): SemanticsNodeInteraction {
