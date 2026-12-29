@@ -1,6 +1,7 @@
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/playfair-display";
 import "./gallery.css";
+import "./sidebar.css";
 import "./faces.css";
 import "./photo-editor.css";
 import "./overview.css";
@@ -260,18 +261,18 @@ export function startGallery(
     className: "nav-item",
     hidden: true,
     onclick: () => { if (view.name !== "access") navigate({ name: "access" }); },
-  }, el("span", { className: "nav-label" }, "Who has access"), icon("people"));
+  }, icon("people"), el("span", { className: "nav-label" }, "Who has access"));
   const storageButton = el("button", {
     type: "button",
     className: "nav-item",
     hidden: true,
     onclick: () => { if (view.name !== "storage") navigate({ name: "storage" }); },
-  }, "Storage overview");
+  }, icon("storage"), el("span", { className: "nav-label" }, "Storage overview"));
   const settingsButton = el("button", {
     type: "button",
     className: "nav-item",
     onclick: () => { if (view.name !== "settings") navigate({ name: "settings", returnTo: pageBehind() }); },
-  }, el("span", { className: "nav-label" }, "Settings"), icon("settings"));
+  }, icon("settings"), el("span", { className: "nav-label" }, "Settings"));
   /** Where the profile and the settings lead back to. */
   const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view;
 

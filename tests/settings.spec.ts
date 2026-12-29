@@ -119,8 +119,8 @@ test("every accent gives its own readable palette in both themes", async ({ page
   // What the browser paints, so that mixed and OKLCH colors count as people see them.
   const paint = () => page.evaluate(() => {
     const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
-    const probe = document.querySelector("#gallery")!.appendChild(document.createElement("i"));
-    const names = ["page", "sidebar", "surface", "subtle", "hover", "active", "selected", "text", "heading", "muted", "error",
+    const probe = document.querySelector("#gallery-nav")!.appendChild(document.createElement("i"));
+    const names = ["page", "sidebar", "surface", "subtle", "hover", "active", "selected", "nav-bar", "text", "heading", "muted", "error",
       "accent", "accent-hover", "on-accent", "control-border"];
     const colors = names.map((name) => {
       probe.style.color = `var(--${name})`;
@@ -139,7 +139,7 @@ test("every accent gives its own readable palette in both themes", async ({ page
     return (high + 0.05) / (low + 0.05);
   };
   const plain = ["page", "sidebar", "surface", "subtle"];
-  const surfaces = [...plain, "hover", "active", "selected"];
+  const surfaces = [...plain, "hover", "active", "selected", "nav-bar"];
   const pairs: [string, string[], number][] = [
     ["text", surfaces, 4.5], ["muted", surfaces, 4.5], ["accent", surfaces, 4.5], ["accent-hover", plain, 4.5],
     ["heading", plain, 4.5], ["error", plain, 4.5], ["on-accent", ["accent", "accent-hover"], 4.5], ["control-border", plain, 3],

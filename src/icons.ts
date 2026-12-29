@@ -2,6 +2,8 @@ const paths = {
   menu: "M4 7h16M4 12h16M4 17h16",
   list: "M4 5h5v5H4zM4 14h5v5H4zM13 7.5h7M13 16.5h7",
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  albums: "M4 9h16v11H4zM6.5 6h11M9 3h6",
+  storage: "M5 6.5c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3v11c0 1.7 3.1 3 7 3s7-1.3 7-3v-11M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3",
   timeline: "M6 3v2m0 4v6m0 4v2M4 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 7h8M12 17h8",
   previous: "m15 5-7 7 7 7",
   next: "m9 5 7 7-7 7",
