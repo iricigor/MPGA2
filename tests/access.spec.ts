@@ -1062,6 +1062,119 @@ for (const width of [360, 1280]) {
   }
 }
 
+async function mockTimelineDensity(page: import("@playwright/test").Page) {
+  await mockCollection(page, "timeline");
+  const items = ([["2026-12", 2], ["2026-11", 1], ["2026-09", 6], ["2025", 1], ["", 1]] as const)
+    .flatMap(([date, count]) => Array.from({ length: count }, (_, index) => ({
+      id: `${date || "undated"}-${index}`, date, role: "Contributor", description: "", location: "",
+      title: date === "2026-09" && index === 0
+        ? "Three generations together for a September holiday at the lake and the old family house"
+        : `Album ${date || "without a date"} ${index + 1}`,
+      photoCount: 3, coverPhotoId: "a", etag: "v1",
+    })));
+  await page.route("**/api/albums", (route) => route.fulfill({ json: { items, cursor: null, canCreate: true } }));
+  await startGallery(page);
+  await page.evaluate(async () => { document.body.classList.add("gallery-open"); await document.fonts.ready; });
+  await expect(page.locator(".timeline-period")).toHaveCount(5);
+}
+
+for (const [width, expandedColumns, collapsedColumns] of [
+  [901, 1, 1], [1100, 1, 2], [1280, 2, 2], [1536, 3, 3], [1846, 3, 4], [2560, 4, 4],
+]) {
+  test(`timeline density follows available width and aligns sparse periods at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockTimelineDensity(page);
+    await expect(page.locator(".timeline-period h2")).toHaveText([
+      "December 2026", "November 2026", "September 2026", "2025", "No date yet",
+    ]);
+
+    for (const [collapsed, columns] of [[false, expandedColumns], [true, collapsedColumns]] as const) {
+      if (collapsed) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      const periods = await page.locator(".timeline-period").evaluateAll((sections) => sections.map((section) => {
+        const grid = section.querySelector(".album-grid")!;
+        const bounds = grid.getBoundingClientRect();
+        const heading = section.querySelector("h2")!;
+        const headingBounds = heading.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        const labels = [...range.getClientRects()].filter(({ width }) => width > 0).map(({ left, right }) => ({ left, right }));
+        return {
+          left: bounds.left, right: bounds.right, headingRight: headingBounds.right,
+          labels,
+          cards: [...grid.querySelectorAll(".album-tile")].map((card) => {
+            const { x, y, width, height } = card.getBoundingClientRect();
+            return { x, y, width, height, whole: card.scrollWidth <= card.clientWidth + 1 };
+          }),
+        };
+      }));
+      const dense = periods[2].cards;
+      expect(dense.filter(({ y }) => Math.abs(y - dense[0].y) < 1)).toHaveLength(columns);
+      for (const period of periods) {
+        expect(period.left).toBeCloseTo(periods[0].left, 1);
+        expect(period.headingRight + 24).toBeLessThanOrEqual(period.left);
+        for (const label of period.labels) expect(label.right).toBeLessThanOrEqual(period.headingRight + 1);
+        for (const [index, card] of period.cards.entries()) {
+          expect(card.width).toBeCloseTo(dense[0].width, 1);
+          expect(card.x).toBeCloseTo(dense[index % columns].x, 1);
+          expect(card.x + card.width).toBeLessThanOrEqual(period.right + 1);
+          expect(card.width).toBeGreaterThanOrEqual(336);
+          expect(card.height).toBeGreaterThanOrEqual(card.width * 9 / 16 - 1);
+          expect(card.whole).toBe(true);
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(collapsed ? "collapsed.png" : "expanded.png"), fullPage: true });
+    }
+
+    await page.getByLabel("Jump to date", { exact: true }).selectOption("2026-09");
+    await expect(page.locator('[data-period="2026-09"] h2')).toBeFocused();
+    const heading = page.locator('[data-period="2026-09"] h2');
+    await page.evaluate(() => window.scrollBy(0, 60));
+    expect((await heading.boundingBox())!.y).toBeCloseTo(20, 0);
+    await page.getByLabel("Sort", { exact: true }).selectOption("oldest");
+    await expect(page.locator(".timeline-period h2")).toHaveText([
+      "2025", "September 2026", "November 2026", "December 2026", "No date yet",
+    ]);
+  });
+}
+
+for (const width of [320, 360]) {
+  for (const enlargedText of [false, true]) {
+    test(`timeline sparse and dense periods stay usable at ${width}px${enlargedText ? " with 200% text" : ""}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+      await mockTimelineDensity(page);
+      if (enlargedText) await page.locator("html").evaluate((root) => { root.style.fontSize = "200%"; });
+      const periods = await page.locator(".timeline-period").evaluateAll((sections) => sections.map((section) => {
+        const heading = section.querySelector("h2")!.getBoundingClientRect();
+        return [...section.querySelectorAll(".album-tile")].map((card) => {
+          const bounds = card.getBoundingClientRect();
+          const title = card.querySelector(".album-title")!;
+          return { width: bounds.width, left: bounds.left, right: bounds.right,
+            above: bounds.top - heading.bottom, whole: title.scrollWidth <= title.clientWidth + 1 };
+        });
+      }));
+      for (const [index, cards] of periods.entries()) {
+        for (const card of cards) {
+          if (index < periods.length - 1) expect(card.width).toBeCloseTo(periods[0][0].width, 1);
+          expect(card.left).toBeGreaterThanOrEqual(0);
+          expect(card.right).toBeLessThanOrEqual(width);
+          expect(card.above).toBeGreaterThanOrEqual(10);
+          expect(card.whole).toBe(true);
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.getByLabel("Jump to date", { exact: true }).selectOption("");
+      await expect(page.locator(".is-undated h2")).toBeFocused();
+      await page.locator('.is-undated .album-tile').focus();
+      await expect(page.locator('.is-undated .album-tile')).toBeFocused();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: testInfo.outputPath("mobile.png"), fullPage: true });
+    });
+  }
+}
+
 for (const width of [360, 1280]) {
   test(`one line joins the dated periods of the album timeline, with a circle at each, at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
