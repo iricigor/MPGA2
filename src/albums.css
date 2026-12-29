@@ -759,13 +759,15 @@
 
 .timeline-period {
   --indent: 0px;
-  --line-at: 192px;
+  --rail: 8rem;
+  --rail-gap: 40px;
+  --line-at: calc(var(--rail) + var(--rail-gap) / 2);
   --circle-at: 0.9rem;
   --before: 0px;
   position: relative;
   display: grid;
-  grid-template-columns: 164px minmax(0, 1fr);
-  gap: 14px 56px;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  gap: 14px var(--rail-gap);
   padding: var(--before) 0 0 var(--indent);
   scroll-margin-top: calc(var(--covered, 0px) + 16px - var(--before));
 }
@@ -834,6 +836,13 @@
 /* Keep the gallery's list reset from removing the back sheets' clearance. */
 #gallery .timeline-period .album-grid {
   padding-top: 10px;
+}
+
+@media (min-width: 901px) {
+  /* Empty tracks keep sparse periods aligned with full ones, independent of the sidebar. */
+  .timeline-period .album-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+  }
 }
 
 /* Albums without a date are not a place in time, so the line ends before them. */
