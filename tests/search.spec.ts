@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
@@ -31,6 +31,8 @@ const signedIn = `<!DOCTYPE html><html lang="en"><head>
   </script></body></html>`;
 
 const stepSize = 40;
+/** In an order that is not the order of their dates. */
+const guessed = Array.from({ length: 30 }, (_, index) => `p${(index * 77 + 150) % 200}`);
 
 /** Bob is a member of "Trip" and "Garden", with 300 photos in total, which the service searches 40 at a time. */
 async function signIn(page: Page, modern = true) {
@@ -45,9 +47,16 @@ async function signIn(page: Page, modern = true) {
     /** Holds back every step after the first until it is resolved. */
     gate: undefined as Promise<void> | undefined,
     fails: false,
+    /** Whether the service finds photos by what is in them: 30 of them, the best first, whatever the text is. */
+    guesses: false,
+    guessSearches: [] as string[],
+    guessFails: false,
+    guessGate: undefined as Promise<void> | undefined,
+    waiting: 0,
   };
   const album = (id: "one" | "two") => ({ id, title: titles[id], description: "", location: "", date: "", role: "Reader",
-    photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: id === "one" ? "p0" : null, etag: "v1" });
+    photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: id === "one" ? "p0" : null, etag: "v1",
+    ...(service.guesses && { photoSearch: { on: id === "one" } }) });
   const context = page.context();
   await context.route((url) => url.origin === origin && (["/", "/search"].includes(url.pathname) || url.pathname.startsWith("/albums/")),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
@@ -67,6 +76,18 @@ async function signIn(page: Page, modern = true) {
         name.toLowerCase().includes(q.toLowerCase()) && (!tag || tags.includes(tag))),
       checked: searched.slice(from, from + stepSize).length,
       cursor: from + stepSize < searched.length ? String(from + stepSize) : null,
+    } });
+  });
+  await context.route("**/api/photo-search**", async (route) => {
+    const { search, searchParams } = new URL(route.request().url());
+    service.guessSearches.push(search);
+    if (service.guessGate) await service.guessGate;
+    if (service.guessFails) return route.fulfill({ status: 503, json: { error: "The gallery is busy." } });
+    const from = Number(searchParams.get("cursor") ?? 0);
+    await route.fulfill({ json: {
+      items: guessed.slice(from, from + 12).map((id) => photos.find((photo) => photo.id === id)),
+      waiting: service.waiting,
+      cursor: from + 12 < guessed.length ? String(from + 12) : null,
     } });
   });
   await context.route("**/api/albums**", (route) => {
@@ -90,10 +111,13 @@ async function signIn(page: Page, modern = true) {
 }
 
 const field = (page: Page) => page.getByRole("searchbox", { name: "Search photos and albums" });
-const status = (page: Page) => page.locator(".search-status");
+const status = (page: Page) => page.locator("main > .search-status");
 /** What the status shows, without its hidden button. */
 const visible = { useInnerText: true };
 const results = (page: Page) => page.locator(".search-results [data-photo-id]");
+const guesses = (page: Page) => page.getByRole("region", { name: "Photos that may match" });
+const idsOf = (section: Locator) =>
+  section.locator("[data-photo-id]").evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.photoId));
 const labels = (page: Page) => page.getByRole("list", { name: "Filters in use" }).getByRole("listitem");
 const viewerButton = (page: Page, name: string) => page.locator("dialog.viewer").getByRole("button", { name, exact: true });
 const inViewer = (page: Page) => page.locator("dialog.viewer .viewer-caption");
@@ -205,6 +229,147 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     expect(service.searches.length, "going back does not search again").toBe(searches);
   });
 }
+
+test("photos that may show the text are a section of their own, the best first and 12 at a time", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  service.waiting = 3;
+  await page.goto(`${origin}/search`);
+  await expect(field(page)).toBeFocused();
+  await expect(guesses(page)).toBeHidden();
+  await page.keyboard.type("lake");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  expect(await idsOf(guesses(page))).toEqual(guessed.slice(0, 12));
+  expect(service.guessSearches).toEqual(["?q=lake"]);
+  await expect(guesses(page)).toContainText("These are guesses");
+  await expect(guesses(page).getByRole("status")).toContainText("12 photos");
+  await expect(guesses(page).getByRole("status")).toContainText("3 photos are still being processed and cannot be found here yet.");
+  // The search itself stays as it is.
+  await expect(status(page)).toContainText("100 photos from 1 album so far");
+  await expect(results(page)).toHaveCount(100);
+
+  service.waiting = 0;
+  await guesses(page).getByRole("button", { name: "Show more" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
+  await expect(guesses(page).getByRole("button", { name: "Show more" })).toBeFocused();
+  await expect(guesses(page)).not.toContainText("still being processed");
+  await page.keyboard.press("Enter");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(30);
+  expect(await idsOf(guesses(page))).toEqual(guessed);
+  await expect(guesses(page).getByRole("button", { name: "Show more" })).toBeHidden();
+  await expect(guesses(page).locator("p:focus")).toHaveText("30 photos");
+
+  await status(page).getByRole("button", { name: "See photos that may match" }).click();
+  await expect(guesses(page).getByRole("heading")).toBeFocused();
+  await expect(guesses(page).getByRole("heading")).toBeInViewport();
+});
+
+test("guesses are made only for text without filters, and only where an album allows it", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  await page.goto(`${origin}/search?q=hill&album=one`);
+  await expect(status(page)).toHaveText("100 photos from 1 album", visible);
+  await expect(guesses(page)).toBeHidden();
+  await page.goto(`${origin}/search?tag=Boat`);
+  await expect(results(page).first()).toBeVisible();
+  await expect(guesses(page)).toBeHidden();
+  expect(service.guessSearches).toEqual([]);
+
+  await page.goto(`${origin}/search?q=hill`);
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByLabel("Tag").selectOption("Boat");
+  await expect(guesses(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: "See photos that may match" })).toBeHidden();
+
+  service.guesses = false;
+  service.guessSearches.length = 0;
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(results(page)).toHaveCount(100);
+  await expect(guesses(page)).toBeHidden();
+  await expect(status(page)).toHaveText(/^100 photos from 1 album so far/, visible);
+  await expect(page.locator("main")).not.toContainText("may match", visible);
+  expect(service.guessSearches).toEqual([]);
+});
+
+test("a search by what is in the photos can fail and be retried while the other results stay", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  service.guessFails = true;
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(guesses(page)).toContainText("Looking at what is in the photos did not work. The gallery is busy.");
+  await expect(results(page)).toHaveCount(100);
+  await expect(status(page)).toContainText("100 photos from 1 album so far");
+  service.guessFails = false;
+  await guesses(page).getByRole("button", { name: "Retry" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+
+  service.guessFails = true;
+  await guesses(page).getByRole("button", { name: "Show more" }).click();
+  await expect(guesses(page)).toContainText("did not work");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  service.guessFails = false;
+  await guesses(page).getByRole("button", { name: "Retry" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
+  expect(await idsOf(guesses(page))).toEqual(guessed.slice(0, 24));
+});
+
+test("guesses for an earlier text never appear", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  let open = () => {};
+  service.guessGate = new Promise((resolve) => { open = resolve; });
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(guesses(page)).toContainText("Looking at what is in the photos…");
+  await expect.poll(() => service.guessSearches.length).toBe(1);
+  await field(page).fill("");
+  await expect(guesses(page)).toBeHidden();
+  open();
+  await expect(page).toHaveURL(`${origin}/search`);
+  await page.waitForTimeout(300);
+  await expect(guesses(page)).toBeHidden();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(0);
+});
+
+test("the viewer keeps the order of the guesses and leads back to them", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  await page.goto(`${origin}/search?q=hill`);
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await expect(results(page)).toHaveCount(100);
+  // This photo is also among the results.
+  const both = guessed[1];
+  await guesses(page).getByRole("button", { name: "Show more" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
+  await guesses(page).locator(`[data-photo-id="${guessed[0]}"]`).click();
+  await expect(inViewer(page)).toContainText(`${guessed[0].slice(1)}.jpg`);
+  await viewerButton(page, "Next photo").click();
+  await expect(inViewer(page)).toContainText(`${both.slice(1)}.jpg`);
+  await viewerButton(page, "Next photo").click();
+  await expect(inViewer(page)).toContainText(`${guessed[2].slice(1)}.jpg`);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.viewer")).toHaveCount(0);
+  await expect(guesses(page).locator(`[data-photo-id="${guessed[2]}"]`)).toBeFocused();
+
+  // Another page and back leads to the same place, without another search.
+  const searches = service.guessSearches.length;
+  const top = () => guesses(page).locator(`[data-photo-id="${guessed[2]}"]`).evaluate((button) => button.getBoundingClientRect().top);
+  const before = await top();
+  await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
+  await expect(field(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
+  expect(Math.abs(await top() - before)).toBeLessThan(3);
+  expect(service.guessSearches.length).toBe(searches);
+
+  // A reload opens the same guess again, also from the second dozen.
+  await guesses(page).locator(`[data-photo-id="${guessed[14]}"]`).click();
+  await expect(inViewer(page)).toContainText(`${guessed[14].slice(1)}.jpg`);
+  await page.reload();
+  await expect(inViewer(page)).toContainText(`${guessed[14].slice(1)}.jpg`);
+  await viewerButton(page, "Next photo").click();
+  await expect(inViewer(page)).toContainText(`${guessed[15].slice(1)}.jpg`);
+});
 
 test("a service without search keeps the album search of before", async ({ page }) => {
   const service = await signIn(page, false);

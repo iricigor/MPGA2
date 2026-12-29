@@ -1,0 +1,50 @@
+import { el } from "./dom";
+import type { Child } from "./dom";
+import { icon } from "./icons";
+import { loadMedia, loadUrl } from "./media";
+import { responsesBadge } from "./photo-responses";
+import type { MediaLink, Photo } from "./store";
+import { uploaderBadge } from "./uploader";
+
+/** Loads a thumbnail once it comes near the visible area. */
+export type LoadThumbnail = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+
+/** One photo in a list of photos: its thumbnail, its marks, and a way to try again when it cannot be loaded. */
+export function photoTile(photo: Photo, { load, onclick, onShape }: {
+  load: LoadThumbnail;
+  onclick: (event: MouseEvent) => void;
+  /** Reports the size of the loaded image. */
+  onShape?: (width: number, height: number) => void;
+}, ...marks: Child[]) {
+  const star = el("span", { className: "photo-star", hidden: !photo.favorite }, icon("star"),
+    el("span", { className: "visually-hidden" }, "Favorite"));
+  const button = el("button", { type: "button", className: "photo-button", onclick },
+    ...marks, ...uploaderBadge(photo), el("span", { className: "photo-marks" }, star, ...responsesBadge(photo)));
+  button.dataset.photoId = photo.id;
+  const item = el("li", {}, button);
+
+  function place(link: MediaLink | undefined, retry: boolean): void {
+    const image = el("img", { alt: photo.name });
+    image.onload = () => onShape?.(image.naturalWidth, image.naturalHeight);
+    button.querySelector(".photo-missing")?.remove();
+    button.prepend(image);
+    const failed = (message: string) => {
+      image.replaceWith(el("span", { className: "photo-missing" }, photo.name, el("span", {}, message)));
+      const again = el("button", {
+        type: "button", className: "button photo-retry",
+        onclick: () => {
+          button.focus();
+          again.remove();
+          place(link, true);
+        },
+      }, "Retry");
+      again.setAttribute("aria-label", `Retry ${photo.name}`);
+      item.append(again);
+    };
+    if (!link) loadUrl(image, photo.url, failed);
+    else if (retry) void loadMedia(image, link, "thumbnail", failed, true);
+    else load(image, link, failed);
+  }
+  place(photo.media, false);
+  return { item, button, star };
+}
