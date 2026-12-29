@@ -62,6 +62,56 @@ async function signIn(page: Page) {
   await page.clock.pauseAt(new Date(Date.now() + 1_000));
 }
 
+for (const viewport of [{ width: 360, height: 640 }, { width: 1041, height: 726 }]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`startup actions stay readable at ${viewport.width}px in ${colorScheme} mode`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme });
+      await signIn(page);
+      await page.route("**/api/health", (route) => route.fulfill({ status: 503 }));
+      await page.goto(origin);
+      await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+      await expect(page.locator("#service-retry")).toBeHidden();
+
+      async function expectReadableAction(selector: string) {
+        const button = page.locator(selector);
+        await expect(button).toBeVisible();
+        const layout = await button.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const label = document.createRange();
+          label.selectNodeContents(element);
+          const lines = [...label.getClientRects()];
+          return {
+            height: bounds.height,
+            left: bounds.left,
+            right: bounds.right,
+            lineCount: lines.length,
+            labelFits: lines.every((line) => line.left >= bounds.left && line.right <= bounds.right),
+          };
+        });
+        expect(layout.height).toBeGreaterThanOrEqual(48);
+        expect(layout.height).toBeLessThanOrEqual(60);
+        expect(layout.left).toBeGreaterThanOrEqual(0);
+        expect(layout.right).toBeLessThanOrEqual(viewport.width);
+        expect(layout.lineCount).toBe(1);
+        expect(layout.labelFits).toBe(true);
+      }
+
+      await expectReadableAction("#service-signout");
+      await page.clock.runFor(30_000);
+      await expect(page.locator("#service-status")).toContainText("did not start within 30 seconds");
+      await expectReadableAction("#service-retry");
+      await expectReadableAction("#service-signout");
+      await page.locator("#service-retry").click();
+      await expect(page.locator("#service-status")).toHaveText("Starting the service...");
+      await expect(page.locator("#service-retry")).toBeHidden();
+      await page.locator("#service-signout").click();
+      await expect(page.locator("#service-startup")).toBeHidden();
+      await expect(page.locator("#login-section")).toBeVisible();
+    });
+  }
+}
+
 for (const provider of ["microsoft", "google"]) {
   test(`${provider} starts authentication even when its warm-up fails`, async ({ page }) => {
     let healthChecks = 0;

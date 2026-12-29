@@ -129,8 +129,7 @@
       }
 
       .login-button {
-        display: grid;
-        grid-template-columns: 20px 1fr 20px;
+        grid-template-columns: 1fr;
         gap: 12px;
         align-items: center;
         min-height: 48px;
@@ -144,6 +143,14 @@
         font: 600 0.9375rem/1.4 "Segoe UI", -apple-system, BlinkMacSystemFont,
           Roboto, "Helvetica Neue", Arial, sans-serif;
         cursor: pointer;
+      }
+
+      .login-button:not([hidden]) {
+        display: grid;
+      }
+
+      .login-button[data-login-provider] {
+        grid-template-columns: 20px 1fr 20px;
       }
 
       .login-button:hover {
@@ -192,7 +199,6 @@
       }
 
       .demo-button {
-        grid-template-columns: 1fr;
         color: var(--on-accent);
         background: var(--accent);
         border-color: var(--accent);
