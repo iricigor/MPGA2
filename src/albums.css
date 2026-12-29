@@ -135,7 +135,7 @@
 }
 
 .featured-cover span.album-cover {
-  padding: 24px 28px;
+  padding: 24px 72px 24px 28px;
   color: inherit;
   font-size: 0.875rem;
   text-align: right;
@@ -215,7 +215,15 @@
 }
 
 .featured-remove {
-  position: relative;
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
   color: inherit;
   background: oklch(var(--shade) / 78%);
   border-color: rgb(255 255 255 / 30%);
@@ -223,6 +231,13 @@
 
 .featured-remove:hover {
   background: oklch(var(--shade) / 94%);
+}
+
+/* Even the rounded corners belong to removal, not the stretched Open album target. */
+.featured-remove::before {
+  position: absolute;
+  inset: -1px;
+  content: "";
 }
 
 .featured-problem {
@@ -937,7 +952,7 @@
   }
 
   .featured-cover span.album-cover {
-    padding: 18px;
+    padding: 18px 72px 18px 18px;
   }
 
   .albums-toolbar h2,
