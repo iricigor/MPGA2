@@ -12,6 +12,7 @@ interface GallerySource {
     val faces: PhotoFaces
     val overview: PhotoOverview
     val recognition: FaceRecognition
+    val guesses: PhotoGuesses
 
     suspend fun albumListing(): AlbumListing
 

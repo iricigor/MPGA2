@@ -71,6 +71,15 @@ class DemoGallery(
         newId = ::newId,
     )
 
+    /** The demo cannot tell what is in a photo, so its albums do not offer photo search. */
+    override val guesses = object : PhotoGuesses {
+        override suspend fun find(text: String, cursor: String?) = refuse()
+        override suspend fun switch(albumId: String, isOn: Boolean) = refuse()
+        override suspend fun progress(albumId: String) = refuse()
+
+        private fun refuse(): Nothing = throw GalleryException(Problem.Failed(404, null))
+    }
+
     override val overview = DemoOverview {
         albums.map { album -> album.toAlbum() to album.photos.map { responses.counted(it.photo) } }
     }

@@ -157,7 +157,7 @@ fun FavoriteProblem(problem: Problem?) {
  * A photo among those of several albums.
  *
  * @param onMarked is called when the star has changed.
- * @param personName whose photos these are, or null when they are not those of one person.
+ * @param collectionName what the photos have in common, or null when there is nothing to tell.
  */
 @Composable
 internal fun PhotoAcrossAlbums(
@@ -171,7 +171,7 @@ internal fun PhotoAcrossAlbums(
     onClose: () -> Unit,
     onAlbum: (albumId: String, photoId: String) -> Unit,
     onMarked: (Photo, Boolean) -> Unit = { _, _ -> },
-    personName: String? = null,
+    collectionName: String? = null,
 ) {
     val photo = photos[index]
     val album = places.getValue(photo.id)
@@ -192,7 +192,7 @@ internal fun PhotoAcrossAlbums(
             },
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
             startsSlideshow = startsSlideshow,
-            personName = personName,
+            collectionName = collectionName,
             message = { FavoriteProblem(state.problem) },
             edited = { shown -> EditSection(gallery, places.getValue(shown.id), shown, onRevert = null) },
         ) { close ->

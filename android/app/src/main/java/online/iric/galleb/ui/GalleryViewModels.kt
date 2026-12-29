@@ -54,6 +54,7 @@ class GalleryViewModel(
     val access = AccessController(viewModelScope, api::members)
     val favorites = FavoritesController(viewModelScope, api)
     val search = SearchController(viewModelScope, api)
+    val guesses = GuessesController(viewModelScope, api.guesses)
     val overview = OverviewController(viewModelScope, api)
 
     /** What is known about people for all albums, so that every album can be compared with the others. */
@@ -260,6 +261,14 @@ class AlbumViewModel(
         if (activity.state.value.data != null) activity.reload().join()
         recognition.known.refresh()
         reloadPeople().joinAll()
+    }
+
+    /** How far the gallery service is with the photos, while photo search is on. */
+    val searchProgress = Loader(viewModelScope) { api.guesses.progress(albumId) }
+
+    /** Turns photo search on or off. Turning it off deletes what the gallery service stored for it. */
+    suspend fun switchPhotoSearch(isOn: Boolean): SwitchResult = api.guesses.switch(albumId, isOn).also { result ->
+        page.update { it.copy(album = result.album) }
     }
 
     /** Turns recognition on or off. Turning it off deletes what it stored. */

@@ -47,6 +47,10 @@ class GalleryApi(
     private val http = http.newBuilder().callTimeout(Duration.ofSeconds(30)).build()
     private val storageHttp = http.newBuilder().callTimeout(Duration.ofSeconds(120))
         .readTimeout(Duration.ofSeconds(120)).build()
+
+    /** The first search after a break waits until the service has loaded what it needs. */
+    private val guessHttp = http.newBuilder().callTimeout(Duration.ofSeconds(60))
+        .readTimeout(Duration.ofSeconds(60)).build()
     private val json = Json { ignoreUnknownKeys = true }
     override var canCreateAlbums: Boolean = false
         private set
@@ -55,6 +59,7 @@ class GalleryApi(
     override val faces: PhotoFaces = Faces()
     override val overview: PhotoOverview = Overview()
     override val recognition: FaceRecognition = Recognition()
+    override val guesses: PhotoGuesses = Guesses()
 
     suspend fun albums(): List<Album> = albumListing().items
 
@@ -247,7 +252,7 @@ class GalleryApi(
         val photos = json.decodeFromString<Page<PhotoJson>>(body)
         val places = json.decodeFromString<Page<FavoriteJson>>(body).items
         val items = photos.items.zip(places) { photo, place -> Favorite(photo.toPhoto(), place.albumId, place.albumTitle) }
-        return Page(items, photos.cursor, checked = photos.checked)
+        return Page(items, photos.cursor, checked = photos.checked, waiting = photos.waiting, understood = photos.understood)
     }
 
     override suspend fun searchPhotos(query: SearchQuery, cursor: String?): SearchStep {
@@ -529,6 +534,25 @@ class GalleryApi(
 
         private fun decisions(body: String): NamingResult = json.decodeFromString<DecisionsJson>(body).toResult()
     }
+
+    private inner class Guesses : PhotoGuesses {
+        override suspend fun find(text: String, cursor: String?): GuessStep {
+            val target = url("photo-search").newBuilder().addQueryParameter("q", text)
+            if (cursor != null) target.addQueryParameter("cursor", cursor)
+            return get(target.build(), guessHttp) { body ->
+                val page = photosOfAlbums(body)
+                GuessStep(page.items, requireNotNull(page.waiting), page.cursor?.ifEmpty { null }, page.understood)
+            }
+        }
+
+        override suspend fun switch(albumId: String, isOn: Boolean): SwitchResult =
+            change(url("albums", albumId, "photo-search"), "PUT", jsonBody(SwitchInput(isOn))) {
+                json.decodeFromString<SwitchJson>(it).run { SwitchResult(album.toAlbum(), cleanupPending) }
+            }
+
+        override suspend fun progress(albumId: String): PhotoSearchProgress =
+            get(url("albums", albumId, "photo-search")) { json.decodeFromString<PhotoSearchProgress>(it) }
+    }
 }
 
 @Serializable
@@ -541,6 +565,8 @@ private class Page<T>(
     val search: Boolean? = null,
     val overview: Boolean? = null,
     val checked: Int? = null,
+    val waiting: Int? = null,
+    val understood: String? = null,
 ) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
 }
@@ -566,6 +592,7 @@ private class AlbumJson(
     val editPhotos: Boolean = false,
     val coverVersion: Int = 0,
     val recognition: RecognitionRules? = null,
+    val photoSearch: PhotoSearchRules? = null,
 ) {
     fun toAlbum() = Album(id, title, role?.let(::details))
 
@@ -584,6 +611,7 @@ private class AlbumJson(
         newActivity = newActivity,
         faces = faces,
         recognition = recognition,
+        photoSearch = photoSearch,
         movePhotos = movePhotos,
         editPhotos = editPhotos,
         coverVersion = coverVersion,

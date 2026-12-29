@@ -116,7 +116,7 @@ private const val IDLE_MILLIS = 2500L
  * @param onDescribe is null when the user may not change the caption and the tags.
  * @param onEditDate is null when the user may not change the date.
  * @param favorite is null when the gallery service has no favorites.
- * @param personName whose photos these are, or null when they are not those of one person.
+ * @param collectionName what the photos have in common, for example a person, or null when the album tells enough.
  * @param faces the people in the photos, or null when the gallery service does not know them.
  * @param message stands above the photo.
  * @param responses what members did with a photo, or null when the gallery service does not know that.
@@ -139,7 +139,7 @@ fun PhotoViewer(
     favorite: FavoriteMark?,
     privacy: String?,
     startsSlideshow: Boolean,
-    personName: String? = null,
+    collectionName: String? = null,
     faces: ViewerFaces? = null,
     message: @Composable () -> Unit = {},
     responses: (@Composable (Photo) -> Unit)? = null,
@@ -306,7 +306,7 @@ fun PhotoViewer(
                     photo.name,
                     joinFacts(
                         stringResource(R.string.viewer_position, position + 1, pages.size),
-                        personName,
+                        collectionName,
                         if (photo.id == place.details?.coverPhotoId) stringResource(R.string.album_cover) else place.title,
                     ),
                     favorite,
