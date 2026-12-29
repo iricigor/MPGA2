@@ -395,6 +395,89 @@ test("an API that does not know featured albums yet leaves them out", async ({ b
   await expect(page.getByRole("button", { name: "Feature album" })).toHaveCount(0);
 });
 
+for (const width of [360, 1280]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`resting album elevation stays outside the photo surfaces in ${colorScheme} at ${width}px`, async ({ browser }, testInfo) => {
+      const service = newService();
+      service.choices.bob = "trip";
+      service.albums[1].photoCount = 2;
+      const page = await signIn(browser, service, "bob", {
+        viewport: { width, height: 900 }, colorScheme, reducedMotion: "reduce",
+      });
+      await page.context().route("https://test.blob.core.windows.net/**", (route) =>
+        route.fulfill({ path: fileURLToPath(new URL("../public/demo/sprite-fright/all-five.webp", import.meta.url)) }));
+      await page.reload();
+      await expect(banner(page).locator("img")).toBeVisible();
+      await banner(page).locator("img").evaluate((image: HTMLImageElement) => image.decode());
+      const panel = page.locator(".featured-banner");
+      const edge = await panel.evaluate((element) => getComputedStyle(element, "::after").borderTopWidth);
+      expect(edge).toBe("1px");
+      const shadows: string[] = [];
+      for (const layout of ["Grid", "Timeline"] as const) {
+        await page.getByRole("radio", { name: layout, exact: true }).check();
+        await expect(page.locator(".album-tile")).toHaveCount(3);
+        for (const image of await page.locator(".album-tile img").all()) {
+          await image.scrollIntoViewIfNeeded();
+          await image.evaluate((image: HTMLImageElement) => image.decode());
+        }
+        await page.evaluate(() => scrollTo(0, 0));
+        const card = row(page, "Trip").locator(".album-tile");
+        await expect(card.locator(".album-frame")).toHaveCSS("box-shadow", "none");
+        const shadow = await card.evaluate((element) => getComputedStyle(element).boxShadow);
+        shadows.push(shadow);
+        const surfaces = page.locator(".featured-album, .album-tile");
+        const points = await surfaces.evaluateAll((elements) => elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          return { x: Math.round(box.x + box.width / 2 + scrollX), y: Math.ceil(box.bottom + scrollY) + 3 };
+        }));
+        const raised = await page.screenshot({ path: testInfo.outputPath(`${layout.toLowerCase()}.png`), fullPage: true, scale: "css" });
+        await surfaces.evaluateAll((elements) => elements.forEach((element) => (element as HTMLElement).style.boxShadow = "none"));
+        const flat = await page.screenshot({ fullPage: true, scale: "css" });
+        await surfaces.evaluateAll((elements) => elements.forEach((element) => (element as HTMLElement).style.removeProperty("box-shadow")));
+        // Check painted depth below every surface, including the long-title empty card.
+        const depth = await page.evaluate(async ({ raised, flat, points }) => {
+          const pixels = async (picture: string) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${picture}`;
+            await image.decode();
+            const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+            const context = canvas.getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            return points.map(({ x, y }) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+          };
+          const [withShadow, withoutShadow] = await Promise.all([pixels(raised), pixels(flat)]);
+          return withShadow.map((color, index) => Math.max(...color.map((channel, c) => withoutShadow[index][c] - channel)));
+        }, { raised: raised.toString("base64"), flat: flat.toString("base64"), points });
+        for (const difference of depth) expect(difference).toBeGreaterThan(0);
+        await page.keyboard.press("Tab");
+        await card.focus();
+        await expect(card).toHaveCSS("outline-style", "solid");
+        await expect(card).toHaveCSS("outline-width", "3px");
+        await card.hover();
+        await expect(card).toHaveCSS("box-shadow", shadow);
+        await expect(card).toHaveCSS("transform", "none");
+        await expect(card.locator("img")).toHaveCSS("transform", "none");
+      }
+      expect(shadows[0]).toBe(shadows[1]);
+      await page.getByRole("radio", { name: "List", exact: true }).check();
+      await expect(row(page, "Trip").locator(".album-row")).toHaveCSS("box-shadow", "none");
+      await row(page, "An album with quite a long title").getByRole("button", { name: "Feature album" }).click();
+      await expect(panel.locator(".featured-facts")).toHaveText("No photos");
+      await page.reload();
+      await expect(panel.locator(".featured-facts")).toHaveText("No photos");
+      await expect(panel.locator("img")).toHaveCount(0);
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: testInfo.outputPath("empty-featured.png"), fullPage: true });
+      await page.emulateMedia({ forcedColors: "active" });
+      await expect(panel).toHaveCSS("border-top-width", "1px");
+      await page.getByRole("radio", { name: "Grid", exact: true }).check();
+      await expect(page.locator(".album-tile").first()).toHaveCSS("border-top-width", "1px");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.context().close();
+    });
+  }
+}
+
 test("the demo has a featured album of its own, next to On this day and without the gallery service", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", (request) => {
