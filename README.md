@@ -331,12 +331,13 @@ not edit your account or change any role.
   with **Add to several albums…**. The gallery shows the current and the new role and asks before
   it changes anything, and **Activity** lists a changed role, not a new member. An empty name
   keeps the known one. Nobody can change their own role this way.
-- **Who has access:** this page in the sidebar lists everybody in the albums where you are
-  Contributor or Admin, each person once, with their albums and roles. People are matched by
-  email address. You can filter by name or email, album, role and unused invitations, and open
-  the **People** page of an album to change something. Albums where you are only a Reader are
-  not mentioned. If the people of an album cannot be loaded, the page says which one and
-  offers to retry.
+- **Who has access:** see access to the albums where you are a Contributor or Admin.
+  **By person** lists each person once (matched by email) with their albums and roles.
+  **By album** shows the people, roles and invitations for each album. Both views share
+  the name or email, album, role and **Invited only** filters. Open an album's **People**
+  page to see the full list or change access if you're an Admin. Albums where you are
+  only a Reader are not listed. If an album's people cannot be loaded, the page names
+  the album and offers to retry.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
 show uploaders, the slideshow settings, whether you want the map, whether **On this day**
