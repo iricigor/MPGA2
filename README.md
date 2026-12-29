@@ -168,7 +168,8 @@ not edit your account or change any role.
   guesses, the best first, 12 at a time with **Show more**. They appear only for text without
   filters. The page says how many photos are still being processed. Words can be combined with
   `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
-  how it understood them.
+  how it understood them. The Android app has the same section and the same
+  setting of an album.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -1293,7 +1294,7 @@ meant. A search without operators is one phrase, exactly as typed. The search of
 - **Cost:** each call, also for the next 12, reads the photo rows and fingerprint rows of those albums, about 2 KB per photo,
   and compares them all. At most 8 pages of 1,000 fingerprints are in memory per search, and none are kept.
 - After a quiet period the server first loads the text model, which takes most of the time of the first search. Meanwhile the
-  website shows the other results.
+  website and the Android app show the other results.
 - Searching writes nothing, and the API logs neither the words nor the fingerprints.
 
 **Setup of an environment.** An operator does this once, before turning the setting on. The person who
@@ -1565,6 +1566,9 @@ application-wide Table estimate. Albums can be searched by title and sorted as o
 the website, without affecting totals or unassigned files.
 Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
+**Search** and the album details show [photo search](#photo-search) only when the album list says that
+the server has it: albums then have `photoSearch`. The app keeps the order of the guesses, also in the
+viewer, and has no model of its own.
 **Continue as demo admin** opens the account-free demo on the start page, on the
 loading page when Clerk keeps it waiting, and on the page for accounts without
 access, after signing out. `DemoGallery` replaces the API behind the same gallery

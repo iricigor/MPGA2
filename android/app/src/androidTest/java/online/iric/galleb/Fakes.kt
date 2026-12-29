@@ -68,6 +68,7 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
  * @param responses is null for a gallery service that does not know reactions and comments yet.
  * @param faces is null for one that does not know the people in photos yet.
  * @param edits is null for one that cannot edit photos yet.
+ * @param guesses is null for one that cannot find photos by what they show.
  */
 class FakeGallery(
     private val photoCount: Int = 5,
@@ -75,6 +76,7 @@ class FakeGallery(
     private val responses: FakeResponses? = null,
     private val faces: FakeFaces? = null,
     private val edits: FakeEdits? = null,
+    private val guesses: FakeGuesses? = null,
 ) : Interceptor {
     class Answer(val status: Int, val body: String)
 
@@ -127,7 +129,7 @@ class FakeGallery(
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}${faces?.album.orEmpty()}${edits?.album.orEmpty()}}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}${faces?.album.orEmpty()}${edits?.album.orEmpty()}${guesses?.album.orEmpty()}}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
             "description":"","photoCount":0,"coverPhotoId":null,"binDays":30}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
@@ -152,6 +154,9 @@ class FakeGallery(
             ?: faces?.answer(path, chain.request(), path.getOrNull(1)?.let(albums::get))
             ?: edits?.answer(path, chain.request(), path.getOrNull(1)?.let(albums::get)) { photo(it.toInt()) }
             ?: when {
+                path == listOf("photo-search") && guesses != null -> guesses.find(url) { photo(it) }
+                path.getOrNull(2) == "photo-search" && guesses != null ->
+                    guesses.setting(chain.request()) { change -> albums.compute(path[1]) { _, album -> change(album!!) }!! }
                 path == listOf("search") && hasSearch -> Answer(200, found(url))
                 chain.request().method == "GET" -> answer(path)
                 else -> mutate(path, chain.request())

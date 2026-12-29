@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,9 +28,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.Collator
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.Favorite
+import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.SearchQuery
@@ -75,24 +80,41 @@ fun SearchScreen(
     val hasNoAccess = state.problem == Problem.NoAccess
     LaunchedEffect(hasNoAccess) { if (hasNoAccess) gallery.albums.refresh() }
 
+    val guesses by gallery.guesses.state.collectAsStateWithLifecycle()
+    val canGuess = albums.data.orEmpty().any { it.details?.photoSearch?.on == true }
+    // A photo cannot show who added it or when, so filters leave nothing to guess.
+    val guessedText = if (canGuess && state.query.filters.isEmpty()) state.query.text else ""
+    LaunchedEffect(guessedText, isShown) { if (isShown) gallery.guesses.follow(guessedText) }
+
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewedGuessId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The guess to return to from the viewer.
+    var lastGuessId by remember { mutableStateOf<String?>(null) }
+    // The page waits for its photos only once. Results that go later must not take the focus from the search field.
+    var isRestored by remember { mutableStateOf(false) }
     var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     var isFiltering by rememberSaveable { mutableStateOf(false) }
     val place = rememberPhotoPlace()
-    val places = remember(state.photos, albums.data) {
-        state.photos.associate { found ->
-            found.photo.id to (albums.data?.find { it.id == found.albumId } ?: Album(found.albumId, found.albumTitle, null))
-        }
-    }
+    val places = remember(state.photos, albums.data) { placesOf(state.photos, albums.data) }
     val periods = remember(state.photos, places) {
         byPeriod(state.photos.map { it.photo }) { photo -> places.getValue(photo.id).details?.let { photoDate(photo, it) }?.value }
     }
     val photos = remember(periods) { periods.flatMap { it.items } }
     val index = photos.indexOfFirst { it.id == viewedId }
     LaunchedEffect(state.isRunning, index < 0) { if (!state.isRunning && index < 0) viewedId = null }
+    val guessPlaces = remember(guesses.photos, albums.data) { placesOf(guesses.photos, albums.data) }
+    val guessPhotos = remember(guesses.photos) { guesses.photos.map { it.photo } }
+    val guessIndex = guessPhotos.indexOfFirst { it.id == viewedGuessId }
+    val isGuessGone = guesses.text.isNotEmpty() && !guesses.isRunning && guessIndex < 0
+    LaunchedEffect(isGuessGone) { if (isGuessGone) viewedGuessId = null }
     val openAlbum = { id: String, photoId: String? ->
         search.expectChanges()
+        gallery.guesses.expectChanges()
         onAlbum(id, photoId)
+    }
+    val markFavorite = { photo: Photo, isFavorite: Boolean ->
+        search.showFavorite(photo.id, isFavorite)
+        gallery.guesses.showFavorite(photo.id, isFavorite)
     }
     if (index >= 0) {
         PhotoAcrossAlbums(
@@ -107,7 +129,22 @@ fun SearchScreen(
                 viewedId = null
             },
             onAlbum = openAlbum,
-            onMarked = { photo, isFavorite -> search.showFavorite(photo.id, isFavorite) },
+            onMarked = markFavorite,
+        )
+        return
+    }
+    if (guessIndex >= 0) {
+        PhotoAcrossAlbums(
+            gallery, guesses.photos, guessPhotos, guessIndex, guessPlaces, startsSlideshow = false,
+            onShow = { viewedGuessId = it.id },
+            onClose = {
+                lastGuessId = viewedGuessId
+                isRestored = true
+                viewedGuessId = null
+            },
+            onAlbum = openAlbum,
+            onMarked = markFavorite,
+            collectionName = stringResource(R.string.guesses),
         )
         return
     }
@@ -137,12 +174,13 @@ fun SearchScreen(
         },
         person = { id -> choices.data?.choices?.people?.find { it.id == id } ?: search.person(id) },
     )
-    // The page waits for its photos only once. Results that go later must not take the focus from the search field.
-    var isRestored by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val guessesHeading = remember { FocusRequester() }
     LaunchedEffect(photos.isNotEmpty() || !state.isRunning) { if (photos.isNotEmpty() || !state.isRunning) isRestored = true }
     GalleryPage(
         onRefresh = {
             gallery.albums.refresh()
+            gallery.guesses.refresh()
             search.refresh()
         },
         state = place.grid,
@@ -176,6 +214,14 @@ fun SearchScreen(
             FilterLabels(query, names, search)
             val total = own.filter { query.albumId.isEmpty() || it.album.id == query.albumId }.sumOf { it.details.photoCount }
             SearchProgress(state, total)
+            if (photos.isNotEmpty() && guesses.isCurrent && guesses.photos.isNotEmpty()) {
+                LinkButton(stringResource(R.string.guesses_show), onClick = {
+                    scope.launch {
+                        place.grid.scrollToItem(place.end + 1)
+                        guessesHeading.requestFocus()
+                    }
+                })
+            }
             FoundAlbums(remember(own, query) { matchingAlbums(own, query) }, gallery, albums.attempt) { openAlbum(it, null) }
             if (photos.size > 1) {
                 LinkButton(stringResource(R.string.slideshow), onClick = { open(photos.first(), asSlideshow = true) })
@@ -195,15 +241,38 @@ fun SearchScreen(
             photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
         place.Follow(lines)
+        val guessLines = remember(guessPhotos, width, size, views.squarePhotos) {
+            photoLines(listOf(Period(null, guessPhotos)), width.value, size, views.squarePhotos, PHOTO_GAP.value)
+                .filterIsInstance<PhotoLine.Row>()
+        }
+        DisposableEffect(guessLines, lastGuessId) {
+            val line = guessLines.indexOfFirst { row -> row.photos.any { it.id == lastGuessId } }
+            // The guesses follow their heading, which follows the end of the results if there are any.
+            if (line >= 0) place.showItem(place.end + (if (lines.isEmpty()) 0 else 1) + 1 + line)
+            lastGuessId = null
+            onDispose { }
+        }
         val content: LazyGridScope.() -> Unit = {
             photos(
                 lines, { places.getValue(it.id) }, gallery.images, albums.attempt, views, Selection(null, null),
                 onOpen = { open(it, asSlideshow = false) },
             )
             if (lines.isNotEmpty()) item(key = "more") { MoreResults(state, search, header.onSignOut) }
+            guesses(guesses, gallery.guesses, guessesHeading) {
+                photos(
+                    guessLines, { guessPlaces.getValue(it.id) }, gallery.images, albums.attempt, views, Selection(null, null),
+                    keyPrefix = "guess:",
+                    onOpen = { if (guesses.isCurrent) viewedGuessId = it.id },
+                )
+            }
         }
         content
     }
+}
+
+/** The album of each photo, by its ID. */
+private fun placesOf(found: List<Favorite>, albums: List<Album>?): Map<String, Album> = found.associate { photo ->
+    photo.photo.id to (albums?.find { it.id == photo.albumId } ?: Album(photo.albumId, photo.albumTitle, null))
 }
 
 /** @param total how many photos there are to look at. */

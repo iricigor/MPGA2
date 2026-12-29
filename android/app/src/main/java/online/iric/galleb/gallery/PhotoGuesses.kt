@@ -1,0 +1,39 @@
+package online.iric.galleb.gallery
+
+import kotlinx.serialization.Serializable
+import online.iric.galleb.recognition.SwitchResult
+
+/** @property on whether an Admin turned photo search on for this album. */
+@Serializable
+data class PhotoSearchRules(val on: Boolean = false)
+
+/**
+ * A part of the photos that may show what the user looks for, the best guess first.
+ *
+ * @property waiting how many photos cannot be found yet, because the gallery service still has to process them.
+ * @property cursor continues with the next guesses, or null at the end.
+ * @property understood how the gallery service reads a text that combines searches, or null for a plain text.
+ */
+class GuessStep(val photos: List<Favorite>, val waiting: Int, val cursor: String?, val understood: String? = null)
+
+/** How many of the [total] photos of an album the gallery service has processed. */
+@Serializable
+data class PhotoSearchProgress(val total: Int, val done: Int, val failed: Int) {
+    val waiting: Int get() = maxOf(0, total - done - failed)
+}
+
+/** Finds photos by what they show. The gallery service does all of it. Every failure is a [GalleryException]. */
+interface PhotoGuesses {
+    /**
+     * Looks in the albums of the user that have photo search turned on.
+     *
+     * @param text has to be the same for every step.
+     * @param cursor continues after an earlier step.
+     */
+    suspend fun find(text: String, cursor: String? = null): GuessStep
+
+    /** Turning it off deletes the search data of the album. */
+    suspend fun switch(albumId: String, isOn: Boolean): SwitchResult
+
+    suspend fun progress(albumId: String): PhotoSearchProgress
+}

@@ -40,6 +40,9 @@ sealed interface Problem {
 
 internal const val PHOTO_MOVED = "photo_moved"
 internal const val PHOTO_EDITED = "photo_edited"
+
+/** The text cannot be searched for as it is. The message tells what to change. */
+internal const val UNCLEAR_SEARCH = "unclear_search"
 internal const val ALREADY_MEMBER = "already_member"
 
 @Serializable
