@@ -319,7 +319,31 @@
 }
 
 .album-cover-media {
-  display: contents;
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  container-type: size;
+}
+
+:is(.album-tile, .featured-cover, .nav-cover, .album-imprint) .album-cover-media {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+/* Size the whole photo before zooming; only the outer cover frame crops it. */
+:is(.album-frame, .featured-cover, .nav-cover, .album-imprint) .album-cover-media > img {
+  --photo-width: max(100cqw, calc(100cqh * var(--cover-ratio, 1)));
+  --photo-height: max(100cqh, calc(100cqw / var(--cover-ratio, 1)));
+  position: absolute;
+  inset: auto;
+  top: calc((100cqh - var(--photo-height)) * var(--cover-y, 0.5));
+  left: calc((100cqw - var(--photo-width)) * var(--cover-x, 0.5));
+  width: var(--photo-width);
+  height: var(--photo-height);
+  max-width: none;
+  background: none;
 }
 
 .album-cover-media::before {
@@ -389,6 +413,17 @@
   display: grid;
   gap: 12px;
   margin-block: 20px;
+}
+
+.cover-adjustment-previews > .segmented {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cover-adjustment-previews > .segmented label {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
 }
 
 .cover-adjustment-card,
@@ -1039,6 +1074,18 @@
 }
 
 @media (max-width: 720px) {
+  .cover-adjustment-previews > .segmented {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cover-adjustment-previews > .segmented label:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+
+  .cover-adjustment-previews > .segmented label:nth-child(3) {
+    border-left: 0;
+  }
+
   .greeting::before {
     width: 20px;
   }
