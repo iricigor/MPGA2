@@ -189,6 +189,26 @@ test("a chosen cover must belong to the album and survives later uploads", () =>
   assert.deepEqual(store.album(first.id)?.photos.map(({ name }) => name), ["a.png", "b.png", "d.png"]);
 });
 
+test("demo cover positioning survives reads, rejects stale saves and resets with a different cover", async () => {
+  const store = newStore();
+  const album = store.createAlbum(details("Framing"));
+  store.addPhotos(album.id, [photo("portrait.jpg"), photo("landscape.jpg")]);
+  const [first, second] = store.album(album.id)!.photos;
+  const snapshot = await store.loadCoverFraming(album.id);
+  assert.equal(snapshot.photoId, first.id);
+  await store.saveCoverFraming(album.id, snapshot, { x: 0.1, y: 0.2 });
+  assert.deepEqual(store.album(album.id)!.coverFraming, { x: 0.1, y: 0.2, mode: "manual" });
+  await assert.rejects(store.saveCoverFraming(album.id, snapshot, { x: 1, y: 1 }), /cover changed/i);
+  const beforeReplacement = await store.loadCoverFraming(album.id);
+  store.setCover(album.id, second.id);
+  assert.deepEqual(store.album(album.id)!.coverFraming, { x: 0.5, y: 0.5, mode: "automatic" });
+  await assert.rejects(store.saveCoverFraming(album.id, beforeReplacement, null), /cover changed/i);
+  const current = await store.loadCoverFraming(album.id);
+  await store.saveCoverFraming(album.id, current, { x: 1, y: 0 });
+  store.deletePhoto(album.id, second.id);
+  assert.deepEqual(store.album(album.id)!.coverFraming, { x: 0.5, y: 0.5, mode: "automatic" });
+});
+
 test("captions and tags are tidied and limited, and an older version cannot overwrite a newer one", () => {
   const store = newStore();
   const { id } = store.createAlbum(details("Trip"));

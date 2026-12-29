@@ -11,6 +11,7 @@ import { galleryOrigin } from "./api-origin.ts";
 import { createFacesApi, faceOptionsFrom } from "./faces-api.ts";
 import { createRecognitionApi, recognitionFrom } from "./recognition/recognition-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
+import type { CoverFraming } from "./cover-framing.ts";
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -40,6 +41,11 @@ export const isMissing = (reason: unknown): boolean =>
   reason instanceof GalleryApiError && reason.status === 404 && !reason.message.startsWith("Gallery request failed");
 
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
+function framingFrom(value: unknown): CoverFraming {
+  if (!object(value) || (value.mode !== "manual" && value.mode !== "automatic") ||
+      ![value.x, value.y].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1)) invalid();
+  return { x: Number(value.x), y: Number(value.y), mode: value.mode };
+}
 function string(value: unknown): string { return typeof value === "string" ? value : invalid(); }
 function bytes(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
@@ -320,6 +326,7 @@ export function createApiStore(
       id, title, role: value.role, description: string(value.description), location: string(value.location),
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
+      coverFraming: value.coverFraming === undefined ? undefined : framingFrom(value.coverFraming),
       cover: value.coverPhotoId ? media(id, value.coverPhotoId, `cover-${coverVersion}`) : undefined, coverVersion,
       createdAt: optional(value.createdAt), binDays: pixels(value.binDays), responses: responseOptionsFrom(value.responses),
       faces: faceOptionsFrom(value.faces), recognition: recognitionFrom(value.recognition),
@@ -544,6 +551,19 @@ export function createApiStore(
     },
     async setCover(id, photoId) {
       const album = albumFrom(await request(`${path(id)}/cover`, "PUT", { photoId }));
+      const { photos, users } = requireAlbum(id);
+      replace({ ...album, photos, users });
+    },
+    async loadCoverFraming(id) {
+      const value = await request(`${path(id)}/cover-framing`);
+      if (!object(value) || !Number.isInteger(value.editVersion) || Number(value.editVersion) < 0) invalid();
+      return { photoId: string(value.photoId), editVersion: Number(value.editVersion), etag: string(value.etag),
+        framing: framingFrom(value.framing), automatic: framingFrom(value.automatic) };
+    },
+    async saveCoverFraming(id, basedOn, focus) {
+      const album = albumFrom(await request(`${path(id)}/cover-framing`, "PUT",
+        { photoId: basedOn.photoId, editVersion: basedOn.editVersion, focus,
+          ...(focus === null && { automatic: { x: basedOn.automatic.x, y: basedOn.automatic.y } }) }, basedOn.etag));
       const { photos, users } = requireAlbum(id);
       replace({ ...album, photos, users });
     },

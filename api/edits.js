@@ -125,7 +125,8 @@ async function saveEdit(albumId, photoId, { version, edit }, identity, { table, 
       const old = { ...details, state: "replaced", ...(editPrefix ? { blobPrefix: editPrefix } : {}) };
       await table.submitTransaction([
         // Clients see from this counter that the cover may look different.
-        guard({ ...album, editCount: (album.editCount || 0) + 1 }),
+        guard({ ...album, editCount: (album.editCount || 0) + 1,
+          ...(album.coverPhotoId === photoId && { coverFraming: "" }) }),
         ["update", {
           ...rest, editVersion: version + 1,
           // This write replaces the row timestamp, so keep the upload date it stood for.

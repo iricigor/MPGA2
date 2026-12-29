@@ -101,6 +101,13 @@ const readPeople = async (table, albumId) => peopleIndex(await collect(listRows(
 const readTags = (table, albumId, photoId) =>
   collect(listRows(table, withPrefix(photoId ? faceTagPrefix(albumId, photoId) : `t!${albumId}!`)));
 
+async function coverAreas(table, albumId, photo) {
+  const [people, rows, { shown }] = await Promise.all([
+    readPeople(table, albumId), readTags(table, albumId, photo.id), faceAreas(photo),
+  ]);
+  return visibleTags(rows, people).map(({ area }) => shown(area)).filter(Boolean);
+}
+
 /** The confirmed tags with their person. A person marked with an area needs no second mention without one. */
 function visibleTags(rows, people) {
   const tags = rows.filter((row) => row.personId && row.state === "confirmed")
@@ -518,6 +525,6 @@ async function sweepFaces(table, now, attempt) {
 
 module.exports = {
   areaInput, areaOf, collect, conflict, describePeople, faceOptions, faceRoute, ignore, isUuid, maxTags, missingPerson, nameInput, nameKey,
-  peopleByPhoto, peopleIndex, readPeople, readTags,
+  peopleByPhoto, peopleIndex, readPeople, readTags, coverAreas,
   removeUnused, sweepFaces, visibleTags,
 };

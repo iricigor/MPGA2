@@ -59,10 +59,10 @@ async function gallery(t: TestContext) {
     await table.createEntity({ partitionKey, rowKey: memberKey(albumId, identity.emails[0]), kind: "membership", id: `${albumId}-${identity.name}`,
       subject: identity.subject, name: identity.name, email: identity.emails[0], albumId, role });
   }
-  type Options = { recordId?: string; variant?: string; body?: unknown };
-  const send = async (identity: Person, method: string, albumId: string, resource?: string, { recordId, variant, body }: Options = {}) =>
+  type Options = { recordId?: string; variant?: string; body?: unknown; etag?: string };
+  const send = async (identity: Person, method: string, albumId: string, resource?: string, { recordId, variant, body, etag }: Options = {}) =>
     createGalleryApi({ table, media, authenticate: async () => identity })({
-      method, params: { albumId, resource, recordId, variant }, headers: new Headers(),
+      method, params: { albumId, resource, recordId, variant }, headers: new Headers(etag ? { "If-Match": etag } : {}),
       url: `http://localhost/api/albums/${albumId}/${resource}`, text: async () => JSON.stringify(body),
     }, { error: () => {} });
   const upload = async (identity: Person, file: Buffer, albumId = "a") => {
@@ -171,6 +171,28 @@ test("only people with the right to do so edit, and nobody overwrites what they 
   assert.equal((await edit(bob, bobs, 2, lighter)).status, 404, "in the bin");
 });
 
+test("editing a cover resets only its framing and invalidates an open adjustment without changing the original", { timeout: 60_000 }, async (t) => {
+  const { upload, send, edit, file } = await gallery(t);
+  const original = await picture(200, 320).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const cover = await upload(ada, original);
+  const other = await upload(ada, original);
+  const snapshot = () => send(ada, "GET", "a", "cover-framing").then(({ jsonBody }) => jsonBody);
+  const save = (base: { photoId: string; editVersion: number; etag: string }, focus: unknown) =>
+    send(ada, "PUT", "a", "cover-framing", { etag: base.etag,
+      body: { photoId: base.photoId, editVersion: base.editVersion, focus } });
+  assert.equal((await save(await snapshot(), { x: 0.1, y: 0.2 })).status, 200);
+  await edit(ada, other, 0, lighter);
+  assert.deepEqual((await snapshot()).framing, { x: 0.1, y: 0.2, mode: "manual" });
+  const stale = await snapshot();
+  await edit(ada, cover, 0, cropped);
+  assert.equal((await save(stale, { x: 1, y: 1 })).status, 412);
+  assert.deepEqual((await snapshot()).framing, { x: 0.5, y: 0.5, mode: "automatic" });
+  assert.deepEqual(await file(cover, "original"), original);
+  assert.equal((await save(await snapshot(), { x: 1, y: 0 })).status, 200);
+  await edit(ada, cover, 1, null);
+  assert.deepEqual((await snapshot()).framing, { x: 0.5, y: 0.5, mode: "automatic" });
+});
+
 test("a save that fails leaves the old picture and no files", { timeout: 60_000 }, async (t) => {
   t.mock.method(console, "error", () => {});
   const { table, media, upload, edit, photo, file, files, rows } = await gallery(t);
@@ -268,6 +290,9 @@ test("faces stay where they are in the photo and are shown where they are in the
   await edit(bob, id, 0, { ...cropped, crop: { x: 0, y: 0, width: 1, height: 0.5 } });
   assert.deepEqual(await tags(), [["Nora", { x: 0.6, y: 0.2, width: 0.2, height: 0.2 }]]);
   assert.deepEqual(await faces(), [["Nora", 1, { x: 0.6, y: 0.2, width: 0.2, height: 0.2 }]]);
+  const auto = (await send(ada, "GET", "a", "cover-framing")).jsonBody.automatic;
+  assert.ok(Math.abs(auto.x - 0.7) < 0.00001 && Math.abs(auto.y - 0.3) < 0.00001,
+    "automatic framing uses the confirmed face in the edited orientation");
   const [person] = (await send(carol, "GET", "a", "faces")).jsonBody.items;
   assert.equal(person.face.editVersion, 1, "clients load the version of the picture that the area belongs to");
   assert.deepEqual(await stored(), [face]);
@@ -296,6 +321,7 @@ test("faces stay where they are in the photo and are shown where they are in the
   // Cropped out, but not forgotten.
   await edit(bob, id, 1, cropped);
   assert.deepEqual((await tags()).toSorted(), [["Ema", null], ["Luka", null, "hidden"], ["Nora S.", null, "hidden"]]);
+  assert.deepEqual((await send(ada, "GET", "a", "cover-framing")).jsonBody.automatic, { x: 0.5, y: 0.5, mode: "automatic" });
   assert.deepEqual((await faces()).map(([name, count, area]: any) => [name, count, area]).toSorted(), [["Ema", 1, null], ["Luka", 1, null], ["Nora S.", 1, null]]);
   await edit(bob, id, 2, null);
   assert.deepEqual((await tags()).toSorted(), [["Ema", null], ["Luka", lukas], ["Nora S.", { ...face, x: 0.05 }]]);

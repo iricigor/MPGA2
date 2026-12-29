@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { frameCover } from "./cover-framing";
 import type { Album } from "./store";
 import type { LoadThumbnail } from "./thumbnails";
 
@@ -10,9 +11,10 @@ export function createAlbumImprint(load: LoadThumbnail) {
   let current: { source: string; element: HTMLElement } | undefined;
   return (album: Album, url?: string): HTMLElement[] => {
     if (!album.cover && !url) return [];
-    const source = [album.id, album.coverPhotoId, album.coverVersion, url].join();
+    const source = [album.id, album.coverPhotoId, album.coverVersion, url, JSON.stringify(album.coverFraming)].join();
     if (current?.source !== source) {
       const image = el("img", { alt: "", onload: () => image.classList.add("is-loaded") });
+      frameCover(image, album.coverFraming);
       const element = el("div", { className: "album-imprint" }, image);
       element.setAttribute("aria-hidden", "true");
       current = { source, element };

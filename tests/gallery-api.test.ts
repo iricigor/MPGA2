@@ -105,6 +105,39 @@ test("photos keep a complete uploader, and only pictures from HTTPS addresses", 
   ]);
 });
 
+test("cover framing sends the preview token, preserves cached photos, and rejects stale writes without changing the cover", async (t) => {
+  const framing = { x: 0.5, y: 0.5, mode: "automatic" };
+  const covered = { ...album, photoCount: 1, coverPhotoId: "photo", coverFraming: framing };
+  let conflict = false;
+  const snapshot = { photoId: "photo", editVersion: 3, etag: "preview-etag", framing, automatic: framing };
+  const calls: { url: string; options?: RequestInit }[] = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (options?.method === "PUT") return conflict
+      ? Response.json({ error: "This record changed." }, { status: 412 })
+      : Response.json({ ...covered, coverFraming: { x: 0.1, y: 0.2, mode: "manual" }, etag: "saved" });
+    if (String(url).endsWith("/cover-framing")) return Response.json(snapshot);
+    if (String(url).endsWith("/albums")) return Response.json({ items: [covered], cursor: null, canCreate: false });
+    if (String(url).endsWith("/photos")) return Response.json({ items: [{ id: "photo", name: "a.jpg" }], cursor: null });
+    if (String(url).endsWith("/users")) return Response.json({ items: [], cursor: null });
+    return Response.json(covered);
+  });
+  const store = createApiStore(currentUser, async () => "token");
+  await store.load!();
+  await store.loadAlbum!("one");
+  const photos = store.album("one")!.photos;
+  const basedOn = await store.loadCoverFraming!("one");
+  await store.saveCoverFraming!("one", basedOn, { x: 0.1, y: 0.2 });
+  assert.equal(store.album("one")!.photos, photos);
+  assert.deepEqual(store.album("one")!.coverFraming, { x: 0.1, y: 0.2, mode: "manual" });
+  const put = calls.at(-1)!;
+  assert.equal(new Headers(put.options?.headers).get("If-Match"), "preview-etag");
+  assert.deepEqual(JSON.parse(String(put.options?.body)), { photoId: "photo", editVersion: 3, focus: { x: 0.1, y: 0.2 } });
+  conflict = true;
+  await assert.rejects(store.saveCoverFraming!("one", basedOn, null), /This record changed/);
+  assert.equal(store.album("one")!.coverFraming!.mode, "manual");
+});
+
 test("loads only Table metadata and membership properties, never fake Files or Blob reads", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (url) => {
