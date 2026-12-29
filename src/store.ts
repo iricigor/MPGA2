@@ -248,7 +248,12 @@ export interface StoragePricing {
 /** One application-wide measurement; every size is in bytes. */
 export interface StorageUsage {
   readonly measuredAt: Date;
-  readonly albums: readonly (MediaUsage & { readonly id: string; readonly title: string })[];
+  readonly albums: readonly (MediaUsage & {
+    readonly id: string;
+    readonly title: string;
+    /** Current photos, excluding recycle bins. Absent with older services. */
+    readonly photoCount?: number;
+  })[];
   /** Files that belong to no current album, such as those awaiting cleanup. */
   readonly unassigned: MediaUsage;
   readonly blobs: MediaUsage;

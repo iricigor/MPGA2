@@ -121,7 +121,10 @@ export function storageView(
           (column === "title" ? a.title.localeCompare(b.title) : a[column] - b[column]) ||
         a.title.localeCompare(b.title));
     rows.replaceChildren(...albums.map((album) => row(
-      el("button", { type: "button", className: "back-link", onclick: () => onAlbum(album.id) }, album.title), album)));
+      el("div", { className: "storage-album" },
+        el("button", { type: "button", className: "back-link", onclick: () => onAlbum(album.id) }, album.title),
+        el("span", { className: "muted" }, album.photoCount === undefined ? "Photo count unavailable" :
+          `${album.photoCount.toLocaleString()} ${album.photoCount === 1 ? "photo" : "photos"}`)), album)));
     if (query && !albums.length) {
       rows.append(el("tr", {}, el("td", { colSpan: columns.length + Number(showCosts) }, "No albums match your search.")));
     }
@@ -139,14 +142,14 @@ export function storageView(
         ? formatCost(blobMonthlyCost(usage.blobs.total, pricing) + tableMonthlyCost(usage.tableEstimate, pricing))
         : "Unavailable"]] : []),
     ].map(([term, value]) => el("div", {}, el("dt", {}, term), el("dd", {}, value))));
-    tableLine.textContent = `Gallery Table records: ${table} estimated` +
-      (pricing ? ` (${formatCost(tableMonthlyCost(usage.tableEstimate, pricing))} / month/year)` : "") +
-      ", application-wide; not assigned to individual albums.";
+    tableLine.textContent = "Counts exclude recycle bins; sizes include them and unfinished uploads. " +
+      `Table: ${table} estimated, app-wide` +
+      (pricing ? ` (${formatCost(tableMonthlyCost(usage.tableEstimate, pricing))} per month/year; not in album costs)` : "") + ".";
     pricingLine.hidden = !showCosts;
     pricingMethod.hidden = !showCosts;
     pricingLine.textContent = pricing
       ? `${pricing.source === "live" ? "Online retail rates" : "Saved price estimate"}: ${pricing.region}, ` +
-        `Hot LRS blobs + Standard LRS Tables. Rates checked ${formatDate(localDay(pricing.checkedAt))}. ` +
+        `Hot/Standard LRS. Checked ${formatDate(localDay(pricing.checkedAt))}. Estimates, not a bill. ` +
         (pricing.warning ?? "")
       : "Storage prices in the selected currency are unavailable from this version of the service.";
     pricingMethod.textContent = pricing
@@ -194,14 +197,14 @@ export function storageView(
       empty,
       tableLine,
       pricingLine,
-      el("p", {}, "Album sizes include photos in their recycle bins."),
       el("div", { className: "storage-measured" }, measuredAt, refresh),
       el("details", { className: "storage-method muted" }, el("summary", {}, "How this is measured"), el("p", {},
         "Included: originals, previews, thumbnails and estimated gallery Table records. " +
         "Photos in recycle bins count until they are removed for good. " +
         "Files outside current albums belong to deleted albums and are awaiting cleanup. " +
         "Excluded: storage service overhead." +
-        (showCosts ? " Month/year costs assume unchanged sizes and rates; yearly estimates are 12 months. " +
+        (showCosts ? " Rates assume Hot LRS blobs and Standard LRS Tables. " +
+          "Month/year costs assume unchanged sizes and rates; yearly estimates are 12 months. " +
           "Transactions, data transfer, taxes, negotiated discounts and other Azure services are excluded. " +
           "Estimates are not an Azure bill." : "")),
       pricingMethod,

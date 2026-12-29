@@ -462,7 +462,10 @@ device remembers and the map page can undo.
 ### Storage overview
 
 The global administrator sees **Storage overview** in the sidebar. It lists the originals,
-previews and thumbnails stored for each album, with search and sorting. An edited photo has
+previews and thumbnails stored for each album in a compact table, with search and sorting.
+Each album name includes its current photo count, excluding recycle-bin photos; stored sizes
+still include recycle bins and unfinished uploads. Older services show an unavailable count
+rather than a misleading zero. An edited photo has
 a second preview and thumbnail, which are included. Files left by deleted albums and
 awaiting cleanup are shown separately.
 
@@ -475,12 +478,14 @@ awaiting cleanup are shown separately.
   hides all cost summaries, columns and pricing details and skips the price lookup.
   The global administrator can choose **USD ($)**, **EUR (€)** or **CZK (Kč)**.
   This preference is saved in this browser only; costs display only the short symbol.
-- Estimated month/year costs share one column and currency symbol and cover all blobs and estimated Table data. Each album's
+- **Costs per month/year** share one column and currency symbol and cover all blobs and estimated Table data. Each album's
   cost is its share of the blob total, including the account-wide volume discount;
   Table costs remain application-wide. Yearly estimates use 12 months before rounding,
   assuming unchanged sizes and rates. These are estimates at the measured size,
   not actual billed usage. Transactions, transfer, overhead, taxes, negotiated discounts
   and other Azure services are excluded.
+- Concise notes below the table explain counts, application-wide Table usage and pricing.
+  Pricing warnings stay visible; **How this is measured** holds the full estimate assumptions.
 - The API reads public Azure Retail Prices for Hot LRS Blob Storage and Standard LRS
   Tables in `GALLERY_STORAGE_REGION` (set by Bicep), requesting the selected currency
   directly from Azure (not merely relabelling USD), caching each currency for 24 hours.

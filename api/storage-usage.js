@@ -41,7 +41,8 @@ async function measureStorage({ table, media }) {
   for await (const entity of table.listEntities()) {
     tableBytes += entityBytes(entity);
     if (entity.kind !== "album") continue;
-    albums.push({ id: entity.id, title: entity.title, ...(byAlbum.get(entity.id) ?? emptyUsage()) });
+    albums.push({ id: entity.id, title: entity.title, photoCount: entity.photoCount,
+      ...(byAlbum.get(entity.id) ?? emptyUsage()) });
     byAlbum.delete(entity.id);
   }
   const unassigned = emptyUsage();

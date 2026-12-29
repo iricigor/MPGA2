@@ -508,7 +508,9 @@ export function createApiStore(
         measuredAt,
         albums: value.albums.map((album: unknown) => {
           if (!object(album)) invalid();
-          return { id: string(album.id), title: string(album.title), ...mediaUsage(album) };
+          const photoCount = album.photoCount === undefined ? undefined : tally(album.photoCount) ?? invalid();
+          return { id: string(album.id), title: string(album.title), ...mediaUsage(album),
+            ...(photoCount !== undefined && { photoCount }) };
         }),
         unassigned: mediaUsage(value.unassigned),
         blobs: mediaUsage(value.blobs),
