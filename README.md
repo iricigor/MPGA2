@@ -830,13 +830,27 @@ transaction sets both fields to the first remaining photo, or empties both.
 
 On the web, **Adjust cover** in the album actions or the cover photo's information
 lets Admins and Contributors drag with a pointer or touch, use arrow keys (Shift
-for larger steps), or use labeled position sliders. Live List, Card and Featured
+for larger steps), or use labeled position and zoom sliders. Zoom in/out buttons
+adjust from 25% to 300% of the full-bleed fit. Position sliders range from -100%
+to 200%, allowing movement beyond the photo edges. An enlarged, blurred copy of
+the same authorized image fills exposed space with matching colors; no photo
+content is generated and no canvas pixel access or extra authorization is needed.
+The magnifying-glass button beside the Card, Timeline card and List previews shows the existing hover
+zoom only while held (pointer, touch, Space or Enter); releasing it restores the
+normal preview. Live List, Card, Timeline card and Featured
 previews keep the existing full-bleed shapes, overlays, stacks and 1.03 hover zoom.
-Save shares one normalized position across cover presentations; Cancel changes
+Each tab has its corresponding collection shape. Card previews use the actual
+Grid/Timeline track widths, including narrow cards whose text makes them taller.
+The Featured preview lays out at the actual collection width before scaling to
+fit the dialog, so its aspect ratio and crop match All albums rather than the
+narrower dialog.
+Save shares one normalized position and zoom across cover presentations; Cancel changes
 nothing. Positioning never changes photo bytes, derivatives, or explicit photo edits.
 
-Album summaries add `coverFraming:{x,y,mode}`. The separate stored `coverFraming`
-JSON is image alignment, **not** the upload-order `coverPosition`. GET
+Album summaries add `coverFraming:{x,y,mode,zoom?}`; missing zoom means 1x.
+Manual PUT focus accepts finite `x,y` from -1 to 2 and optional finite `zoom`
+from 0.25 to 3; Reset also resets zoom to 1x.
+The separate stored `coverFraming` JSON is image alignment, **not** the upload-order `coverPosition`. GET
 `cover-framing` returns `{photoId,editVersion,etag,framing,automatic}` only to cover
 editors. PUT requires that exact album ETag and photo version: a concurrent change
 returns 412 without overwriting it. Reopen the album/dialog after a conflict.

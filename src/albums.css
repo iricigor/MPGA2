@@ -285,6 +285,7 @@
   position: relative;
   display: block;
   overflow: hidden;
+  isolation: isolate;
   background: var(--subtle);
   border-radius: 14px;
   box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 7%)), 0 1px 3px rgb(0 0 0 / 18%);
@@ -305,6 +306,23 @@
 
 .album-cover-media {
   display: contents;
+}
+
+.album-cover-media::before {
+  position: absolute;
+  z-index: -1;
+  inset: -24px;
+  display: none;
+  background-image: var(--cover-source);
+  background-position: center;
+  background-size: cover;
+  filter: blur(18px);
+  pointer-events: none;
+  content: "";
+}
+
+.album-cover-media:has(> [data-edge-fill])::before {
+  display: block;
 }
 
 .album-cover.is-empty {
@@ -359,10 +377,59 @@
   margin-block: 20px;
 }
 
-.cover-adjustment-card {
+.cover-adjustment-card,
+.cover-adjustment-timeline {
   width: min(100%, 380px);
   margin-inline: auto;
   padding-top: 10px;
+  container-type: inline-size;
+}
+
+.cover-adjustment-sizing {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cover-adjustment-stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cover-adjustment-stage.is-card {
+  width: min(100%, 436px);
+  margin-inline: auto;
+}
+
+.cover-adjustment-image {
+  flex: 1;
+  min-width: 0;
+}
+
+.cover-hover-preview {
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.cover-hover-preview[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.cover-zoom-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.cover-zoom-actions output {
+  min-width: 5ch;
+  text-align: center;
 }
 
 .cover-adjustment fieldset {
@@ -405,7 +472,15 @@
   min-height: 44px;
 }
 
-.cover-adjustment-previews.is-hovered .album-frame .album-cover {
+.cover-adjustment .cover-adjustment-previews .album-frame .album-cover {
+  transition: none;
+}
+
+.cover-adjustment .cover-adjustment-previews:not(.is-hovered) .album-frame .album-cover {
+  transform: none;
+}
+
+.cover-adjustment .cover-adjustment-previews.is-hovered .album-frame .album-cover {
   transform: scale(1.03);
 }
 

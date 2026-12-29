@@ -115,7 +115,7 @@ test("cover framing sends the preview token, preserves cached photos, and reject
     calls.push({ url: String(url), options });
     if (options?.method === "PUT") return conflict
       ? Response.json({ error: "This record changed." }, { status: 412 })
-      : Response.json({ ...covered, coverFraming: { x: 0.1, y: 0.2, mode: "manual" }, etag: "saved" });
+      : Response.json({ ...covered, coverFraming: { x: -0.1, y: 1.2, zoom: 0.5, mode: "manual" }, etag: "saved" });
     if (String(url).endsWith("/cover-framing")) return Response.json(snapshot);
     if (String(url).endsWith("/albums")) return Response.json({ items: [covered], cursor: null, canCreate: false });
     if (String(url).endsWith("/photos")) return Response.json({ items: [{ id: "photo", name: "a.jpg" }], cursor: null });
@@ -127,12 +127,12 @@ test("cover framing sends the preview token, preserves cached photos, and reject
   await store.loadAlbum!("one");
   const photos = store.album("one")!.photos;
   const basedOn = await store.loadCoverFraming!("one");
-  await store.saveCoverFraming!("one", basedOn, { x: 0.1, y: 0.2 });
+  await store.saveCoverFraming!("one", basedOn, { x: -0.1, y: 1.2, zoom: 0.5 });
   assert.equal(store.album("one")!.photos, photos);
-  assert.deepEqual(store.album("one")!.coverFraming, { x: 0.1, y: 0.2, mode: "manual" });
+  assert.deepEqual(store.album("one")!.coverFraming, { x: -0.1, y: 1.2, zoom: 0.5, mode: "manual" });
   const put = calls.at(-1)!;
   assert.equal(new Headers(put.options?.headers).get("If-Match"), "preview-etag");
-  assert.deepEqual(JSON.parse(String(put.options?.body)), { photoId: "photo", editVersion: 3, focus: { x: 0.1, y: 0.2 } });
+  assert.deepEqual(JSON.parse(String(put.options?.body)), { photoId: "photo", editVersion: 3, focus: { x: -0.1, y: 1.2, zoom: 0.5 } });
   conflict = true;
   await assert.rejects(store.saveCoverFraming!("one", basedOn, null), /This record changed/);
   assert.equal(store.album("one")!.coverFraming!.mode, "manual");
