@@ -1191,6 +1191,8 @@ for (const width of [360, 1280]) {
         line: line.content !== "none" && line.borderLeftStyle === "solid" ? [top, top + parseFloat(line.height)] : null,
         circle: circle.content !== "none" && circle.borderTopStyle === "solid"
           ? heading.getBoundingClientRect().top + parseFloat(circle.top) : null,
+        lineX: period.getBoundingClientRect().left + parseFloat(line.left) + parseFloat(line.borderLeftWidth) / 2,
+        circleX: heading.getBoundingClientRect().left + parseFloat(circle.left),
         newYear: parseFloat(getComputedStyle(heading.querySelector(".timeline-year") ?? heading).fontSize)
           > parseFloat(getComputedStyle(heading).fontSize),
       };
@@ -1199,7 +1201,8 @@ for (const width of [360, 1280]) {
       const periods = await drawn();
       const dated = periods.slice(0, newYears.length);
       expect(dated.map(({ newYear }) => newYear)).toEqual(newYears);
-      for (const [index, { line, circle }] of dated.entries()) {
+      for (const [index, { line, circle, lineX, circleX }] of dated.entries()) {
+        expect(circleX).toBeCloseTo(lineX, 1);
         expect(circle).toBeGreaterThanOrEqual(line![0]);
         expect(circle).toBeLessThan(line![1]);
         if (index) expect(Math.abs(line![0] - dated[index - 1].line![1])).toBeLessThan(1);

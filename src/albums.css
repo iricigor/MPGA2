@@ -759,7 +759,7 @@
 
 .timeline-period {
   --indent: 0px;
-  --rail: 8em;
+  --rail: 8rem;
   --rail-gap: 40px;
   --line-at: calc(var(--rail) + var(--rail-gap) / 2);
   --circle-at: 0.9rem;
