@@ -484,7 +484,7 @@ test("storage usage is measured per album for the global administrator only", { 
   assert.ok(none.tableEstimate > 0, "albums and memberships are records too");
 
   await upload(ada, "a", crypto.randomUUID());
-  await upload(bob, "a", crypto.randomUUID());
+  const binned = (await upload(bob, "a", crypto.randomUUID())).jsonBody.id;
   await upload(ada, "b", crypto.randomUUID());
   const expected: Record<string, Record<string, number>> = {};
   for await (const { name, size } of media.files()) {
@@ -509,12 +509,17 @@ test("storage usage is measured per album for the global administrator only", { 
 
   const measured = (await get(carol, setting, "storage")).jsonBody;
   const row = (id: string) => measured.albums.find((album: { id: string }) => album.id === id);
-  assert.deepEqual(row("a"), { id: "a", title: "a", ...expected.a });
-  assert.deepEqual(row("b"), { id: "b", title: "b", ...expected.b });
+  assert.deepEqual(row("a"), { id: "a", title: "a", photoCount: 2, ...expected.a });
+  assert.deepEqual(row("b"), { id: "b", title: "b", photoCount: 1, ...expected.b });
   assert.equal(row("empty").total, 0);
+  assert.equal(row("empty").photoCount, 0);
   assert.equal(measured.unassigned.total, 0);
   assert.equal(measured.blobs.total, expected.a.total + expected.b.total);
   assert.ok(measured.tableEstimate > none.tableEstimate);
+  assert.equal((await call(bob, "DELETE", "a", binned)).status, 200);
+  const recycled = (await get(carol, setting, "storage")).jsonBody;
+  assert.equal(recycled.albums.find(({ id }: { id: string }) => id === "a").photoCount, 1);
+  assert.deepEqual(recycled.blobs, measured.blobs, "recycled photos still occupy storage but are not current photos");
 
   // A deleted album's files still use storage until they are cleaned up.
   media.remove = async () => { throw new Error("Storage offline"); };
