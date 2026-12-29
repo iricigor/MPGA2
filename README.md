@@ -60,6 +60,11 @@ The demo disclosure, all three login controls and public policy/support links
 remain visible. Smaller viewports, enlarged text, browser zoom and expanded
 errors can scroll naturally; content is not clipped to enforce a fixed height.
 
+Signed-in service startup keeps Log out available while waiting. Try again
+appears only after startup fails and hides again during a retry. Both actions
+use full-width, single-column labels; icon columns are reserved for provider
+sign-in buttons.
+
 Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
