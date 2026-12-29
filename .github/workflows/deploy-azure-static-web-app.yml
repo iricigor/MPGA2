@@ -361,6 +361,24 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Identify production pull request
+        id: pull-request
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+              per_page: 100,
+            });
+            const merged = prs.filter(pr =>
+              pr.merged_at && pr.merge_commit_sha === context.sha && pr.base.ref === 'main');
+            if (merged.length > 1) {
+              throw new Error('More than one merged main PR matches this production commit.');
+            }
+            core.setOutput('number', merged[0]?.number ?? '');
+
       - name: Check existing API and build production site
         shell: bash
         run: |
@@ -379,6 +397,7 @@ jobs:
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PRODUCTION_PUBLISHABLE_KEY }}
           GALLEB_BUILD_ENVIRONMENT: production
           GALLEB_BUILD_COMMIT: ${{ github.sha }}
+          GALLEB_BUILD_PULL_REQUEST: ${{ steps.pull-request.outputs.number }}
           GALLEB_BUILD_RUN: ${{ github.run_number }}
           GALLEB_BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
