@@ -1093,143 +1093,6 @@ progress {
   margin-top: 24px;
 }
 
-/* Albums */
-
-.album-list {
-  max-width: 1100px;
-}
-
-.album-list li + li {
-  border-top: 1px solid var(--border);
-}
-
-.album-row,
-.album-tile {
-  width: 100%;
-  color: inherit;
-  background: none;
-  border: 0;
-  border-radius: 6px;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.album-row {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  min-height: 56px;
-  padding: 10px 8px;
-}
-
-.album-row:hover {
-  background: var(--hover);
-}
-
-.album-row > .icon {
-  color: var(--muted);
-}
-
-.album-tile {
-  display: block;
-  padding: 0;
-}
-
-.album-tile:hover .album-title {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.album-cover {
-  display: grid;
-  width: 100%;
-  padding: 0;
-  color: var(--muted);
-  background: var(--subtle);
-  aspect-ratio: 4 / 3;
-  border-radius: 4px;
-  font-size: 0.875rem;
-  text-align: center;
-  object-fit: cover;
-  place-items: center;
-}
-
-.album-row .album-cover {
-  flex: none;
-  width: 104px;
-  font-size: 0.75rem;
-}
-
-.album-text {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.album-tile .album-text {
-  margin-top: 8px;
-}
-
-.album-title {
-  font-weight: 600;
-}
-
-.album-meta,
-.album-role {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.album-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
-  gap: 28px 20px;
-}
-
-.timeline-period {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: 12px 24px;
-  scroll-margin-top: 16px;
-}
-
-.timeline-period + .timeline-period {
-  margin-top: 28px;
-  padding-top: 28px;
-  border-top: 1px solid var(--border);
-}
-
-.timeline-period h2 {
-  position: sticky;
-  top: 16px;
-  align-self: start;
-}
-
-.closed-albums {
-  margin-top: 40px;
-}
-
-.closed-albums h2 {
-  margin-bottom: 8px;
-}
-
-.is-closed .album-title {
-  font-weight: 400;
-}
-
-::view-transition-group(*) {
-  animation-duration: 240ms;
-  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 160ms;
-}
-
 /* Photos of an album */
 
 .date-prompt {
@@ -2984,14 +2847,6 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 /* Smaller windows */
 
 @media (max-width: 900px) {
-  .timeline-period {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .timeline-period h2 {
-    position: static;
-  }
-
   :is(.viewer-bar, .slideshow-controls) .viewer-button span {
     position: absolute;
     width: 1px;
@@ -3090,7 +2945,6 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
     font-size: 2rem;
   }
 
-  .timeline-period,
   .photo-period,
   .tabs button {
     scroll-margin-top: calc(var(--bar) + 16px);
@@ -3124,33 +2978,6 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
 
   .toolbar > .segmented:last-child {
     flex: 1 1 auto;
-  }
-
-  .album-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
-    gap: 20px 12px;
-  }
-
-  /* Most months hold one album, which can use the width a second one would. */
-  .timeline-period .album-grid > :only-child {
-    grid-column: 1 / -1;
-  }
-
-  .timeline-period .album-grid > :only-child .album-cover {
-    aspect-ratio: 16 / 9;
-  }
-
-  .album-row {
-    gap: 12px;
-    padding: 10px 0;
-  }
-
-  .album-row .album-cover {
-    width: 88px;
-  }
-
-  .album-role {
-    display: none;
   }
 
   .photo-groups {
