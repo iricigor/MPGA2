@@ -9,6 +9,7 @@ import "./look.css";
 import "./albums.css";
 import { noFilter, seesAccess } from "./access";
 import { accessView } from "./access-view";
+import type { AccessViewState } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
 import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
@@ -213,7 +214,7 @@ export function startGallery(
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
   const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
-  const accessState = { filter: noFilter };
+  const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** Comments that were not sent yet. */
   const commentDrafts = new Map<string, string>();
