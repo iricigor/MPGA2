@@ -297,8 +297,12 @@ not edit your account or change any role.
 - **Several albums at once:** Admins of more than one album can use **Add to several albums…**
   in **People** to give one person the same role in some or all of them. The gallery asks for
   confirmation, then shows what happened in each album and can retry the ones that failed.
-  Where the person already has access, nothing changes, including the role. Albums created
-  later are not included.
+  Albums created later are not included.
+- **Inviting somebody again:** a person who is already in the album gets the newly chosen role,
+  even if it is lower, and stays in the list once. This works the same with **Give access** and
+  with **Add to several albums…**. The gallery shows the current and the new role and asks before
+  it changes anything, and **Activity** lists a changed role, not a new member. An empty name
+  keeps the known one. Nobody can change their own role this way.
 - **Who has access:** this page in the sidebar lists everybody in the albums where you are
   Contributor or Admin, each person once, with their albums and roles. People are matched by
   email address. You can filter by name or email, album, role and unused invitations, and open
@@ -1137,6 +1141,12 @@ the name of the account when none was given. Activity calls people without a nam
 because it never shows an email address. Adding someone to several albums is one request per
 album; there is no permission beyond the single album.
 
+Adding an email address that is already a member updates that membership: the new role applies,
+and a new name replaces the known one unless it is empty. The response then also has
+`previousRole`, which equals `role` if only the name changed; it is missing for a new member.
+Older apps ignore it and report the person as added. Only a changed role is recorded, as
+`member-role`. Adding your own membership again returns 400.
+
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
@@ -1148,8 +1158,8 @@ finishes interrupted photo and album cleanup.
 Every album/membership mutation updates the album's revision using its current
 ETag in the same Table transaction. This guards authorization against concurrent
 demotion/removal. Album PATCH/DELETE and membership PATCH/DELETE require the record's
-ETag in `If-Match` (428 if missing, 412 if stale). Duplicate emails return 409
-(`already_member`) and leave the existing membership and role as they are.
+ETag in `If-Match` (428 if missing, 412 if stale). Adding a member who
+already has the same role and name returns 409 (`already_member`) and changes nothing.
 Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and
 future ingestion tools must also honor the album guard when editing memberships.
@@ -1290,7 +1300,8 @@ pending file cleanup separately from removal from the gallery. **Details** has t
 same recycle bin and **Find duplicates** as the website, and chosen files are checked
 for exact copies before they are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
-one person can be added to several albums at once there too. **Who has access** is in the menu.
+one person can be added to several albums at once there too, and inviting somebody again changes
+their role after a question. **Who has access** is in the menu.
 Reactions and comments are in the photo information as on the website. While you write
 with the phone's keyboard open, the photo makes way for the comments. Captions and tags are
 there too and open in a dialog for editing. **Edit photo** in the **More** menu of a photo has

@@ -85,9 +85,12 @@ fun AlbumPeople(model: AlbumViewModel, gallery: GalleryViewModel, album: Album) 
     if (members.data.orEmpty().any { it.isPending }) Fact(stringResource(R.string.invited), stringResource(R.string.invited_meaning))
     Role.entries.reversed().forEach { Fact(it.label(), it.meaning()) }
 
-    if (adding) MemberEditor(model.mutations, gallery.isDemo, onClose = { adding = false }) { input, close ->
-        model.mutations.run(onSuccess = close, message = resources.getString(R.string.member_added, input.name.trim().ifEmpty { input.email.trim() })) {
-            gallery.api.addMember(album.id, input)
+    if (adding) MemberEditor(
+        model.mutations, album.title, members.data.orEmpty(), gallery.isDemo, onClose = { adding = false },
+    ) { input, close ->
+        var added: Member? = null
+        model.mutations.run(onSuccess = close, messageOf = { added?.addedText(resources) }) {
+            added = gallery.api.addMember(album.id, input)
             false
         }
     }

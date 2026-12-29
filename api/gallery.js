@@ -512,21 +512,36 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       if (method === "POST" && !recordId) {
         const input = membershipInput(await body(request));
         if (identity.emails.includes(input.email)) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
-        const alreadyMember = async () => {
-          if (!await get(memberKey(albumId, input.email))) return;
-          throw new ApiError(409, "This person already has access to this album. Their role was not changed.", "email", "already_member");
+        const rowKey = memberKey(albumId, input.email);
+        const add = async (album, admin) => {
+          const actor = { member: admin, identity };
+          const existing = await get(rowKey);
+          if (!existing) {
+            const member = { partitionKey, rowKey, kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
+            await record(album, [["create", member]], actor, [{ type: "member-added", ...memberFields(member), role: member.role }]);
+            return memberDto(await get(rowKey), identity);
+          }
+          // The email address of an account can change after it was bound.
+          if (existing.subject === identity.subject) throw new ApiError(400, "You cannot add another membership for yourself.", "email");
+          const { role: previousRole } = existing;
+          const { role } = input;
+          const name = input.name || existing.name;
+          if (role === previousRole && name === existing.name) {
+            throw new ApiError(409, "This person already has this role in this album. Nothing was changed.", "email", "already_member");
+          }
+          await record(album, [["update", { ...existing, name, role }, "Replace", { etag: existing.etag }]], actor, role === previousRole ? [] :
+            [{ type: "member-role", ...memberFields(existing), role, previousRole }]);
+          // Clients tell from the previous role that nobody was added. It is the same role if only the name is new.
+          return { ...memberDto(await get(rowKey), identity), previousRole };
         };
-        await alreadyMember();
-        const member = { partitionKey, rowKey: memberKey(albumId, input.email), kind: "membership", albumId, id: randomUUID(), subject: "", ...input, addedAt: new Date().toISOString() };
         try {
-          await record(album, [["create", member]], { member: admin, identity },
-            [{ type: "member-added", ...memberFields(member), role: member.role }]);
+          return await add(album, admin);
         } catch (error) {
-          // Somebody else may have added the same person at the same time.
-          if (error.statusCode === 409) await alreadyMember();
-          throw error;
+          // Somebody else may have added or changed the same person at the same time. The latest role applies.
+          if (![409, 412].includes(error.statusCode) || !await get(rowKey)) throw error;
+          const latest = await access(albumId, identity, ["Admin"]);
+          return await add(latest.album, latest.member);
         }
-        return memberDto(await get(member.rowKey), identity);
       }
       if (recordId && ["PATCH", "DELETE"].includes(method)) {
         const members = table.listEntities({ queryOptions: {
