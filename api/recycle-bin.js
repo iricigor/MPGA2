@@ -4,6 +4,7 @@ const { publicName } = require("./uploaders");
 const { record } = require("./activity");
 const { removeUnused } = require("./faces");
 const { linkVariants, mediaLink } = require("./edits");
+const { photosAdded } = require("./photo-search-albums");
 
 /** Everybody who sees a photo in the bin may restore it or delete it permanently. */
 function binDto(photo, photoDto) {
@@ -138,7 +139,7 @@ async function findDuplicates(albumId, input, identity, { table, access, deletio
 }
 
 async function binRoute(request, identity, tools) {
-  const { table, media, access, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto } = tools;
+  const { table, media, access, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto, photoSearch } = tools;
   const { albumId, recordId, variant } = request.params;
   const { method } = request;
   const withAlbum = async (result) => {
@@ -163,7 +164,9 @@ async function binRoute(request, identity, tools) {
   }
   if (method === "POST" && recordId && variant === "restore") {
     const photo = await restore(albumId, recordId, identity, tools);
-    const { member } = await access(albumId, identity);
+    const { album, member } = await access(albumId, identity);
+    // The album may have been turned on for search while the photo was in the bin.
+    await photosAdded(photoSearch, album, [recordId]);
     return withAlbum({ photo: (await photoDtos(albumId, [photo], member, identity))[0] });
   }
   if (method === "DELETE" && recordId && !variant) return withAlbum(await deletePermanently(albumId, recordId, identity, tools));

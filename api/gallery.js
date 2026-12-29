@@ -77,7 +77,7 @@ const binDays = 30;
 /** How long entries stay in the activity of an album. */
 const activityDays = 90;
 
-function albumDto(album, member) {
+function describeAlbum(album, member, photoSearch) {
   if (!member) return { id: album.id, title: album.title, role: null };
   return {
     id: album.id, title: album.title, description: album.description,
@@ -93,6 +93,8 @@ function albumDto(album, member) {
     faces: require("./faces").faceOptions,
     // Tells clients which version of face recognition is supported, and whether the album uses it.
     recognition: require("./recognition").describeRecognition(album),
+    // Tells clients that photos can be found by what they show, and whether the album takes part.
+    ...(photoSearch && { photoSearch: { on: Boolean(album.photoSearch) } }),
     // Tells clients that photos can be moved to another album, and how many at once.
     movePhotos: require("./moves").maxPhotos,
     // Tells clients that photos can be edited, and when to load the cover again because a photo looks different now.
@@ -179,8 +181,12 @@ function nextCursor(scope, token) {
   return token ? Buffer.from(JSON.stringify({ scope, token })).toString("base64url") : null;
 }
 
-/** One environment-specific table/partition keeps permission checks and writes atomic. */
-function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing }) {
+/**
+ * One environment-specific table/partition keeps permission checks and writes atomic.
+ * `photoSearch` is the queue for photos to process, and undefined while that feature is off.
+ */
+function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing, photoSearch }) {
+  const albumDto = (album, member) => describeAlbum(album, member, photoSearch);
   const globalAdmin = globalAdminEmail?.trim().toLowerCase();
   /** Set by the operator, never by an album role. Identity emails are verified; without a setting nobody qualifies. */
   const isGlobalAdmin = (identity) => Boolean(globalAdmin) && identity.emails.includes(globalAdmin);
@@ -459,7 +465,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return { cleanupPending, album: albumDto(album, member) };
     } else if (resource === "bin") {
       return require("./recycle-bin").binRoute(request, identity,
-        { table, media, access, guard, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto });
+        { table, media, access, guard, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto, photoSearch });
     } else if (resource === "reactions" || resource === "comments") {
       return require("./responses").responseRoute(request, identity,
         { table, get, access, readyPhoto, findPhoto, body, page, describePeople });
@@ -471,11 +477,13 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "recognition") {
       return require("./recognition").recognitionRoute(request, identity,
         { table, access, guard, readyPhoto, findPhoto, deletionRule, liveAlbum, memberFor, body, albumDto });
+    } else if (resource === "photo-search" && photoSearch) {
+      return require("./photo-search-albums").photoSearchRoute(request, identity, { table, access, guard, body, albumDto, photoSearch });
     } else if (resource === "activity") {
       return activity().activityRoute(request, identity, { table, people, access, liveAlbum, memberFor, findPhoto, page, body, albumDto });
     } else if (resource === "move" && method === "POST" && !recordId) {
       return require("./moves").movePhotos(albumId, await body(request), identity,
-        { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto });
+        { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto, photoSearch });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover-framing") {
@@ -496,7 +504,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         { table, access, guard, findPhoto });
       return { items: await photoDtos(albumId, photos, member, identity), album: albumDto(album, member) };
     } else if (resource === "photos" && method === "POST" && !recordId) {
-      return require("./photos").upload(request, identity, { table, media, get, access, guard });
+      return require("./photos").upload(request, identity, { table, media, get, access, guard, photoSearch });
     } else if (resource === "photos" && method === "GET") {
       const { member } = await access(albumId, identity);
       if (!recordId) {

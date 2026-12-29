@@ -4,6 +4,7 @@ const { createClerkClient, verifyToken } = require("@clerk/backend");
 const { createGalleryApi, ApiError } = require("./gallery");
 const { createPeople } = require("./uploaders");
 const { createStoragePricing } = require("./storage-pricing");
+const { photoSearchQueue } = require("./photo-search");
 const { createPublicKey } = require("node:crypto");
 
 function clerkConfiguration(env) {
@@ -77,6 +78,7 @@ async function gallery(request, context) {
         authenticate: createAuthentication(env, parties, clerk),
         people: createPeople(clerk),
         storagePricing: createStoragePricing(env),
+        photoSearch: photoSearchQueue(env),
       });
     } catch {
       context.error("Gallery API server configuration is missing or invalid.");
@@ -88,7 +90,7 @@ async function gallery(request, context) {
 
 async function cleanupPhotos() {
   configuration(process.env);
-  await require("./photos").sweep(galleryTable(process.env), galleryMedia(process.env));
+  await require("./photos").sweep(galleryTable(process.env), galleryMedia(process.env), Date.now(), photoSearchQueue(process.env));
 }
 
 module.exports = { gallery, configuration, clerkConfiguration, createAuthentication, cleanupPhotos };

@@ -54,6 +54,7 @@ for (const [name, route, methods] of [
   ["recognition", "albums/{albumId}/{resource:regex(^recognition$)}", ["GET", "PUT"]],
   ["recognitionAction", "albums/{albumId}/{resource:regex(^recognition$)}/{variant:regex(^(names|pending|rejections)$)}", ["GET", "POST"]],
   ["recognizedPhoto", "albums/{albumId}/{resource:regex(^recognition$)}/photos/{recordId}", ["PUT"]],
+  ["albumPhotoSearch", "albums/{albumId}/{resource:regex(^photo-search$)}", ["GET", "PUT"]],
   ["move", "albums/{albumId}/{resource:regex(^move$)}", ["POST"]],
   ["duplicates", "albums/{albumId}/{resource:regex(^duplicates$)}", ["POST"]],
   ["activity", "albums/{albumId}/{resource:regex(^activity$)}", ["GET", "PUT"]],
