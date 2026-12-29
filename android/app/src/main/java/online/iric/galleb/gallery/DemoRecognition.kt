@@ -71,7 +71,7 @@ class DemoRecognition(
         else result.copy(person = names.namesIn(albumId).find { isSamePerson(it.name, name) })
     }
 
-    override suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>): NamingResult =
+    override suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>, personAlbumId: String?): NamingResult =
         decide(albumId, faces) { photoId, face ->
             change(photoId, face.id) { it.rejecting(personId) }
             null

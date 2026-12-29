@@ -198,7 +198,7 @@ export function createApiStore(
       // The start page must not go on showing what this may have changed.
       if (method !== "GET" && path !== "/overview") overview.forget();
     });
-    if (response.status === 204 && method === "DELETE") return undefined;
+    if (response.status === 204 && method !== "GET") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
       if (!response.ok) throw new GalleryApiError(response.status, `Gallery request failed (${response.status}).`);
       invalid();
@@ -735,10 +735,13 @@ export function createApiStore(
       replace({ ...album, photos, users });
     },
     async addUser(id, input) {
-      const user = userFrom(await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role }));
+      const value = await request(`${path(id)}/users`, "POST", { name: input.name, email: input.email, role: input.role });
+      const user = userFrom(value);
       const album = requireAlbum(id);
-      replace({ ...album, users: [...album.users, user] });
-      return user;
+      const isListed = album.users.some((candidate) => candidate.id === user.id);
+      replace({ ...album, users: isListed
+        ? album.users.map((candidate) => candidate.id === user.id ? user : candidate) : [...album.users, user] });
+      return object(value) && roleValue(value.previousRole) ? { ...user, previousRole: value.previousRole } : user;
     },
     async setRole(id, userId, role) {
       const album = requireAlbum(id);

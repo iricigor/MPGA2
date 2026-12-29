@@ -151,8 +151,11 @@ test("rejects missing, invalid or duplicate emails", () => {
 
   assert.throws(add("Bob", ""), rejects("email"));
   assert.throws(add("Bob", "bob@example"), rejects("email"));
-  assert.throws(add("Bob", "ADA@example.com"), AlreadyMember);
-  assert.equal(store.album(id)?.users.length, 1);
+  assert.throws(add("Bob", "ADA@example.com"), rejects("email"));
+  add("Bob", "bob@example.com")();
+  assert.throws(add("Bob", "BOB@example.com"), AlreadyMember);
+  assert.equal(store.album(id)?.users.length, 2);
+  assert.equal(store.album(id)?.users[0]?.role, "Admin");
 });
 
 test("shows the email of a person without a name, but not in the activity", () => {

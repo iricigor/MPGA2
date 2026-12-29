@@ -25,8 +25,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.AlbumInput
+import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.MemberInput
 import online.iric.galleb.gallery.Role
+import online.iric.galleb.gallery.withEmail
 import online.iric.galleb.ui.theme.palette
 
 @Composable
@@ -103,9 +105,16 @@ fun ConfirmDeletion(
     )
 }
 
+/**
+ * Asks who gets access to an album, and asks again before somebody who already has access gets another role.
+ *
+ * @param members the people of the album as far as they are known.
+ */
 @Composable
 fun MemberEditor(
     mutations: Mutations,
+    albumTitle: String,
+    members: List<Member>,
     isDemo: Boolean,
     onClose: () -> Unit,
     onSave: (MemberInput, () -> Unit) -> Unit,
@@ -113,7 +122,17 @@ fun MemberEditor(
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var role by rememberSaveable { mutableStateOf(Role.Reader) }
+    var isConfirming by rememberSaveable { mutableStateOf(false) }
     val state by mutations.state.collectAsStateWithLifecycle()
+    val changing = members.withEmail(email)?.takeIf { !it.isSelf && it.role != role }
+    val save = { onSave(MemberInput(name, email, role), onClose) }
+    if (isConfirming && changing != null) {
+        RoleChangeQuestion(changing, role, albumTitle, onClose = { isConfirming = false }) {
+            isConfirming = false
+            save()
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = { if (!state.busy) onClose() },
         title = { Text(stringResource(R.string.add_member)) },
@@ -125,13 +144,27 @@ fun MemberEditor(
             }
         },
         confirmButton = {
-            Button(enabled = !state.busy && email.isNotBlank(), onClick = { onSave(MemberInput(name, email, role), onClose) }) {
+            Button(enabled = !state.busy && email.isNotBlank(), onClick = { if (changing == null) save() else isConfirming = true }) {
                 Text(stringResource(R.string.give_access))
             }
         },
         dismissButton = { TextButton(enabled = !state.busy, onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
+
+@Composable
+private fun RoleChangeQuestion(member: Member, role: Role, albumTitle: String, onClose: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(stringResource(R.string.member_role_question, member.name)) },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.member_role_known, member.name, albumTitle, member.role.label(), role.label()))
+            MutedText(role.meaning())
+        }
+    },
+    confirmButton = { Button(onConfirm) { Text(stringResource(R.string.member_role_change)) } },
+    dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
+)
 
 /** Who gets access, and what they can do with it. */
 @Composable

@@ -210,13 +210,19 @@ class DemoGallery(
 
     override suspend fun addMember(albumId: String, input: MemberInput): Member {
         val email = input.email.trim()
-        val name = input.name.trim().ifEmpty { email }
         if (email.isEmpty()) reject("Enter an email address.")
         if (!EMAIL.matches(email)) reject("Enter a valid email address, such as name@example.com.")
-        if (find(albumId).members.any { it.email.equals(email, ignoreCase = true) }) {
-            throw GalleryException(
-                Problem.Failed(409, "This person already has access to this album. Their role was not changed.", ALREADY_MEMBER),
+        val known = find(albumId).members.withEmail(email)
+        val name = input.name.trim().ifEmpty { known?.name ?: email }
+        if (known != null) {
+            if (known.isSelf) reject("You cannot add another membership for yourself.")
+            if (name == known.name && input.role == known.role) throw GalleryException(
+                Problem.Failed(409, "This person already has this role in this album. Nothing was changed.", ALREADY_MEMBER),
             )
+            change(albumId) { album ->
+                album.copy(members = album.members.map { if (it.id == known.id) it.copy(name = name) else it })
+            }
+            return setRole(albumId, known, input.role).copy(previousRole = known.role)
         }
         val member = Member(
             newId(), name, email, input.role, isSelf = false, etag = "", isPending = true, addedAt = Instant.now().toString(),

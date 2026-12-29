@@ -22,7 +22,7 @@ const people = (page: Page) => page.locator(".user-list li");
 const openPeople = (page: Page) =>
   page.getByRole("navigation", { name: "Album pages" }).getByRole("button", { name: "People" }).press("Enter");
 
-test("in the demo a person is added with only an email address", async ({ page }) => {
+test("in the demo a person is added with only an email address, and another role is confirmed first", async ({ page }, testInfo) => {
   await page.goto(origin);
   await page.locator("#demo-login").click();
   await page.locator(".gallery-content").getByRole("button", { name: "Sample weekend" }).click();
@@ -34,6 +34,26 @@ test("in the demo a person is added with only an email address", async ({ page }
   await expect(ivo.getByRole("button", { name: "Cancel invitation for ivo@example.com" })).toBeVisible();
   await expect(page.getByLabel("Email")).toBeFocused();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByLabel("Email").fill("IVO@example.com");
+  await page.getByLabel("Role", { exact: true }).selectOption("Contributor");
+  const count = await people(page).count();
+  const give = page.getByRole("button", { name: "Give access" });
+  const dialog = page.getByRole("dialog", { name: "Change the role of ivo@example.com?" });
+  await give.press("Enter");
+  await expect(dialog).toContainText("The role changes from Reader to Contributor.");
+  await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel("Email")).toHaveValue("IVO@example.com");
+  await expect(ivo.getByRole("combobox")).toHaveValue("Reader");
+  await expect(give).toBeEnabled();
+  await give.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("role-change.png") });
+  await dialog.getByRole("button", { name: "Change role" }).press("Enter");
+  await expect(ivo.getByRole("combobox")).toHaveValue("Contributor");
+  await expect(people(page)).toHaveCount(count);
+  await expect(page.getByLabel("Email")).toHaveValue("");
 });
 
 test("both buttons for adding a person share a row, and wrap where they do not fit", async ({ page }, testInfo) => {
@@ -71,24 +91,26 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     const albumOf = (id: string, title: string, role: string) => ({ id, title, description: "", location: "", date: "", role,
       photoCount: 0, coverPhotoId: null, etag: "v1" });
-    const albums = [albumOf("one", "Trip", "Admin"), albumOf("two", "Home", "Admin"),
+    const albums = [albumOf("one", "Trip", "Admin"), albumOf("two", "Home", "Admin"), albumOf("five", "Office", "Admin"),
       albumOf("three", "A garden with a very long name that needs more than one line", "Admin"), albumOf("four", "Only looking", "Reader")];
     const sent: { path: string; body: unknown }[] = [];
     let isBusy = true;
-    const added = new Map<string, unknown[]>();
+    const bob = (id: string, role: string) => ({ id: `bob-${id}`, name: "bob@example.com", email: "bob@example.com", role, isSelf: false,
+      etag: "u", pending: true, addedAt: "" });
+    const added = new Map<string, unknown[]>([["two", [bob("two", "Admin")]], ["five", [bob("five", "Reader")]]]);
     await page.route("**/api/albums**", (route) => {
       const { pathname } = new URL(route.request().url());
       const [, , , id, resource] = pathname.split("/");
       if (resource === "users" && route.request().method() === "POST") {
         const body = route.request().postDataJSON();
         sent.push({ path: pathname, body });
-        if (id === "two") {
+        if (id === "five") {
           return route.fulfill({ status: 409, json: { error: "Known.", field: "email", code: "already_member" } });
         }
         if (id === "three" && isBusy) return route.fulfill({ status: 503, json: { error: "The gallery is busy." } });
-        const user = { id: `new-${id}`, name: body.name || body.email, email: body.email, role: body.role, isSelf: false, etag: "u", pending: true, addedAt: "" };
+        const user = bob(id!, body.role);
         added.set(id!, [user]);
-        return route.fulfill({ status: 201, json: user });
+        return route.fulfill({ status: 201, json: id === "two" ? { ...user, previousRole: "Admin" } : user });
       }
       if (resource === "users") return route.fulfill({ json: { items: added.get(id!) ?? [], cursor: null } });
       if (resource) return route.fulfill({ json: { items: [], cursor: null } });
@@ -114,7 +136,7 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     const boxes = dialog.getByRole("checkbox");
     await expect(email).toBeFocused();
     await expect(email).toHaveValue("ada@example.com");
-    await expect(boxes).toHaveCount(4);
+    await expect(boxes).toHaveCount(5);
     await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(1);
     await expect(dialog.getByLabel("Trip")).toBeChecked();
     await expect(dialog).not.toContainText("Only looking");
@@ -128,7 +150,7 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await page.keyboard.press("Tab");
     await expect(boxes.first()).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(dialog).toContainText("3 of 3 albums selected");
+    await expect(dialog).toContainText("4 of 4 albums selected");
     await page.keyboard.press("Space");
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("alert")).toHaveText("Select at least one album.");
@@ -137,10 +159,14 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await page.screenshot({ path: testInfo.outputPath("form.png") });
     await page.keyboard.press("Enter");
 
-    await expect(dialog.getByRole("heading")).toHaveText("Give access to 3 albums?");
+    await expect(dialog.getByRole("heading")).toHaveText("Give access to 4 albums?");
     await expect(dialog.getByRole("heading")).toBeFocused();
     await expect(dialog).toContainText("bob@example.com gets the role Reader in each of these albums:");
-    await expect(dialog.getByRole("listitem")).toHaveCount(3);
+    await expect(dialog.getByRole("listitem")).toHaveCount(4);
+    for (const [title, now] of [["Trip", "New in this album"], ["Home", "Role changes from Admin to Reader"], ["Office", "Already has the role Reader"]]) {
+      await expect(dialog.getByRole("listitem").filter({ hasText: title })).toContainText(now!);
+    }
+    await expect(dialog).toContainText("the new role replaces the existing one");
     expect(sent).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath("confirmation.png") });
     await dialog.getByRole("button", { name: "Back" }).press("Enter");
@@ -150,17 +176,18 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
 
     await expect(dialog.getByRole("heading")).toHaveText("Not everything is done");
     const results = dialog.getByRole("listitem");
-    await expect(results.nth(0)).toContainText("Not added: The gallery is busy.");
+    await expect(results.nth(0)).toContainText("Not done: The gallery is busy.");
     await expect(results.nth(1)).toContainText("Added as Reader");
-    await expect(results.nth(2)).toContainText("Already had access, role not changed");
+    await expect(results.nth(2)).toContainText("Role changed from Admin to Reader");
+    await expect(results.nth(3)).toContainText("Already had the role Reader");
     await expect(people(page)).toHaveCount(1);
     expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("result.png") });
 
     isBusy = false;
     await dialog.getByRole("button", { name: "Retry 1 album" }).press("Enter");
-    await expect(dialog.getByRole("heading")).toHaveText("Access given");
-    expect(sent.map(({ path }) => path.split("/")[3])).toEqual(["one", "two", "three", "three"]);
+    await expect(dialog.getByRole("heading")).toHaveText("Access updated");
+    expect(sent.map(({ path }) => path.split("/")[3]).sort()).toEqual(["five", "one", "three", "three", "two"]);
     expect(sent[0]!.body).toEqual({ name: "", email: "bob@example.com", role: "Reader" });
     await dialog.getByRole("button", { name: "Copy message" }).press("Enter");
     await expect(dialog.getByRole("status")).toContainText("Send it to bob@example.com yourself.");

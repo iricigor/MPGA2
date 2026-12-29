@@ -1,15 +1,18 @@
 package online.iric.galleb.gallery
 
 import java.text.Normalizer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
  * What members of an album can do with the people in its photos.
  *
  * @property connect whether people can be connected across albums, and Contributors can name the people in all photos.
+ * @property compare whether the service lists people of all albums and remembers who is not the same person, which
+ * suggestions across albums need.
  */
 @Serializable
-data class FaceRules(val nameLength: Int, val connect: Boolean = false)
+data class FaceRules(val nameLength: Int, val connect: Boolean = false, val compare: Boolean = false)
 
 /** Somebody in the photos of one album. This is only a name: it has nothing to do with members and accounts. */
 @Serializable
@@ -78,6 +81,30 @@ data class ConnectedPerson(
 data class Offer(val albumId: String, val personId: String, val name: String, val albums: List<String>, val face: FacePhoto? = null) {
     val place get() = PersonPlace(albumId, personId)
 }
+
+/** Somebody in one of several albums. */
+@Serializable
+data class HumanPerson(
+    val albumId: String, val albumTitle: String, val id: String, val name: String, val photoCount: Int, val face: FacePhoto? = null,
+) {
+    val place get() = PersonPlace(albumId, id)
+}
+
+/**
+ * The same human in all albums, for somebody who may connect them with others.
+ *
+ * @property albumIds includes albums where all their photos are in the recycle bin.
+ * @property people those with photos on show, at least one.
+ */
+@Serializable
+data class Human(val albumIds: List<String>, val people: List<HumanPerson>) {
+    /** Who stands for them in other albums: the person with the most photos. */
+    val main get() = people.maxBy(HumanPerson::photoCount)
+}
+
+/** @property different pairs who are not the same person, according to somebody; positions in [humans]. */
+@Serializable
+data class Everybody(@SerialName("items") val humans: List<Human> = emptyList(), val different: List<List<Int>> = emptyList())
 
 /** @property join the person of another album who this is, too. */
 @Serializable
@@ -158,6 +185,12 @@ interface PhotoFaces {
 
     /** Separates a person from the same human in other albums. */
     suspend fun separate(albumId: String, personId: String): Person
+
+    /** Everybody whom the user may connect with others, from all albums. */
+    suspend fun everybody(): Everybody
+
+    /** Remembers that two people are not the same human, so that nobody is asked again. They can still be connected. */
+    suspend fun different(albumId: String, personId: String, other: PersonPlace)
 
     /**
      * Takes a person off photos of the album, or gives the faces to somebody else.

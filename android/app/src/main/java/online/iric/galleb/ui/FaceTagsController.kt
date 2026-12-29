@@ -13,6 +13,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.HumanPerson
 import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.PHOTO_EDITED
 import online.iric.galleb.gallery.PersonPlace
@@ -41,6 +42,9 @@ data class FaceDraft(
             found != null -> tidyName(name) != found.person?.name.orEmpty() || area != found.area
             else -> name.isNotBlank() || area != null
         }
+
+    /** The person of another album whom the face looks like, as long as the user keeps that name. */
+    val from: HumanPerson? get() = found?.from?.takeIf { isSamePerson(name, it.name) }
 }
 
 /** Why something was not done. */
@@ -288,10 +292,11 @@ class FaceTagsController(
         save(offer.place)
     }
 
-    fun save(join: PersonPlace? = null) {
+    fun save(offer: PersonPlace? = null) {
         val photoId = photoId ?: return
         val current = draft ?: return
         if (isSaving) return
+        val join = offer ?: current.from?.place
         clear()
         val name = tidyName(current.name)
         if (name.isEmpty()) {

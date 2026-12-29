@@ -111,6 +111,8 @@ data class AlbumInput(val title: String, val description: String, val location: 
  *
  * @property isPending whether the person has not signed in since getting access.
  * @property addedAt is an ISO instant, or empty for members from before it was recorded.
+ * @property previousRole is known only right after giving access to somebody who had it before. It is the same role if
+ * only their name is new.
  */
 @Serializable
 data class Member(
@@ -122,6 +124,7 @@ data class Member(
     val etag: String,
     @SerialName("pending") val isPending: Boolean = false,
     val addedAt: String = "",
+    val previousRole: Role? = null,
 )
 
 /** Null for someone who was invited without a name: the email address then stands in for it. */

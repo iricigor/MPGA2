@@ -31,8 +31,8 @@ import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { createGreeting } from "./greetings";
 import { icon } from "./icons";
-import { roleHelp } from "./invitations";
-import { openInviteDialog } from "./invite-dialog";
+import { memberWith, roleHelp } from "./invitations";
+import { confirmRoleChange, openInviteDialog } from "./invite-dialog";
 import { createMapPage } from "./map-view";
 import { createOnThisDay } from "./on-this-day";
 import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
@@ -987,7 +987,7 @@ export function startGallery(
 
   const download = createAlbumDownload({ openDialog });
   const recognition = createRecognitionPages({
-    store, isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
+    store, albums: () => memberAlbums(), isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
     announce: (message, isError) => { if (active) announce(message, isError); },
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
     onSwitched(albumId) {
@@ -2221,6 +2221,13 @@ export function startGallery(
           if (submit.disabled) return;
           submit.disabled = true;
           await submitForm(error, { name, email }, async () => {
+            const known = memberWith(store.album(album.id)?.users ?? [], email.value);
+            const isSelf = known && (known.isSelf ?? known.id === store.currentUser.id);
+            if (known && !isSelf && known.role !== role.value &&
+              !await confirmRoleChange(known, role.value as Role, album.title, openDialog)) {
+              role.focus();
+              return;
+            }
             const user = await store.addUser(album.id, {
               name: name.value,
               email: email.value,
@@ -2231,7 +2238,9 @@ export function startGallery(
             email.value = "";
             role.value = "Reader";
             renderList();
-            announce(user.pending
+            announce(user.previousRole ? user.previousRole === user.role
+              ? `${user.name} already had this role. The new name was saved.`
+              : `${user.name} is now ${user.role} instead of ${user.previousRole}.` : user.pending
               ? `${user.name} added. Galleb sends no email: copy the message and send it yourself.` : `${user.name} added.`);
             email.focus();
           });

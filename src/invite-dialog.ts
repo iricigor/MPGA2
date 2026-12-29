@@ -2,15 +2,39 @@ import { copyInvitation } from "./addresses";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, submitForm } from "./forms";
-import { albumsText, describeInvitations, inviteToAlbums, isOpen, roleHelp } from "./invitations";
+import { albumsText, currentMembers, describeInvitations, inviteToAlbums, isOpen, roleHelp } from "./invitations";
 import type { AlbumInvitation } from "./invitations";
 import { checkEmail, roles, ValidationError } from "./store";
-import type { Album, GalleryStore, Role } from "./store";
+import type { Album, GalleryStore, Role, User } from "./store";
 
 interface Draft {
   readonly name: string;
   readonly email: string;
   readonly role: Role;
+}
+
+/** Asks before somebody who is already in the album gets another role. */
+export function confirmRoleChange(
+  user: User, role: Role, albumTitle: string, openDialog: (dialog: HTMLDialogElement) => void,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const title = el("h2", { id: "role-change-heading" }, `Change the role of ${user.name}?`);
+    const dialog = el("dialog", {
+      className: "dialog",
+      onclose: () => {
+        dialog.remove();
+        resolve(dialog.returnValue === "change");
+      },
+    }, el("form", { method: "dialog" }, title,
+      el("p", {}, `${user.name} is already in “${albumTitle}”. The role changes from `,
+        el("strong", {}, user.role), " to ", el("strong", {}, role), "."),
+      el("p", { className: "muted" }, `${role}: ${roleHelp[role]}`),
+      el("div", { className: "form-actions" },
+        el("button", { type: "button", className: "button", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { type: "submit", className: "button primary", value: "change" }, "Change role"))));
+    dialog.setAttribute("aria-labelledby", title.id);
+    openDialog(dialog);
+  });
 }
 
 /**
@@ -27,7 +51,7 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
   draft: Draft;
   openDialog: (dialog: HTMLDialogElement) => void;
   announce: (message: string, isError?: boolean) => void;
-  /** Called after each run that gave access to an album. */
+  /** Called after each run that settled an album: the person now has the role there. */
   onAdded: () => void;
 }): void {
   const title = el("h2", { id: "invite-dialog-heading", tabIndex: -1 });
@@ -71,7 +95,7 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
   const button = (label: string, onclick: () => void) => el("button", { type: "button", className: "button", onclick }, label);
   const primary = (label: string) => el("button", { type: "submit", className: "button primary" }, label);
   const person = (): Draft => ({ name: name.value.trim(), email: email.value.trim(), role: role.value as Role });
-  const addedTo = () => invitations.filter(({ state }) => state === "added").map(({ album }) => album);
+  const settled = () => invitations.filter((invitation) => !isOpen(invitation));
 
   function show(heading: string, body: readonly Child[], buttons: readonly HTMLElement[], onSubmit?: typeof next): void {
     title.textContent = heading;
@@ -95,31 +119,48 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
   }
 
   function showForm(): void {
-    show("Add a person to several albums", form, [button("Cancel", () => dialog.close()), primary("Continue")],
-      () => submitForm(error, { email, name }, () => {
-        if (checkEmail(email.value).toLowerCase() === store.currentUser.email.toLowerCase()) {
-          throw new ValidationError("email", "This is your own email address. You already have access to these albums.");
-        }
+    const ownEmail = () =>
+      new ValidationError("email", "This is your own email address. You already have access to these albums.");
+    const go = primary("Continue");
+    show("Add a person to several albums", form, [button("Cancel", () => dialog.close()), go],
+      () => submitForm(error, { email, name }, async () => {
+        if (checkEmail(email.value).toLowerCase() === store.currentUser.email.toLowerCase()) throw ownEmail();
         const chosen = boxes.filter(({ box }) => box.checked);
         if (!chosen.length) {
           all.focus();
           throw new Error("Select at least one album.");
         }
+        // What is confirmed next has to be what was checked.
+        main.inert = go.disabled = true;
+        go.textContent = "Checking…";
+        const members = await currentMembers(chosen.map(({ album }) => album.id), email.value,
+          async (id) => await store.loadUsers?.(id) ?? store.album(id)?.users ?? []);
+        main.inert = go.disabled = false;
+        go.textContent = "Continue";
+        if (!dialog.isConnected) return;
+        if ([...members.values()].some((member) => member?.isSelf)) throw ownEmail();
         invitations = chosen.map(({ album }) => ({ album: { id: album.id, title: album.title }, state: "waiting" }));
-        showConfirmation();
+        showConfirmation(members);
       }));
     showChosen();
     email.focus();
   }
 
-  function showConfirmation(): void {
+  function showConfirmation(members: ReadonlyMap<string, User | null | undefined>): void {
     const who = person();
+    const nowIn = (id: string): Child => {
+      const member = members.get(id);
+      if (!member) return member === null ? "New in this album" : "The current role could not be checked";
+      return member.role === who.role ? `Already has the role ${who.role}`
+        : el("strong", {}, `Role changes from ${member.role} to ${who.role}`);
+    };
     show(`Give access to ${albumsText(invitations.length)}?`, [
       el("p", {}, el("strong", {}, who.name || who.email), who.name ? ` (${who.email})` : "", " gets the role ",
         el("strong", {}, who.role), ` in ${invitations.length === 1 ? "this album" : "each of these albums"}:`),
-      el("ul", { className: "invite-list" }, ...invitations.map(({ album }) => el("li", {}, album.title))),
+      el("ul", { className: "invite-list" }, ...invitations.map(({ album }) => el("li", {},
+        el("span", {}, album.title), el("span", { className: "muted" }, nowIn(album.id))))),
       el("p", { className: "muted" }, `${who.role}: ${roleHelp[who.role]}`),
-      el("p", { className: "muted" }, "Where they already have access, their role does not change. Galleb sends no email."),
+      el("p", { className: "muted" }, "Where they already have access, the new role replaces the existing one, even if it is lower. Galleb sends no email."),
     ], [button("Back", showForm), primary("Give access")], run);
     title.focus();
   }
@@ -127,7 +168,7 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
   async function run(): Promise<void> {
     const who = person();
     const count = invitations.filter(isOpen).length;
-    const before = addedTo().length;
+    const before = settled().length;
     const { signal } = running = new AbortController();
     const bar = el("progress", { max: count, value: 0 });
     bar.setAttribute("aria-label", "Progress");
@@ -154,7 +195,7 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
       refused = reason;
     }
     running = undefined;
-    if (addedTo().length > before) onAdded();
+    if (settled().length > before) onAdded();
     if (!dialog.isConnected) {
       announce(refused instanceof Error ? refused.message : describeInvitations(invitations, who),
         refused !== undefined || invitations.some(isOpen));
@@ -167,19 +208,22 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
   }
 
   function showResult(who: Draft): void {
-    const added = addedTo();
+    const added = invitations.filter(({ state }) => state === "added").map(({ album }) => album);
+    const isChanged = invitations.some(({ state }) => state === "changed");
     const left = invitations.filter(isOpen);
     const stopped = left.some(({ state }) => state === "waiting");
     const summary = el("p", {}, describeInvitations(invitations, who));
     summary.setAttribute("role", "alert");
-    const resultOf = ({ state, message }: AlbumInvitation) => state === "added" ? `Added as ${who.role}`
-      : state === "known" ? "Already had access, role not changed"
-      : state === "failed" ? `Not added: ${message}` : "Not tried";
+    const resultOf = ({ state, message, previousRole }: AlbumInvitation) => state === "added" ? `Added as ${who.role}`
+      : state === "changed" ? `Role changed from ${previousRole} to ${who.role}`
+      : state === "known" ? `Already had the role ${who.role}`
+      : state === "failed" ? `Not done: ${message}` : "Not tried";
+    const done = !isChanged ? added.length ? "Access given" : "Nothing changed" : added.length ? "Access updated" : "Role changed";
     const copied = el("p", { className: "muted" });
     copied.setAttribute("role", "status");
-    show(stopped ? "Stopped" : left.length ? "Not everything is done" : added.length ? "Access given" : "Nothing changed", [
+    show(stopped ? "Stopped" : left.length ? "Not everything is done" : done, [
       summary,
-      el("ul", { className: "invite-list" }, ...[...left, ...invitations.filter((invitation) => !isOpen(invitation))].map((invitation) => el("li", {},
+      el("ul", { className: "invite-list" }, ...[...left, ...settled()].map((invitation) => el("li", {},
         el("strong", {}, invitation.album.title),
         el("span", { className: invitation.state === "failed" ? "form-error" : "muted" }, resultOf(invitation))))),
       ...(added.length ? [

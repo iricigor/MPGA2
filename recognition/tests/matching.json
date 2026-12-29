@@ -657,5 +657,434 @@
    ],
    "tags": []
   }
- ]
+ ],
+ "across": {
+  "comment": "Faces have the data of the face with the same ID above.",
+  "albumId": "home",
+  "names": [
+   "mum",
+   "Eva",
+   "Gil",
+   "Hal",
+   "carl"
+  ],
+  "humans": [
+   {
+    "albumIds": [
+     "garden",
+     "home"
+    ],
+    "people": [
+     {
+      "albumId": "home",
+      "albumTitle": "home",
+      "id": "mum",
+      "name": "mum",
+      "photoCount": 2
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "home"
+    ],
+    "people": [
+     {
+      "albumId": "home",
+      "albumTitle": "home",
+      "id": "eva",
+      "name": "Eva",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "home"
+    ],
+    "people": [
+     {
+      "albumId": "home",
+      "albumTitle": "home",
+      "id": "gil",
+      "name": "Gil",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "home"
+    ],
+    "people": [
+     {
+      "albumId": "home",
+      "albumTitle": "home",
+      "id": "hal",
+      "name": "Hal",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "home"
+    ],
+    "people": [
+     {
+      "albumId": "home",
+      "albumTitle": "home",
+      "id": "carl-home",
+      "name": "carl",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "trip"
+    ],
+    "people": [
+     {
+      "albumId": "trip",
+      "albumTitle": "trip",
+      "id": "anna",
+      "name": "Anna",
+      "photoCount": 2
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "trip",
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "trip",
+      "albumTitle": "trip",
+      "id": "ben",
+      "name": "Ben",
+      "photoCount": 1
+     },
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "benjamin",
+      "name": "Benjamin",
+      "photoCount": 3
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "carl-zoo",
+      "name": "Carl",
+      "photoCount": 2
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "dora",
+      "name": "Dora",
+      "photoCount": 2
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "eva-zoo",
+      "name": " EVA ",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "trip"
+    ],
+    "people": [
+     {
+      "albumId": "trip",
+      "albumTitle": "trip",
+      "id": "eva-trip",
+      "name": "Eva",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "gil-zoo",
+      "name": "Gil",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "trip"
+    ],
+    "people": [
+     {
+      "albumId": "trip",
+      "albumTitle": "trip",
+      "id": "harry",
+      "name": "Harry",
+      "photoCount": 1
+     }
+    ]
+   },
+   {
+    "albumIds": [
+     "garden",
+     "zoo"
+    ],
+    "people": [
+     {
+      "albumId": "zoo",
+      "albumTitle": "zoo",
+      "id": "fay",
+      "name": "Fay",
+      "photoCount": 2
+     }
+    ]
+   }
+  ],
+  "different": [
+   [
+    2,
+    11
+   ]
+  ],
+  "later": [
+   [
+    "harry",
+    "hal"
+   ]
+  ],
+  "suggested": [
+   "f09"
+  ],
+  "photos": {
+   "home": [
+    {
+     "photoId": "h1",
+     "faces": [
+      {
+       "id": "f20",
+       "personId": "mum",
+       "rejected": []
+      },
+      {
+       "id": "f22",
+       "personId": null,
+       "rejected": []
+      },
+      {
+       "id": "f35",
+       "personId": null,
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "h2",
+     "faces": [
+      {
+       "id": "f24",
+       "personId": "mum",
+       "rejected": []
+      },
+      {
+       "id": "f29",
+       "personId": null,
+       "rejected": []
+      },
+      {
+       "id": "f19",
+       "personId": null,
+       "rejected": [
+        "dora"
+       ]
+      }
+     ]
+    },
+    {
+     "photoId": "h3",
+     "faces": [
+      {
+       "id": "f03",
+       "personId": null,
+       "rejected": []
+      },
+      {
+       "id": "f26",
+       "personId": null,
+       "rejected": []
+      },
+      {
+       "id": "f38",
+       "personId": null,
+       "rejected": []
+      },
+      {
+       "id": "f09",
+       "personId": null,
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "h4",
+     "faces": [
+      {
+       "id": "f40",
+       "personId": "gil",
+       "rejected": []
+      },
+      {
+       "id": "f06",
+       "personId": "hal",
+       "rejected": []
+      },
+      {
+       "id": "f43",
+       "personId": null,
+       "rejected": []
+      }
+     ]
+    }
+   ],
+   "trip": [
+    {
+     "photoId": "t1",
+     "faces": [
+      {
+       "id": "f30",
+       "personId": "anna",
+       "rejected": []
+      },
+      {
+       "id": "f21",
+       "personId": "ben",
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "t2",
+     "faces": [
+      {
+       "id": "f31",
+       "personId": "anna",
+       "rejected": []
+      },
+      {
+       "id": "f11",
+       "personId": "harry",
+       "rejected": []
+      }
+     ]
+    }
+   ],
+   "zoo": [
+    {
+     "photoId": "z1",
+     "faces": [
+      {
+       "id": "f32",
+       "personId": "benjamin",
+       "rejected": []
+      },
+      {
+       "id": "f15",
+       "personId": "carl-zoo",
+       "rejected": []
+      },
+      {
+       "id": "f25",
+       "personId": "dora",
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "z2",
+     "faces": [
+      {
+       "id": "f39",
+       "personId": "benjamin",
+       "rejected": []
+      },
+      {
+       "id": "f18",
+       "personId": "carl-zoo",
+       "rejected": []
+      },
+      {
+       "id": "f36",
+       "personId": "dora",
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "z3",
+     "faces": [
+      {
+       "id": "f34",
+       "personId": "fay",
+       "rejected": []
+      },
+      {
+       "id": "f28",
+       "personId": "gil-zoo",
+       "rejected": []
+      }
+     ]
+    },
+    {
+     "photoId": "z4",
+     "faces": [
+      {
+       "id": "f37",
+       "personId": "fay",
+       "rejected": []
+      },
+      {
+       "id": "f44",
+       "personId": null,
+       "rejected": []
+      }
+     ]
+    }
+   ]
+  }
+ }
 }
