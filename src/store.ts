@@ -286,6 +286,14 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   loadFavorites?(): Promise<void>;
   /** Whether the service keeps favorites; always true when absent. */
   hasFavorites?(): boolean;
+  /** The album the signed-in person chose for the top of All albums. Undefined when the choice could not be read. */
+  featuredAlbumId(): string | null | undefined;
+  /** Replaces the choice, or removes it. The album itself does not change, and nobody else sees the choice. */
+  featureAlbum(id: string | null): void | Promise<void>;
+  /** Reads the choice again after `load` could not. */
+  loadFeatured?(): Promise<void>;
+  /** Whether the service keeps this choice; always true when absent. */
+  hasFeatured?(): boolean;
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
   uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
@@ -378,6 +386,7 @@ export function createStore(
   const moved = new Map<string, Place>();
   const uploader: Uploader = { id: currentUser.id, name: currentUser.name, isSelf: true };
   const log = createActivityLog(uploader);
+  let featured: string | null = null;
 
   function requireAlbum(id: string): Album {
     const album = albums.find((candidate) => candidate.id === id);
@@ -587,6 +596,7 @@ export function createStore(
     deleteAlbum(albumId: string): Deletion {
       forgetPhotos(requireAlbum(albumId).photos);
       albums = albums.filter(({ id }) => id !== albumId);
+      if (featured === albumId) featured = null;
       forgetBinned((photo) => photo.albumId === albumId);
       log.remove(albumId);
       return { cleanupPending: false };
@@ -639,6 +649,12 @@ export function createStore(
 
     favorites: (): readonly FavoritePhoto[] => albums.flatMap(({ id, title, photos }) => photos
       .filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: id, albumTitle: title }))),
+
+    featuredAlbumId: (): string | null => featured,
+
+    featureAlbum(id: string | null): void {
+      featured = id && requireAlbum(id).id;
+    },
 
     addUser(albumId: string, input: Omit<User, "id">): AddedUser {
       const { users } = requireAlbum(albumId);

@@ -927,6 +927,85 @@ test("favorites are private, follow the account, need current access and leave w
   assert.deepEqual(await stored(), []);
 });
 
+test("a featured album is private, single, needs current access and leaves with the album", { timeout: 60_000 }, async (t) => {
+  const { table, media, addAlbum, call, album, rows } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);
+  await addAlbum("b", [[ada, "Admin"], [carol, "Reader"]]);
+  await addAlbum("c", [[outsider, "Admin"]]);
+  const api = (identity: typeof ada, method: string, resource?: string, body?: unknown, query = "") =>
+    createGalleryApi({ table, media, authenticate: async () => identity })({
+      method, params: { resource }, headers: new Headers(), url: `http://localhost/api/${resource ?? "albums"}${query}`,
+      text: async () => JSON.stringify(body),
+    });
+  const feature = (identity: typeof ada, albumId: unknown) => api(identity, "PUT", "featured", { albumId });
+  const featured = async (identity: typeof ada) => {
+    const alone = (await api(identity, "GET", "featured")).jsonBody;
+    assert.deepEqual((await api(identity, "GET")).jsonBody.featured, alone, "the list of albums carries the same answer");
+    return alone.albumId;
+  };
+  const stored = async () => (await rows()).filter(({ rowKey }) => rowKey.startsWith("h!"));
+
+  assert.equal(await featured(carol), null, "nothing is chosen for anybody");
+  const before = [(await album("a")).etag, (await album("b")).etag];
+  const chosen = await feature(carol, "a");
+  assert.deepEqual([chosen.status, chosen.jsonBody], [200, { albumId: "a" }], "a Reader may choose");
+  assert.deepEqual([await featured(carol), await featured(ada), await featured(bob)], ["a", null, null]);
+  await feature(bob, "a");
+  await feature(carol, "b");
+  assert.deepEqual([await featured(carol), await featured(bob), (await stored()).length], ["b", "a", 2], "another choice replaces the first");
+  assert.deepEqual([(await album("a")).etag, (await album("b")).etag], before, "nobody can tell from the album that it was chosen");
+  assert.ok(!JSON.stringify(await stored()).includes(carol.subject));
+  assert.deepEqual((await api(carol, "GET")).jsonBody.items.map(({ id }: { id: string }) => id), ["a", "b", "c"], "the list stays as it is");
+  const first = (await api(carol, "GET", undefined, undefined, "?limit=1")).jsonBody;
+  assert.equal("featured" in (await api(carol, "GET", undefined, undefined, `?limit=1&cursor=${first.cursor}`)).jsonBody, false);
+  assert.deepEqual(first.featured, { albumId: "b" });
+
+  assert.equal((await feature(carol, "c")).status, 403);
+  assert.equal((await feature(carol, "missing")).status, 404);
+  for (const invalid of [undefined, null, 1, "a/b", ""]) assert.equal((await feature(carol, invalid)).status, 400);
+  assert.equal((await api(carol, "PUT", "featured", { albumId: "a", subject: bob.subject })).status, 400);
+  assert.equal(await featured(carol), "b", "a rejected choice changes nothing");
+
+  for (const _ of [1, 2]) assert.equal((await api(bob, "DELETE", "featured")).status, 204);
+  assert.deepEqual([await featured(bob), await featured(carol)], [null, "b"], "only the person's own choice is removed");
+
+  // Without access the answer is the same as without a choice. With access, the choice is there again.
+  const membership = await table.getEntity(partitionKey, memberKey("b", carol.emails[0]));
+  await table.deleteEntity(partitionKey, membership.rowKey);
+  assert.equal(await featured(carol), null);
+  await addAlbum("d", [[ada, "Admin"]]);
+  const { etag: _, ...again } = membership;
+  await table.createEntity({ ...again, subject: "" });
+  assert.equal(await featured(carol), "b");
+
+  // The albums stay usable while the choice cannot be read, and the answer does not claim that there is none.
+  const read = table.getEntity;
+  table.getEntity = async (...args: [string, string]) => {
+    if (args[1].startsWith("h!")) throw new Error("Storage offline");
+    return read.apply(table, args);
+  };
+  const list = await api(carol, "GET");
+  assert.deepEqual([list.status, list.jsonBody.items.length, list.jsonBody.featured], [200, 4, {}]);
+  assert.equal((await api(carol, "GET", "featured")).status, 503);
+  table.getEntity = read;
+
+  await feature(ada, "b");
+  await feature(bob, "a");
+  assert.equal((await call(ada, "DELETE", "b", undefined, (await album("b")).etag)).status, 204);
+  assert.deepEqual((await stored()).map(({ albumId }) => albumId), ["a"], "everybody's choice of the deleted album is gone");
+  assert.equal(await featured(carol), null);
+
+  // An album that is deleted while it is being chosen leaves nothing behind.
+  const upsert = table.upsertEntity;
+  table.upsertEntity = async (...args: unknown[]) => {
+    assert.equal((await call(ada, "DELETE", "d", undefined, (await album("d")).etag)).status, 204);
+    return upsert.apply(table, args);
+  };
+  assert.equal((await feature(ada, "d")).status, 404);
+  table.upsertEntity = upsert;
+  assert.equal((await stored()).length, 1);
+});
+
 test("photos name their uploader to members only, also after that person left the album", { timeout: 60_000 }, async (t) => {
   const { table, media, addAlbum, upload, call, send, rows } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);

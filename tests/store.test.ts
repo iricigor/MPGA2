@@ -227,3 +227,24 @@ test("favorites come from every album, and wait while their photo is in the recy
   store.deleteAlbum(first.id);
   assert.deepEqual(names(), []);
 });
+
+test("one album at a time is featured, without changing it, until it is removed or deleted", () => {
+  const store = newStore();
+  const [first, second] = ["Trip", "Garden"].map((title) => store.createAlbum(details(title)).id);
+  assert.equal(store.featuredAlbumId(), null);
+  const before = structuredClone(store.albums());
+  store.featureAlbum(first);
+  store.featureAlbum(second);
+  assert.equal(store.featuredAlbumId(), second);
+  assert.throws(() => store.featureAlbum("missing"));
+  assert.equal(store.featuredAlbumId(), second);
+  assert.deepEqual(structuredClone(store.albums()), before);
+  assert.equal(newStore().featuredAlbumId(), null, "every demo starts without one");
+  store.featureAlbum(null);
+  assert.equal(store.featuredAlbumId(), null);
+  store.featureAlbum(first);
+  store.deleteAlbum(second);
+  assert.equal(store.featuredAlbumId(), first);
+  store.deleteAlbum(first);
+  assert.equal(store.featuredAlbumId(), null);
+});

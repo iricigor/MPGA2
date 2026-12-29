@@ -3,6 +3,7 @@ import { el } from "./dom";
 import type { Child } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
+import type { IconName } from "./icons";
 import { counted } from "./overview-page";
 import { periodJump, showPeriod } from "./period-jump";
 import { albumDate, byPeriod, formatDate } from "./photo-dates";
@@ -18,6 +19,10 @@ const photoTotal = (album: Album) => {
   const total = photosIn(album);
   return total === 0 ? "No\u00a0photos" : `${total}\u00a0photo${total === 1 ? "" : "s"}`;
 };
+
+/** What the picture of an album depends on. The demo shows the first photo until somebody chooses another one. */
+export const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
+  [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
 
 /** Marks an album of several photos as a small pile, and clips its cover while that grows on hover. */
 const pile = (album: Album, cover: HTMLElement) => {
@@ -35,9 +40,20 @@ export function albumDateLabel(album: Album): string {
   return best.source === "uploaded" || best.source === "created" ? `Added ${month}` : month;
 }
 
+/** The date, the place and the size of an album, as far as they are known. */
+export const albumFacts = (album: Album) => joinDetails(albumDateLabel(album), album.location, photoTotal(album));
+
 function openButton(album: Album, className: string, onOpen: (id: string) => void, ...children: Child[]): HTMLElement {
   const button = el("button", { type: "button", className, onclick: () => onOpen(album.id) }, ...children);
   button.dataset.albumId = album.id;
+  return button;
+}
+
+/** A small round button next to an album, for something other than opening it. */
+function actionButton(album: Album, name: IconName, label: string, onClick: (button: HTMLElement) => void): HTMLElement {
+  const button = el("button", { type: "button", className: `album-action is-${name}`, title: label, onclick: () => onClick(button) }, icon(name));
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-description", album.title);
   return button;
 }
 
@@ -60,7 +76,7 @@ export function loadingAlbums(): HTMLElement {
 export const albumRow = (album: Album, cover: HTMLElement, onOpen: (id: string) => void, role = album.role): HTMLElement =>
   openButton(album, "album-row", onOpen,
     pile(album, cover),
-    albumText(album, albumDateLabel(album), album.location, photoTotal(album)),
+    albumText(album, albumFacts(album)),
     ...roleMark(role),
     icon("next"));
 
@@ -72,7 +88,7 @@ function periodHeading(label: string, year: string): HTMLElement {
 }
 
 /** The albums page: one collection shown as a list, a grid or a timeline. */
-export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, cover, onOpen, onCopyLink, onCreate }: {
+export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, cover, featured, onOpen, onCopyLink, onCreate }: {
   albums: () => readonly Album[];
   /** Outlives this page, so a search is still there after visiting an album. */
   state: { query: string };
@@ -81,6 +97,11 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
   canCreate: boolean;
   roleOf: (album: Album) => Role | null | undefined;
   cover: (album: Album) => HTMLElement;
+  /** The album at the top of the page. An older service cannot keep this choice. */
+  featured?: {
+    id: () => string | null | undefined;
+    onChoose: (id: string | null, button: HTMLElement) => void;
+  };
   onOpen: (id: string) => void;
   onCopyLink: (id: string) => void;
   onCreate: () => void;
@@ -97,10 +118,6 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
   // Covers move between layouts with their loaded image instead of loading again.
   const covers = new Map<string, { album: Album; element: HTMLElement }>();
 
-  /** What the picture depends on. The demo shows the first photo until somebody chooses another one. */
-  const coverKey = ({ coverPhotoId, coverVersion, photos }: Album) =>
-    [coverPhotoId, coverVersion, photos.length, (photos.find(({ id }) => id === coverPhotoId) ?? photos[0])?.url].join();
-
   function coverOf(album: Album): HTMLElement {
     const known = covers.get(album.id);
     if (known && coverKey(known.album) === coverKey(album)) return known.element;
@@ -109,16 +126,21 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
     return element;
   }
 
-  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, roleOf(album)));
-  const tile = (album: Album) => {
-    const copy = el("button", { type: "button", className: "album-action", title: "Copy album link", onclick: () => onCopyLink(album.id) },
-      icon("link"));
-    copy.setAttribute("aria-label", "Copy album link");
-    copy.setAttribute("aria-description", album.title);
-    return el("li", {}, openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
+  function featureButton(album: Album): HTMLElement[] {
+    if (!featured) return [];
+    const isFeatured = featured.id() === album.id;
+    const button = actionButton(album, "pin", isFeatured ? "Remove from featured" : "Feature album",
+      (pressed) => featured.onChoose(isFeatured ? null : album.id, pressed));
+    button.classList.toggle("is-featured", isFeatured);
+    return [button];
+  }
+
+  const row = (album: Album) => el("li", {}, albumRow(album, coverOf(album), onOpen, roleOf(album)), ...featureButton(album));
+  const tile = (album: Album) => el("li", {},
+    openButton(album, "album-tile", onOpen, pile(album, coverOf(album)),
       albumText(album, albumDateLabel(album), photoTotal(album)), ...roleMark(roleOf(album)),
-      el("span", { className: "album-open" }, icon("arrow"))), copy);
-  };
+      el("span", { className: "album-open" }, icon("arrow"))),
+    actionButton(album, "link", "Copy album link", () => onCopyLink(album.id)), ...featureButton(album));
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
     const periods = byPeriod(shown, albumDate, newestFirst);
@@ -189,9 +211,16 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
       el("p", {}, joinDetails(members.length ? counted(members.length, "album") : "",
         closed.length ? `${closed.length.toLocaleString()} not shared with you` : "")),
       el("p", {}, "End of collection")]));
-    const focused = results.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.albumId;
+    // The album that has the focus, and which of its buttons.
+    const focused = results.contains(document.activeElement) ? document.activeElement : null;
+    const buttonsOf = (item?: Element | null) => [...item?.querySelectorAll("button") ?? []];
+    const focusedId = focused?.closest("li")?.querySelector<HTMLElement>("[data-album-id]")?.dataset.albumId;
+    const place = buttonsOf(focused?.closest("li")).findIndex((button) => button === focused);
     results.replaceChildren(...nodes);
-    if (focused) results.querySelector<HTMLElement>(`[data-album-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (focusedId) {
+      const item = results.querySelector(`[data-album-id="${CSS.escape(focusedId)}"]`)?.closest("li");
+      buttonsOf(item)[place]?.focus({ preventScroll: true });
+    }
     // An image that was still being authorized when its album was filtered out never loads.
     for (const [id, { element }] of covers) {
       if (!element.isConnected && element.matches("img:not([src])")) covers.delete(id);

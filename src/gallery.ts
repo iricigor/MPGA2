@@ -22,6 +22,7 @@ import type { Child } from "./dom";
 import { createDropUpload } from "./drop-upload";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
+import { createFeaturedAlbum } from "./featured-album";
 import { createFacePanel } from "./face-panel";
 import { correctionLimit, personGone, samePerson } from "./faces";
 import type { ConnectedPerson, NewName, Offer, Person, PersonPhotos } from "./faces";
@@ -32,6 +33,7 @@ import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
 import { createGreeting } from "./greetings";
 import { icon } from "./icons";
+import { loadMedia } from "./media";
 import { memberWith, roleHelp } from "./invitations";
 import { confirmRoleChange, openInviteDialog } from "./invite-dialog";
 import { createMapPage } from "./map-view";
@@ -58,6 +60,7 @@ import { storageView } from "./storage-view";
 import { storageCurrency } from "./storage-settings";
 import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
+import type { LoadThumbnail } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
@@ -168,7 +171,7 @@ export function startGallery(
       if (!active) return;
       facesChanged = true;
       if (!listsPhotosOf(albumId)) {
-        albumsPage?.refresh();
+        refreshAlbums();
         updateShell();
         return;
       }
@@ -195,6 +198,8 @@ export function startGallery(
   let navigation = 0;
   let usage: StorageUsage | undefined;
   let albumsPage: ReturnType<typeof createAlbumsView> | undefined;
+  let featuredBanner: ReturnType<typeof createFeaturedAlbum> | undefined;
+  let savingFeatured = false;
   let photoGrid: ReturnType<typeof createPhotoGrid> | undefined;
   let searchPage: ReturnType<typeof createSearchView> | undefined;
   /** The map or the calendar. */
@@ -296,6 +301,7 @@ export function startGallery(
     photoGrid?.dispose();
     photoGrid = undefined;
     albumsPage = undefined;
+    featuredBanner = undefined;
     // It notes where the person was, so it needs the page as it is.
     searchPage?.dispose();
     searchPage = undefined;
@@ -479,12 +485,13 @@ export function startGallery(
     if (!store.loadCoverDates || !undated.length) return;
     await store.loadCoverDates(undated.map(({ id }) => id));
     if (!active) return;
-    albumsPage?.refresh();
+    refreshAlbums();
     searchPage?.refreshAlbums();
     if (!albumIdOf(view) && !profileButton.hidden) updateShell();
   }
 
   const hasFavorites = () => store.hasFavorites?.() ?? true;
+  const hasFeatured = () => store.hasFeatured?.() ?? true;
   const hasSearch = () => store.hasSearch?.() ?? true;
   const hasOverview = () => store.hasOverview?.() ?? true;
   const memberAlbums = () => store.albums().filter(({ role }) => role !== null);
@@ -761,6 +768,54 @@ export function startGallery(
     ];
   }
 
+  function refreshAlbums(): void {
+    featuredBanner?.refresh();
+    albumsPage?.refresh();
+  }
+
+  /** The chosen album, as long as it is among those this person can open. */
+  function featuredAlbum(): Album | null | undefined {
+    if (!hasFeatured()) return null;
+    const id = store.featuredAlbumId();
+    return id === undefined ? undefined : memberAlbums().find((album) => album.id === id) ?? null;
+  }
+
+  /** Puts an album at the top of All albums instead of the previous one, or removes that with null. */
+  async function featureAlbum(id: string | null, button: HTMLElement): Promise<void> {
+    if (savingFeatured) return;
+    savingFeatured = true;
+    button.setAttribute("aria-busy", "true");
+    const title = store.album(id ?? store.featuredAlbumId() ?? "")?.title ?? "The album";
+    try {
+      await store.featureAlbum(id);
+      if (!active) return;
+      refreshAlbums();
+      announce(id ? `“${title}” is now featured at the top of All albums. Only you see this.`
+        : `“${title}” is no longer featured. The album itself did not change.`);
+    } catch (reason) {
+      if (!active) return;
+      if (reason instanceof GalleryApiError && reason.noAccess) showNoAccess();
+      else announce(`Your featured album was not changed. ${reason instanceof Error ? reason.message : "Please retry."}`, true);
+    } finally {
+      savingFeatured = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  function featureButton(album: Album): HTMLElement[] {
+    if (!hasFeatured() || album.role === null) return [];
+    const isFeatured = () => store.featuredAlbumId() === album.id;
+    const label = () => isFeatured() ? "Remove from featured" : "Feature album";
+    const button = el("button", {
+      type: "button", className: "button",
+      onclick: async () => {
+        await featureAlbum(isFeatured() ? null : album.id, button);
+        button.textContent = label();
+      },
+    }, label());
+    return [button];
+  }
+
   function showAlbums(): void {
     const canCreate = !store.persistent || store.canCreateAlbum?.() === true;
     const create = () => openDialog(albumDialog());
@@ -771,9 +826,35 @@ export function startGallery(
       canCreate,
       roleOf: roleIn,
       cover: albumCover,
+      featured: hasFeatured() ? {
+        id: () => store.featuredAlbumId(),
+        onChoose: (id, button) => void featureAlbum(id, button),
+      } : undefined,
       onOpen: (id) => navigate({ name: "album", id }),
       onCopyLink: (id) => void copyAlbumLink(id),
       onCreate: create,
+    });
+    const banner = createFeaturedAlbum({
+      featured: featuredAlbum,
+      cover: bannerCover,
+      onOpen: (id) => navigate({ name: "album", id }),
+      onRemove: async (button) => {
+        await featureAlbum(null, button);
+        if (button.isConnected && !featuredAlbum()) content.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+      },
+      onRetry: async () => {
+        announce("Loading your featured album…", false, true);
+        try {
+          await store.loadFeatured?.();
+        } catch (reason) {
+          if (active) announce(reason instanceof Error ? reason.message : "Your featured album could not be loaded.", true);
+          return false;
+        }
+        if (!active) return false;
+        announce("");
+        albumsPage?.refresh();
+        return true;
+      },
     });
     const memories = createOnThisDay({
       onThisDay: (today) => hasOverview() ? store.onThisDay(today) : Promise.resolve([]),
@@ -795,10 +876,12 @@ export function startGallery(
           }, icon("search"), "Search")] : []),
           el("button", { type: "button", className: "button primary", onclick: create, disabled: !canCreate },
             icon("plus"), "Create album"))),
+      banner.element,
       memories.element,
       ...page.nodes,
     );
     albumsPage = page;
+    featuredBanner = banner;
     void memories.begin();
   }
 
@@ -808,11 +891,14 @@ export function startGallery(
       (store.persistent ? undefined : album?.photos[0]);
   }
 
-  function albumCover(album: Album): HTMLElement {
+  /** The banner is much larger than any other cover, and always in view. */
+  const bannerCover = (album: Album) => albumCover(album, (image, link, failed) => void loadMedia(image, link, "preview", failed));
+
+  function albumCover(album: Album, load: LoadThumbnail = thumbnails.add): HTMLElement {
     const missing = (text: string) => el("span", { className: "album-cover" }, text);
     if (album.cover) {
       const image = el("img", { className: "album-cover", alt: "" });
-      thumbnails.add(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
+      load(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
       return image;
     }
     const url = coverPhoto(album)?.url;
@@ -1231,6 +1317,7 @@ export function startGallery(
           type: "button", className: "button",
           onclick: () => void copyAlbumLink(album.id),
         }, "Copy link"),
+        ...featureButton(album),
         ...actions)),
       el("p", { className: "muted album-facts" }, joinDetails(
         albumDateLabel(album),

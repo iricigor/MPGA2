@@ -64,7 +64,7 @@ Run `npx playwright install chromium` once, then `npm run test:welcome` for
 browser checks of these sizes, keyboard access, loading/error states and
 small-screen/enlarged-text scrolling. These checks isolate the welcome document
 from live Clerk authentication. `npm run test:access` checks the "You don't have
-access" page, links, album activity, invitations, reactions, comments, captions, favorites,
+access" page, links, album activity, invitations, reactions, comments, captions, favorites, the featured album,
 tagged people, face recognition, the slideshow, the search, the map, the calendar, bulk actions, photo editing and the settings in the
 same browser, also without Clerk.
 
@@ -162,6 +162,12 @@ not edit your account or change any role.
   or given to the album. On 28 February of a year without a 29th it also shows photos from
   29 February. It is absent when there are none. **Hide** removes it in this browser, and
   [**Settings**](#settings) brings it back.
+- **Featured album** puts one album of your choice in a wide banner at the top of **All albums**.
+  Choose **Feature album**, the pin on a card or beside a row, or the button on the album's own
+  page. Featuring another album replaces it, and **Remove from featured** takes it away. Every
+  member can do this, including Readers. Only you see it, it follows your account to other
+  browsers, and the album also stays in its usual place below. The banner disappears when you
+  lose access to the album, and returns with it. The Android app does not show it.
 - **An album** has **Photos**, **People**, **Activity** and **Details**. Photos are grouped by month,
   oldest first, in their own proportions or as squares, at the size you choose.
   Inside an album the sidebar timeline shows the months of that album.
@@ -490,7 +496,7 @@ After logging in, you can:
 The account-free demo remains session-only:
 
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
-- It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened.
+- It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened. No album is featured until you choose one, and that choice is also only kept in memory.
 - A fourth album, **Sprite Fright**, is for trying [face recognition](#face-recognition). Its pictures are from the animated film of that name by Blender Studio, licensed under CC BY 4.0, so they show no real person. The demo really scans them on your device with the same recognition files, and keeps the results in memory.
 - Its map loads the same map pictures from OpenStreetMap, after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
@@ -722,6 +728,7 @@ ID is returned to clients; email hashes/partition keys stay server-side.
 Activity entries are `e!{albumId}!{reversed time}`, so the newest comes first, and
 `s!{account hash}!{albumId}` holds the time up to which a person has seen the activity.
 Favorites are `f!{account hash}!{albumId}!{photoId}`, with a hash of their own.
+`h!{account hash}`, again with a hash of its own, holds the album that a person features.
 People tagged in an album are `n!{albumId}!{personId}`, with the same `sharedId` for the same
 human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. `x!{personId}!{personId}`,
 with the smaller ID first, says that two people of different albums are not the same. [Face recognition](#face-recognition) uses `d!!{albumId}`,
@@ -749,6 +756,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/photos/{photoId}/edit` | PUT `{version,edit}` to edit; `edit: null` reverts to the original |
 | `/api/albums/{albumId}/photos/{photoId}/favorite` | PUT to mark your favorite; DELETE to unmark it |
 | `/api/favorites` | GET your own favorites in all albums, paginated |
+| `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
@@ -923,6 +931,13 @@ the photo or album is deleted, so favorites return with the membership. Marking 
 writes its row in the same transaction, unchanged, so that a photo being deleted cannot
 leave a favorite behind. Permanent deletion of a photo or album removes the favorites of
 everybody, and the hourly timer finishes interrupted cleanup.
+
+The album a person features works in the same way. The first page of albums returns
+`featured: {albumId}`, with `null` for none, or `featured: {}` if only that could not be read;
+clients then offer to retry with GET `/api/featured`, and clients that receive no `featured`
+hide the feature. An album that is gone, or that the person may no longer open, is given as
+`null`, never by its ID. PUT needs a membership in any role. Deleting an album removes it from
+everybody who featured it, and removing a member leaves that person's row, unseen.
 
 `/api/search` takes `q`, `album`, `from`, `to`, `uploader` (the public `id`), `person` (the `id`
 of somebody [tagged](#browsing-albums-and-photos) in one of the albums), `tag`, `camera`,
@@ -1150,8 +1165,8 @@ Older apps ignore it and report the person as added. Only a changed role is reco
 Only an Admin can delete an album, and never the last one in the gallery (409,
 `last_album`), because nobody could then enter or create another. The album row
 becomes a `kind=deleted-album` marker in one transaction, so the album is gone for
-all members at once. Its photos, files, batches, reactions, comments, favorites, tagged
-people, face data, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
+all members at once. Its photos, files, batches, reactions, comments, favorites, featured
+choices, tagged people, face data, list of dates and places, and memberships are removed next, then the marker. The response is 204, or 200 with
 `{"cleanupPending":true}` if files remain. Photos in the bin are removed with their album. The hourly timer
 finishes interrupted photo and album cleanup.
 
@@ -1255,7 +1270,7 @@ For local API development, install Node.js 22 and
 Run `npm ci --prefix api`, copy `api/local.settings.json.example` to
 `api/local.settings.json`, and run `npm run dev:api` in a separate terminal.
 Run `npm run dev:local` for `http://localhost:3000`. This ignores the deployed
-origin and proxies only `/api/health`, `/api/albums`, `/api/favorites`, `/api/search` and `/api/overview` routes to
+origin and proxies only `/api/health`, `/api/albums`, `/api/favorites`, `/api/featured`, `/api/search` and `/api/overview` routes to
 `http://localhost:7071`. Without the API running, the indicator
 correctly turns red; authentication and the browser-local demo still work.
 The health function needs no Azurite or application-storage connection.
