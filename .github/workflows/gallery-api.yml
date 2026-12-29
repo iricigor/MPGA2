@@ -112,7 +112,6 @@ jobs:
           else
             rm -r node_modules/onnxruntime-node node_modules/onnxruntime-common node_modules/@huggingface
           fi
-          if [[ "$GALLERY_ENVIRONMENT" == production ]]; then rm photo-search-measure.js; fi
           du -sh .
       - uses: Azure/functions-action@v1
         if: '!inputs.infrastructure'
