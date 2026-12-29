@@ -58,9 +58,10 @@ fun matchTags(faces: Map<String, FaceArea?>, tags: List<FaceTag>): Map<String, F
 }
 
 /** The sum of face data scaled to the same length. It points to the middle of the faces. */
-private open class Middle {
+internal open class Middle {
     private val sum = DoubleArray(FaceData.SIZE)
     private var length = 0.0
+    val isEmpty get() = length == 0.0
 
     fun add(unit: DoubleArray, factor: Int = 1) {
         var squares = 0.0
@@ -85,7 +86,7 @@ private fun dot(a: DoubleArray, b: DoubleArray): Double {
     return sum
 }
 
-private fun FaceData.unit(): DoubleArray {
+internal fun FaceData.unit(): DoubleArray {
     var squares = 0.0
     for (value in values) squares += value * value
     val length = sqrt(squares)

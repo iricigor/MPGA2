@@ -9,6 +9,7 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.HumanPerson
 import online.iric.galleb.gallery.NewName
 import online.iric.galleb.gallery.Offer
 import online.iric.galleb.gallery.PHOTO_EDITED
@@ -294,6 +295,26 @@ class FaceTagsControllerTest {
     }
 
     @Test
+    fun `a face that looks like somebody of another album connects them, unless the user types another name`() = runTest {
+        val igor = HumanPerson("summer", "Summer", "i2", "Igor", 3)
+        val face = OpenFace(FaceKey("p1", "f1"), area, 0, PersonName("i2", "Igor"), igor)
+        val faces = FaceTagsController(this, api, "album", connects = { true }) { changes++ }
+        faces.show("p1", canTag = true)
+        advanceUntilIdle()
+        faces.select(face)
+        assertEquals("Igor" to igor, faces.draft?.name to faces.draft?.from)
+        faces.rename("Ivan")
+        assertNull(faces.draft?.from)
+        faces.save()
+        advanceUntilIdle()
+        faces.select(face)
+        faces.rename(" igor")
+        faces.save()
+        advanceUntilIdle()
+        assertEquals(listOf(null, igor.place), api.joins)
+    }
+
+    @Test
     fun `offers fit the typed name`() {
         val offers = (1..6).map { Offer("a$it", "p$it", if (it == 6) "Nora" else "Igor", listOf("A$it"), null) }
         assertEquals(emptyList<Offer>(), suggestOffers(offers, " "))
@@ -368,6 +389,8 @@ class FaceTagsControllerTest {
         override suspend fun offers(albumId: String, personId: String?) = offers
         override suspend fun join(albumId: String, personId: String, other: PersonPlace) = error("Not used")
         override suspend fun separate(albumId: String, personId: String) = error("Not used")
+        override suspend fun everybody() = error("Not used")
+        override suspend fun different(albumId: String, personId: String, other: PersonPlace) = error("Not used")
         override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?) = error("Not used")
     }
 }

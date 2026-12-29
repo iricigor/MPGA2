@@ -56,3 +56,9 @@ fun arrangeAlbums(
             .sortedWith(compareBy(names) { it.title }),
     )
 }
+
+/** Whether the period at this [index] is the first one of its year in the list, whichever way that is sorted. */
+fun List<Period<*>>.startsYear(index: Int): Boolean {
+    val year = this[index].key?.take(4)
+    return year != null && year != getOrNull(index - 1)?.key?.take(4)
+}

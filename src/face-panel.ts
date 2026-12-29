@@ -2,7 +2,7 @@ import { el } from "./dom";
 import { areaBetween, moveArea, resizeArea, roundArea, sameArea, shownRectangle } from "./face-areas";
 import type { Corner, FaceArea, Point, Size } from "./face-areas";
 import { samePerson, smallestSide, tidyName } from "./faces";
-import type { FaceOptions, FaceTag, Offer, PersonName, PhotoFaces } from "./faces";
+import type { FaceOptions, FaceTag, Offer, PhotoFaces, Resembled } from "./faces";
 import { isEdited } from "./faces-api";
 import { faceImage, fittingOffers, offerText } from "./faces-view";
 import { field, submitForm } from "./forms";
@@ -18,19 +18,21 @@ export interface OpenFace {
   readonly id: string;
   readonly area: FaceArea;
   /** Whom it resembles. */
-  readonly person?: PersonName;
+  readonly person?: Resembled;
 }
 
 /** What recognition knows about the photos of the viewer. */
 export interface FaceFinder {
   /** Resolves when the faces are known. Those of a photo that was edited since then are read again. */
   load(photo?: Photo): Promise<void>;
+  /** Resolves when `open` also knows people of other albums, after `load`. Missing if they are not compared. */
+  loadOthers?(): Promise<void>;
   /** Reports the tags that a photo has now. */
   tagged(photo: Photo, tags: readonly FaceTag[]): void;
   open(photo: Photo): readonly OpenFace[];
   /** Returns all tags of the photo. */
-  confirm(photoId: string, face: OpenFace, person: PersonName): Promise<readonly FaceTag[]>;
-  reject(photoId: string, face: OpenFace, person: PersonName): Promise<void>;
+  confirm(photoId: string, face: OpenFace, person: Resembled): Promise<readonly FaceTag[]>;
+  reject(photoId: string, face: OpenFace, person: Resembled): Promise<void>;
 }
 
 interface FacePanelOptions {
@@ -232,6 +234,12 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
     requestAnimationFrame(layOut);
   }
 
+  /** Who is connected with the new tag, as long as the suggested name of somebody of another album is not changed. */
+  function suggestedJoin(): Resembled["from"] {
+    const person = draft?.found?.person;
+    return person && samePerson(input.value, person.name) ? person.from : undefined;
+  }
+
   function setArea(area: FaceArea | null): void {
     if (!draft) return;
     draft.area = area;
@@ -382,6 +390,7 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
       : isOriginal ? "Show the edited version to mark faces."
       : draft?.tag?.hidden ? "The face is outside the edited picture. You can change the name or remove the tag."
       : draft?.tag ? draft.area ? "Change the name or the box, or remove the tag." : "Draw a box around the face, or change the name."
+      : suggestedJoin() ? `Adding this name also connects ${draft!.found!.person!.name} with the album “${suggestedJoin()!.albumTitle}”.`
       : draft?.area ? "Who is this? Drag the box or its corners to adjust it."
       : "Draw a box around a face, or enter a name without a box.";
   }
@@ -562,7 +571,7 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
 
   let deciding = false;
   /** Answers a suggestion. */
-  async function decide(face: OpenFace, person: PersonName, isRight: boolean): Promise<void> {
+  async function decide(face: OpenFace, person: Resembled, isRight: boolean): Promise<void> {
     if (!finder || deciding || !photo) return;
     const decided = photo;
     const target = decided.id;
@@ -572,22 +581,25 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
     let result: readonly FaceTag[] | void;
     try {
       result = isRight ? await finder.confirm(target, face, person) : await finder.reject(target, face, person);
-      if (isRight) onChange();
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : "The answer could not be saved.";
       result = await recheck(target);
     }
     deciding = false;
+    // Even without success, because the face can have its name while the albums are not connected.
+    if (isRight) onChange();
     if (result) take(decided, result);
     if (photo?.id !== target) return;
     problem.replaceChildren(failure);
     const row = [...guesses.children].findIndex((item) => item.contains(document.activeElement));
     render();
     if (row >= 0) (guesses.children[Math.min(row, guesses.childElementCount - 1)]?.querySelector("button") ?? overviewHeading).focus();
-    if (!failure) announce(isRight ? `${person.name} added.` : `This is not ${person.name}.`);
+    if (!failure) announce(isRight ? `${person.name} added${person.from ? ` and connected with “${person.from.albumTitle}”` : ""}.` : `This is not ${person.name}.`);
+    findOthers();
   }
 
-  function guessRow(face: OpenFace, person: PersonName): HTMLElement {
+  function guessRow(face: OpenFace, person: Resembled): HTMLElement {
+    const from = person.from ? ` from ${person.from.albumTitle}` : "";
     const answer = (text: string, label: string, run: () => void) => {
       const button = el("button", { type: "button", className: "button", onclick: run }, text);
       button.setAttribute("aria-label", label);
@@ -595,10 +607,10 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
     };
     return el("li", {},
       faceImage(photo, face.area, (picture, link, failed) => void loadMedia(picture, link, "thumbnail", failed)),
-      el("span", { className: "face-guess-name" }, `${person.name}?`),
+      el("span", { className: "face-guess-name" }, `${person.name}?`, ...(from ? [el("span", { className: "muted" }, from)] : [])),
       el("div", { className: "face-guess-answers" },
-        answer("Yes", `Yes, this is ${person.name}`, () => void decide(face, person, true)),
-        answer("No", `No, this is not ${person.name}`, () => void decide(face, person, false)),
+        answer("Yes", `Yes, this is ${person.name}${from}`, () => void decide(face, person, true)),
+        answer("No", `No, this is not ${person.name}${from}`, () => void decide(face, person, false)),
         answer("Change", `Change ${person.name} to another name`, () => { if (mayLeave()) start(face); })));
   }
 
@@ -609,7 +621,8 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
     const name = tidyName(input.value);
     const area = draft.area && roundArea(draft.area);
     const editVersion = photo?.editVersion;
-    const join = offer && { albumId: offer.albumId, personId: offer.personId };
+    const other = offer ?? suggestedJoin();
+    const join = other && { albumId: other.albumId, personId: other.personId };
     const saved = await change((photoId) => {
       if (!name) throw new ValidationError("name", "Enter a name.");
       if (tag) {
@@ -664,7 +677,7 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
       names.replaceChildren(...[...people].map(([id, name]) => el("li", {}, el("button", {
         type: "button", title: `Show the photos of ${name}`, onclick: () => { if (mayLeave()) onOpenPerson(id); },
       }, name))));
-      const key = suggested.map(({ face, person }) => `${face.id} ${person.name}`).join();
+      const key = suggested.map(({ face, person }) => `${face.id} ${person.name} ${person.from?.personId ?? ""}`).join();
       if (guesses.dataset.key !== key) {
         guesses.dataset.key = key;
         guesses.replaceChildren(...suggested.map(({ face, person }) => guessRow(face, person)));
@@ -696,7 +709,14 @@ export function createFacePanel({ options, faces, finder, albumId, mayTag, onOpe
     finder?.load(photo).then(() => {
       if (photo && loaded) finder.tagged(photo, tags);
       render();
+      findOthers();
     }, () => {});
+  }
+
+  /** Only when they are needed, because it takes the faces of other albums. */
+  function findOthers(): void {
+    if (!finder?.loadOthers || !photo || !finder.open(photo).some(({ person }) => !person)) return;
+    void finder.loadOthers().then(render);
   }
 
   render();

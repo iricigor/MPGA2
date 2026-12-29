@@ -21,8 +21,11 @@ const { faceAreas } = require("./edits");
  * tag here is "confirmed", and reads skip tags that are not confirmed or have no person.
  */
 
-/** What the album announces to clients: also that people can be joined across albums, and that Contributors tag in all photos. */
-const faceOptions = { nameLength: 80, connect: true };
+/**
+ * What the album announces to clients: also that people can be joined across albums, that Contributors tag in all
+ * photos, and that devices can ask for the people of all albums to suggest who is the same.
+ */
+const faceOptions = { nameLength: 80, connect: true, compare: true };
 
 /** Enough for a group photo, and it keeps the answer for one photo small. */
 const maxTags = 100;
@@ -136,6 +139,7 @@ const removeRow = (table, row) => table.deleteEntity(partitionKey, row.rowKey, {
 /** People exist only through their tags. The ETag protects a person who is tagged at this moment. */
 async function removeUnused(table, albumId, personIds) {
   if (!personIds.size) return;
+  const forget = (id) => require("./connections").forgetDifferent(table, id);
   const people = await readPeople(table, albumId);
   // Read after the people: whoever adds a tag writes the tag first and the person's row after it.
   const used = new Set((await readTags(table, albumId)).map(({ personId }) => people.resolve(personId)?.id));
@@ -143,7 +147,11 @@ async function removeUnused(table, albumId, personIds) {
     if (!person || used.has(person.id)) continue;
     try {
       await removeRow(table, person);
-      for (const alias of people.aliases(person.id)) await removeRow(table, alias).catch(ignore(404, 412));
+      await forget(person.id);
+      for (const alias of people.aliases(person.id)) {
+        await removeRow(table, alias).catch(ignore(404, 412));
+        await forget(alias.id);
+      }
     } catch (error) { ignore(404, 412)(error); }
   }
 }
@@ -164,7 +172,9 @@ async function finishPerson(table, albumId, personId, deadline) {
   }));
   if (!complete) return false;
   for (const row of [people.all.get(personId), ...people.aliases(personId)]) {
-    if (row) await removeRow(table, row).catch(ignore(404, 412));
+    if (!row) continue;
+    await removeRow(table, row).catch(ignore(404, 412));
+    await require("./connections").forgetDifferent(table, row.id);
   }
   return true;
 }
@@ -231,7 +241,7 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
   }
 
   if (resource === "faces" && recordId) {
-    if (!isUuid(recordId) || (variant && !["merge", "join", "separate", "correct"].includes(variant))) throw new ApiError(400, "Invalid record ID.");
+    if (!isUuid(recordId) || (variant && !["merge", "join", "separate", "different", "correct"].includes(variant))) throw new ApiError(400, "Invalid record ID.");
     if (method === "GET" && !variant) return describePage(recordId);
     /** The list of people changes only together with the album's revision, which keeps names unique. */
     const changePeople = (permitted, change) => retryConflict(async () => {
@@ -294,6 +304,14 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
       await access(albumId, identity, ["Admin", "Contributor"]);
       await links.separate(albumId, recordId);
       return { person: await describePage(recordId), album: await currentAlbum() };
+    }
+
+    if (method === "POST" && variant === "different") {
+      await access(albumId, identity, ["Admin", "Contributor"]);
+      const other = joinInput(await body(request), albumId);
+      if (!other) throw new ApiError(400, "Supply the albumId and personId of a person in another album.");
+      await links.different(albumId, recordId, other);
+      return null;
     }
 
     if (method === "POST" && variant === "correct") {
@@ -476,7 +494,10 @@ async function faceRoute(request, identity, { table, get, access, guard, readyPh
 async function sweepFaces(table, now, attempt) {
   // Tags first: a person is always written before or together with the tag that names them.
   const tags = (await collect(listRows(table, withPrefix("t!")))).filter(({ personId }) => personId);
+  const { readDifferent, sweepDifferent } = require("./connections");
+  const answers = await readDifferent(table);
   const people = peopleIndex(await collect(listRows(table, withPrefix("n!"))));
+  await sweepDifferent(table, answers, people, attempt);
   const used = new Set();
   let failed = false;
   for (const tag of tags) {
@@ -497,6 +518,6 @@ async function sweepFaces(table, now, attempt) {
 
 module.exports = {
   areaInput, areaOf, collect, conflict, describePeople, faceOptions, faceRoute, ignore, isUuid, maxTags, missingPerson, nameInput, nameKey,
-  peopleByPhoto, readPeople, readTags,
+  peopleByPhoto, peopleIndex, readPeople, readTags,
   removeUnused, sweepFaces, visibleTags,
 };

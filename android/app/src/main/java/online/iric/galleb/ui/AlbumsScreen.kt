@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -30,10 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -46,6 +50,9 @@ import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
 import online.iric.galleb.ui.theme.palette
+
+private val TILES = GridCells.Adaptive(150.dp)
+private val TILE_GAP = 16.dp
 
 @Composable
 fun AlbumsScreen(
@@ -86,8 +93,8 @@ fun AlbumsScreen(
             if (gallery.views.showsOnThisDay) gallery.overview.recall(LocalDate.now(), isAsked = true)
             gallery.albums.refresh()
         },
-        columns = if (view == AlbumsView.List) GridCells.Fixed(1) else GridCells.Adaptive(150.dp),
-        columnGap = 16.dp,
+        columns = if (view == AlbumsView.List) GridCells.Fixed(1) else TILES,
+        columnGap = TILE_GAP,
         state = grid,
         isLoaded = albums.data != null,
         bar = { PageBar(header) },
@@ -131,6 +138,7 @@ fun AlbumsScreen(
             }
         },
     ) { width ->
+        val starts = LocalDensity.current.tileStarts(width)
         val open = { album: OwnAlbum -> onOpen(album.album) }
         {
             when (view) {
@@ -140,7 +148,7 @@ fun AlbumsScreen(
                 AlbumsView.Grid -> items(arranged.own, key = { it.album.id }) {
                     AlbumTile(it, gallery.images, albums.attempt, { open(it) }, Modifier.animateItem())
                 }
-                AlbumsView.Timeline -> timeline(arranged.periods, isNarrow = width < 480.dp, gallery.images, albums.attempt, open)
+                AlbumsView.Timeline -> timeline(arranged.periods, starts, isNarrow = width < 480.dp, gallery.images, albums.attempt, open)
             }
             if (arranged.closed.isNotEmpty()) {
                 item(key = "closed", span = { GridItemSpan(maxLineSpan) }) {
@@ -213,25 +221,46 @@ private fun LazyGridState.showMonth(key: String?, periods: List<Period<OwnAlbum>
     if (before.size < periods.size) requestScrollToItem(1 + before.sumOf { 1 + it.items.size })
 }
 
-/** @param isNarrow whether two albums fit next to each other at most. */
+/** How far each column of tiles is from the first one, in pixels, on a page of this [width]. */
+private fun Density.tileStarts(width: Dp): List<Int> {
+    val gap = TILE_GAP.roundToPx()
+    val sizes = with(TILES) { calculateCrossAxisCellSizes(width.roundToPx(), gap) }
+    return sizes.runningFold(0) { start, size -> start + size + gap }.dropLast(1)
+}
+
+/**
+ * A line runs along the albums, except those without a date: they are no point in time.
+ *
+ * @param starts how far each column is from the first one, in pixels.
+ * @param isNarrow whether two albums fit next to each other at most.
+ */
 private fun LazyGridScope.timeline(
     periods: List<Period<OwnAlbum>>,
+    starts: List<Int>,
     isNarrow: Boolean,
     images: ImageLoader,
     attempt: Int,
     onOpen: (OwnAlbum) -> Unit,
 ) {
-    for (period in periods) {
+    periods.forEachIndexed { index, period ->
+        val isDated = period.key != null
         item(key = "month:${period.key}", span = { GridItemSpan(maxLineSpan) }) {
             Heading(
                 LocalResources.current.periodLabel(period.key),
                 17.sp,
-                Modifier.animateItem().padding(top = 16.dp, bottom = 10.dp),
+                Modifier.animateItem().padding(top = 16.dp, bottom = 10.dp).then(
+                    if (isDated) Modifier.timelinePoint(index == 0, periods.startsYear(index), above = 16.dp, below = 10.dp) else Modifier,
+                ),
             )
         }
         val isWide = isNarrow && period.items.size == 1
-        items(period.items, key = { it.album.id }, span = { GridItemSpan(if (isWide) maxLineSpan else 1) }) { album ->
-            AlbumTile(album, images, attempt, { onOpen(album) }, Modifier.animateItem(), isWide)
+        itemsIndexed(
+            period.items,
+            key = { _, album -> album.album.id },
+            span = { _, _ -> GridItemSpan(if (isWide) maxLineSpan else 1) },
+        ) { position, album ->
+            val line = if (isDated) Modifier.timelineLine(starts[position % starts.size]) else Modifier
+            AlbumTile(album, images, attempt, { onOpen(album) }, Modifier.animateItem().then(line), isWide)
         }
     }
 }

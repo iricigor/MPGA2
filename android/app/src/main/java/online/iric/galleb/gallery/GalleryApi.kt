@@ -439,6 +439,17 @@ class GalleryApi(
                 json.decodeFromString<PersonJson>(it).person
             }
 
+        override suspend fun everybody(): Everybody = get(url("people")) { body ->
+            json.decodeFromString<Everybody>(body).also { (humans, different) ->
+                if (humans.any { it.people.isEmpty() } || different.any { it.size != 2 || it.any { index -> index !in humans.indices } }) {
+                    throw GalleryException(Problem.InvalidResponse)
+                }
+            }
+        }
+
+        override suspend fun different(albumId: String, personId: String, other: PersonPlace) =
+            change(url("albums", albumId, "faces", personId, "different"), "POST", jsonBody(other)) { }
+
         override suspend fun correct(albumId: String, personId: String, photoIds: List<String>, to: NewName?): List<Correction> =
             change(url("albums", albumId, "faces", personId, "correct"), "POST", jsonBody(CorrectionInput(photoIds, to))) {
                 json.decodeFromString<CorrectionsJson>(it).items
@@ -505,9 +516,11 @@ class GalleryApi(
         override suspend fun name(albumId: String, name: String, faces: List<FaceKey>): NamingResult =
             decide(faces) { change(url("albums", albumId, "recognition", "names"), "POST", jsonBody(NamesInput(name, it)), read = ::decisions) }
 
-        override suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>): NamingResult = decide(faces) {
-            change(url("albums", albumId, "recognition", "rejections"), "POST", jsonBody(RejectionsInput(personId, it)), read = ::decisions)
-        }
+        override suspend fun reject(albumId: String, personId: String, faces: List<FaceKey>, personAlbumId: String?): NamingResult =
+            decide(faces) {
+                val input = RejectionsInput(personId, it, personAlbumId)
+                change(url("albums", albumId, "recognition", "rejections"), "POST", jsonBody(input), read = ::decisions)
+            }
 
         private suspend fun decide(faces: List<FaceKey>, send: suspend (List<FaceKey>) -> NamingResult): NamingResult =
             faces.chunked(MAX_CHOSEN_FACES).map { send(it) }.reduce { sum, part ->
@@ -821,7 +834,7 @@ private class ScannedJson(val area: FaceArea, val data: String)
 private class NamesInput(val name: String, val faces: List<FaceKey>)
 
 @Serializable
-private class RejectionsInput(val personId: String, val faces: List<FaceKey>)
+private class RejectionsInput(val personId: String, val faces: List<FaceKey>, val albumId: String? = null)
 
 @Serializable
 private class DecisionsJson(val items: List<DecisionJson>, val person: PersonName? = null, val album: AlbumJson) {

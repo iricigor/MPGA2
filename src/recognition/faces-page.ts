@@ -1,14 +1,17 @@
 import { photosText } from "../bulk";
 import { el } from "../dom";
-import type { NewName, Person, PersonName, PhotoFaces } from "../faces";
+import type { Human, NewName, Person, PhotoFaces, Resembled } from "../faces";
 import { faceImage } from "../faces-view";
 import type { Album, Photo } from "../store";
 import type { LoadThumbnail } from "../thumbnails";
+import { mainPerson } from "./across";
+import type { AcrossState } from "./across-state";
 import { groupFaces } from "./match";
 import type { FoundFace } from "./match";
 import { describeNaming, reviewDialog } from "./recognition-dialogs";
 import type { RecognitionState } from "./recognition-state";
 import type { FaceRecognition, NamingResult } from "./recognition";
+import type { SamePersonSection } from "./same-person";
 
 /** How many cards appear at once. A crowd can have hundreds of strangers. */
 const cardsAtOnce = 60;
@@ -18,11 +21,16 @@ const longestStep = 12;
 const size = ({ face: { area } }: FoundFace): number => area ? area.width * area.height : 0;
 const photosOf = (faces: readonly FoundFace[]): number => new Set(faces.map(({ photoId }) => photoId)).size;
 
+export function resembled(human: Human): Resembled {
+  const { id, name, albumId, albumTitle } = mainPerson(human);
+  return { id, name, from: { albumId, personId: id, albumTitle } };
+}
+
 /** Faces that may show the same person, for one card. */
 interface Bundle {
   readonly key: string;
   readonly faces: readonly FoundFace[];
-  readonly person?: PersonName;
+  readonly person?: Resembled;
 }
 
 interface FacesPageOptions {
@@ -33,6 +41,9 @@ interface FacesPageOptions {
   faces: PhotoFaces;
   recognition: FaceRecognition;
   state: RecognitionState;
+  across: AcrossState;
+  /** Missing with a service that does not compare albums. */
+  askSame?: (reload: () => Promise<void>) => SamePersonSection;
   isScanning: () => boolean;
   onScan: () => Promise<void>;
   openDialog: (dialog: HTMLDialogElement) => void;
@@ -41,7 +52,7 @@ interface FacesPageOptions {
 }
 
 /** The Faces page of an album with recognition: named people, suggestions, and similar faces without a name. */
-export function createFacesPage({ album, people, showPeople, faces, recognition, state, isScanning, onScan, openDialog, announce, load }: FacesPageOptions) {
+export function createFacesPage({ album, people, showPeople, faces, recognition, state, across, askSame, isScanning, onScan, openDialog, announce, load }: FacesPageOptions) {
   const photos: ReadonlyMap<string, Photo> = new Map(album.photos.map((photo) => [photo.id, photo]));
   /** Everybody who can open this page may name faces. Older services allow it only in their own photos. */
   const mayTag = (photoId: string) => Boolean(album.faces?.connect || photos.get(photoId)?.canDescribe);
@@ -88,9 +99,11 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     },
     faceImage(photos.get(best.photoId), best.face.area, load),
     el("span", { className: "face-card-name" }, person ? `${person.name}?` : "Add a name"),
+    ...(person?.from ? [el("span", { className: "muted" }, `from ${person.from.albumTitle}`)] : []),
     el("span", { className: "muted" }, total));
     button.dataset.key = key;
-    button.setAttribute("aria-label", person ? `${person.name}? ${total}` : `Add a name to person ${number}, ${total}`);
+    button.setAttribute("aria-label", person ? `${person.name}? ${person.from ? `From ${person.from.albumTitle}, ` : ""}${total}`
+      : `Add a name to person ${number}, ${total}`);
     return el("li", {}, button);
   }
 
@@ -131,18 +144,25 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
   }
 
   function show(): void {
-    const suggestions = state.suggestions();
+    same?.show();
+    const elsewhere = same ? across.compare(album.id).suggestions : new Map<string, Human>();
+    const suggestions = new Map([...state.suggestions()].flatMap(([face, id]) => {
+      const person = state.person(id);
+      return person ? [[face, person] as [string, Resembled]] : [];
+    }));
+    for (const [face, human] of elsewhere) suggestions.set(face, resembled(human));
     const open = (state.photos(album.id) ?? []).flatMap(({ photoId, faces: found }) =>
       photos.has(photoId) ? found.filter(({ area, personId }) => area && !personId).map((face) => ({ photoId, face })) : []);
-    const bySuggestion = new Map<string, FoundFace[]>();
+    const bySuggestion = new Map<string, { person: Resembled; faces: FoundFace[] }>();
     for (const found of open) {
       const person = suggestions.get(found.face.id);
-      if (person && mayTag(found.photoId)) bySuggestion.set(person, [...bySuggestion.get(person) ?? [], found]);
+      if (!person || !mayTag(found.photoId)) continue;
+      const bundle = bySuggestion.get(person.id);
+      if (bundle) bundle.faces.push(found);
+      else bySuggestion.set(person.id, { person, faces: [found] });
     }
-    const guesses = [...bySuggestion].flatMap(([id, found]): Bundle[] => {
-      const person = state.person(id);
-      return person ? [{ key: id, faces: found, person }] : [];
-    }).sort((a, b) => b.faces.length - a.faces.length || a.person!.name.localeCompare(b.person!.name));
+    const guesses = [...bySuggestion].map(([key, bundle]) => ({ key, ...bundle }))
+      .sort((a, b) => b.faces.length - a.faces.length || a.person.name.localeCompare(b.person.name));
     suggested.set(guesses);
     suggested.element.hidden = !guesses.length;
 
@@ -194,7 +214,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     return result;
   }
 
-  function review(found: readonly FoundFace[], person?: PersonName): void {
+  function review(found: readonly FoundFace[], person?: Resembled): void {
     const opener = document.activeElement;
     const keys = (chosen: readonly FoundFace[]) => chosen.map(({ photoId, face }) => ({ photoId, id: face.id }));
     const finish = async (action: () => Promise<NamingResult>, success: (faces: string) => string, apply: (result: NamingResult) => void) => {
@@ -212,7 +232,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
       show();
       announce(describeNaming(result, success), !result.done.length);
       if (result.skipped.length) await refresh();
-      else await showNames();
+      else await Promise.all([showNames(), compareAgain()]);
     };
     const dialog = reviewDialog({
       faces: found, suggested: person, known: known.map(({ name }) => name), nameLength: album.faces!.nameLength, photos, load,
@@ -220,11 +240,18 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
       name: (to, chosen) => finish(() => give(to, keys(chosen)),
         (total) => `${total} tagged as “${to.name}”.`,
         (result) => { if (result.person) state.named(result.done, result.person); }),
-      reject: (chosen) => finish(() => recognition.reject(album.id, person!.id, keys(chosen)),
+      reject: (chosen) => finish(() => recognition.reject(album.id, person!.id, keys(chosen), person!.from?.albumId),
         (total) => `${total} will not be suggested as “${person!.name}” again.`,
         (result) => state.rejected(result.done, person!.id)),
     });
     openDialog(dialog);
+  }
+
+  /** Reads who is in the other albums. Every new name can lead to another question. */
+  async function compareAgain(): Promise<void> {
+    if (!same) return;
+    await across.load(album.id, true);
+    if (!closed) show();
   }
 
   async function showNames(): Promise<void> {
@@ -256,6 +283,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
       problem.hidden = true;
       problem.replaceChildren();
       show();
+      void compareAgain();
     } catch (error) {
       if (closed) return;
       problem.hidden = false;
@@ -268,11 +296,15 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
     await Promise.all([countPending(), showFaces(true), showNames()]);
   }
 
+  const same = askSame?.(async () => {
+    await compareAgain();
+    await showNames();
+  });
   void Promise.all([countPending(), showFaces(true)]);
 
   return {
     albumId: album.id,
-    elements: [bar, problem, named, suggested.element, unnamed.element, once] as readonly Node[],
+    elements: [bar, problem, named, ...(same ? [same.element] : []), suggested.element, unnamed.element, once] as readonly Node[],
     /** Whether the page is still on the screen. */
     get isShown() { return bar.isConnected; },
     refresh,

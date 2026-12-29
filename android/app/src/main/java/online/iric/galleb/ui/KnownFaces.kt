@@ -14,9 +14,11 @@ import online.iric.galleb.gallery.FaceArea
 import online.iric.galleb.gallery.FacePhoto
 import online.iric.galleb.gallery.FaceTag
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.HumanPerson
 import online.iric.galleb.gallery.PersonName
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.recognition.AcrossAlbums
 import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.recognition.FaceRecognition
 import online.iric.galleb.recognition.FoundFace
@@ -33,14 +35,20 @@ import online.iric.galleb.recognition.suggestPeople
  *
  * @property area the place in the photo as it is shown in the version [editVersion].
  * @property person whom it looks like. This is only a guess.
+ * @property from set when [person] belongs to another album. A name then also connects the two.
  */
-data class OpenFace(val key: FaceKey, val area: FaceArea, val editVersion: Int, val person: PersonName?) {
+data class OpenFace(
+    val key: FaceKey, val area: FaceArea, val editVersion: Int, val person: PersonName?, val from: HumanPerson? = null,
+) {
     val photo get() = FacePhoto(key.photoId, area, editVersion)
 }
 
 /** Faces that the user can answer together. */
 class FaceBundle(val faces: List<OpenFace>, val person: PersonName? = null) {
     val key: String = person?.id ?: faces.first().key.id
+
+    /** Set when the [person] belongs to another album. */
+    val from: HumanPerson? = faces.first().from
 
     /** The largest one shows the most. */
     val best: OpenFace = faces.maxBy { it.area.width * it.area.height }
@@ -81,11 +89,26 @@ class KnownFaces(
     /** The IDs of faces that look alike, or null before they were compared for the first time. */
     private var groups by mutableStateOf<List<List<String>>?>(null)
 
+    /** What a comparison with other albums found. */
+    var across by mutableStateOf(AcrossAlbums())
+        internal set
+
     /** Why the faces could not be loaded. */
     var problem by mutableStateOf<Problem?>(null)
         private set
     val isLoaded get() = data != null
     val hasPhotos get() = data?.photos.orEmpty().isNotEmpty()
+    val hasFaces get() = data?.photos.orEmpty().any { it.faces.isNotEmpty() }
+
+    /** Every scanned photo, or null while that is not known. */
+    val photos: List<RecognizedPhoto>? get() = data?.photos
+    val names: List<String> get() = data?.people.orEmpty().map(PersonName::name)
+
+    /** The IDs of the faces that look like somebody of this album. */
+    val suggested: Set<String> get() = guesses.keys
+
+    /** Changes with everything that is known about this album alone. */
+    val ownKey: Any get() = data to guesses
 
     private var reading: Job? = null
     private var guessing: Job? = null
@@ -124,6 +147,11 @@ class KnownFaces(
         }
     }
 
+    /** Waits for a running [load]. */
+    suspend fun settle() {
+        reading?.join()
+    }
+
     /** Loads the faces again, but only if somebody has looked at them. */
     fun refresh() {
         if (isLoaded || reading?.isActive == true) load(isFresh = true)
@@ -135,6 +163,7 @@ class KnownFaces(
         data = null
         guesses = emptyMap()
         groups = null
+        across = AcrossAlbums()
         problem = null
     }
 
@@ -171,12 +200,13 @@ class KnownFaces(
         val known = data ?: return
         val shown = photos.mapTo(mutableSetOf(), Photo::id)
         val faces = known.photos.filter { it.photoId in shown }.flatMap { photo ->
-            photo.faces.filter { it.personId == null && it.area != null && guessFor(it) == null }.map { FoundFace(photo.photoId, it) }
+            photo.faces.filter { it.personId == null && it.area != null && guessFor(it) == null && guessElsewhere(it) == null }
+                .map { FoundFace(photo.photoId, it) }
         }
         groups = withContext(dispatcher) { groupFaces(faces) }.map { group -> group.map { it.face.id } }
     }
 
-    val groupKey: Any get() = data to guesses
+    val groupKey: Any get() = ownKey to across.suggestions
 
     /** The gallery gave these faces a name. */
     fun named(faces: List<FaceKey>, person: PersonName) {
@@ -213,8 +243,10 @@ class KnownFaces(
     }
 
     private fun open(photo: RecognizedPhoto): List<OpenFace> = photo.faces.mapNotNull { face ->
-        if (face.personId != null || face.area == null) null
-        else OpenFace(FaceKey(photo.photoId, face.id), face.area, photo.editVersion, guessFor(face))
+        if (face.personId != null || face.area == null) return@mapNotNull null
+        val own = guessFor(face)
+        val from = if (own == null) guessElsewhere(face) else null
+        OpenFace(FaceKey(photo.photoId, face.id), face.area, photo.editVersion, own ?: from?.let { PersonName(it.id, it.name) }, from)
     }
 
     /** The guesses may be older than the last answer of the user. */
@@ -222,4 +254,8 @@ class KnownFaces(
         val id = guesses[face.id]?.takeIf { it !in face.rejected } ?: return null
         return data?.people?.find { it.id == id }
     }
+
+    /** Somebody of another album whom the face looks like. */
+    private fun guessElsewhere(face: RecognizedFace): HumanPerson? =
+        across.suggestions[face.id]?.takeIf { human -> human.people.none { it.id in face.rejected } }?.main
 }

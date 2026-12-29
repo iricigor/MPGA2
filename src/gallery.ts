@@ -992,7 +992,7 @@ export function startGallery(
 
   const download = createAlbumDownload({ openDialog });
   const recognition = createRecognitionPages({
-    store, isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
+    store, albums: () => memberAlbums(), isAdmin, mayTag: mayEdit, openDialog, load: thumbnails.add,
     announce: (message, isError) => { if (active) announce(message, isError); },
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
     onSwitched(albumId) {

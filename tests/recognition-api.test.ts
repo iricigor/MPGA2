@@ -395,3 +395,28 @@ test("large albums are read in parts that never split a photo", { timeout: 60_00
   const answer = await turn(false);
   assert.equal(answer.jsonBody.album.recognition.on, false);
 });
+
+test("a face remembers that it is not somebody of another album, for those who may see that person", { timeout: 60_000 }, async (t) => {
+  const { table, media, send, turn, scan, read, refs, tag, rows } = await gallery(t);
+  await turn(true);
+  await scan(ada, photo, [{ area: left, data: data(1) }]);
+  await send(ada, "POST", "face-tags", { albumId: "b", recordId: photo, body: { name: "Mia", requestId: crypto.randomUUID() } });
+  await tag(ada, bobs, "Nora");
+  const [{ id: mia }] = (await send(ada, "GET", "faces", { albumId: "b" })).jsonBody.items;
+  const faces = await refs(photo);
+  const reject = (identity: Identity, body: object) => send(identity, "POST", "recognition", { variant: "rejections", body: { faces, ...body } });
+  const refused = await reject(bob, { albumId: "b", personId: mia });
+  assert.equal(refused.status, 403);
+  assert.deepEqual((await reject(bob, { albumId: "nowhere", personId: mia })).jsonBody, refused.jsonBody);
+  assert.equal((await reject(ada, { albumId: "b", personId: crypto.randomUUID() })).status, 404);
+  assert.equal((await reject(ada, { albumId: "b", personId: mia })).status, 201);
+  const rejected = async (identity: Identity) => (await read(identity)).items[0].faces[0].rejected;
+  assert.deepEqual(await rejected(ada), [mia]);
+  assert.deepEqual(await rejected(bob), [], "Bob cannot open the other album");
+  await reject(ada, { albumId: "a", personId: (await read()).people[0].id });
+  assert.equal((await rejected(ada)).length, 2);
+  await send(ada, "DELETE", "faces", { albumId: "b", recordId: mia });
+  assert.equal((await rejected(ada)).length, 1);
+  await sweep(table, media, Date.now());
+  assert.equal((await rows(/^d!a!.*!(?!scan)/)).length, 1);
+});

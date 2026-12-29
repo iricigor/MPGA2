@@ -6,6 +6,8 @@ import { createDemoStore } from "../src/demo-store.ts";
 import { roundArea } from "../src/face-areas.ts";
 import type { FaceArea } from "../src/face-areas.ts";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
+import { compareAlbums } from "../src/recognition/across.ts";
+import { createAcrossState } from "../src/recognition/across-state.ts";
 import { groupFaces, matchTags, suggestPeople } from "../src/recognition/match.ts";
 import { checkAnswer, checkInput, recognitionVersion } from "../src/recognition/models.ts";
 import { faceArea, faceSide, findFaces, readFace, toFaceData } from "../src/recognition/pipeline.ts";
@@ -63,6 +65,21 @@ test("faces are named, suggested and grouped as in the common example", async ()
   assert.deepEqual(groups.map((group) => group.map(({ face }) => face.id)), expected.matching.groups);
 });
 
+test("people of several albums are compared as in the common example", () => {
+  const { photos, across } = read("matching.json");
+  const known = new Map(photos.flatMap(({ faces }: any) => faces.map((face: any) => [face.id, { ...face, data: decodeFaceData(face.data) }])));
+  const { questions, suggestions } = compareAlbums({
+    albumId: across.albumId, names: across.names, everybody: across,
+    photos: new Map(Object.entries(across.photos).map(([albumId, list]: any) =>
+      [albumId, list.map((photo: any) => ({ ...photo, faces: photo.faces.map((face: any) => ({ ...known.get(face.id)!, ...face })) }))])),
+    suggested: new Set(across.suggested),
+    later: new Set(across.later.map((pair: string[]) => pair.toSorted().join(" "))),
+  });
+  const position = (human: any) => across.humans.indexOf(human);
+  assert.deepEqual(questions.map(({ own, other, byName }) => ({ own: position(own), other: position(other), byName })), expected.across.questions);
+  assert.deepEqual(Object.fromEntries([...suggestions].map(([face, human]) => [face, position(human)])), expected.across.suggestions);
+});
+
 /** Face data that is only similar to other data with the same seed. */
 function data(seed: number): Int8Array {
   const numbers = new Int8Array(128);
@@ -90,6 +107,90 @@ function album(...names: string[]) {
     ({ photoId, id: (await recognition.read(id)).photos.find((photo) => photo.photoId === photoId)!.faces[index].id });
   return { store, id, create, recognition, faces, face, photos: store.album(id)!.photos.map((photo) => photo.id) };
 }
+
+/** The first album, of whose two faces one is Anna, and albums with one other person each, who all look like her. */
+async function manyAlbums(...others: string[]) {
+  const data = new Int8Array(128).fill(50);
+  const face = (id: string, personId: string | null, rejected: string[] = []) =>
+    ({ id, area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, score: 1, data, personId, rejected });
+  const photosOf = (albumId: string) => [{ photoId: `photo ${albumId}`, version: recognitionVersion, editVersion: 0,
+    faces: [face(`face ${albumId}`, `person ${albumId}`)] }];
+  const reads: string[] = [];
+  const service = { asked: 0, failing: "", wait: undefined as Promise<void> | undefined };
+  const recognition: any = {
+    async read(albumId: string) {
+      reads.push(albumId);
+      await service.wait;
+      if (albumId === service.failing) throw new Error("Offline");
+      return { photos: photosOf(albumId), people: [{ id: `person ${albumId}`, name: albumId }] };
+    },
+  };
+  const faces: any = {
+    async everybody() {
+      service.asked++;
+      if (service.failing === "everybody") throw new Error("Offline");
+      return { different: [], humans: ["Anna", ...others].map((albumId) => ({
+        albumIds: [albumId], people: [{ albumId, albumTitle: albumId, id: `person ${albumId}`, name: albumId, photoCount: 1, face: null }],
+      })) };
+    },
+  };
+  const usable = new Set(["Anna", ...others]);
+  const state = createRecognitionState(recognition);
+  await state.load("Anna");
+  const across = createAcrossState({ faces, recognition, state, usable: () => [...usable] });
+  const asked = () => across.compare("Anna").questions.map(({ other }) => other.people[0].name).sort();
+  return { across, asked, reads, service, state, usable };
+}
+
+test("faces of other albums are read once, and only where recognition is on and the person may tag", async () => {
+  const { across, asked, reads, service, usable } = await manyAlbums("mum", "Ann", "secret");
+  usable.delete("secret");
+  await Promise.all([across.load("Anna"), across.load("Anna")]);
+  assert.deepEqual(asked(), ["mum"], "one question at a time about the same person");
+  await across.load("Anna");
+  assert.deepEqual([[...reads].sort(), service.asked], [["Ann", "Anna", "mum"], 1]);
+  await across.load("Anna", true);
+  assert.deepEqual([reads.length, service.asked], [3, 2], "a new question about people does not read all faces again");
+
+  usable.delete("mum");
+  assert.deepEqual(asked(), ["Ann"], "an album that turned recognition off is left out at once");
+  usable.delete("Anna");
+  assert.deepEqual(asked(), [], "and so is everything when it is this one");
+});
+
+test("a question for later does not come back until the page is left for good", async () => {
+  const { across, asked } = await manyAlbums("mum");
+  await across.load("Anna");
+  across.postpone(across.compare("Anna").questions[0]);
+  assert.deepEqual(asked(), []);
+  across.forget();
+  await across.load("Anna");
+  assert.deepEqual(asked(), []);
+  across.clear();
+  await across.load("Anna");
+  assert.deepEqual(asked(), ["mum"]);
+});
+
+test("without an answer about other albums there are fewer questions, and answers that are too old do not count", async () => {
+  const { across, asked, service } = await manyAlbums("mum", "Ann");
+  service.failing = "Ann";
+  await across.load("Anna");
+  assert.deepEqual(asked(), ["mum"]);
+  service.failing = "everybody";
+  await across.load("Anna", true);
+  assert.deepEqual(asked(), []);
+
+  service.failing = "";
+  let answer = () => {};
+  service.wait = new Promise((resolve) => { answer = resolve; });
+  across.forget();
+  const late = across.load("Anna");
+  await new Promise((resolve) => setTimeout(resolve));
+  across.forget();
+  answer();
+  await late;
+  assert.deepEqual(asked(), []);
+});
 
 test("the demo keeps the rules of the service: off by default, one scan per photo, and nothing left after turning it off", async () => {
   const { store, id, create, recognition, faces, face, photos: [a, b] } = album("a.png", "b.png");
