@@ -27,16 +27,16 @@ const nav = (page: Page, name: string) => page.getByRole("navigation", { name: "
 const heading = (page: Page) => page.locator(".gallery-content h1");
 
 /** A signed-in reader, unless the albums service answers otherwise. */
-async function signIn(page: Page, albums: { status?: number; json: object }) {
+async function signIn(page: Page, albums: { status?: number; json: object }, profile: { firstName?: string; lastName?: string } = {}) {
   await page.route("**/api/albums", (route) => route.fulfill(albums));
   await page.goto(`${origin}privacy.html`);
-  await page.evaluate(async () => {
+  await page.evaluate(async (profile) => {
     document.body.innerHTML = '<div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div>';
     const load = (path: string) => import(path);
     const [{ startGallery }, { createApiStore }] = await Promise.all([load("/src/gallery.ts"), load("/src/gallery-api.ts")]);
-    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" };
+    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader", ...profile };
     startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => "token"));
-  });
+  }, profile);
 }
 
 async function demo(page: Page) {
@@ -69,10 +69,8 @@ for (const width of [360, 1280]) {
     await expect(page.locator("html")).toHaveAttribute("data-accent", "teal");
     await page.getByRole("radio", { name: "yyyy-mm-dd" }).check({ force: true });
     await expect(page.getByText(/^Today is \d{4}-\d\d-\d\d\./)).toBeVisible();
-    await page.getByRole("radio", { name: "Hello" }).check({ force: true });
     await page.getByRole("button", { name: "Return to gallery" }).click();
     await expect(heading(page)).toHaveText("All albums");
-    await expect(page.locator(".greeting")).toHaveText("Hello");
     await expect(page.getByRole("button", { name: "Create album" })).toHaveCSS("background-color", "rgb(111, 207, 200)");
 
     const background = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
@@ -83,12 +81,36 @@ for (const width of [360, 1280]) {
     await open("Settings");
     await expect(page.getByRole("radio", { name: "Teal" })).toBeChecked();
     await expect(page.getByRole("radio", { name: "yyyy-mm-dd" })).toBeChecked();
-    await page.getByRole("radio", { name: "Off" }).check({ force: true });
     await page.goBack();
     await expect(heading(page)).toHaveText("All albums");
-    await expect(page.locator(".greeting")).toHaveCount(0);
   });
 }
+
+test("the greeting is no setting, has the first name and stays during a visit", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("galleb.greeting", "off"));
+  await signIn(page, { json: members }, { firstName: "Igor", lastName: "Iric" });
+  const greeting = page.locator(".greeting");
+  await expect(greeting).toHaveText(/^(Hello|Welcome back|Good morning) Igor!$/);
+  const text = await greeting.textContent();
+  // A new pick would now give another greeting.
+  await page.evaluate((next) => { Math.random = () => next; }, text!.startsWith("Hello") ? 0.5 : 0);
+  await nav(page, "Settings").click();
+  await expect(page.getByRole("heading", { name: "Dates", exact: true })).toBeVisible();
+  await expect(page.locator(".gallery-content").getByText(/greeting/i)).toHaveCount(0);
+  await page.goBack();
+  await expect(greeting).toHaveText(text!);
+});
+
+test("a greeting without a first name has no email, and a very long name fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await signIn(page, { json: members });
+  const greeting = page.locator(".greeting");
+  await expect(greeting).toHaveText(/^(Hello|Welcome back|Good morning)!$/);
+  await signIn(page, { json: members }, { firstName: "Wolfeschlegelsteinhausen".repeat(5), lastName: "Iric" });
+  await expect(greeting).toContainText("Wolfeschlegelsteinhausen");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect((await greeting.boundingBox())!.height).toBeLessThan(80);
+});
 
 test("every accent gives its own readable palette in both themes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });

@@ -2,7 +2,6 @@ import type { BuildIdentity } from "./build-identity";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { segmented } from "./forms";
-import { greetingChoice } from "./greetings";
 import { onThisDaySettings } from "./on-this-day";
 import { dateFormat, formatDate, formatMoment, localDay } from "./photo-dates";
 import { preference } from "./preferences";
@@ -46,13 +45,6 @@ function dateSettings(): HTMLElement {
     example);
 }
 
-const greetingSettings = () => el("section", { className: "account-section" },
-  el("h3", {}, "Greeting"),
-  segmented("Greeting", [["varied", "Surprise me"], ["hello", "Hello"], ["welcome-back", "Welcome back"], ["off", "Off"]], greetingChoice.value,
-    (next) => { greetingChoice.value = next; }),
-  el("p", { className: "muted" },
-    "Shown above your albums. A surprise is chosen once per visit, and says good morning only in the morning."));
-
 const buildNames = { production: "Production", preview: "Preview", development: "Local development" };
 
 export function versionDetails(build: BuildIdentity): HTMLElement {
@@ -91,7 +83,7 @@ export function settingsView({ appearance, hasOverview, onStorage }: {
     group("Appearance",
       ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
       accentSettings()),
-    group("Dates and greeting", dateSettings(), greetingSettings()),
+    group("Dates", dateSettings()),
     group("Photos", ...(hasOverview ? [onThisDaySettings()] : []), uploaderSettings()),
     ...(onStorage ? [group("Storage", storageSettings(), el("section", { className: "account-section" },
       el("p", {}, "See how much space each album uses."),

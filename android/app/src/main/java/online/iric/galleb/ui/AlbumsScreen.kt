@@ -100,7 +100,7 @@ fun AlbumsScreen(
         bar = { PageBar(header) },
         top = {
             DemoNotice(header)
-            gallery.greeting.text(views.greeting)?.let { MutedText(stringResource(it), Modifier.padding(top = 8.dp)) }
+            GreetingText(gallery.greeting.at(), header.account.firstName, Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 PageTitle(stringResource(R.string.albums_title), Modifier.weight(1f))
                 if (canCreate && albums.data?.isNotEmpty() == true) {

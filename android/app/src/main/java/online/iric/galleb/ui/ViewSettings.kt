@@ -41,8 +41,6 @@ class ViewSettings(context: Context) {
     var showsMap by Choice(preferences, "map", listOf(false, true), false)
     var showsOnThisDay by Choice(preferences, "on-this-day", listOf(false, true), true)
 
-    var greeting by Choice(preferences, "greeting", GreetingChoice.entries, GreetingChoice.Varied)
-
     private var savedDateStyle by Choice(preferences, "date-style", DateStyle.entries, DateStyle.European)
     var dates: DateStyle
         get() = savedDateStyle

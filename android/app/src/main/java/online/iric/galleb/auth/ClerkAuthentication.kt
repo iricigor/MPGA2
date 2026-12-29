@@ -88,6 +88,7 @@ class ClerkAuthentication(context: Context, publishableKey: String, scope: Corou
             email = user.primaryEmailAddress?.emailAddress.orEmpty(),
             imageUrl = user.imageUrl,
             linkedProviders = user.externalAccounts.orEmpty().map { it.provider },
+            firstName = firstNameOf(user.firstName, user.lastName),
         )
     }
 

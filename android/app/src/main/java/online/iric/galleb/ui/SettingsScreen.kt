@@ -67,17 +67,6 @@ fun SettingsScreen(gallery: GalleryViewModel, header: Header, onStorage: () -> U
                 ) { views.dates = it }
                 MutedText(stringResource(R.string.dates_note))
             }
-            Group(R.string.settings_greeting) {
-                Choices(
-                    listOf(
-                        GreetingChoice.Varied to R.string.greeting_varied,
-                        GreetingChoice.Hello to R.string.greeting_hello,
-                        GreetingChoice.WelcomeBack to R.string.greeting_welcome_back,
-                        GreetingChoice.Off to R.string.greeting_off,
-                    ),
-                    views.greeting,
-                ) { views.greeting = it }
-            }
             OnThisDaySetting(gallery)
             UploaderSettings(views)
             if (storage.allowed) {

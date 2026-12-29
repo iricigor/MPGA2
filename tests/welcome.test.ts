@@ -147,6 +147,8 @@ for (const provider of ["google", "microsoft"]) {
       assert.equal(page.signOuts(), 0);
       assert.deepEqual({ ...page.galleryIdentity() }, {
         name: "Alex Example",
+        firstName: "Alex",
+        lastName: "Example",
         email: "alex@example.com",
         role: "Reader",
         imageUrl: "",

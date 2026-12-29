@@ -339,7 +339,7 @@ The page also opens while the gallery service cannot be reached.
 | Group | Choices |
 |---|---|
 | Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet |
-| Dates and greeting | Date format; greeting |
+| Dates | Date format |
 | Photos | On this day; who uploaded a photo |
 | Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
 | About Galleb | The version of the website that is running |
@@ -364,11 +364,13 @@ options, and permission to load the map.
 - **Date format** offers **dd.mm.yyyy** (the default, such as 28.12.2026), **yyyy-mm-dd** and
   **Browser language**. It changes only how full dates are shown, never what is stored. Dates
   known only by month or year keep that precision, such as "December 2026".
-- **Greeting** is the short line above the **All albums** heading. **Surprise me** (the default)
-  picks "Hello" or "Welcome back" at random, and from 5:00 to 12:00 local time also "Good
-  morning". It is picked once per visit and stays while you move around the gallery. A new one is
-  picked when you reload the page, change the choice, or the morning ends while "Good morning" is
-  shown. You can also always have **Hello** or **Welcome back**, or turn it **Off**.
+
+The greeting above the **All albums** heading is not a setting. Galleb picks "Hello" or "Welcome
+back" at random, and from 5:00 to 12:00 local time also "Good morning", and adds the first name
+from your profile, such as "Hello Igor!". Without a first name it is just "Hello!"; your email
+address is never used instead. It is picked once per visit and stays while you move around the
+gallery. A new one is picked when you reload the page, or when the morning ends while "Good
+morning" is shown. A greeting chosen in Settings before, also **Off**, no longer has any effect.
 
 #### Running version
 
