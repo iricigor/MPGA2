@@ -1,3 +1,5 @@
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/playfair-display";
 import "./gallery.css";
 import "./faces.css";
 import "./photo-editor.css";
