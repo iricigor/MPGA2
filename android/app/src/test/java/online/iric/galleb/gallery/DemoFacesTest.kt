@@ -243,7 +243,7 @@ class DemoFacesTest {
     private suspend fun album(title: String) = demo.createAlbum(AlbumInput(title, "", "", "")).id
 
     private suspend fun photos(count: Int, album: String = this.album) =
-        List(count) { demo.addPhoto(album, "batch", it, UploadFile("$it.jpg", byteArrayOf(it.toByte()))) {}.id }
+        List(count) { demo.addPhoto(album, "batch", it, UploadFile("$it.jpg", byteArrayOf(it.toByte()))) {} }
 
     private suspend fun tag(photo: String, name: String, area: FaceArea? = null, album: String = this.album) =
         faces.addTag(album, photo, name, area, "request ${++requests}").tags

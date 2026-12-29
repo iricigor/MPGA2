@@ -176,19 +176,19 @@ class GalleryApi(
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
-    ): Photo = upload(albumId, batch, index, file.name, file.body(progress), file.modified)
+    ): String = upload(albumId, batch, index, file.name, file.body(progress), file.modified)
 
     override fun photoReader(): PhotoReader = PhotoDownloads(PhotoLinks(::photoLink), photoHttp)
 
     suspend fun upload(
         albumId: String, batch: String, index: Int, name: String, body: RequestBody, modified: String = "",
-    ): Photo {
+    ): String {
         val target = url("albums", albumId, "photos").newBuilder()
             .addQueryParameter("batch", batch).addQueryParameter("index", index.toString())
         if (modified.isNotEmpty()) target.addQueryParameter("modified", modified)
         val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         return change(target.build(), "POST", body, photoName = encodedName, upload = true) {
-            json.decodeFromString<PhotoJson>(it).toPhoto()
+            json.decodeFromString<UploadedJson>(it).id
         }
     }
 
@@ -703,6 +703,10 @@ private class ChoicesJson(
 ) {
     fun toStep() = ChoicesStep(SearchChoices(tags, cameras, uploaders, people), cursor?.ifEmpty { null })
 }
+
+/** The answer to an upload has nothing but the id of the new photo. */
+@Serializable
+private class UploadedJson(val id: String)
 
 @Serializable
 private class DescribedJson(val photo: PhotoJson)

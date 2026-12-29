@@ -36,7 +36,7 @@ internal class TestAlbum(private vararg val pictures: List<Int>, isOn: Boolean =
     val recognition get() = demo.recognition
     val id = runBlocking { add("First") }
     val photos = runBlocking {
-        pictures.mapIndexed { index, seeds -> demo.addPhoto(id, "batch", index, UploadFile("$index.jpg", seeds.toPicture())) {}.id }
+        pictures.mapIndexed { index, seeds -> demo.addPhoto(id, "batch", index, UploadFile("$index.jpg", seeds.toPicture())) {} }
     }
 
     init {

@@ -375,7 +375,7 @@ class DemoGallery(
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
-    ): Photo {
+    ): String {
         find(albumId)
         val used = albums.flatMap { album -> album.photos + album.bin.map { it.stored } }
             .sumOf { it.usedBytes + (it.edited?.bytes?.size ?: 0) }
@@ -399,7 +399,7 @@ class DemoGallery(
         change(albumId) { it.copy(photos = it.photos + stored) }
         log.addUpload(albumId, batch, photo.id)
         progress(100)
-        return stored.photo
+        return photo.id
     }
 
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {

@@ -34,9 +34,13 @@ import online.iric.galleb.gallery.Role
 private val REFRESH_AFTER = 5.seconds
 private val RETRY_AFTER = 30.seconds
 
-/** What photo search does in this album, and where an Admin turns it on and off. */
+/**
+ * What photo search does in this album, and where an Admin turns it on and off.
+ *
+ * @param onSwitched called after the album was changed.
+ */
 @Composable
-internal fun PhotoSearchFacts(model: AlbumViewModel, album: Album, details: AlbumDetails) {
+internal fun PhotoSearchFacts(model: AlbumViewModel, album: Album, details: AlbumDetails, onSwitched: () -> Unit) {
     val rules = details.photoSearch ?: return
     val isAdmin = details.role == Role.Admin
     if (!rules.on && !isAdmin) return
@@ -62,8 +66,8 @@ internal fun PhotoSearchFacts(model: AlbumViewModel, album: Album, details: Albu
         )
     }
     when (switchesOn) {
-        true -> TurnOnPhotoSearch(model, album, onClose = { switchesOn = null })
-        false -> TurnOffPhotoSearch(model, album, onClose = { switchesOn = null })
+        true -> TurnOnPhotoSearch(model, album, onClose = { switchesOn = null }, onSwitched)
+        false -> TurnOffPhotoSearch(model, album, onClose = { switchesOn = null }, onSwitched)
         null -> Unit
     }
 }
@@ -118,13 +122,13 @@ private fun PhotoSearchProgress.text(): String {
 
 /** Explains photo search before an Admin turns it on for the album. */
 @Composable
-private fun TurnOnPhotoSearch(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
+private fun TurnOnPhotoSearch(model: AlbumViewModel, album: Album, onClose: () -> Unit, onSwitched: () -> Unit) {
     val resources = LocalResources.current
     SwitchDialog(
         stringResource(R.string.photo_search_turn_on_question, album.title),
         model, R.string.recognition_confirm_on, onClose,
         onConfirm = {
-            model.mutations.run(onClose, message = resources.getString(R.string.photo_search_is_on)) {
+            model.mutations.run({ onClose(); onSwitched() }, message = resources.getString(R.string.photo_search_is_on)) {
                 model.switchPhotoSearch(true)
                 false
             }
@@ -139,14 +143,14 @@ private fun TurnOnPhotoSearch(model: AlbumViewModel, album: Album, onClose: () -
 }
 
 @Composable
-private fun TurnOffPhotoSearch(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
+private fun TurnOffPhotoSearch(model: AlbumViewModel, album: Album, onClose: () -> Unit, onSwitched: () -> Unit) {
     val resources = LocalResources.current
     SwitchDialog(
         stringResource(R.string.photo_search_turn_off_question),
         model, R.string.recognition_confirm_off, onClose,
         onConfirm = {
             model.mutations.run(
-                onClose,
+                { onClose(); onSwitched() },
                 message = resources.getString(R.string.photo_search_is_off),
                 pendingMessage = resources.getString(R.string.photo_search_is_off_pending),
             ) { model.switchPhotoSearch(false).cleanupPending }

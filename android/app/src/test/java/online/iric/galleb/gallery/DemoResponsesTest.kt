@@ -14,7 +14,7 @@ class DemoResponsesTest {
     }
     private val nora = Uploader("nora", "Nora Sample")
     private val album = runBlocking { demo.createAlbum(AlbumInput("Split", "", "", "")).id }
-    private val photo = runBlocking { demo.addPhoto(album, "batch", 0, UploadFile("p.jpg", ByteArray(3))) {}.id }
+    private val photo = runBlocking { demo.addPhoto(album, "batch", 0, UploadFile("p.jpg", ByteArray(3))) {} }
 
     @Test
     fun `keeps one reaction of each person`() = runBlocking {

@@ -110,6 +110,12 @@ class GalleryViewModel(
         all.map { if (it.id == seen.id) it.copy(details = it.details?.copy(newActivity = seen.details?.newActivity == true)) else it }
     }
 
+    /** The list of albums tells whether there is anything to guess, and the guesses from before may miss an album or have one too many. */
+    fun onPhotoSearchSwitched() {
+        guesses.expectChanges()
+        albums.reload()
+    }
+
     /** Loads the album again if it is on the screen, and the list of albums. */
     suspend fun onPhotosChanged(albumId: String) {
         overview.onChanged()

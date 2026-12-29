@@ -160,10 +160,26 @@ class PhotoGuessesTest {
         guesses.waiting = 0
         waitFor(hasText("All photos are processed (30)."))
 
+        // Search knows about the change at once, without a visit to the list of albums.
+        openSearchFromMenu()
+        search("IMG_2", isOpen = true)
+        waitFor(hasText(SHOW))
+        goBack()
+        openDetails()
+
         compose.onNodeWithText("Turn off photo search").performScrollTo().performClick()
         waitFor(hasText("Turn off photo search?"))
         inDialog(hasText("Turn off and delete")).performClick()
         waitFor(hasText("Turn on photo search"))
+        openSearchFromMenu()
+        search("IMG_2", isOpen = true)
+        waitFor(hasText("11 photos from 1 album"))
+        compose.waitUntilDoesNotExist(hasText(SHOW), TIMEOUT)
+    }
+
+    private fun openSearchFromMenu() {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.menuItem("Search").performClick()
     }
 
     private fun openDetails() {

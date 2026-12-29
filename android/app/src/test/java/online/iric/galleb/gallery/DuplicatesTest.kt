@@ -52,7 +52,7 @@ class DuplicatesTest {
     private fun source(name: String, content: Int) = UploadSource(name) { UploadFile(name, byteArrayOf(content.toByte())) }
 
     private suspend fun add(album: Album, name: String, content: Int) =
-        demo.addPhoto(album.id, "batch", 0, UploadFile(name, byteArrayOf(content.toByte()))) {}
+        demo.photo(album.id, demo.addPhoto(album.id, "batch", 0, UploadFile(name, byteArrayOf(content.toByte()))) {})
 
     private suspend fun UploadCheck.await(done: (UploadCheckState) -> Boolean): UploadCheckState =
         state.first { done(it) }
