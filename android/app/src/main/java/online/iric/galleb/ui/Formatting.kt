@@ -13,6 +13,7 @@ import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.Role
 
@@ -47,13 +48,22 @@ fun photoCount(count: Int): String =
     if (count == 0) stringResource(R.string.cover_empty) else pluralStringResource(R.plurals.photos, count, count)
 
 @Composable
-fun Role.label(): String = stringResource(
+fun Role.label(): String = label(LocalResources.current)
+
+fun Role.label(resources: Resources): String = resources.getString(
     when (this) {
         Role.Admin -> R.string.role_admin
         Role.Contributor -> R.string.role_contributor
         Role.Reader -> R.string.role_reader
     },
 )
+
+/** What giving access to a person did. */
+fun Member.addedText(resources: Resources): String = when (previousRole) {
+    null -> resources.getString(R.string.member_added, name)
+    role -> resources.getString(R.string.member_renamed, name)
+    else -> resources.getString(R.string.member_role_changed, name, role.label(resources), previousRole.label(resources))
+}
 
 @Composable
 fun Account.displayName(): String = name.ifEmpty { email.ifEmpty { stringResource(R.string.current_user) } }

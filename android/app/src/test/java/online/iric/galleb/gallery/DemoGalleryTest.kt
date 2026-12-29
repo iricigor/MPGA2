@@ -57,15 +57,32 @@ class DemoGalleryTest {
             MemberInput("New", "", Role.Reader),
             MemberInput("New", "new@example", Role.Reader),
         )) assertEquals(400, failure { demo.addMember(album, invalid) }.status)
-        for (known in listOf("EVA@example.com", "Demo.Admin@example.com")) {
-            assertEquals(ALREADY_MEMBER, failure { demo.addMember(album, MemberInput("New", known, Role.Admin)) }.code)
-        }
+        assertEquals(400, failure { demo.addMember(album, MemberInput("New", "Demo.Admin@example.com", Role.Reader)) }.status)
         assertEquals(Role.Contributor, demo.members(album).first { it.id == eva.id }.role)
         assertEquals(400, failure { demo.setRole(album, self, Role.Reader) }.status)
         assertEquals(400, failure { demo.removeMember(album, self) }.status)
 
         demo.removeMember(album, eva)
         assertEquals(listOf(self), demo.members(album))
+    }
+
+    @Test
+    fun `gives somebody who is already a member the newest role`() = runBlocking {
+        val album = demo.createAlbum(input()).id
+        val eva = demo.addMember(album, MemberInput("Eva", "eva@example.com", Role.Admin))
+        assertEquals(null, eva.previousRole)
+
+        val changed = demo.addMember(album, MemberInput(" ", "EVA@example.com", Role.Reader))
+        assertEquals(eva.copy(role = Role.Reader, previousRole = Role.Admin), changed)
+        assertEquals(eva.copy(role = Role.Reader), demo.members(album).single { !it.isSelf })
+        val latest = demo.activity(album).entries.first()
+        assertEquals(ActivityType.MemberRole, latest.type)
+        assertEquals(Role.Admin to Role.Reader, latest.previousRole to latest.role)
+
+        assertEquals(ALREADY_MEMBER, failure { demo.addMember(album, MemberInput("", "eva@example.com", Role.Reader)) }.code)
+        val renamed = demo.addMember(album, MemberInput("Eva M.", "eva@example.com", Role.Reader))
+        assertEquals("Eva M." to Role.Reader, renamed.name to renamed.previousRole)
+        assertEquals("a new name is not a new role", 1, demo.activity(album).entries.count { it.type == ActivityType.MemberRole })
     }
 
     @Test
