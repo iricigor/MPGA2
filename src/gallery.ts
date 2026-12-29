@@ -25,6 +25,7 @@ import type { Child } from "./dom";
 import { createDropUpload } from "./drop-upload";
 import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
+import { createEmptyAlbumCover } from "./empty-album-cover";
 import { createFeaturedAlbum } from "./featured-album";
 import { createFacePanel } from "./face-panel";
 import { correctionLimit, personGone, samePerson } from "./faces";
@@ -167,6 +168,7 @@ export function startGallery(
     throw new Error("API health indicator is missing.");
   }
   const store: GalleryStore = galleryStore ?? createDemoStore(signedInUser);
+  const emptyAlbumCover = createEmptyAlbumCover();
   const photoUrls = new Set<string>();
   const edits = createEditDialogs({
     store, photoUrls, openDialog,
@@ -899,19 +901,25 @@ export function startGallery(
 
   function albumCover(album: Album, load: LoadThumbnail = thumbnails.add): HTMLElement {
     const missing = (text: string) => el("span", { className: "album-cover" }, text);
+    if ((album.photoCount ?? album.photos.length) === 0) {
+      return emptyAlbumCover(album.id, store.albums().filter((album) => (album.photoCount ?? album.photos.length) === 0));
+    }
     if (album.cover) {
       const image = el("img", { className: "album-cover", alt: "" });
+      const cover = el("span", { className: "album-cover-media" }, image);
       frameCover(image, album.coverFraming);
       load(image, album.cover, () => image.replaceWith(missing("Cover unavailable")));
-      return image;
+      return cover;
     }
     const url = coverPhoto(album)?.url;
     if (url) {
       const image = el("img", { className: "album-cover", src: url, alt: "" });
+      const cover = el("span", { className: "album-cover-media" }, image);
+      image.onerror = () => image.replaceWith(missing("Cover unavailable"));
       frameCover(image, album.coverFraming);
-      return image;
+      return cover;
     }
-    return missing((album.photoCount ?? album.photos.length) > 0 ? "Cover unavailable" : "No photos");
+    return missing("Cover unavailable");
   }
 
   function sidebarCover(album: Album): HTMLElement {

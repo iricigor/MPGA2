@@ -136,6 +136,13 @@ not edit your account or change any role.
   circle at each month and larger numbers where a new year starts. Albums without a date
   follow after the line. Sorting applies to all views. Albums that others have not shared
   with you are listed below by title only and are not part of these numbers.
+  Empty covers show one of six decorative outline icons (frames, album book, landscape,
+  camera, filmstrip or people), with **No photos** only in the metadata. Icons cycle in
+  that order; assignments are saved in this browser and survive sorting, filtering,
+  reloads and adding/removing photos, including when featured. Clearing browser storage
+  resets them; with storage blocked they last for the current gallery session.
+  They do not describe the album's contents. A nonempty album whose cover cannot load
+  says **Cover unavailable** instead.
 - **Search** looks for photos in all your albums, or in one. It opens from the sidebar, the
   album list, and **Search this album** in an album. Every word you type must be in the
   album title or in the photo's file name, caption, tags or camera model. Letter case and
