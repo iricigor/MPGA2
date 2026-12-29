@@ -89,9 +89,12 @@ class FilterNames(
     fun personName(id: String, query: SearchQuery): String =
         person(id)?.let { personName(it, query) } ?: resources.getString(R.string.filter_person_missing)
 
-    /** Names belong to one album, so those from several albums say which. */
+    /** Connected people use the chosen album's name, and otherwise the page's name. */
     fun personName(person: AlbumPerson, query: SearchQuery): String {
-        if (query.albumId.isNotEmpty()) return person.name
+        if (query.albumId.isNotEmpty()) {
+            return person.people.firstOrNull { it.albumId == query.albumId }?.name ?: person.name
+        }
+        if (person.people.map { it.albumId }.distinct().size > 1) return person.name
         val album = albums.find { it.album.id == person.albumId }?.album?.title ?: resources.getString(R.string.filter_album_missing)
         return resources.getString(R.string.filter_person_in_album, person.name, album)
     }
@@ -158,11 +161,14 @@ fun FilterPanel(
                 field,
             ) { chosen -> search.change { it.copy(uploaderId = chosen) } }
             if (canFindPeople) {
+                val selectedPerson = choices.people.firstOrNull { person ->
+                    person.id == query.personId || person.groupId == query.personId || person.people.any { it.id == query.personId }
+                }?.id ?: search.person(query.personId)?.id ?: query.personId
                 Choice(
                     stringResource(R.string.filter_person),
                     stringResource(R.string.filter_person_any),
                     choices.people.map { Option(it.id, names.personName(it, query)) }.sortedWith(compareBy(Collator.getInstance()) { it.label }),
-                    Option(query.personId, names.personName(query.personId, query)),
+                    Option(selectedPerson, names.personName(query.personId, query)),
                     field,
                 ) { chosen -> search.change { it.copy(personId = chosen) } }
             }

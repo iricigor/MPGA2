@@ -221,6 +221,62 @@ test("a search finds the people of each album separately, also after a merge and
   assert.deepEqual((await step(ada, { choices: "1", album: "sea" })).people, []);
 });
 
+test("a connected person is one search choice and finds photos in every album the viewer can open", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, addPerson, names, step } = await gallery(t);
+  await addAlbum("sea", { date: "2024-07-01" }, ada, bob);
+  await addAlbum("city", { date: "2025-02-01" }, ada);
+  await addAlbum("other", { date: "2025-03-01" }, ada);
+  await addPhoto("sea", id(1), { name: "one.jpg" });
+  await addPhoto("sea", id(2), { name: "two.jpg" });
+  await addPhoto("city", id(1), { name: "three.jpg" });
+  await addPhoto("other", id(1), { name: "someone-else.jpg" });
+  await addPerson("sea", "nora-sea", "Nora", id(1), id(2));
+  await addPerson("city", "nora-city", "Mum", id(1));
+  await addPerson("other", "another-nora", "Nora", id(1));
+  const sharedId = "11111111-1111-4111-8111-111111111111";
+  for (const [albumId, personId] of [["sea", "nora-sea"], ["city", "nora-city"]]) {
+    await table.updateEntity({ partitionKey, rowKey: `n!${albumId}!${personId}`, sharedId }, "Merge");
+  }
+
+  const choices = (await step(ada, { choices: "1" })).people;
+  assert.equal(choices.length, 2, "the connected human and the unrelated namesake stay separate");
+  const nora = choices.find(({ id }: { id: string }) => id === sharedId);
+  assert.deepEqual(nora, {
+    id: sharedId, name: "Nora", albumId: "sea",
+    people: [
+      { id: "nora-sea", name: "Nora", albumId: "sea", photoCount: 2 },
+      { id: "nora-city", name: "Mum", albumId: "city", photoCount: 1 },
+    ],
+  });
+  assert.deepEqual(await names(ada, { person: "nora-sea" }), ["one.jpg", "two.jpg", "three.jpg"]);
+  assert.deepEqual(await names(ada, { person: "nora-city" }), ["one.jpg", "two.jpg", "three.jpg"]);
+  assert.deepEqual(await names(ada, { person: sharedId }), ["one.jpg", "two.jpg", "three.jpg"]);
+  assert.deepEqual(await names(ada, { person: "nora-sea", album: "city" }), ["three.jpg"]);
+  assert.deepEqual((await step(ada, { choices: "1", album: "city" })).people, [{
+    id: "nora-city", name: "Mum", albumId: "city", groupId: sharedId,
+    people: [
+      { id: "nora-sea", name: "Nora", albumId: "sea", photoCount: 0 },
+      { id: "nora-city", name: "Mum", albumId: "city", photoCount: 1 },
+    ],
+  }]);
+
+  // Bob can open only one part of the connection, so it looks exactly like an ordinary person.
+  assert.deepEqual((await step(bob, { choices: "1" })).people,
+    [{ id: "nora-sea", name: "Nora", albumId: "sea" }]);
+  assert.deepEqual(await names(bob, { person: "nora-sea" }), ["one.jpg", "two.jpg"]);
+  for (const hidden of [sharedId, "nora-city"]) assert.deepEqual(await names(bob, { person: hidden }), []);
+
+  // Separating the people makes them independent search choices and filters again.
+  await table.updateEntity({
+    partitionKey, rowKey: "n!city!nora-city", kind: "person", albumId: "city", id: "nora-city",
+    name: "Mum", createdAt: "2026-05-01T12:00:00Z",
+  }, "Replace");
+  assert.deepEqual((await step(ada, { choices: "1" })).people.map(({ id }: { id: string }) => id),
+    ["nora-sea", "nora-city", "another-nora"]);
+  assert.deepEqual(await names(ada, { person: "nora-sea" }), ["one.jpg", "two.jpg"]);
+  assert.deepEqual(await names(ada, { person: "nora-city" }), ["three.jpg"]);
+});
+
 test("only photos that are on show are found", { timeout: 60_000 }, async (t) => {
   const { table, addAlbum, addPhoto, names, step } = await gallery(t);
   await addAlbum("a", { photoCount: 1 }, ada);

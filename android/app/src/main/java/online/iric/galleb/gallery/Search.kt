@@ -61,9 +61,12 @@ data class SearchQuery(
     }
 }
 
+/** A person in a searchable photo, with the stable ID of a connected group when there is one. */
+data class SearchablePerson(val id: String, val name: String, val searchId: String)
+
 /** A photo with everything that a search looks at. */
 class SearchablePhoto(
-    val photo: Photo, val camera: String = "", val hasLocation: Boolean = false, val people: List<PersonName> = emptyList(),
+    val photo: Photo, val camera: String = "", val hasLocation: Boolean = false, val people: List<SearchablePerson> = emptyList(),
 )
 
 /**
@@ -98,7 +101,7 @@ enum class SearchFilter(
     Person(
         { it.personId.isNotEmpty() },
         { it.copy(personId = "") },
-        { query, _ -> { found -> found.people.any { it.id == query.personId } } },
+        { query, _ -> { found -> found.people.any { it.id == query.personId || it.searchId == query.personId } } },
     ),
     Tag(
         { it.tag.isNotEmpty() },
@@ -156,9 +159,19 @@ fun fold(value: String): String = buildString(value.length) {
  */
 class SearchStep(val photos: List<Favorite>, val checked: Int, val cursor: String?)
 
-/** Somebody in the photos of one album. The same name in another album is somebody else. */
+/** The album-local part of a person offered by the search filter. */
 @Serializable
-data class AlbumPerson(val id: String, val name: String, val albumId: String)
+data class AlbumPersonPart(val id: String, val name: String, val albumId: String, val photoCount: Int = 1)
+
+/** Somebody in the photos, grouped across albums only when the same human is connected. */
+@Serializable
+data class AlbumPerson(
+    val id: String,
+    val name: String,
+    val albumId: String,
+    val people: List<AlbumPersonPart> = emptyList(),
+    val groupId: String? = null,
+)
 
 /** What the user can choose in the filters. */
 data class SearchChoices(
@@ -170,11 +183,26 @@ data class SearchChoices(
     /** Both together, sorted and without repetitions. */
     operator fun plus(other: SearchChoices): SearchChoices {
         val order = Collator.getInstance()
+        val joinedPeople = (people + other.people).groupBy(AlbumPerson::id).map { (id, group) ->
+            val parts = group.flatMap { person ->
+                person.people.ifEmpty { listOf(AlbumPersonPart(person.id, person.name, person.albumId)) }
+            }.groupBy(AlbumPersonPart::id).map { (_, same) ->
+                same.first().copy(photoCount = same.sumOf(AlbumPersonPart::photoCount))
+            }
+            if (parts.size == 1 && group.all { it.people.isEmpty() }) return@map group.first()
+            val names = parts.groupBy { tidyName(it.name).lowercase() }.map { (_, same) ->
+                same.first().name to same.sumOf(AlbumPersonPart::photoCount)
+            }
+            val own = parts.firstOrNull { it.id == id }
+            val name = own?.name ?: names.maxBy { it.second }.first
+            val albumId = own?.albumId ?: parts.maxBy(AlbumPersonPart::photoCount).albumId
+            AlbumPerson(id, name, albumId, parts, group.firstNotNullOfOrNull(AlbumPerson::groupId))
+        }.sortedWith(compareBy(order, AlbumPerson::name))
         return SearchChoices(
             (tags + other.tags).distinctBy(::fold).sortedWith(order),
             (cameras + other.cameras).distinctBy(::fold).sortedWith(order),
             (uploaders + other.uploaders).distinctBy(Uploader::id).sortedWith(compareBy(order, Uploader::name)),
-            (people + other.people).distinctBy(AlbumPerson::id).sortedWith(compareBy(order, AlbumPerson::name)),
+            joinedPeople,
         )
     }
 }

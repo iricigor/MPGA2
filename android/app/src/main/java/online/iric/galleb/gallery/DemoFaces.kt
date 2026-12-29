@@ -101,6 +101,10 @@ class DemoFaces(
 
     fun peopleIn(photoId: String): List<PersonName> = tags.filter { it.photoId == photoId }.map(::nameOf).distinct()
 
+    fun searchPeopleIn(photoId: String): List<SearchablePerson> = tags.filter { it.photoId == photoId }.map { tag ->
+        people.first { it.id == tag.personId }.let { SearchablePerson(it.id, it.name, it.sharedId ?: it.id) }
+    }.distinctBy(SearchablePerson::id)
+
     override suspend fun addTag(
         albumId: String, photoId: String, name: String, area: FaceArea?, requestId: String, editVersion: Int?,
         join: PersonPlace?,

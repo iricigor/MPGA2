@@ -250,6 +250,69 @@ test("an address with a person gets its name from the service, which older servi
   await expect(labels(page)).toHaveText(["Person: Ida (Garden)"]);
 });
 
+test("a connected person stays selected and uses the name of the chosen album", async ({ page }) => {
+  await signIn(page);
+  const albums = [
+    {
+      id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader", photoCount: 1,
+      coverPhotoId: null, etag: "v1", faces: { nameLength: 80 },
+    },
+    {
+      id: "two", title: "Garden", description: "", location: "", date: "", role: "Reader", photoCount: 1,
+      coverPhotoId: null, etag: "v1", faces: { nameLength: 80 },
+    },
+  ];
+  await page.context().route("**/api/albums**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return path === "/api/albums"
+      ? route.fulfill({ json: { items: albums, cursor: null, canCreate: true, search: true } })
+      : route.fallback();
+  });
+  await page.context().route("**/api/search**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const only = params.get("album") ?? "";
+    const people = [{
+      id: "shared", name: "Nora", albumId: "one",
+      people: [
+        { id: "n1", name: "Nora", albumId: "one", photoCount: 1 },
+        { id: "n2", name: "Mum", albumId: "two", photoCount: 1 },
+      ],
+    }];
+    if (params.get("choices")) {
+      return route.fulfill({ json: {
+        tags: [], cameras: [], uploaders: [],
+        people: only ? [{
+          id: only === "one" ? "n1" : "n2", name: only === "one" ? "Nora" : "Mum", albumId: only,
+          groupId: "shared", people: people[0].people,
+        }] : people,
+        cursor: null, checked: 2,
+      } });
+    }
+    const items = [
+      { id: "one-photo", name: "One.jpg", albumId: "one", albumTitle: "Trip" },
+      { id: "two-photo", name: "Two.jpg", albumId: "two", albumTitle: "Garden" },
+    ].filter(({ albumId }) => !only || albumId === only).map((photo) => ({
+      ...photo, caption: "", tags: [], favorite: false, dates: { captured: "2025-01-01" },
+    }));
+    return route.fulfill({ json: { items, checked: 2, cursor: null } });
+  });
+  await page.goto(origin);
+  await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Filters" }).click();
+  const person = page.getByLabel("Person in the photo");
+  const album = page.getByRole("combobox", { name: "Album" });
+  await person.selectOption("Nora");
+  await expect(labels(page)).toHaveText(["Person: Nora"]);
+  await expect(status(page)).toHaveText("2 photos from 2 albums", visible);
+  await album.selectOption("Garden");
+  await expect(labels(page)).toHaveText(["Album: Garden", "Person: Mum"]);
+  await expect(person.locator("option")).toHaveText(["Any person", "Mum"]);
+  await expect(person).toHaveValue("n2");
+  await expect(status(page)).toHaveText("1 photo from 1 album", visible);
+  await album.selectOption("Trip");
+  await expect(labels(page)).toHaveText(["Album: Trip", "Person: Nora"]);
+});
+
 test("the demo searches its own albums from the keyboard, without the gallery service", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", (request) => {

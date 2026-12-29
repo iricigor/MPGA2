@@ -1,6 +1,6 @@
 const { ApiError, batchKey, memberKey, orderedPhotoId, photoPrefix } = require("./gallery");
 const { descriptionOf } = require("./descriptions");
-const { peopleByPhoto } = require("./faces");
+const { nameKey, peopleByPhoto, readPeople } = require("./faces");
 const { ownerPrefix } = require("./favorites");
 const { listRows, withPrefix } = require("./photos");
 const { uploaderId } = require("./uploaders");
@@ -115,10 +115,12 @@ const filters = [
     },
   },
   {
-    // Somebody tagged in photos. People belong to one album, so this finds nothing in the others.
+    // Somebody tagged in photos, including every connected person in the albums the caller can open.
     read: (params) => identifier(params, "person", /^[a-zA-Z0-9_-]{1,100}$/),
-    async open(id, { album, table }) {
-      const photos = await peopleByPhoto(table, album.id, id);
+    async open(id, { album, table, people }) {
+      const personId = people?.get(album.id);
+      if (!personId) return undefined;
+      const photos = await peopleByPhoto(table, album.id, personId);
       return photos.size ? ({ photo }) => photos.has(photo.id) : undefined;
     },
   },
@@ -182,6 +184,42 @@ async function inGroups(items, size, action) {
     results.push(...await Promise.all(items.slice(start, start + size).map(action)));
   }
   return results;
+}
+
+/**
+ * The people in the albums this caller can open, grouped only through accessible
+ * rows. A connection to an album the caller cannot open looks like an ordinary
+ * person, so neither its shared ID nor its other names leave the response.
+ */
+async function searchPeople(albums, identity, { table, memberFor }) {
+  const loaded = (await inGroups(albums, 10, async ({ album }) => {
+    if (!await memberFor(album, identity)) return undefined;
+    return { album, people: await readPeople(table, album.id) };
+  })).filter(Boolean);
+  const groups = Map.groupBy(loaded.flatMap(({ album, people }) =>
+    people.list().map((person) => ({ album, person }))), ({ person }) => person.sharedId || person.id);
+  const byId = new Map();
+  const humans = [...groups.values()].map((entries) => {
+    const visible = [...new Map(entries.map(({ person, album }) => [person.id, {
+      id: person.id, name: person.name, albumId: album.id,
+    }])).values()];
+    const shared = entries[0].person.sharedId;
+    const id = shared && visible.length > 1 ? shared : visible[0].id;
+    const human = { id, people: visible };
+    for (const { id: personId } of visible) byId.set(personId, human);
+    byId.set(id, human);
+    return human;
+  });
+  for (const { people, album } of loaded) {
+    for (const row of people.all.values()) {
+      const person = people.live(row.id);
+      if (!person) continue;
+      const human = humans.find((candidate) =>
+        candidate.people.some(({ id, albumId }) => id === person.id && albumId === album.id));
+      if (human) byId.set(row.id, human);
+    }
+  }
+  return { byId, of: (human) => new Map(human.people.map(({ id, albumId }) => [albumId, id])) };
 }
 
 /** Where an album stands in the order of the search. */
@@ -293,11 +331,18 @@ async function walk(albums, position, { table, enter, visit }) {
 }
 
 /** What the filters can be set to: the tags, cameras, people and uploaders of the person's photos. */
-async function choices(albums, position, { table, identity, memberFor, describePeople }) {
+async function choices(albums, position, { table, identity, memberFor, describePeople, people, albumId }) {
   const tags = new Map();
   const cameras = new Map();
   const uploads = new Map();
   const tagged = new Map();
+  const count = (human, personId, photoId) => {
+    const known = tagged.get(human.id) ?? { human, photos: new Map() };
+    const photos = known.photos.get(personId) ?? new Set();
+    photos.add(photoId);
+    known.photos.set(personId, photos);
+    tagged.set(human.id, known);
+  };
   const note = (known, value) => { if (value && !known.has(fold(value))) known.set(fold(value), value); };
   const { checked, next } = await walk(albums, position, {
     table,
@@ -311,28 +356,56 @@ async function choices(albums, position, { table, identity, memberFor, describeP
       const facts = factsOf(photo);
       for (const tag of facts.tags) note(tags, tag);
       note(cameras, facts.camera);
-      for (const { id, name } of faces.get(photo.id) ?? []) tagged.set(id, { id, name, albumId });
+      const named = new Map((faces.get(photo.id) ?? []).map(({ id, name }) => [id, name]));
+      for (const [personId] of named) {
+        const human = people.byId.get(personId);
+        if (human) count(human, personId, photo.id);
+      }
       const subject = await uploadedBy(photo);
       if (subject && !photos.has(subject)) photos.set(subject, photo);
     },
   });
-  const people = new Map();
+  const uploaders = new Map();
   for (const [albumId, { uploadedBy, photos }] of uploads) {
-    const unnamed = [...photos].filter(([subject]) => !people.has(uploaderId(subject))).map(([, photo]) => photo);
+    const unnamed = [...photos].filter(([subject]) => !uploaders.has(uploaderId(subject))).map(([, photo]) => photo);
     if (!unnamed.length) continue;
     const describe = await describePeople(albumId, unnamed, identity, uploadedBy);
-    for (const person of unnamed.map(describe)) if (person) people.set(person.id, person);
+    for (const person of unnamed.map(describe)) if (person) uploaders.set(person.id, person);
   }
+  const taggedPeople = [...tagged.values()].flatMap(({ human, photos }) => {
+    const parts = human.people.map((person) => ({ ...person, photoCount: photos.get(person.id)?.size ?? 0 }));
+    const shown = parts.filter(({ photoCount }) => photoCount);
+    if (!shown.length) return [];
+    let id = human.id;
+    let name;
+    if (albumId) {
+      const local = parts.find(({ albumId: partAlbum }) => partAlbum === albumId);
+      if (local) ({ id, name } = local);
+    } else {
+      const names = new Map();
+      for (const { name: partName, photoCount } of shown) {
+        const key = nameKey(partName);
+        const known = names.get(key);
+        names.set(key, { name: known?.name ?? partName, count: (known?.count ?? 0) + photoCount });
+      }
+      ({ name } = [...names.values()].sort((a, b) => b.count - a.count)[0]);
+    }
+    const own = parts.find((part) => part.id === id) ?? shown[0];
+    return [{
+      id, name, albumId: own.albumId,
+      ...(parts.length > 1 && { ...(albumId && { groupId: human.id }), people: parts }),
+    }];
+  });
   return {
     result: {
-      tags: [...tags.values()], cameras: [...cameras.values()], uploaders: [...people.values()], people: [...tagged.values()], checked,
+      tags: [...tags.values()], cameras: [...cameras.values()], uploaders: [...uploaders.values()], people: taggedPeople, checked,
     },
     next,
   };
 }
 
 /** One step of a search. `checked` is how many of the person's photos it covered. */
-async function matches(albums, position, wanted, size, { table, identity, localDay, albumId, memberFor, photoDtos }) {
+async function matches(albums, position, wanted, size, { table, identity, localDay, albumId, memberFor, photoDtos, people }) {
   const found = new Map();
   const favorites = once(() => favoritesByAlbum(table, identity, albumId));
   let count = 0;
@@ -343,7 +416,10 @@ async function matches(albums, position, wanted, size, { table, identity, localD
       if (!member) return 0;
       const tests = [];
       for (const { filter, value } of wanted) {
-        const test = await filter.open(value, { album, table, identity, localDay, favorites, uploadedBy: uploaderFinder(table, album.id) });
+        const targets = filter === filters[3] ? people?.get(value) : undefined;
+        const test = await filter.open(value, {
+          album, table, identity, localDay, favorites, uploadedBy: uploaderFinder(table, album.id), people: targets,
+        });
         if (!test) return album.photoCount;
         tests.push(test);
       }
@@ -380,13 +456,27 @@ async function search(request, identity, { table, liveAlbum, memberFor, photoDto
   const position = positionFrom(params.get("cursor"), scope);
 
   const albums = await candidates(identity, albumId, { table, liveAlbum });
+  const personId = wanted.find(({ filter }) => filter === filters[3])?.value;
+  let humans;
+  if (personId || listChoices) {
+    const openAlbums = albumId ? await candidates(identity, undefined, { table, liveAlbum }) : albums;
+    humans = await searchPeople(openAlbums, identity, { table, memberFor });
+  }
+  let people;
+  if (personId && humans) {
+    const human = humans.byId.get(personId);
+    people = human ? new Map([[personId, humans.of(human)]]) : new Map();
+  }
   const { result, next } = listChoices
-    ? await choices(albums, position, { table, identity, memberFor, describePeople })
-    : await matches(albums, position, wanted, size, { table, identity, localDay: dayIn(zone), albumId, memberFor, photoDtos });
+    ? await choices(albums, position, { table, identity, memberFor, describePeople, people: humans, albumId })
+    : await matches(albums, position, wanted, size, {
+      table, identity, localDay: dayIn(zone), albumId, memberFor, photoDtos, people,
+    });
   return { ...result, cursor: tokenFor(scope, next) };
 }
 
 module.exports = {
   search,
-  candidates, dayIn, day, factsOf, identifier, inGroups, isBefore, pace, photoDate, positionFrom, readPhotos, rowIn, short, tokenFor,
+  searchPeople, candidates, dayIn, day, factsOf, identifier, inGroups, isBefore, pace, photoDate, positionFrom, readPhotos,
+  rowIn, short, tokenFor,
 };
