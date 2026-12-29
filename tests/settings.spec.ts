@@ -112,6 +112,52 @@ test("a greeting without a first name has no email, and a very long name fits a 
   expect((await greeting.boundingBox())!.height).toBeLessThan(80);
 });
 
+for (const width of [320, 360]) {
+  for (const textSize of [100, 200]) {
+    test(`the compact header wraps long names and actions at ${width}px with ${textSize}% text`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 800 });
+      await signIn(page, { json: { items: [{
+        id: "one", title: "Trip", description: "", location: "", date: "", createdAt: "2024-05-01T10:00:00.000Z",
+        role: "Reader", photoCount: 0, coverPhotoId: null, etag: "v1",
+      }], cursor: null, search: true, canCreate: width === 360 } },
+        { firstName: "Wolfeschlegelsteinhausen".repeat(5) });
+      await page.evaluate((size) => { document.documentElement.style.fontSize = `${size}%`; }, textSize);
+      const header = page.locator(".albums-header");
+      const heading = page.getByRole("heading", { level: 1 });
+      await expect(heading).toHaveAccessibleName("All albums");
+      expect((await heading.boundingBox())!.width).toBeGreaterThan(1);
+      expect(await heading.evaluate((element) => getComputedStyle(element).clipPath)).toBe("none");
+      await expect(header.locator(".albums-summary")).toHaveText("1 album · 0 photos");
+      const parts = [heading, header.locator(".greeting"), header.locator(".albums-summary"),
+        header.getByRole("button", { name: "Search", exact: true }), header.getByRole("button", { name: "Create album" })];
+      const boxes = await Promise.all(parts.map(async (part) => {
+        await expect(part).toBeVisible();
+        return (await part.boundingBox())!;
+      }));
+      for (const [index, box] of boxes.entries()) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        for (const other of boxes.slice(index + 1)) {
+          expect(box.x + box.width <= other.x + 1 || other.x + other.width <= box.x + 1
+            || box.y + box.height <= other.y + 1 || other.y + other.height <= box.y + 1).toBe(true);
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath("compact-header.png") });
+      await header.getByRole("button", { name: "Search", exact: true }).click();
+      await expect(heading).toHaveText("Search");
+      await page.goBack();
+      const create = header.getByRole("button", { name: "Create album" });
+      if (width === 360) {
+        await create.click();
+        await expect(page.getByRole("dialog").getByRole("heading", { name: "Create album" })).toBeVisible();
+      } else {
+        await expect(create).toBeDisabled();
+      }
+    });
+  }
+}
+
 for (const width of [360, 1280]) {
   test(`background effects turn off at once and stay off after a reload at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
