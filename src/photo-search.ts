@@ -9,6 +9,8 @@ export interface PhotoGuesses {
   /** How many photos cannot be found this way yet. */
   readonly waiting: number;
   readonly isComplete: boolean;
+  /** How a text with AND, OR or NOT was understood, for example "(child or dog), without cat". */
+  readonly understood?: string;
 }
 
 /** The part of a gallery store that finds photos in all albums of the signed-in person. */
@@ -147,14 +149,14 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
   }
 
   async function continueGuess(guess: Guess): Promise<void> {
-    const { items, waiting, cursor } = await step(new URLSearchParams({ q: guess.q }), guess.cursor, "/photo-search", guessTimeout);
+    const { items, waiting, cursor, understood } = await step(new URLSearchParams({ q: guess.q }), guess.cursor, "/photo-search", guessTimeout);
     if (!Array.isArray(items) || typeof waiting !== "number") return invalid();
     const before = guess.found?.photos ?? [];
     // The order can change between two answers.
     const known = new Set(before.map(({ id }) => id));
     guess.found = {
       q: guess.q, photos: [...before, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
-      waiting, isComplete: cursor === null,
+      waiting, isComplete: cursor === null, ...(typeof understood === "string" && { understood }),
     };
     guess.cursor = cursor;
   }

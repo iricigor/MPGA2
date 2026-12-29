@@ -6,6 +6,7 @@ import { azurite } from "./azurite.ts";
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { createGalleryApi, partitionKey, albumKey, memberKey, photoKey } = require("./gallery");
 const { fingerprintKey, saveFingerprint } = require("./photo-search");
+const { readSearch } = require("./photo-search-query");
 const { TableClient } = require("@azure/data-tables");
 
 type Identity = { subject: string; name: string; emails: string[] };
@@ -190,4 +191,97 @@ test("nothing answers while the setting is off, and a failure does not log the s
   assert.equal(status, 503);
   assert.equal(logged.length, 1);
   assert.doesNotMatch(JSON.stringify([logged, jsonBody]), /secret/);
+});
+test("AND, OR, NOT and brackets are read in the usual order", () => {
+  const side = (wanted: string[], unwanted: string[] = []) => ({ wanted, unwanted });
+  const cases: [string, string, ReturnType<typeof side>[]][] = [
+    ["birthday cake AND candles", "birthday cake and candles", [side(["birthday cake", "candles"])]],
+    ["dog !cat", "dog, without cat", [side(["dog"], ["cat"])]],
+    ["dog NOT cat", "dog, without cat", [side(["dog"], ["cat"])]],
+    ["!cat AND dog", "dog, without cat", [side(["dog"], ["cat"])]],
+    ["dog !! cat", "dog and cat", [side(["dog", "cat"])]],
+    ["a OR b AND c", "a or (b and c)", [side(["a"]), side(["b", "c"])]],
+    ["(a OR b) AND c", "(a or b) and c", [side(["a", "c"]), side(["b", "c"])]],
+    ["(child OR dog) AND !cat", "(child or dog), without cat", [side(["child"], ["cat"]), side(["dog"], ["cat"])]],
+    ["a !(b OR c)", "a, without (b or c)", [side(["a"], ["b", "c"])]],
+    ["a !(b AND c)", "a, without (b and c)", [side(["a"], ["b"]), side(["a"], ["c"])]],
+    ["((a OR (b AND !(c OR !d))))", "a or (b, without (c or (without d)))", [side(["a"]), side(["b", "d"], ["c"])]],
+  ];
+  for (const [q, understood, sides] of cases) assert.deepEqual(readSearch(q), { sides, understood }, q);
+
+  for (const q of ["a dog and a cat", "not a cat", "Happy birthday!", "Bonne fête !", "wow!!", "!", "beach (summer)", ":)", "ANDY or NOTE"]) {
+    assert.deepEqual(readSearch(q), { sides: [side([q])] }, `${q} is one phrase`);
+  }
+});
+
+test("a search that cannot be understood says what to change", () => {
+  const cases: [string, RegExp][] = [
+    ...["dog AND", "OR dog", "dog AND OR cat", "dog NOT", "dog AND ()", "a OR !!"].map((q): [string, RegExp] => [q, /Something is missing/]),
+    ...["(dog AND cat", "dog AND cat)", "a OR (b AND (c)"].map((q): [string, RegExp] => [q, /brackets do not match/]),
+    ...["!cat", "NOT (a OR b)", "dog OR !cat", "dog !(a AND !b) OR !c"].map((q): [string, RegExp] => [q, /what to look for as well/]),
+    [Array.from({ length: 9 }, (_, index) => `word${index}`).join(" OR "), /at most 8/],
+  ];
+  for (const [q, message] of cases) {
+    assert.throws(() => readSearch(q), (error: Error & { status: number; code: string }) =>
+      error.status === 400 && error.code === "unclear_search" && message.test(error.message), q);
+  }
+  assert.equal(readSearch(Array.from({ length: 8 }, (_, index) => `word${index}`).join(" OR ")).sides.length, 8);
+});
+
+test("a combined search moves unwanted photos down and gives each side of OR a place", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, find, respond } = await gallery(t);
+  await addAlbum("open", { photoSearch: true }, ada);
+  await addAlbum("closed", { photoSearch: true }, bob);
+  /** What is in a photo or text, each on an axis of its own. */
+  const showing = (parts: Record<string, number>) => {
+    const fingerprint = new Float32Array(768);
+    ["other", "dog", "cat", "child"].forEach((name, axis) => { fingerprint[axis] = parts[name] ?? 0; });
+    const length = Math.hypot(...fingerprint);
+    return fingerprint.map((value) => value / length);
+  };
+  const texts: string[] = [];
+  const describeText = async (text: string) => {
+    texts.push(text);
+    return showing(Object.fromEntries(text.split(" and ").map((word) => [word, 1])));
+  };
+  const add = async (albumId: string, index: number, parts: Record<string, number>) => {
+    await addPhoto(albumId, id(index));
+    await saveFingerprint(table, albumId, id(index), showing(parts));
+  };
+  // Every photo of a dog is closer to its word than the two photos of a child are to theirs.
+  for (let index = 1; index <= 20; index++) await add("open", index, { dog: 1, other: index / 100 });
+  await add("open", 21, { dog: 1, cat: 0.5 });
+  await add("open", 22, { child: 0.3, other: 1 });
+  await add("open", 23, { child: 0.2, other: 1 });
+  await add("open", 24, { other: 1 });
+  const idsOf = ({ items }: { items: { id: string }[] }) => items.map((photo) => photo.id);
+  const all = async (q: string) => {
+    const pages = [await find(ada, { q }, { describeText })];
+    while (pages.at(-1).cursor) pages.push(await find(ada, { q, cursor: pages.at(-1).cursor }, { describeText }));
+    return pages;
+  };
+
+  const without = await all("dog AND !cat");
+  assert.equal(without[0].understood, "dog, without cat");
+  assert.equal(without.flatMap(idsOf).indexOf(id(21)), 20, "after all photos of only a dog, but still in the list");
+  assert.equal(without.flatMap(idsOf).length, 24);
+
+  const either = await all("dog OR child");
+  assert.equal(either[0].understood, "dog or child");
+  assert.equal(idsOf(either[0]).length, 12);
+  for (const index of [22, 23]) assert.ok(idsOf(either[0]).includes(id(index)));
+  assert.equal(new Set(either.flatMap(idsOf)).size, 24, "each photo is on one page");
+  assert.equal(either.flatMap(idsOf).length, 24);
+
+  // Another person's photos would change the averages, so the same answer shows that they do not count.
+  for (let index = 1; index <= 20; index++) await add("closed", index, { child: 1 });
+  assert.deepEqual((await all("dog OR child")).map(idsOf), either.map(idsOf));
+
+  assert.equal("understood" in await find(ada, { q: "dog" }, { describeText }), false);
+  texts.length = 0;
+  const { status, jsonBody } = await respond(ada, { q: "dog AND" }, { describeText });
+  assert.equal(status, 400);
+  assert.equal(jsonBody.code, "unclear_search");
+  assert.match(jsonBody.error, /Something is missing/);
+  assert.deepEqual(texts, [], "the model is not needed for a search that is not understood");
 });

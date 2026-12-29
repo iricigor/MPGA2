@@ -363,7 +363,7 @@ jobs:
 
       - name: Identify production pull request
         id: pull-request
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const prs = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {

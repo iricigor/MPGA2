@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { GalleryApiError } from "./gallery-api";
 import { photoSizes } from "./photo-grid";
 import type { PhotoGuesses } from "./photo-search";
 import { photoTile } from "./photo-tile";
@@ -31,6 +32,8 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   let latestRun = 0;
   let running = false;
   let problem = "";
+  /** What to change in a text that cannot be understood. Trying again would not help. */
+  let hint = "";
   let timer = 0;
   let shown: readonly string[] = [];
   const tiles = new Map<string, ReturnType<typeof photoTile>>();
@@ -38,7 +41,8 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   const heading = el("h2", { id: "search-guesses", tabIndex: -1 }, "Photos that may match");
   const status = el("p", { tabIndex: -1 });
   const waiting = el("p", { className: "muted" });
-  const messages = el("div", {}, status, waiting);
+  const understood = el("p");
+  const messages = el("div", {}, understood, status, waiting);
   messages.setAttribute("role", "status");
   const retry = el("button", {
     type: "button", className: "button", onclick: () => { status.focus(); void run(found() ? undefined : q); },
@@ -49,6 +53,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   const more = el("button", { type: "button", className: "button", onclick: () => { if (!running) void run(); } }, "Show more");
   const element = el("section", { className: "search-guesses", hidden: true }, heading,
     el("p", { className: "muted" }, "These are guesses from what is in the photos, so some will be wrong."),
+    el("p", { className: "muted" }, "Combine words with AND, OR and NOT in capitals, for example (child OR dog) AND NOT cat. A ! is short for NOT."),
     el("div", { className: "search-status" }, messages, retry), groups, more);
   element.setAttribute("aria-labelledby", heading.id);
 
@@ -65,7 +70,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   function start(query: SearchQuery, delay = 0): void {
     stop();
     q = textOf(query);
-    problem = "";
+    problem = hint = "";
     running = q !== "";
     show();
     if (q) timer = window.setTimeout(() => void run(q), delay);
@@ -79,7 +84,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   async function run(first?: string): Promise<void> {
     const current = ++latestRun;
     running = true;
-    problem = "";
+    problem = hint = "";
     if (!first) show();
     try {
       await store.guess?.(first);
@@ -88,7 +93,8 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
       }
     } catch (reason) {
       if (current !== latestRun) return;
-      problem = reason instanceof Error ? reason.message : "Please retry.";
+      if (reason instanceof GalleryApiError && reason.code === "unclear_search") hint = reason.message;
+      else problem = reason instanceof Error ? reason.message : "Please retry.";
     }
     if (current !== latestRun) return;
     running = false;
@@ -110,12 +116,15 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
     const isOld = running && !guesses;
     if (!isOld) showPhotos(guesses?.photos ?? []);
     groups.inert = isOld;
-    element.hidden = !q || (!running && !problem && !shown.length && !guesses?.waiting);
+    element.hidden = !q || (!running && !problem && !hint && !shown.length && !guesses?.waiting);
     const message = running ? "Looking at what is in the photos…"
       : problem ? `Looking at what is in the photos did not work. ${problem}`
+      : hint ? hint
       : shown.length ? count(shown.length, "photo") : "No photos found";
     if (status.textContent !== message) status.textContent = message;
     status.classList.toggle("is-error", problem !== "");
+    const meaning = guesses?.understood ? `Looking for: ${guesses.understood}` : "";
+    if (understood.textContent !== meaning) understood.textContent = meaning;
     const late = guesses?.waiting ?? 0;
     const note = late ? `${count(late, "photo")} ${late === 1 ? "is" : "are"} still being processed and cannot be found here yet.` : "";
     if (waiting.textContent !== note) waiting.textContent = note;
