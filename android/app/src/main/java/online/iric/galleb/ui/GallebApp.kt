@@ -16,6 +16,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
@@ -265,11 +266,14 @@ private fun Pages(
                         scope.launch { drawer.close() }
                         action()
                     }
+                    val month by remember(menu) { derivedStateOf { menu.month?.invoke() } }
                     val toAlbums: () -> Unit = { navigation.popBackStack(AlbumsRoute, inclusive = false) }
                     GalleryMenu(
                         listing.data.orEmpty(),
                         entry?.destination?.place(),
                         menu.album,
+                        month,
+                        gallery.views,
                         gallery.images,
                         MenuActions(
                             onSearch = closing {

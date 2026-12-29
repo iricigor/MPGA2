@@ -41,6 +41,10 @@ class ViewSettings(context: Context) {
     var showsMap by Choice(preferences, "map", listOf(false, true), false)
     var showsOnThisDay by Choice(preferences, "on-this-day", listOf(false, true), true)
 
+    /** Which sections of the menu are open. */
+    var menuTimeline by Choice(preferences, "menu-timeline", listOf(false, true), true)
+    var menuAlbums by Choice(preferences, "menu-albums", listOf(false, true), true)
+
     private var savedDateStyle by Choice(preferences, "date-style", DateStyle.entries, DateStyle.European)
     var dates: DateStyle
         get() = savedDateStyle

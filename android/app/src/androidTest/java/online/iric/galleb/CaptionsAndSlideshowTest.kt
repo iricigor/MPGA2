@@ -73,9 +73,7 @@ class CaptionsAndSlideshowTest {
         waitFor(hasText("People"))
 
         compose.onNodeWithContentDescription("Menu").performClick()
-        val item = hasText("Favorites") and hasAnyAncestor(hasScrollToIndexAction())
-        waitFor(item)
-        compose.onNode(item).performClick()
+        compose.menuItem("Favorites").performClick()
         waitFor(hasText("2 photos from 1 album", substring = true))
         compose.onNodeWithContentDescription("Lakeside.jpg").performClick()
         waitForPhoto(2, 2)

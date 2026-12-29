@@ -18,11 +18,11 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
@@ -633,7 +633,12 @@ class GallebAppTest {
         waitFor("June 2026")
         compose.activityRule.scenario.recreate()
         waitFor("June 2026")
-        chooseInMenu("Summer in Split")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.menuItem("June").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("menu"), TIMEOUT)
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.menuItem("June").assertIsSelected()
+        compose.menuItem("Summer in Split").performClick()
         compose.waitUntilExactlyOneExists(hasContentDescription("IMG_1.jpg"), TIMEOUT)
         goBack()
         waitFor("June 2026")
@@ -752,9 +757,7 @@ class GallebAppTest {
 
     private fun chooseInMenu(text: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        val item = hasText(text) and hasAnyAncestor(hasScrollToIndexAction() and hasAnyDescendant(hasText("All albums")))
-        compose.waitUntilExactlyOneExists(item, TIMEOUT)
-        compose.onNode(item).performClick()
+        compose.menuItem(text).performClick()
     }
 
     private fun chooseForPhoto(text: String) {
