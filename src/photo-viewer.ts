@@ -189,13 +189,14 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
 
   const panel = el("aside", { className: "viewer-panel", hidden: true },
     el("h2", {}, "Photo information"),
+    el("div", { className: "viewer-cover-actions" }, coverStatus, coverButton, adjustCover),
     description.element,
     edited.element,
     ...(options.faces ? [options.faces.element] : []),
     el("div", { className: "viewer-dates" }, date, dateSource, editDate),
     upload,
     properties,
-    el("div", { className: "viewer-actions" }, coverStatus, albumButton, coverButton, adjustCover, deleteButton),
+    el("div", { className: "viewer-actions" }, albumButton, deleteButton),
     ...(options.privacyNote ? [el("p", { className: "muted" }, options.privacyNote)] : []),
     ...(options.responses ? [options.responses.element] : []));
   panel.setAttribute("aria-label", "Photo information");

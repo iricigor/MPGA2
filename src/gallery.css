@@ -1797,6 +1797,17 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   border-top: 1px solid var(--border);
 }
 
+.viewer-cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.viewer-cover-actions:not(:has(> .viewer-cover:not(:empty), > .button:not([hidden]))) {
+  display: none;
+}
+
 .viewer-cover {
   flex: 1 0 100%;
   font-weight: 600;

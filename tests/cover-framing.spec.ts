@@ -461,7 +461,14 @@ test("the cover photo information opens the same adjustment flow without closing
   await expect(viewer).toBeVisible();
   const info = viewer.getByRole("button", { name: "Info", exact: true });
   if (await info.getAttribute("aria-expanded") !== "true") await info.click();
-  await viewer.getByRole("button", { name: "Adjust cover", exact: true }).click();
+  const adjust = viewer.getByRole("button", { name: "Adjust cover", exact: true });
+  for (const size of [{ width: 360, height: 780 }, { width: 1440, height: 1000 }]) {
+    await page.setViewportSize(size);
+    await expect(adjust).toBeInViewport({ ratio: 1 });
+    expect(await viewer.locator(".viewer-panel").evaluate((element) => element.scrollTop)).toBe(0);
+    expect((await adjust.boundingBox())!.y).toBeLessThan((await viewer.locator(".viewer-dates").boundingBox())!.y);
+  }
+  await adjust.click();
   await expect(dialog(page).getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await dialog(page).getByLabel("Vertical position", { exact: true }).fill("10");
   await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
