@@ -10,3 +10,11 @@ test("cover dragging follows image overflow, clamps edges, and leaves uncropped 
     { x: 1, y: 0.5 });
   assert.deepEqual(dragCover(start, 10, 10, { width: 800, height: 400 }, { width: 400, height: 200 }), start);
 });
+
+test("zoomed cover dragging uses the scaled overflow on both axes and preserves zoom", () => {
+  const start = { x: 0.5, y: 0.5, zoom: 2 };
+  assert.deepEqual(dragCover(start, 100, -100, { width: 400, height: 800 }, { width: 400, height: 225 }),
+    { x: 0.25, y: 0.5 + 100 / 1375, zoom: 2 });
+  assert.deepEqual(dragCover(start, -2000, 2000, { width: 800, height: 400 }, { width: 400, height: 200 }),
+    { x: 1, y: 0, zoom: 2 });
+});
