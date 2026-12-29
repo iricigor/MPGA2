@@ -406,13 +406,17 @@ right for a cached copy and after a rollback to an earlier artifact.
 
 | Build | Shown |
 |---|---|
-| Production | Version from `package.json`, commit, workflow run and build time |
+| Production | Version from `package.json`, commit with its linked pull request number when available, workflow run and build time |
 | Pull request preview | The same with the pull request number. The commit is the head of the pull request, not GitHub's temporary merge commit |
 | Local | "Local development" and the build time |
 
 The deployment workflow supplies `GALLEB_BUILD_ENVIRONMENT` (`production` or `preview`),
-`GALLEB_BUILD_COMMIT`, `GALLEB_BUILD_RUN`, `GALLEB_BUILD_RUN_URL` and, for previews,
-`GALLEB_BUILD_PULL_REQUEST`. A build that names an environment without a valid commit and run
+`GALLEB_BUILD_COMMIT`, `GALLEB_BUILD_RUN`, `GALLEB_BUILD_RUN_URL` and
+`GALLEB_BUILD_PULL_REQUEST`. Previews use the current PR number. Production resolves the
+merged PR targeting `main` whose merge commit matches the exact build commit. A direct push
+without a matching PR shows only the commit; a failed lookup fails the build explicitly.
+The PR link appears beside the commit and is saved with the artifact, without a browser
+request to GitHub. A build that names an environment without a valid commit and run
 fails. These values are public; never add secrets to them.
 
 ### Links to albums and photos
