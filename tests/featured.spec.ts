@@ -93,6 +93,40 @@ const banner = (page: Page) => page.getByRole("region", { name: "Featured album"
 const row = (page: Page, title: string) => page.locator(".album-results li").filter({ hasText: title });
 const titles = (page: Page) => page.locator(".album-results .album-title").allTextContents();
 
+// The identical fixture at 9a3481d, before header compaction.
+for (const [width, height, previousRowTop, bannerHeight] of [[1846, 880, 646.09375, 330], [1280, 800, 574.984375, 268.796875]]) {
+  test(`the compact collection header leaves room for photography at ${width}px`, async ({ browser }, testInfo) => {
+    const service = newService();
+    service.choices.bob = "trip";
+    const page = await signIn(browser, service, "bob", { viewport: { width, height } });
+    await page.evaluate(() => document.fonts.ready);
+    const header = page.locator(".albums-header");
+    const heading = page.getByRole("heading", { level: 1, name: "All albums", exact: true });
+    await expect(heading).toHaveCount(1);
+    const geometry = await page.evaluate(() => Object.fromEntries(
+      [".albums-header", ".featured-banner", ".album-results li"].map((selector) => {
+        const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+        return [selector, { x, y, width, height }];
+      })));
+    await testInfo.attach("collection geometry", { body: JSON.stringify(geometry), contentType: "application/json" });
+    await page.screenshot({ path: testInfo.outputPath("collection.png") });
+    expect(previousRowTop - geometry[".album-results li"].y).toBeGreaterThanOrEqual(64);
+    expect(geometry[".featured-banner"].height).toBeCloseTo(bannerHeight, 1);
+    expect(geometry[".albums-header"].height).toBeLessThanOrEqual(72);
+    expect((await heading.boundingBox())!.width).toBeLessThanOrEqual(1);
+    await expect(header.locator(".albums-summary")).toHaveText("3 albums · 4 photos");
+    await expect(header.getByRole("button", { name: "Create album" })).toBeDisabled();
+    await heading.focus();
+    await expect(heading).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await expect(page.locator("#gallery")).toHaveClass(/sidebar-hidden/);
+    expect((await heading.boundingBox())!.width).toBeGreaterThan(1);
+    expect(parseFloat(await heading.evaluate((element) => getComputedStyle(element).fontSize))).toBeLessThanOrEqual(24);
+  });
+}
+
 for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
   test(`collection badges keep exceptional access and state, not routine Admin labels, at ${width}px`, async ({ browser }) => {
     const service = newService();
@@ -353,6 +387,21 @@ test("a choice that cannot be read or saved is reported, can be retried and leav
   await row(page, "Garden").getByRole("button", { name: "Feature album" }).click();
   await expect(banner(page).getByRole("heading", { name: "Garden" })).toBeVisible();
 });
+
+for (const width of [320, 1280]) {
+  test(`retrying an empty featured choice restores focus to All albums at ${width}px`, async ({ browser }) => {
+    const service = Object.assign(newService(), { unread: true, failing: true });
+    const page = await signIn(browser, service, "bob", { viewport: { width, height: 800 } });
+    const retry = banner(page).getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    service.failing = false;
+    await retry.press("Enter");
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("All albums");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
 
 test("on a phone the banner holds a long title, and a missing cover, date or photo is not made up", async ({ browser }) => {
   const service = newService();
