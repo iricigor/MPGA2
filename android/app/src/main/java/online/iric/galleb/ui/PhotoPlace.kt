@@ -30,7 +30,17 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     /** The photo at the top of the screen, or null at the start of the page. */
     private var firstPhoto by firstPhoto
 
+    private var askedMonth: ShownMonth? = null
+
+    /** The month at the top of the screen. */
+    val shownMonth: ShownMonth?
+        get() = grid.shownMonth(askedMonth) { item ->
+            val above = lines.take(maxOf(0, item - TOP_ITEMS + 1))
+            above.filterIsInstance<PhotoLine.Month>().lastOrNull()?.let { ShownMonth(it.period.key) }
+        }
+
     fun showMonth(key: String?) {
+        askedMonth = ShownMonth(key)
         goal = Goal(isLeftAloneWhenVisible = false) { it is PhotoLine.Month && it.period.key == key }
     }
 

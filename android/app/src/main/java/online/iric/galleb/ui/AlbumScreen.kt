@@ -184,7 +184,7 @@ fun AlbumScreen(
         )
     } else if (page == null || index < 0) {
         AlbumPage(
-            album, gallery, load, periods, place, header,
+            album, gallery, load, periods, place, header, menu,
             tab = if (page?.album?.details?.has(tab) == false) AlbumTab.Photos else tab,
             onTab = {
                 tab = it
@@ -260,6 +260,7 @@ private fun AlbumPage(
     periods: List<Period<Photo>>,
     place: PhotoPlace,
     header: Header,
+    menu: MenuState,
     tab: AlbumTab,
     onTab: (AlbumTab) -> Unit,
     onOpen: (Photo) -> Unit,
@@ -303,6 +304,7 @@ private fun AlbumPage(
     val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
     val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
+    if (tab == AlbumTab.Photos) menu.Follow { place.shownMonth }
 
     GalleryPage(
         onRefresh = {

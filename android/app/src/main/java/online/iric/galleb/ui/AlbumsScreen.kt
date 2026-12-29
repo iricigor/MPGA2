@@ -67,6 +67,12 @@ fun AlbumsScreen(
         arrangeAlbums(albums.data.orEmpty(), query, views.albumSort, resources::albumDateLabel)
     }
     val grid = rememberLazyGridState()
+    var askedMonth by remember { mutableStateOf<ShownMonth?>(null) }
+    fun showMonth(key: String?, periods: List<Period<OwnAlbum>>) {
+        askedMonth = ShownMonth(key)
+        grid.showMonth(key, periods)
+    }
+    if (view == AlbumsView.Timeline) menu.Follow { grid.shownMonth(askedMonth, arranged.periods::monthAt) }
     LifecycleStartEffect(gallery) {
         gallery.albums.refresh()
         onStopOrDispose { }
@@ -77,7 +83,7 @@ fun AlbumsScreen(
         if (jump == null || data == null) return@LaunchedEffect
         query = ""
         views.albumsView = AlbumsView.Timeline
-        grid.showMonth(jump.key, arrangeAlbums(data, "", views.albumSort, resources::albumDateLabel).periods)
+        showMonth(jump.key, arrangeAlbums(data, "", views.albumSort, resources::albumDateLabel).periods)
         menu.jump = null
     }
     val canCreate = albums.data != null && gallery.api.canCreateAlbums
@@ -115,7 +121,7 @@ fun AlbumsScreen(
                     }
                 }
                 else -> {
-                    Toolbar(views, arranged.periods, onJump = { grid.showMonth(it, arranged.periods) }) {
+                    Toolbar(views, arranged.periods, onJump = { showMonth(it, arranged.periods) }) {
                         if (search.isAvailable) {
                             SearchOpener(stringResource(R.string.search_field), onSearch, Modifier.weight(1f))
                         } else {
@@ -211,6 +217,15 @@ private fun Toolbar(
 private fun LazyGridState.showMonth(key: String?, periods: List<Period<OwnAlbum>>) {
     val before = periods.takeWhile { it.key != key }
     if (before.size < periods.size) requestScrollToItem(1 + before.sumOf { 1 + it.items.size })
+}
+
+/** @param item the position in the grid. */
+private fun List<Period<OwnAlbum>>.monthAt(item: Int): ShownMonth? {
+    var end = 1
+    return find { period ->
+        end += 1 + period.items.size
+        item in 1..<end
+    }?.let { ShownMonth(it.key) }
 }
 
 /** @param isNarrow whether two albums fit next to each other at most. */
