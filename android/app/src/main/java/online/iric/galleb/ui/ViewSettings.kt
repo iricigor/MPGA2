@@ -41,8 +41,6 @@ class ViewSettings(context: Context) {
     var showsMap by Choice(preferences, "map", listOf(false, true), false)
     var showsOnThisDay by Choice(preferences, "on-this-day", listOf(false, true), true)
 
-    var greeting by Choice(preferences, "greeting", GreetingChoice.entries, GreetingChoice.Varied)
-
     /** Which sections of the menu are open. */
     var menuTimeline by Choice(preferences, "menu-timeline", listOf(false, true), true)
     var menuAlbums by Choice(preferences, "menu-albums", listOf(false, true), true)

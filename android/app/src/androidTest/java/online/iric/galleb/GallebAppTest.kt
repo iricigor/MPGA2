@@ -99,6 +99,17 @@ class GallebAppTest {
     }
 
     @Test
+    fun greetsByFirstNameWithoutAChoiceInSettings() {
+        app.getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit().putString("greeting", "Off").commit()
+        compose.activityRule.scenario.recreate()
+        val greeting = hasText("Hello Ada!") or hasText("Welcome back Ada!") or hasText("Good morning Ada!")
+        compose.waitUntilExactlyOneExists(greeting, TIMEOUT)
+        chooseInMenu("Settings")
+        waitFor("Date format")
+        compose.onNodeWithText("Greeting").assertDoesNotExist()
+    }
+
+    @Test
     fun togglesAppearanceFromSignInAndGallery() {
         saveAppearance("Light")
         waitFor("Albums")

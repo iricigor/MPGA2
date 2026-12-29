@@ -1,5 +1,8 @@
 export interface ProfileInformation {
   readonly name: string;
+  /** As in the profile. Unlike the name, never the email address in place of a missing one. */
+  readonly firstName?: string | null;
+  readonly lastName?: string | null;
   readonly email: string;
   readonly imageUrl?: string;
   readonly provider?: string;

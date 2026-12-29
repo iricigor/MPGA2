@@ -31,7 +31,7 @@ import {
 } from "./faces-view";
 import { field, submitForm } from "./forms";
 import { GalleryApiError, isMissing } from "./gallery-api";
-import { createGreeting } from "./greetings";
+import { createGreeting, firstNameOf } from "./greetings";
 import { icon } from "./icons";
 import { memberWith, roleHelp } from "./invitations";
 import { confirmRoleChange, openInviteDialog } from "./invite-dialog";
@@ -189,7 +189,7 @@ export function startGallery(
   // The sidebar outlives each page, and so do its small covers.
   const sidebarThumbnails = createThumbnails();
   const albumImprint = createAlbumImprint(thumbnails.add);
-  const greeting = createGreeting();
+  const greeting = createGreeting(firstNameOf(signedInUser));
   const sidebarCovers = new Map<string, { source: string; element: HTMLElement }>();
   let view: View = { name: "albums" };
   let active = true;
@@ -785,10 +785,9 @@ export function startGallery(
         announce("Hidden in this browser. You can show it again in Settings.");
       },
     });
-    const welcome = greeting();
     setContent(
       el("div", { className: "page-header albums-header" },
-        ...(welcome ? [el("p", { className: "greeting" }, welcome)] : []),
+        el("p", { className: "greeting" }, el("span", {}, greeting())),
         el("div", { className: "albums-heading" }, el("h1", { tabIndex: -1 }, "All albums"), page.summary),
         el("div", { className: "page-actions" },
           ...(hasSearch() ? [el("button", {
