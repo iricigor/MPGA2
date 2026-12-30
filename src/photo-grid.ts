@@ -84,8 +84,8 @@ export function createPhotoGrid({
       load,
       onShape: (width, height) => {
         const ratio = limited(width / height);
-        if (!(Math.abs(ratio - shapeOf(photo)) >= 0.01)) return;
-        knownShapes.set(keyOf(photo), ratio);
+        if (Math.abs(ratio - shapeOf(photo)) >= 0.01) knownShapes.set(keyOf(photo), ratio);
+        // Also if the shape is already known: an image of an earlier page may have got the same picture first.
         view.changeShape(number);
       },
       onclick: (event) => {

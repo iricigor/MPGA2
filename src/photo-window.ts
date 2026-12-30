@@ -444,9 +444,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   return {
     /** Gives the photos their places at once, for a page that then scrolls to one of them. */
     layOut: () => layOut(),
-    /** Follows a photo that turned out to have another shape. */
+    /** Follows a photo if it turned out to have another shape than its place here. */
     changeShape(photo: number): void {
-      if (laidOut.square) return;
+      const { first, shapes } = groupOf[photo];
+      if (laidOut.square || shapes[photo - first] === shapeOf(photo)) return;
       waiting.add(photo);
       soon();
     },
