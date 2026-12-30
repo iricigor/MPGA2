@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
@@ -100,6 +100,15 @@ const photos = (page: Page) => page.locator(".opened-photos [data-photo-id]");
 /** Expects so many photos of one month, whether they are on the page or not. */
 const expectTotal = (page: Page, count: number) =>
   expect(page.locator(".opened-photos").getByRole("listitem").last()).toHaveAttribute("aria-setsize", String(count));
+/** Photos get their shape with their pictures, and a click can miss what moves at that moment. */
+async function clickAtRest(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  await expect.poll(() => page.locator(".opened-photos img").evaluateAll((images: HTMLImageElement[]) => images.every((image) => {
+    const { top, bottom } = image.getBoundingClientRect();
+    return bottom < -300 || top > innerHeight + 300 || image.naturalWidth > 0;
+  }))).toBe(true);
+  await target.click();
+}
 const inViewer = (page: Page) => page.locator("dialog.viewer .viewer-caption");
 const memories = (page: Page) => page.getByRole("region", { name: "On this day" });
 
@@ -257,13 +266,15 @@ test("the service answers in steps, a stopped reading goes on, and many photos o
 
   await page.getByRole("button", { name: /^50\.09° N/ }).click();
   await expectTotal(page, 50);
-  await page.getByRole("button", { name: "Show more photos" }).click();
+  await clickAtRest(page, page.getByRole("button", { name: "Show more photos" }));
   await expectTotal(page, 100);
-  await photos(page).last().click();
+  await clickAtRest(page, photos(page).last());
   await expect(inViewer(page)).toContainText("Photo 100 of 100");
   await expectTotal(page, 120);
   expect(service.opened).toEqual([50, 50, 20]);
   await page.keyboard.press("Escape");
+  // Closing goes back in the history, which would cancel a reload.
+  await expect(page.locator("dialog.viewer")).toHaveCount(0);
   await page.reload();
   await expect(title(page)).toHaveText("Near 50.09° N, 14.41° E");
 
