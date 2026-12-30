@@ -27,6 +27,9 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     /** All photos in the order in which they are shown. */
     val photoIds: List<String> get() = lines.filterIsInstance<PhotoLine.Row>().flatMap { it.photos }.map { it.id }
 
+    /** The position in the grid that follows the photos. */
+    val end: Int get() = lines.size + TOP_ITEMS
+
     /** The photo at the top of the screen, or null at the start of the page. */
     private var firstPhoto by firstPhoto
 
@@ -47,6 +50,11 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     /** Scrolls to a photo, unless it was on the screen when the photos were last shown. */
     fun showPhoto(id: String) {
         goal = Goal(isLeftAloneWhenVisible = true) { line -> line is PhotoLine.Row && line.photos.any { it.id == id } }
+    }
+
+    /** Scrolls to this position in the grid, unless it was on the screen when the grid was last shown. */
+    fun showItem(item: Int) {
+        if (grid.layoutInfo.visibleItemsInfo.none { it.index == item }) grid.requestScrollToItem(item)
     }
 
     /** @param item the position in the grid. */

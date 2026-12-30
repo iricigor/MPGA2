@@ -300,10 +300,10 @@ class GalleryApiTest {
     @Test
     fun `uploads original bytes with stable ordering and encoded filename`() = runBlocking {
         val bytes = byteArrayOf(0, 1, 2, 127, 0xff.toByte())
-        reply("""{"id":"ordered-p","name":"été + photo.heic","canDelete":true,"contentType":"image/heic"}""", 201)
+        reply("""{"id":"ordered-p"}""", 201)
         val progress = mutableListOf<Int>()
-        val photo = api.upload("album/id", "batch-uuid", 7, "été + photo.heic", UploadFile("photo", bytes).body(progress::add))
-        org.junit.Assert.assertTrue(photo.canDelete)
+        val id = api.upload("album/id", "batch-uuid", 7, "été + photo.heic", UploadFile("photo", bytes).body(progress::add))
+        assertEquals("ordered-p", id)
         val request = server.takeRequest()
         assertEquals("/api/albums/album%2Fid/photos", request.url.encodedPath)
         assertEquals("batch-uuid", request.url.queryParameter("batch"))

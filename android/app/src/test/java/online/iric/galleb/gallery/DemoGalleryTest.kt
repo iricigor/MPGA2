@@ -332,7 +332,7 @@ class DemoGalleryTest {
     private fun input(title: String = "Album", date: String = "") = AlbumInput(title, "", "", date)
 
     private suspend fun add(album: String, name: String, bytes: ByteArray = ByteArray(1)): Photo =
-        demo.addPhoto(album, "batch", 0, UploadFile(name, bytes)) {}
+        demo.photo(album, demo.addPhoto(album, "batch", 0, UploadFile(name, bytes)) {})
 
     private suspend fun failure(action: suspend () -> Unit): Problem.Failed {
         try {

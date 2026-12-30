@@ -36,6 +36,8 @@ data class AlbumDetails(
     val faces: FaceRules? = null,
     /** Null when the gallery service does not know face recognition yet. */
     val recognition: RecognitionRules? = null,
+    /** Null when the gallery service does not offer photo search. */
+    val photoSearch: PhotoSearchRules? = null,
     /** How many photos can move to another album at once. Zero when the gallery service cannot move photos yet. */
     val movePhotos: Int = 0,
     /** Whether the gallery service can edit photos. */

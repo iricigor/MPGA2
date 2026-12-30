@@ -71,6 +71,15 @@ class DemoGallery(
         newId = ::newId,
     )
 
+    /** The demo cannot tell what is in a photo, so its albums do not offer photo search. */
+    override val guesses = object : PhotoGuesses {
+        override suspend fun find(text: String, cursor: String?) = refuse()
+        override suspend fun switch(albumId: String, isOn: Boolean) = refuse()
+        override suspend fun progress(albumId: String) = refuse()
+
+        private fun refuse(): Nothing = throw GalleryException(Problem.Failed(404, null))
+    }
+
     override val overview = DemoOverview {
         albums.map { album -> album.toAlbum() to album.photos.map { responses.counted(it.photo) } }
     }
@@ -366,7 +375,7 @@ class DemoGallery(
 
     override suspend fun addPhoto(
         albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
-    ): Photo {
+    ): String {
         find(albumId)
         val used = albums.flatMap { album -> album.photos + album.bin.map { it.stored } }
             .sumOf { it.usedBytes + (it.edited?.bytes?.size ?: 0) }
@@ -390,7 +399,7 @@ class DemoGallery(
         change(albumId) { it.copy(photos = it.photos + stored) }
         log.addUpload(albumId, batch, photo.id)
         progress(100)
-        return stored.photo
+        return photo.id
     }
 
     override suspend fun deletePhoto(albumId: String, photoId: String): Deletion {

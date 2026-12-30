@@ -82,6 +82,7 @@ class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) 
 /**
  * @param album the one that a photo belongs to.
  * @param byYear whether the headings are years instead of months.
+ * @param keyPrefix is needed when the page shows the same photo in another place too.
  */
 fun LazyGridScope.photos(
     lines: List<PhotoLine>,
@@ -91,6 +92,7 @@ fun LazyGridScope.photos(
     views: ViewSettings,
     selection: Selection,
     byYear: Boolean = false,
+    keyPrefix: String = "",
     onOpen: (Photo) -> Unit,
 ) {
     items(
@@ -98,7 +100,7 @@ fun LazyGridScope.photos(
         key = { line ->
             when (line) {
                 is PhotoLine.Month -> "month:${line.period.key}"
-                is PhotoLine.Row -> line.photos.first().id
+                is PhotoLine.Row -> keyPrefix + line.photos.first().id
             }
         },
         contentType = { it::class },

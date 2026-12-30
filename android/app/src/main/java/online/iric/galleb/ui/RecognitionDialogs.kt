@@ -104,8 +104,9 @@ fun TurnOffDialog(model: AlbumViewModel, album: Album, onClose: () -> Unit) {
     }
 }
 
+/** Asks before an Admin turns something on or off for the whole album. */
 @Composable
-private fun SwitchDialog(
+internal fun SwitchDialog(
     title: String,
     model: AlbumViewModel,
     @StringRes confirm: Int,
@@ -134,7 +135,7 @@ private fun SwitchDialog(
 }
 
 @Composable
-private fun Point(@StringRes title: Int, @StringRes text: Int) {
+internal fun Point(@StringRes title: Int, @StringRes text: Int) {
     Column {
         Text(stringResource(title), color = palette.text, fontWeight = FontWeight.SemiBold)
         Text(stringResource(text))

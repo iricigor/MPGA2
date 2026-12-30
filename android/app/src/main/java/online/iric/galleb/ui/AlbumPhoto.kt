@@ -101,7 +101,7 @@ fun AlbumPhoto(
                 },
                 privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
                 startsSlideshow = startsSlideshow,
-                personName = personName,
+                collectionName = personName,
                 faces = faces,
                 message = {
                     FavoriteProblem(favorites.problem)

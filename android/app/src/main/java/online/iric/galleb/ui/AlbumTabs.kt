@@ -205,6 +205,7 @@ fun AlbumFacts(
     localDay(details.createdAt)?.let { Fact(stringResource(R.string.details_created), LocalResources.current.formatDate(it)) }
     if (details.role.canEdit) AlbumTools(details, onTool)
     RecognitionFacts(model, album, details)
+    PhotoSearchFacts(model, album, details, onSwitched = gallery::onPhotoSearchSwitched)
     if (details.role == Role.Admin) {
         Heading(stringResource(R.string.delete_this_album), 20.sp, Modifier.padding(top = 40.dp, bottom = 8.dp))
         MutedText(stringResource(R.string.delete_this_album_note), Modifier.padding(bottom = 12.dp))

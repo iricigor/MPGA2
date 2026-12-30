@@ -168,7 +168,8 @@ not edit your account or change any role.
   guesses, the best first, 12 at a time with **Show more**. They appear only for text without
   filters. The page says how many photos are still being processed. Words can be combined with
   `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
-  how it understood them.
+  how it understood them. The Android app has the same section and the same
+  setting of an album.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
@@ -330,12 +331,13 @@ not edit your account or change any role.
   with **Add to several albums…**. The gallery shows the current and the new role and asks before
   it changes anything, and **Activity** lists a changed role, not a new member. An empty name
   keeps the known one. Nobody can change their own role this way.
-- **Who has access:** this page in the sidebar lists everybody in the albums where you are
-  Contributor or Admin, each person once, with their albums and roles. People are matched by
-  email address. You can filter by name or email, album, role and unused invitations, and open
-  the **People** page of an album to change something. Albums where you are only a Reader are
-  not mentioned. If the people of an album cannot be loaded, the page says which one and
-  offers to retry.
+- **Who has access:** see access to the albums where you are a Contributor or Admin.
+  **By person** lists each person once (matched by email) with their albums and roles.
+  **By album** shows the people, roles and invitations for each album. Both views share
+  the name or email, album, role and **Invited only** filters. Open an album's **People**
+  page to see the full list or change access if you're an Admin. Albums where you are
+  only a Reader are not listed. If an album's people cannot be loaded, the page names
+  the album and offers to retry.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
 show uploaders, the slideshow settings, whether you want the map, whether **On this day**
@@ -361,7 +363,9 @@ date** removes them. Files uploaded before file dates were kept have none.
 
 **Settings** is the last item of the sidebar, which is a menu on narrow screens. **Your profile**
 has a link to it. Choices apply at once and are saved in this browser only, not in your account.
-The page also opens while the gallery service cannot be reached.
+The page also opens while the gallery service cannot be reached. On the web, Settings shares
+its content width with **Storage overview** and **Who has access**. Settings uses side-by-side
+groups when there is room and stacks them on narrower screens.
 
 | Group | Choices |
 |---|---|
@@ -1296,7 +1300,7 @@ meant. A search without operators is one phrase, exactly as typed. The search of
 - **Cost:** each call, also for the next 12, reads the photo rows and fingerprint rows of those albums, about 2 KB per photo,
   and compares them all. At most 8 pages of 1,000 fingerprints are in memory per search, and none are kept.
 - After a quiet period the server first loads the text model, which takes most of the time of the first search. Meanwhile the
-  website shows the other results.
+  website and the Android app show the other results.
 - Searching writes nothing, and the API logs neither the words nor the fingerprints.
 
 **Setup of an environment.** An operator does this once, before turning the setting on. The person who
@@ -1568,6 +1572,9 @@ application-wide Table estimate. Albums can be searched by title and sorted as o
 the website, without affecting totals or unassigned files.
 Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
+**Search** and the album details show [photo search](#photo-search) only when the album list says that
+the server has it: albums then have `photoSearch`. The app keeps the order of the guesses, also in the
+viewer, and has no model of its own.
 **Continue as demo admin** opens the account-free demo on the start page, on the
 loading page when Clerk keeps it waiting, and on the page for accounts without
 access, after signing out. `DemoGallery` replaces the API behind the same gallery

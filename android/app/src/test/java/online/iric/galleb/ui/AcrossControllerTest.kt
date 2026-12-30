@@ -147,7 +147,7 @@ class AcrossControllerTest {
             album.scan()
             other = album.add("Second")
             album.recognition.switch(other, true)
-            val photo = album.demo.addPhoto(other, "batch", 0, UploadFile("other.jpg", byteArrayOf(1, 2))) {}.id
+            val photo = album.demo.addPhoto(other, "batch", 0, UploadFile("other.jpg", byteArrayOf(1, 2))) {}
             album.recognition.save(other, photo, facesOf(byteArrayOf(1, 2)))
             val faces = album.recognition.read(other).photos.single().faces
             listOf("mum", "Ida").zip(faces) { name, face -> album.recognition.name(other, name, listOf(FaceKey(photo, face.id))) }

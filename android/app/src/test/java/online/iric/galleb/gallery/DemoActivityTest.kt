@@ -114,7 +114,7 @@ class DemoActivityTest {
     private suspend fun entries() = demo.activity(album.id).entries
 
     private suspend fun add(batch: String, name: String): Photo =
-        demo.addPhoto(album.id, batch, 0, UploadFile(name, name.toByteArray())) {}
+        demo.photo(album.id, demo.addPhoto(album.id, batch, 0, UploadFile(name, name.toByteArray())) {})
 
     private suspend fun problem(action: suspend () -> Unit): Problem? = try {
         action()

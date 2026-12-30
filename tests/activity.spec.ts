@@ -23,6 +23,49 @@ const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "
 const entries = (page: Page) => page.locator(".activity-list li");
 
 for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
+  test(`a photo reopened before its close navigation keeps the activity page at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto(origin);
+    await page.locator("#demo-login").click();
+    await albumList(page).click();
+    await tab(page, "Activity").click();
+    await expect(entries(page)).toHaveCount(10);
+    const activityUrl = page.url();
+    const picture = entries(page).nth(3).getByRole("button").last();
+    await picture.click();
+    const viewer = page.locator("dialog.viewer");
+    await expect(viewer).toBeVisible();
+    const photoUrl = page.url();
+
+    // Hold the asynchronous history step so the next click definitely precedes it.
+    await picture.evaluate(async (button: HTMLButtonElement) => {
+      const back = history.back.bind(history);
+      history.back = () => {};
+      const dialog = document.querySelector<HTMLDialogElement>("dialog.viewer")!;
+      const closed = new Promise<void>((resolve) => dialog.addEventListener("close", () => resolve(), { once: true }));
+      dialog.querySelector<HTMLButtonElement>('button[title="Close"]')!.click();
+      await closed;
+      button.click();
+      history.back = back;
+      await new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+        back();
+      });
+    });
+
+    await expect(viewer).toHaveCount(1);
+    await expect(viewer).toBeVisible();
+    await expect(page).toHaveURL(photoUrl);
+    await expect(entries(page)).toHaveCount(10);
+    await expect(tab(page, "Activity")).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(page).toHaveURL(activityUrl);
+    await expect(picture).toBeFocused();
+    await expect(entries(page)).toHaveCount(10);
+  });
+
   test(`the demo's activity can be read and its photos opened by keyboard at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });

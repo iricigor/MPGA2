@@ -160,7 +160,7 @@ fun AlbumScreen(
             },
             onAlbum,
             onMarked = { photo, isFavorite -> album.showFavorite(photo.id, isFavorite) },
-            personName = personPhotos.name,
+            collectionName = personPhotos.name,
         )
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
         MissingPhoto(
