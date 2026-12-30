@@ -9,10 +9,10 @@ let server: ViteDevServer;
 let origin: string;
 /** Photos that a test really sends. They get no further than the test reads them, as over a slow connection. */
 const slowUploads: { request: IncomingMessage; response: ServerResponse }[] = [];
-/** Answers what a test lets through to the server, after about as much time as the real API needs. */
+/** Answers what a test lets through to the server. */
 const answer = (response: ServerResponse, json: unknown) => setTimeout(() => {
   response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
-}, 100);
+}, 50);
 const addressOf = (photoId: string) => ({ url: `https://test.blob.core.windows.net/${photoId}`, expiresOn: new Date(Date.now() + 300_000) });
 
 test.beforeAll(async () => {
@@ -499,7 +499,7 @@ test("the number of uploads rises to five, and even then passing hundreds of pho
   });
   await page.clock.install({ time: new Date("2026-06-01T12:00:00") });
   const service = await signIn(page);
-  service.photos.push(...Array.from({ length: 340 }, (_, index) => ({ id: `photo-${index}`, name: `Photo ${index}` })));
+  service.photos.push(...Array.from({ length: 500 }, (_, index) => ({ id: `photo-${index}`, name: `Photo ${index}` })));
   // Faked answers would need no connection.
   await page.route(/\/api\/albums\/one\/(photos|duplicates)/, (route) =>
     route.request().method() === "POST" || route.request().url().endsWith("/thumbnail") ? route.continue() : route.fallback());
@@ -509,7 +509,7 @@ test("the number of uploads rises to five, and even then passing hundreds of pho
     return top < innerHeight && bottom > 0 && !photo.querySelector("img")?.naturalWidth;
   }).length);
   await page.goto(`${origin}/albums/one`);
-  await expect(page.locator(".photo-button")).toHaveCount(340);
+  await expect(page.locator(".photo-button")).toHaveCount(500);
   await expect.poll(missing).toBe(0);
 
   await page.clock.pauseAt(new Date("2026-06-01T12:10:00"));
@@ -517,7 +517,7 @@ test("the number of uploads rises to five, and even then passing hundreds of pho
   await input.setInputFiles(files(...Array.from({ length: 80 }, (_, index) => `New ${index}.jpg`)));
   // Every photo takes four seconds, however many are uploaded at once. So more at once are always faster.
   for (const atOnce of [3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5]) {
-    await expect.poll(() => slowUploads.length).toBe(atOnce);
+    await expect.poll(() => slowUploads.length, { intervals: [20] }).toBe(atOnce);
     await page.clock.runFor(4000);
     for (const { response } of slowUploads.splice(0)) answer(response, { id: "new" });
   }
