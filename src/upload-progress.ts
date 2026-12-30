@@ -6,10 +6,10 @@ const smallQueue = 20;
 /** The first photos say too little about the others. */
 const minPhotos = 10;
 const minSeconds = 15;
-/** How many photos the estimate looks back. More are steadier, and fewer notice sooner that something changed. */
-const lookBack = 50;
-/** For how many seconds the speed remembers what was sent. */
-const speedMemory = 30;
+/** The pace is that of the last two minutes, and of ten photos when they took longer. */
+const lookBack = 120;
+/** Over how many seconds a change of the pace is spread, because photos are often done several at a time. */
+const smoothing = 15;
 /** Longer without any change means that the computer was asleep. */
 const longestGap = 10;
 
@@ -39,23 +39,6 @@ export interface UploadProgress {
   readonly pace?: UploadPace;
 }
 
-/** An average per second that forgets slowly: after `memory` seconds, about a third of an amount still counts. */
-export function createRate(memory: number) {
-  let amount = 0;
-  let seconds = 0;
-  return {
-    add(value: number): void {
-      amount += value;
-    },
-    pass(passed: number): void {
-      const kept = Math.exp(-passed / memory);
-      amount *= kept;
-      seconds = seconds * kept + memory * (1 - kept);
-    },
-    perSecond: (): number => seconds ? amount / seconds : 0,
-  };
-}
-
 /** Leaves out small changes, so that a number does not flicker. */
 const steady = (shown: number | undefined, value: number): number =>
   shown !== undefined && Math.abs(value - shown) <= shown / 20 ? shown : value;
@@ -63,21 +46,25 @@ const steady = (shown: number | undefined, value: number): number =>
 /** Longer times are rounded more, and a new one is shown only when it is clearly reached. */
 function steadyMinutes(shown: number | undefined, minutes: number): number {
   if (minutes < 1 || shown === 0 && minutes < 1.5) return 0;
-  const step = minutes < 10 ? 1 : minutes < 60 ? 5 : minutes < 300 ? 15 : 60;
+  const step = minutes < 10 ? 1 : minutes < 20 ? 2 : minutes < 60 ? 5 : minutes < 300 ? 15 : 60;
   return shown && Math.abs(minutes - shown) <= 0.75 * step ? shown : Math.round(minutes / step) * step;
 }
 
-/** Everything since the first upload. */
+/** What happened since the first upload. */
 interface Totals {
+  /** Uploaded or failed. */
   readonly photos: number;
-  readonly bytes: number;
+  /** All bytes that were sent, also those that had to be sent again. */
+  readonly sent: number;
+  /** Bytes that do not need to be sent any more. */
+  readonly settled: number;
   readonly seconds: number;
   /** Seconds of each photo, so three photos that are sent for one second make three. */
   readonly sending: number;
   readonly processing: number;
 }
 
-const nothing: Totals = { photos: 0, bytes: 0, seconds: 0, sending: 0, processing: 0 };
+const nothing: Totals = { photos: 0, sent: 0, settled: 0, seconds: 0, sending: 0, processing: 0 };
 
 type Counted = Readonly<Pick<UploadItem, "stage" | "sent">>;
 
@@ -93,10 +80,11 @@ export function createUploadProgress(now: () => number = () => performance.now()
   const bytes = { total: 0, sent: 0, failed: 0 };
   let hasBegun = false;
   let isLarge = false;
-  let speed = createRate(speedMemory);
   let totals = nothing;
-  /** The totals when each of the last photos was done, after those they are compared with. */
+  /** The totals when each of the last photos was done. The pace is what happened since the first of them. */
   let marks = [nothing];
+  /** The pace before it is rounded, with the seconds in total until everything is done. */
+  let smooth: { readonly seconds: number; readonly speed: number; readonly rate: number; readonly end: number } | undefined;
   let shown: UploadPace | undefined;
   let time = 0;
 
@@ -115,7 +103,6 @@ export function createUploadProgress(now: () => number = () => performance.now()
     const seconds = Math.min((now() - time) / 1000, longestGap);
     time = now();
     if (!hasBegun || !countActive(counts)) return;
-    speed.pass(seconds);
     totals = {
       ...totals,
       seconds: totals.seconds + seconds,
@@ -131,29 +118,37 @@ export function createUploadProgress(now: () => number = () => performance.now()
       if (before) weigh(item, before, -1);
       counted.delete(item);
     }
+    smooth = undefined;
   }
 
   function startOver(): void {
     hasBegun = false;
     isLarge = false;
-    speed = createRate(speedMemory);
     totals = nothing;
     marks = [nothing];
+    smooth = undefined;
     shown = undefined;
   }
 
   function measurePace(active: number): UploadPace | undefined {
     if (!isLarge || totals.photos < minPhotos || totals.seconds < minSeconds) return undefined;
+    const { seconds } = totals;
     const recent = (key: keyof Totals) => totals[key] - marks[0][key];
     const sending = recent("sending");
     const processing = recent("processing");
     // Sending takes its time for each byte, and processing for each photo.
-    const seconds = recent("seconds") / (sending + processing || 1) *
-      (sending * unsent() / Math.max(1, recent("bytes")) + processing * active / recent("photos"));
+    const left = recent("seconds") / (sending + processing || 1) *
+      (sending * unsent() / Math.max(1, recent("settled")) + processing * active / recent("photos"));
+    const next = { seconds, speed: recent("sent") / recent("seconds"), rate: recent("photos") / recent("seconds"), end: seconds + left };
+    if (smooth) {
+      const kept = Math.exp((smooth.seconds - seconds) / smoothing);
+      for (const key of ["speed", "rate", "end"] as const) next[key] += kept * (smooth[key] - next[key]);
+    }
+    smooth = next;
     return {
-      bytesPerSecond: steady(shown?.bytesPerSecond, speed.perSecond()),
-      photosPerMinute: steady(shown?.photosPerMinute, 60 * recent("photos") / recent("seconds")),
-      minutesLeft: steadyMinutes(shown?.minutesLeft, seconds / 60),
+      bytesPerSecond: steady(shown?.bytesPerSecond, next.speed),
+      photosPerMinute: steady(shown?.photosPerMinute, 60 * next.rate),
+      minutesLeft: steadyMinutes(shown?.minutesLeft, (next.end - seconds) / 60),
     };
   }
 
@@ -167,6 +162,7 @@ export function createUploadProgress(now: () => number = () => performance.now()
         startOver();
       }
       passTime();
+      smooth = undefined;
       for (const item of items) {
         if (counted.has(item)) continue;
         const { stage, sent } = item;
@@ -188,12 +184,17 @@ export function createUploadProgress(now: () => number = () => performance.now()
       weigh(item, { stage, sent }, 1);
       if (stage === "ready" || attempted && isActive(stage)) hasBegun = true;
       if (!isUnderWay(before.stage)) return;
-      speed.add(Math.max(0, sent - before.sent));
-      // What a new attempt sends again is no progress.
-      totals = { ...totals, bytes: totals.bytes + unsentBefore - unsent() };
-      if (isActive(stage)) return;
-      totals = { ...totals, photos: totals.photos + 1 };
-      marks = [...marks, totals].slice(-1 - lookBack);
+      const isDone = !isActive(stage);
+      totals = {
+        ...totals,
+        photos: totals.photos + (isDone ? 1 : 0),
+        sent: totals.sent + Math.max(0, sent - before.sent),
+        // Negative for a new attempt, which has to send everything again.
+        settled: totals.settled + unsentBefore - unsent(),
+      };
+      if (!isDone) return;
+      marks.push(totals);
+      while (marks[1].seconds < totals.seconds - lookBack && totals.photos - marks[1].photos >= minPhotos) marks.shift();
     },
 
     remove,
