@@ -6,11 +6,12 @@ const atOnce = 2;
 const pauses = [2, 5, 15, 60];
 
 const placeFields = [
-  "date", "captured", "fileDate", "uploadedAt", "editVersion", "width", "height", "shownWidth", "shownHeight",
+  "date", "captured", "fileDate", "uploadedAt", "width", "height", "shownWidth", "shownHeight",
 ] as const satisfies readonly (keyof Photo)[];
 
 /** Whether a photo keeps its place and its size among the others. */
-export const hasSamePlace = (one: Photo, other: Photo): boolean => placeFields.every((field) => one[field] === other[field]);
+export const hasSamePlace = (one: Photo, other: Photo): boolean =>
+  (one.editVersion ?? 0) === (other.editVersion ?? 0) && placeFields.every((field) => one[field] === other[field]);
 
 /**
  * Loads the details of the photos that somebody is looking at, and always goes on with the latest ones. A request is

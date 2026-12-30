@@ -51,9 +51,15 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     downloads: new Map<string, number>(),
     /** What the pictures wait for before they arrive. */
     ready: Promise.resolve(),
+    /** What the details of photos wait for. */
+    details: Promise.resolve(),
+    /** The photos whose details were asked for, one entry for each request. */
+    asked: [] as string[][],
   };
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
-    photoCount: photos.length, coverPhotoId: null, etag: "v1" };
+    photoCount: photos.length, coverPhotoId: null, etag: "v1", photoList: 50 };
+  const linkTo = (id: string, variant: string) => ({
+    url: `https://test.blob.core.windows.net/${id}/${variant}`, expiresOn: new Date(Date.now() + 300_000) });
   const favorites = () => photos.filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: album.id, albumTitle: album.title }));
   await page.route((url) => url.origin === origin && /^\/(albums\/.*|favorites|search)$/.test(url.pathname),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
@@ -61,10 +67,18 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
   // The only search in this file is the one for favorites.
   await page.route("**/api/search**", (route) => route.fulfill({ json: { checked: photos.length, cursor: null,
     ...(route.request().url().includes("choices=") ? { tags: [], cameras: [], uploaders: [] } : { items: favorites() }) } }));
-  await page.route("**/api/albums**", (route) => {
+  await page.route("**/api/albums**", async (route) => {
     const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
     if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false, favorites: true, search: true } });
     if (!resource) return route.fulfill({ json: album });
+    if (resource === "photo-list" && route.request().method() === "POST") {
+      const { photoIds } = route.request().postDataJSON() as { photoIds: string[] };
+      service.asked.push(photoIds);
+      await service.details;
+      return route.fulfill({ status: 201, json: { items: photoIds.map((id) => ({ ...photos[Number(id.slice(1))], thumbnail: linkTo(id, "thumbnail") })) } });
+    }
+    if (resource === "photo-list") return route.fulfill({ json: { cursor: null,
+      items: photos.map(({ id, width, height, properties }) => ({ id, width, height, captured: properties[0][1] })) } });
     if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
     if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
     const photo = photos[Number(photoId.slice(1))];
@@ -73,8 +87,7 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
       photo.favorite = route.request().method() === "PUT";
       return route.fulfill({ json: { favorite: photo.favorite } });
     }
-    return route.fulfill({ json: {
-      url: `https://test.blob.core.windows.net/${photoId}/${action}`, expiresOn: new Date(Date.now() + 300_000) } });
+    return route.fulfill({ json: linkTo(photoId, action) });
   });
   await page.route("https://test.blob.core.windows.net/**", async (route) => {
     const [, id, variant] = new URL(route.request().url()).pathname.split("/");
