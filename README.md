@@ -652,6 +652,15 @@ and the keyboard reach every photo. Code that needs the button of a photo asks t
 (`buttonOf`), because it may not be on the page yet. The last 300 photos that left the page
 stay in memory, so scrolling back does not download them again.
 
+An album opens with the [short list](#short-list-of-an-albums-photos) of its photos. This is enough
+for their order, the months, the selection and the place of each photo on the page. Names, rights,
+stars and counts follow for photos near the screen, 50 at a time and together with the links of
+their thumbnails (`src/nearby-details.ts`). Whatever needs all photos first loads the details that
+are missing: bulk actions, the download, and the pages for duplicates (`loadPhotos` in
+`src/store.ts`). `src/photo-details.ts` adds the details to the list, shares requests that are
+already running, and never undoes a change made meanwhile. A photo that is gone by then leaves the
+album without an error. A link to a photo opens it while the list is still loading.
+
 The approved #29 policy is:
 - Only users with an existing Admin or Contributor membership may create albums.
   A creator becomes Admin of the new album. An operator seeds the first album
@@ -843,8 +852,8 @@ People tagged in an album are `n!{albumId}!{personId}`, with the same `sharedId`
 human in several albums, and their tags `t!{albumId}!{photoId}!{tagId}`. `x!{personId}!{personId}`,
 with the smaller ID first, says that two people of different albums are not the same. [Face recognition](#face-recognition) uses `d!!{albumId}`,
 `d!{albumId}!{photoId}!scan` and `d!{albumId}!{photoId}!{faceId}`.
-`l!{albumId}!photos` is the list of dates and places that the
-[map and the calendar](#overview-of-dates-and-places) read. `g!{albumId}!{photoId}` is the fingerprint
+`l!{albumId}!list` is the [short list](#short-list-of-an-albums-photos) of its photos, which the
+[map and the calendar](#overview-of-dates-and-places) read too. `g!{albumId}!{photoId}` is the fingerprint
 of a photo for [photo search](#photo-search), and `g!!{albumId}` exists while it is on for an album.
 Bound-subject fallback and creation-eligibility queries are filtered partition
 scans; there is no falsely advertised cross-partition index. Album queries use
@@ -863,6 +872,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/cover-framing` | GET an adjustment snapshot; PUT `{photoId,editVersion,focus}` with its `If-Match` to save positioning, or `focus:null` to reset |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
+| `/api/albums/{albumId}/photo-list` | GET a [short entry](#short-list-of-an-albums-photos) for every photo, in steps; POST `{photoIds}` for the details of up to 50 |
 | `/api/albums/{albumId}/photos/{photoId}/{variant}` | GET `{url,expiresOn}` for `thumbnail`, `preview`, `unedited` or `original` |
 | `/api/albums/{albumId}/photos/{photoId}` | GET persisted properties, without Blob access; DELETE moves the photo to the recycle bin |
 | `/api/albums/{albumId}/photos/{photoId}/description` | PUT `{caption,tags,version}` |
@@ -1161,6 +1171,45 @@ receive it filter albums only.
   A search for something rare in 10,000 photos takes about five steps.
 - Searching writes nothing, and the API does not log the words.
 
+#### Short list of an album's photos
+
+GET `/photos` returns every photo with all its details, 25 for each request, so opening a large
+album with it takes many requests. `/photo-list` splits this into a short list of all photos and
+the details of those that somebody looks at. Albums announce it to members with `photoList`, the number
+of photos whose details one request returns. Clients that do not receive it use `/photos`, which stays
+for older versions of the Android app.
+
+GET returns `{items,cursor}`. The items are in the order of the upload, as in `/photos`, and a
+`cursor` means that more follow. Values that are empty are left out:
+
+| Field | Value |
+|---|---|
+| `id` | ID of the photo |
+| `date` | Date set by an editor |
+| `captured` | "Date taken" from the camera with its time, such as `2026-07-01 18:30` |
+| `fileDate`, `uploadedAt` | As in `/photos` |
+| `width`, `height` | Stored size. A portrait photo from a phone can be stored as a landscape, so its shape is certain only when its thumbnail has loaded |
+| `editVersion` | Number of times the picture was edited or reset. Another number means another thumbnail |
+| `shownWidth`, `shownHeight` | Upright size of the edited picture, only while the photo has an edit |
+| `location` | `[latitude,longitude]` |
+| `tags` | Texts of its tags |
+
+Clients choose the best date and sort the photos themselves. The day of a timestamp depends on the
+time zone of the person, and photos with the same date keep the order of the list.
+
+POST takes 1 to 50 different `photoIds` and returns `{items}` with the same details as `/photos`, in
+the order of the request. Each has `thumbnail` as well, the `{url,expiresOn}` of its thumbnail; if it is
+missing, clients ask for it as usual. Photos that are not in the album any more are left out, and
+clients remove them from their list.
+
+- **Access:** members only. The list is the same for all of them, so it has no rights, stars, counts, names
+  or captions. Those come with the details, as each person may see them.
+- **Cost:** the list comes from the row that the [overview](#overview-of-dates-and-places) uses, whatever
+  the number of photos. Only the first request after a change reads all photo rows, in steps of about
+  20,000 rows or 6 seconds. The details need a point lookup for each photo. Reactions and comments are
+  counted with one query for the range of the photos. If this range has more than 1,000 rows of a kind,
+  the rest is counted for each photo.
+
 #### Overview of dates and places
 
 The map, the calendar and "On this day" read `/api/overview`. GET takes `zone`, as for the
@@ -1175,14 +1224,14 @@ clients use the photos they have loaded anyway.
 - **Access:** as for the search, each request reads the memberships again and opens only those
   albums. Photos of other albums, in a recycle bin or deleted are left out, without a hint.
 - **Cost:** reading all photo rows on every visit of the start page would be slow, so the first
-  request for an album stores the dates and places of its photos, compressed, in one row
-  `l!{albumId}!photos` with the revision of the album. Later requests read this row and the
+  request for an album stores the [short list](#short-list-of-an-albums-photos) of its photos, compressed, in one row
+  `l!{albumId}!list` with the revision of the album. Later requests read this row and the
   album's row, whatever the number of photos. Every change to an album's photos changes its
   revision, and the next request writes the row again. It holds nothing that is not on the photo
   rows. No migration is needed.
 - **Limits:** a step ends after about 20,000 rows, 6 seconds or 3,000 photos, whichever is first.
 - Deleting a photo permanently, or its album, removes the row, and so does the hourly timer when
-  it finishes interrupted cleanup.
+  it finishes interrupted cleanup. The timer also removes rows in the format of an earlier version.
 
 Every member of an album can react to its ready photos and comment on them; for photos in
 the bin these routes answer 404. Albums return `responses`, `{reactions,commentLength}`,
