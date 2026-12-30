@@ -175,6 +175,27 @@ test("nothing in view moves while somebody scrolls up and photos above turn out 
   expect(corrections, "some rows above did get another height").toBeGreaterThan(0);
 });
 
+// On a slow device, the page can move by more than one screen before it gets to build anything.
+test("photos are in their places in time while somebody scrolls quickly, and those far away leave afterwards", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000));
+  await settle(page);
+  for (const [direction, steps] of [[1, 10], [-1, 7]]) {
+    const { reached, count } = await page.evaluate(async ({ direction, steps }) => {
+      /** How far the photos reach beyond the window. The first and the last one of the album are always there. */
+      const reached: number[] = [];
+      const places = () => [...document.querySelectorAll(".photo-grid > li")].map((item) => item.getBoundingClientRect());
+      for (let step = 0; step < steps; step++) {
+        window.scrollBy({ top: direction * 1.5 * window.innerHeight, behavior: "instant" });
+        reached.push(direction > 0 ? places().slice(-2)[0].bottom - window.innerHeight : -places()[1].top);
+        await new Promise(requestAnimationFrame);
+      }
+      return { reached, count: places().length };
+    }, { direction, steps });
+    // Nobody can tell from the first steps that more will follow.
+    expect(reached.slice(3).filter((pixels) => pixels < 0)).toEqual([]);
+    await expect.poll(() => tiles(page).count()).toBeLessThan(0.85 * count);
+  }
+});
 test("a link to a photo far down opens it, and closing it leads to its place in the album", async ({ page }) => {
   await openAlbum(page, samplePhotos(1000, { turned: true }), "/photos/p700");
   const current = page.locator(".viewer-strip [aria-current]");

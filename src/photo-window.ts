@@ -105,6 +105,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   /** Where the page was put to keep something in its place. */
   let corrected: number | undefined;
   let scrolled = false;
+  /** Where the page was after somebody last scrolled, and how far it had moved then. */
+  let last = { top: window.scrollY, by: 0 };
+  /** How far the page will probably move until the next frame. In that direction, rows are built that much earlier. */
+  let ahead = 0;
   let fingerDown = false;
   /** From the first touch until the page has come to rest again. */
   let touched = false;
@@ -270,9 +274,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     }
     // At least as far as thumbnails.ts loads them.
     const margin = Math.max(window.innerHeight, 300);
+    const [from, to] = [Math.min(0, ahead) - margin, Math.max(0, ahead) + window.innerHeight + margin];
     for (const group of all) {
       const { top } = group.list.getBoundingClientRect();
-      for (const { start, end } of rowsBetween(group, -top - margin, window.innerHeight - top + margin)) {
+      for (const { start, end } of rowsBetween(group, from - top, to - top)) {
         for (let index = start; index < end; index++) photos.add(group.first + index);
       }
     }
@@ -340,25 +345,39 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     show(asked);
   }
 
+  /** A slow device may need so long for a frame that somebody who scrolls quickly would see an empty page. */
+  function lookAhead(): void {
+    const by = window.scrollY - last.top;
+    // One large step alone is a jump, after which the page stays where it is.
+    const steady = !jumping && by * last.by > 0;
+    ahead = steady ? Math.sign(by) * Math.min(Math.abs(by), Math.abs(last.by), window.innerHeight) : 0;
+    last = { top: window.scrollY, by };
+    if (ahead) restSoon();
+  }
+
   const soon = () => {
     frame ||= requestAnimationFrame(() => {
       frame = 0;
-      if (scrolled && !jumping) onScroll();
+      if (scrolled) {
+        if (!jumping) onScroll();
+        lookAhead();
+      }
       scrolled = false;
       layOut();
     });
   };
 
-  /** Waits until the page has come to rest after a touch or a jump. */
+  /** Waits until the page has come to rest after a touch, a jump or quick scrolling. */
   function restSoon(): void {
     clearTimeout(restTimer);
     cancelAnimationFrame(restFrame);
-    if (!touched && !jumping) return;
+    if (!touched && !jumping && !ahead) return;
     restTimer = window.setTimeout(() => {
       // On a busy page the next movement may only be overdue. It is reported before this frame then.
       restFrame = requestAnimationFrame(() => {
         if (fingerDown) return;
         touched = jumping = false;
+        ahead = last.by = 0;
         layOut();
       });
     }, rest);
