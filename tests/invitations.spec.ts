@@ -192,10 +192,14 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await dialog.getByRole("button", { name: "Copy message" }).press("Enter");
     await expect(dialog.getByRole("status")).toContainText("Send it to bob@example.com yourself.");
     const message = await page.evaluate(() => navigator.clipboard.readText());
-    expect(message).toMatch(/^Hi,/);
-    expect(message).toContain("/a/k7m4");
-    expect(message).toContain("/a/z8x7w");
-    expect(message).not.toContain("/a/ab23");
+    expect(message.split(/\r?\n/)).toEqual([
+      "Hi,",
+      "",
+      "I shared these albums with you on Galleb. Open any link below and sign in with bob@example.com.",
+      "",
+      `- Trip: ${origin}a/k7m4`,
+      `- A garden with a very long name that needs more than one line: ${origin}a/z8x7w`,
+    ]);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Email")).toHaveValue("");
