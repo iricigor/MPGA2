@@ -511,6 +511,30 @@ test("the Faces page tells whether a scan is needed, and names photos whose deta
   await expect(page.getByText("Add photos to find the faces in them.")).toBeVisible();
 });
 
+test("details that arrive while the page of a person loads do not show that page before the person is there", async ({ page }) => {
+  const details = Promise.withResolvers<void>();
+  const eva = Promise.withResolvers<void>();
+  await openGallery(page, samplePhotos(300), "/albums/one/photos/p3", { details: details.promise, about: { faces: { nameLength: 80 } },
+    answers: { "face-tags/p3": { items: [{ id: "t1", person: { id: "eva", name: "Eva" }, area: null }] } } });
+  await page.route("**/api/albums/one/faces/eva", async (route) => {
+    await eva.promise;
+    return route.fulfill({ json: { id: "eva", name: "Eva", photoCount: 2, face: null, photoIds: ["p3", "p200"] } });
+  });
+  const heading = page.getByRole("main").getByRole("heading", { level: 1 });
+  await expect(tile(page, "p3")).toBeAttached();
+  await viewer(page).getByRole("button", { name: "Eva", exact: true }).click();
+  await expect(viewer(page)).toBeHidden();
+  const arrived = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/photo-list"));
+  details.resolve();
+  await arrived;
+  await page.waitForTimeout(300);
+  await expect(heading).toHaveText("Trip");
+  eva.resolve();
+  await expect(heading).toHaveText("Eva");
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(tile(page, "p200").getByRole("img")).toHaveAccessibleName("Photo 00200.jpg");
+});
+
 test("the activity and the calendar of an album complete the photos they show, without those that are gone", async ({ page }) => {
   const details = Promise.withResolvers<void>();
   const added = (id: string, photoIds: string[]) => ({ id, type: "photos-added", at: "2026-12-01T10:00:00.000Z",

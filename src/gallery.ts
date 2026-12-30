@@ -553,8 +553,10 @@ export function startGallery(
   function showDetails(): void {
     const album = store.album(albumIdOf(view));
     const photos = album && (view.name === "album" ? album.photos : view.name === "face" ? photosOfPerson(album) : undefined);
+    // While the next page of the album loads, the grid is still the one of the page before.
+    const isCurrent = !content.hasAttribute("aria-busy");
     // Photos that somebody deleted or changed meanwhile leave their places.
-    if (photos && photoGrid?.update(photos) === false) renderAgain();
+    if (photos && isCurrent && photoGrid?.update(photos) === false) renderAgain();
     openedViewer?.refresh();
   }
 
