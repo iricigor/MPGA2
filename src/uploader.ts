@@ -40,10 +40,10 @@ export function uploaderBadge({ uploader }: Photo): HTMLElement[] {
 }
 
 /** Who added the photo and when, whatever the settings say. */
-export function uploadDetails({ uploader, uploadedAt }: Photo): HTMLElement[] {
+export function uploadDetails({ uploader, uploadedAt, details }: Photo): HTMLElement[] {
   return [
     el("dt", {}, "Uploaded by"),
-    el("dd", { className: "uploader" }, ...(uploader ? person(uploader) : ["Unknown"])),
+    el("dd", { className: "uploader" }, ...(uploader ? person(uploader) : [details === "missing" ? "…" : "Unknown"])),
     el("dt", {}, "Uploaded"),
     el("dd", {}, formatMoment(uploadedAt) || "Unknown"),
   ];

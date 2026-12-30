@@ -173,6 +173,13 @@ export function createDescriptionPanel({ current, knownTags, save }: Description
   return {
     element,
     showText,
+    /** Shows what is new about the photo, except to somebody who is editing it. */
+    refresh(): void {
+      if (editor) return;
+      const hadFocus = editButton !== undefined && document.activeElement === editButton;
+      showText();
+      if (hadFocus) editButton?.focus();
+    },
     close,
     get editing() { return Boolean(editor); },
     /** Whether the viewer may move on. An editor with unsaved text stays open. */

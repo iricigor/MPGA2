@@ -516,6 +516,7 @@ export function startGallery(
     const photos = album && (view.name === "album" ? album.photos : view.name === "face" ? photosOfPerson(album) : undefined);
     // Photos that somebody deleted or changed meanwhile leave their places.
     if (photos && photoGrid?.update(photos) === false) renderAgain();
+    openedViewer?.refresh();
   }
 
   /** Reads what the pages about tagged people show. */
@@ -2100,18 +2101,23 @@ export function startGallery(
       collection: `Photos of ${name}`,
       person: name,
       found: () => photosOfPerson(album, shown),
+      loadDetails: (photoIds) => loadPersonDetails(album, shown, photoIds),
       viewOf: (id) => ({ name: "face", albumId: album.id, personId: shown.id, photoId: id }),
     });
   }
 
   /** Opens a photo of a page that shows photos of several albums. */
-  function openAcrossAlbums(photoId: string, slideshow: boolean, { collection, person: name = "", keepsOrder = false, found, viewOf }: {
+  function openAcrossAlbums(photoId: string, slideshow: boolean, {
+    collection, person: name = "", keepsOrder = false, found, loadDetails: complete, viewOf,
+  }: {
     collection: string;
     /** Shows the photos in the order given, not by date. */
     keepsOrder?: boolean;
     /** Whom all the photos show. */
     person?: string;
     found: () => readonly FavoritePhoto[];
+    /** Completes the photos that `found` returns. */
+    loadDetails?: (photoIds: readonly string[]) => Promise<unknown>;
     viewOf: (photoId: string) => View;
   }): void {
     let photos: readonly FavoritePhoto[] = [];
@@ -2120,7 +2126,8 @@ export function startGallery(
       const latest = found();
       // Their details arrive later, or they turn out to be gone.
       if (photos.some(({ details }) => details)) {
-        photos = photos.flatMap((photo) => photo.details ? latest.find(({ id }) => id === photo.id) ?? [] : photo);
+        const newest = new Map(latest.map((photo) => [photo.id, photo]));
+        photos = photos.flatMap((photo) => photo.details ? newest.get(photo.id) ?? [] : photo);
       }
       const known = new Set(photos.map(({ id }) => id));
       const added = latest.filter(({ id }) => !known.has(id));
@@ -2134,6 +2141,7 @@ export function startGallery(
     if (!shown(photoId)) return;
     const viewer = createPhotoViewer({
       photos: current,
+      loadDetails: complete,
       photoId,
       collection,
       albumTitle: ({ id }) => joinDetails(name, shown(id)?.albumTitle ?? ""),
@@ -2171,11 +2179,19 @@ export function startGallery(
 
   /** Shows the photos of an album, or only those of somebody who is tagged there. */
   function openViewer(albumId: string, photoId: string, slideshow = false, of?: PersonPhotos): void {
+    const wanted = of && new Set(of.photoIds);
+    let sortedAlbum: Album | undefined;
+    let sorted: readonly Photo[] = [];
     // The same order as the page behind it. A photo that loses the person stays until the viewer closes.
     const photos = () => {
       const album = store.album(albumId);
-      const listed = album?.photos.filter(({ id }) => !of || of.photoIds.includes(id)) ?? [];
-      return album ? byPeriod(listed, (photo) => photoDate(photo, album)).flatMap(({ items }) => items) : [];
+      // Every change makes another album of it.
+      if (album !== sortedAlbum) {
+        sortedAlbum = album;
+        const listed = album?.photos.filter(({ id }) => !wanted || wanted.has(id)) ?? [];
+        sorted = album ? byPeriod(listed, (photo) => photoDate(photo, album)).flatMap(({ items }) => items) : [];
+      }
+      return sorted;
     };
     if (!photos().some((photo) => photo.id === photoId)) {
       return;
@@ -2187,6 +2203,7 @@ export function startGallery(
     facesChanged = false;
     const viewer = createPhotoViewer({
       photos,
+      loadDetails: (photoIds) => loadDetails(albumId, photoIds),
       collection: of && `Photos of ${of.connected?.name ?? of.name}`,
       albumTitle: () => joinDetails(of?.connected?.name ?? of?.name ?? "", store.album(albumId)?.title ?? ""),
       dateOf: (photo) => {
@@ -2266,6 +2283,7 @@ export function startGallery(
       if (!active || navigation !== current) return;
       const hadFocus = document.activeElement?.matches(".drop-area, .gallery-content .button.primary");
       render();
+      openedViewer?.refresh();
       if (hadFocus) content.querySelector<HTMLElement>(".drop-area, .button.primary")?.focus();
     } catch (error) {
       if (!active || navigation !== current) return;
