@@ -13,6 +13,7 @@ import { albumSearchFrom, createAlbumSearch } from "./album-search.ts";
 import { createRecognitionApi, recognitionFrom } from "./recognition/recognition-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 import type { CoverFraming } from "./cover-framing.ts";
+import { sendFile } from "./upload-request.ts";
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -167,11 +168,14 @@ function storagePricing(value: unknown): StoragePricing {
   };
 }
 
+/** `onSent` comes with files only, and wants to know how many of their bytes were sent so far. */
+type Fetcher = (url: string, init: RequestInit, onSent?: (bytes: number) => void) => Promise<Response>;
+
 /** Cache only confirmed server responses; never persist tokens or use demo data as fallback. */
 export function createApiStore(
   currentUser: User,
   getToken: () => Promise<string | null>,
-  fetcher: typeof fetch = fetch,
+  fetcher: Fetcher = (url, init, onSent) => onSent ? sendFile(url, init, onSent) : fetch(url, init),
 ): GalleryStore {
   let albums: Album[] = [];
   let canCreate = false;
@@ -192,7 +196,9 @@ export function createApiStore(
   const coverDates = new Map<string, PhotoDates>();
   const activities = new Map<string, AlbumActivity & { cursor: string | null; latest: string }>();
 
-  async function request(path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000): Promise<unknown> {
+  async function request(
+    path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000, onSent?: (bytes: number) => void,
+  ): Promise<unknown> {
     const token = await getToken();
     if (!token) throw new GalleryApiError(401, "Your session ended. Sign in again.");
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -206,7 +212,7 @@ export function createApiStore(
       method, headers, body: file ?? JSON.stringify(input),
       cache: "no-store", credentials: "omit", redirect: "error",
       signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : timeout)]),
-    }).finally(() => {
+    }, onSent).finally(() => {
       // The start page must not go on showing what this may have changed.
       if (method !== "GET" && !["/overview", "/featured"].includes(path)) overview.forget();
     });
@@ -634,12 +640,13 @@ export function createApiStore(
       await Promise.all(Array.from({ length: 4 }, worker));
       albums = albums.map((album) => ({ ...album, coverDates: coverDates.get(`${album.id}/${album.coverPhotoId}`) }));
     },
-    async uploadPhoto(id, file, { batch, index }, onNote) {
+    async uploadPhoto(id, file, { batch, index }, onNote, onSent) {
       const modified = file.lastModified > 0 ? `&modified=${encodeURIComponent(new Date(file.lastModified).toISOString())}` : "";
       for (let attempt = 0; ; attempt++) {
         if (attempt) onNote(`Retrying (${attempt}/2)`);
         try {
-          const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file);
+          const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file,
+            undefined, undefined, onSent);
           if (!object(result) || !string(result.id)) invalid();
           return;
         } catch (error) {

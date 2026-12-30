@@ -12,7 +12,10 @@ export type UploadStage =
   | "waiting"
   /** Not a duplicate, and next in line for an upload. */
   | "ready"
+  /** Being sent. */
   | "uploading"
+  /** Sent completely, and the server still works on it. */
+  | "processing"
   | "uploaded"
   /** Set aside until the user reviews it. */
   | "duplicate"
@@ -20,14 +23,30 @@ export type UploadStage =
   | "skipped"
   | "failed";
 
-const active: ReadonlySet<UploadStage> = new Set<UploadStage>(["queued", "preparing", "checking", "waiting", "ready", "uploading"]);
+/** How many files are in each stage. */
+export type UploadCounts = Readonly<Record<UploadStage, number>>;
+
+export const noFiles: UploadCounts = {
+  queued: 0, preparing: 0, checking: 0, waiting: 0, ready: 0, uploading: 0, processing: 0,
+  uploaded: 0, duplicate: 0, skipped: 0, failed: 0,
+};
+
+const active: ReadonlySet<UploadStage> = new Set<UploadStage>([
+  "queued", "preparing", "checking", "waiting", "ready", "uploading", "processing",
+]);
 
 /** Whether the queue still has something to do for a file in this stage. */
 export const isActive = (stage: UploadStage): boolean => active.has(stage);
 
+export const countActive = (counts: UploadCounts): number => [...active].reduce((total, stage) => total + counts[stage], 0);
+
 export interface UploadItem {
   readonly albumId: string;
   readonly name: string;
+  /** In bytes. */
+  readonly size: number;
+  /** How many of these bytes the current attempt has sent. */
+  readonly sent: number;
   readonly position: UploadPosition;
   /** Let go when it is no longer needed: a pasted picture exists only in memory. */
   readonly file?: File;
@@ -46,6 +65,7 @@ export interface UploadItem {
 export interface UploadSelection {
   readonly albumId: string;
   readonly items: readonly UploadItem[];
+  readonly counts: UploadCounts;
 }
 
 export interface UploadQueueOptions {
@@ -54,8 +74,11 @@ export interface UploadQueueOptions {
   readonly simultaneous?: number;
   readonly digest?: (file: File) => Promise<string>;
   readonly find: GalleryStore["findPhotos"];
-  /** Stores one file, and rejects when that finally failed. */
-  readonly upload: (item: UploadItem, file: File, onNote: (note: string) => void) => Promise<unknown>;
+  /** Stores one file, and rejects when that finally failed. It may tell how many bytes the current attempt has sent. */
+  readonly upload: (
+    item: UploadItem, file: File, onNote: (note: string) => void, onSent: (bytes: number) => void,
+  ) => Promise<unknown>;
+  /** Runs for every new stage, and also when a file stays in its stage but more of it was sent or its note is new. */
   readonly onChange: (item: UploadItem, previous: UploadStage) => void;
   /** Runs each time that the queue has nothing left to do for a selection. */
   readonly onSettled: (selection: UploadSelection) => void;
@@ -67,7 +90,11 @@ const lookAhead = 12;
 const checkSize = 6;
 
 type Item = { -readonly [Key in keyof UploadItem]: UploadItem[Key] } & {
-  readonly selection: { readonly albumId: string; readonly items: readonly Item[] };
+  readonly selection: {
+    readonly albumId: string;
+    readonly items: readonly Item[];
+    readonly counts: Record<UploadStage, number>;
+  };
 };
 
 /** The photo ID ends with the position it was uploaded with (api/photos.js). */
@@ -91,15 +118,27 @@ export function createUploadQueue({
   let comparing = false;
   let scheduled = false;
 
-  const at = (stage: UploadStage) => [...line].filter((item) => item.stage === stage);
+  const at = (...stages: UploadStage[]) => [...line].filter((item) => stages.includes(item.stage));
 
   function set(item: Item, stage: UploadStage, change: Partial<Pick<Item, "match" | "note" | "attempted">> = {}): void {
     const previous = item.stage;
-    Object.assign(item, { stage, note: "" }, change);
+    const { counts } = item.selection;
+    counts[previous]--;
+    counts[stage]++;
+    // Another attempt sends the whole file again.
+    const sent = stage === "processing" || stage === "uploaded" ? item.size : 0;
+    Object.assign(item, { stage, note: "", sent }, change);
     if (!isActive(stage)) line.delete(item);
     if (stage === "uploaded" || stage === "skipped") item.file = undefined;
     onChange(item, previous);
-    if (isActive(previous) && !item.selection.items.some((other) => isActive(other.stage))) onSettled(item.selection);
+    if (isActive(previous) && !countActive(counts)) onSettled(item.selection);
+  }
+
+  function progress(item: Item, bytes: number): void {
+    if (item.stage !== "uploading" || !line.has(item)) return;
+    if (bytes >= item.size) return set(item, "processing");
+    item.sent = bytes;
+    onChange(item, "uploading");
   }
 
   function advance(): void {
@@ -154,7 +193,7 @@ export function createUploadQueue({
     const copy = [...item.selection.items, ...underWay].find((other) => other.stage === "uploaded" && isCopy(item, other));
     if (copy && !photo?.inBin) return set(item, "duplicate", { match: { file: copy.name } });
     if (photo) return set(item, "duplicate", { match: { photo } });
-    const first = [...at("uploading"), ...at("ready")].some((other) => isCopy(item, other));
+    const first = at("ready", "uploading", "processing").some((other) => isCopy(item, other));
     set(item, first ? "waiting" : "ready");
   }
 
@@ -172,7 +211,7 @@ export function createUploadQueue({
     try {
       await upload(item, item.file!, (note) => {
         if (line.has(item)) set(item, "uploading", { note });
-      });
+      }, (bytes) => progress(item, bytes));
     } catch (error) {
       problem = error instanceof Error ? error.message : "Upload failed.";
     }
@@ -195,18 +234,20 @@ export function createUploadQueue({
     add(albumId: string, files: readonly File[]): UploadSelection {
       const batch = crypto.randomUUID();
       const items: Item[] = [];
-      const selection = { albumId, items };
+      const counts = { ...noFiles };
+      const selection = { albumId, items, counts };
       files.forEach((file, index) => {
         const tooLarge = file.size > sizeLimit;
         const item: Item = {
-          albumId, name: file.name, position: { batch, index }, digest: "", attempted: false, selection,
+          albumId, name: file.name, size: file.size, sent: 0, position: { batch, index }, digest: "", attempted: false, selection,
           ...(tooLarge ? { stage: "failed", note: `Photos must be at most ${sizeLimit / 1_000_000} MB.` }
             : { stage: "queued", note: "", file }),
         };
         items.push(item);
+        counts[item.stage]++;
         if (!tooLarge) line.add(item);
       });
-      if (!items.some(({ stage }) => isActive(stage))) queueMicrotask(() => onSettled(selection));
+      if (!countActive(counts)) queueMicrotask(() => onSettled(selection));
       advance();
       return selection;
     },

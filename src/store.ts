@@ -316,8 +316,13 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   hasFeatured?(): boolean;
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
-  /** Adds one photo, and tells when it tries again. Safe to repeat with the same position. */
-  uploadPhoto?(id: string, file: File, position: UploadPosition, onNote: (note: string) => void): Promise<void>;
+  /**
+   * Adds one photo. Safe to repeat with the same position. It tells when it tries again, and how many bytes the
+   * current attempt has sent.
+   */
+  uploadPhoto?(
+    id: string, file: File, position: UploadPosition, onNote: (note: string) => void, onSent: (bytes: number) => void,
+  ): Promise<void>;
   /** Moves the photo to the recycle bin of its album. */
   deletePhoto(albumId: string, photoId: string): Deletion | Promise<Deletion>;
   /** The deleted photos this person may restore, as last loaded, latest first. */
