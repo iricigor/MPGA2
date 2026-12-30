@@ -542,10 +542,16 @@ export function createApiStore(
     },
     async load() {
       const changes = featuredChanges;
+      const before = new Map(albums.map(({ id, etag }) => [id, etag]));
       const result = await all("/albums");
       const loaded = result.items.map(albumFrom);
       if (result.canCreate === undefined) invalid();
-      albums = loaded;
+      // The list has no photos and members, and it can be older than an album that was opened or changed meanwhile.
+      albums = loaded.map((album) => {
+        const known = albums.find(({ id }) => id === album.id);
+        if (!known || !album.role) return album;
+        return known.etag === before.get(album.id) ? { ...album, photos: known.photos, users: known.users } : known;
+      });
       canCreate = result.canCreate;
       canViewStorage = result.canViewStorage;
       hasFavorites = result.favorites;

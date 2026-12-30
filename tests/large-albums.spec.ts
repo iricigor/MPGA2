@@ -59,6 +59,8 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     downloads: new Map<string, number>(),
     /** What the pictures wait for before they arrive. */
     ready: Promise.resolve(),
+    /** What the list of all albums waits for. */
+    albums: Promise.resolve(),
     /** What the short list of the photos waits for. If this fails, the service is out of order. */
     list: Promise.resolve() as Promise<unknown>,
     /** What the details of photos wait for. If this fails, the service is out of order. */
@@ -85,7 +87,10 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     ...(route.request().url().includes("choices=") ? { tags: [], cameras: [], uploaders: [] } : { items: favorites() }) } }));
   await page.route("**/api/albums**", async (route) => {
     const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
-    if (!id) return route.fulfill({ json: { items: [album()], cursor: null, canCreate: false, favorites: true, search: true, overview: true } });
+    if (!id) {
+      await service.albums;
+      return route.fulfill({ json: { items: [album()], cursor: null, canCreate: false, favorites: true, search: true, overview: true } });
+    }
     if (!resource) return route.fulfill({ json: album() });
     const method = route.request().method();
     if (resource === "photo-list" && method === "POST") {
@@ -290,6 +295,32 @@ test("an album shows its photos before their details, which then complete the sa
   expect(service.asked.flat().length, "each photo is asked for once").toBe(new Set(service.asked.flat()).size);
   expect(service.asked.flat()).not.toContain("p500");
 });
+
+for (const moment of ["before", "after"] as const) {
+  test(`the list of albums for a page that was left can arrive ${moment} the details of the album opened next`, async ({ page }) => {
+    const service = await openGallery(page, samplePhotos(300), "/search");
+    const menu = page.getByRole("navigation", { name: "Gallery" });
+    await expect(menu.getByRole("button", { name: "Trip" })).toBeVisible();
+    const [albums, details] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    Object.assign(service, { albums: albums.promise, details: details.promise });
+    const listArrives = async () => {
+      const answer = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/albums");
+      albums.resolve();
+      await (await answer).finished();
+      await settle(page, { pictures: false });
+    };
+
+    await menu.getByRole("button", { name: "Favorites" }).click();
+    await menu.getByRole("button", { name: "Trip" }).click();
+    await expect(tile(page, "p1").getByRole("img")).toHaveAccessibleName("Photo");
+    if (moment === "before") await listArrives();
+    details.resolve();
+    await expect(tile(page, "p1").getByRole("img")).toHaveAccessibleName("Photo 00001.jpg");
+    if (moment === "after") await listArrives();
+    await tile(page, "p1").click();
+    await expect(viewer(page).locator(".viewer-caption")).toHaveText("Photo 00001.jpgPhoto 2 of 300 · Trip");
+  });
+}
 
 test("a photo that is gone when its details are loaded leaves the album and the viewer without an error", async ({ page }) => {
   const details = Promise.withResolvers<void>();
