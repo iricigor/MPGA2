@@ -80,10 +80,14 @@ The app and standalone policy pages use the spectrum-aperture favicon.
 `public/` contains 16px, 32px, 128px and 256px PNG versions, plus `favicon.ico`
 with 16px, 32px, 48px and 256px entries. Vite copies these assets unchanged
 to the build output; they do not require authentication or JavaScript.
-Smaller icons are resampled from the full-size artwork using premultiplied alpha
-so their antialiased edges do not carry a white background fringe.
+The web favicon uses the regenerated option 3: the artwork is scaled
+proportionally to an 18px canvas at 16px tab size, then cropped by 1px per edge.
+All sizes are resampled from the original full-size artwork using premultiplied
+alpha so their antialiased edges do not carry a white background fringe.
 All PNG and ICO sizes have transparent backgrounds, preserving the aperture
 artwork and its internal white separators on light and dark browser tabs.
+The [original files and sizing comparisons](docs/icon-options/) are kept in the
+repository outside the deployed assets.
 The same application artwork appears at the top left of the sign-in card and
 gallery header in both the web and Android apps, beside the application name.
 
