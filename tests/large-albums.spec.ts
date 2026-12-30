@@ -207,3 +207,65 @@ test("closing the viewer far from where it was opened shows the photo it went on
   await expect(tile(page, "p997").locator(".photo-star")).toBeVisible();
   await expect(page.locator(".photo-grid .photo-star:visible")).toHaveCount(1);
 });
+
+test("a range, a month and all photos are selected even where they aren't on the page", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000));
+  await settle(page);
+  const count = page.locator(".selection-count");
+  const pressed = (state: boolean) => page.locator(`.photo-grid [aria-pressed=${state}]`)
+    .evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.photoId));
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await tile(page, "p2").click();
+  await page.keyboard.press("End");
+  await tile(page, "p997").click({ modifiers: ["Shift"] });
+  await expect(count).toHaveText("996 selected");
+  // None of the photos in the middle has been on the page so far. The first and the last one always are,
+  // and so are those next to the focus.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+  await expect(tile(page, "p500")).toBeInViewport();
+  expect(await pressed(false)).toEqual(["p0", "p998", "p999"]);
+  await tile(page, "p500").click();
+  await expect(count).toHaveText("995 selected");
+
+  await page.getByRole("button", { name: "Select month: May 2017" }).click();
+  await expect(count).toHaveText("997 selected");
+  await page.getByRole("button", { name: "Select all" }).click();
+  await expect(count).toHaveText("1000 selected");
+  expect(await pressed(false)).toEqual([]);
+  await page.keyboard.press("Home");
+  await expect(tile(page, "p1")).toBeInViewport();
+  expect(await pressed(false)).toEqual([]);
+
+  // Photos that were on the page before don't look selected when they come back.
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.keyboard.press("End");
+  await expect(tile(page, "p997")).toBeInViewport();
+  expect([...await pressed(true), ...await pressed(false)]).toEqual([]);
+});
+
+test("the keyboard reaches every photo in turn, and a photo keeps the focus when it is scrolled far away", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000));
+  await settle(page);
+  await tile(page, "p8").focus();
+  const reached = [];
+  for (let step = 0; step < 60; step++) {
+    await page.keyboard.press("Tab");
+    reached.push(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.photoId));
+  }
+  expect(reached).toEqual(Array.from({ length: 60 }, (_, index) => `p${9 + index}`));
+  await expect(tile(page, "p68")).toBeInViewport();
+  // Screen readers hear how many photos the month has, although only a part of them is on the page.
+  const item = page.getByRole("listitem").filter({ has: page.locator("[data-photo-id=p68]") });
+  await expect(item).toHaveAttribute("aria-posinset", "9");
+  await expect(item).toHaveAttribute("aria-setsize", "60");
+
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, 30_000);
+  await settle(page);
+  await expect(tile(page, "p68")).not.toBeInViewport();
+  await expect(tile(page, "p68")).toBeFocused();
+  await expect(tile(page, "p75")).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(tile(page, "p67")).toBeFocused();
+  await expect(tile(page, "p67")).toBeInViewport();
+});
