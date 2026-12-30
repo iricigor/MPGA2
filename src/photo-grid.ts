@@ -155,9 +155,13 @@ export function createPhotoGrid({
     const button = el("button", {
       type: "button", className: "button",
       async onclick() {
+        if (button.hasAttribute("aria-busy")) return;
         button.setAttribute("aria-busy", "true");
-        await run(order.filter((id) => selection.ids.has(id)));
-        button.removeAttribute("aria-busy");
+        try {
+          await run(order.filter((id) => selection.ids.has(id)));
+        } finally {
+          button.removeAttribute("aria-busy");
+        }
       },
     }, icon(glyph), el("span", {}, label));
     return button;

@@ -1267,25 +1267,29 @@ export function startGallery(
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
     onSwitched: showSwitched,
   });
-  let isLoadingSelection = false;
-  /** The complete photos of a selection, unless somebody goes on to something else before they are there. */
+  /** The visit of a page whose selection is loading. */
+  let loadingSelection: number | undefined;
+  /** The complete photos of a selection, unless somebody goes on to something else or changes it before they are there. */
   async function loadSelection(albumId: string, photoIds: readonly string[]): Promise<readonly Photo[] | undefined> {
-    if (isLoadingSelection) return undefined;
-    isLoadingSelection = true;
-    const current = navigation;
+    if (loadingSelection === navigation) return undefined;
+    const current = loadingSelection = navigation;
     const isHere = () => active && current === navigation && !container.querySelector("dialog[open]");
-    const announcing = window.setTimeout(() => { if (isHere()) announce("Loading the details of the selected photos…", false, true); }, 300);
+    const loading = "Loading the details of the selected photos…";
+    const announcing = window.setTimeout(() => { if (isHere()) announce(loading, false, true); }, 300);
     try {
       const photos = await loadDetails(albumId, photoIds);
       if (!isHere()) return undefined;
-      announce(photos.length ? "" : "The selected photos are no longer in the album.");
-      return photos;
+      if (!photos.length) announce("The selected photos are no longer in the album.");
+      const wanted = new Set(photoIds);
+      const isSame = photos.every(({ id }) => selection.ids.has(id)) && [...selection.ids].every((id) => wanted.has(id));
+      return isSame ? photos : undefined;
     } catch (reason) {
       if (isHere()) announce(reason instanceof Error ? reason.message : "The details of the selected photos could not be loaded.", true);
       return undefined;
     } finally {
       window.clearTimeout(announcing);
-      isLoadingSelection = false;
+      if (status.textContent === loading) announce("");
+      if (loadingSelection === current) loadingSelection = undefined;
     }
   }
   const bulk = createBulkActions({
