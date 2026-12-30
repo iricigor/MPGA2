@@ -29,14 +29,20 @@ const signedIn = `<!DOCTYPE html><html lang="en"><head><link rel="stylesheet" hr
   </script></body></html>`;
 
 /** Serves one album of three photos on two pages, and one that belongs to others. */
-async function signIn(page: Page) {
+async function signIn(page: Page, alias?: string) {
   const service = { deleted: false, reads: [] as string[] };
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Contributor",
-    photoCount: 3, coverPhotoId: "first", etag: "v1" };
+    photoCount: 3, coverPhotoId: "first", etag: "v1", alias };
   const other = { id: "two", title: "Secret", role: null };
   const context = page.context();
-  await context.route((url) => url.origin === origin && (url.pathname === "/" || url.pathname.startsWith("/albums/")),
+  await context.route((url) => url.origin === origin && (url.pathname === "/" || /^\/(a|albums)\//.test(url.pathname)),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
+  await context.route("**/api/a/*", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    service.reads.push(path);
+    if (path === `/api/a/${alias}` && !service.deleted) return route.fulfill({ json: { id: album.id } });
+    return route.fulfill({ status: 404, json: { error: "Album not found." } });
+  });
   await context.route("**/api/albums**", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.slice("/api/albums".length);
@@ -60,6 +66,25 @@ async function signIn(page: Page) {
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const caption = (page: Page) => page.locator("dialog.viewer .viewer-caption");
+
+test("short album links open and copy without replacing UUID photo links", async ({ page }) => {
+  const service = await signIn(page, "k7m4");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`${origin}/a/k7m4`);
+  await expect(heading(page, "Trip")).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/a/k7m4`);
+  expect(service.reads).toContain("/api/a/k7m4");
+  expect(service.reads).toContain("/one/photos");
+  await page.getByRole("button", { name: "Copy link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/a/k7m4`);
+  await page.getByRole("button", { name: "People", exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.goto(`${origin}/albums/one/photos/third`);
+  await expect(caption(page)).toContainText("Sea.jpg");
+  await page.goto(`${origin}/a/xxxx`);
+  await expect(heading(page, "Album not found")).toBeVisible();
+});
 
 test("albums and photos open from their addresses, and the address follows the gallery", async ({ page }) => {
   await signIn(page);
@@ -169,6 +194,8 @@ test("the start page explains a link, and demo addresses work until the demo end
   await page.goto(origin);
   await expect(page.locator("#login-section")).toBeVisible();
   await expect(note).toBeHidden();
+  await page.goto(`${origin}/a/k7m4`);
+  await expect(note).toHaveText("Sign in to open the linked album. Only members of the album can see it.");
   await page.goto(`${origin}/albums/one/photos/third`);
   await expect(note).toHaveText("Sign in to open the linked photo. Only members of the album can see it.");
   await expect(page).toHaveURL(`${origin}/albums/one/photos/third`);

@@ -16,6 +16,64 @@ const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outside
 // Generated red/blue halves, 90-degree container rotation, EXIF 6 and fictional tags.
 const heic = readFileSync(new URL("./synthetic.heic", import.meta.url));
 
+async function checkAlbumAliases(connection: string) {
+  const table = TableClient.fromConnectionString(connection, "Mpga2AliasTest", { allowInsecureConnection: true });
+  await table.createTable();
+  for (const [id, identity] of [["legacy", ada], ["other", bob]] as const) {
+    await table.submitTransaction([
+      ["create", { partitionKey, rowKey: albumKey(id), kind: "album", id, title: id, description: "", location: "",
+        date: "", photoCount: 0, coverPhotoId: "", revision: 0 }],
+      ["create", { partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership",
+        albumId: id, id: `member-${id}`, email: identity.emails[0], subject: identity.subject, role: "Admin" }],
+    ]);
+  }
+  function call(method: string, params = {}, aliasRandom = () => 0, identity = ada, etag?: string) {
+    return createGalleryApi({ table, authenticate: async () => identity, aliasRandom })({
+      method, params, url: "http://localhost/api/albums", text: async () => '{"title":"New title"}',
+      headers: new Headers(etag ? { "If-Match": etag } : {}),
+    }, { error: (...args: unknown[]) => assert.fail(JSON.stringify(args)) });
+  }
+  const legacy = { albumId: "legacy" };
+  const existing = await Promise.all([call("GET", legacy), call("GET", legacy, () => 1)]);
+  const alias = existing[0].jsonBody.alias;
+  assert.ok(alias === "2222" || alias === "3333");
+  assert.deepEqual(existing.map((result) => [result.status, result.jsonBody.alias]), [[200, alias], [200, alias]]);
+  const count = (await table.getEntity(partitionKey, "alias-count!4")).count;
+  assert.equal(count, "1", "concurrent backfill must not leave an extra reservation");
+
+  const lookup = { alias };
+  const denied = await call("GET", lookup, undefined, bob);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.jsonBody.id, undefined);
+  assert.equal((await call("GET", lookup, undefined, outsider)).jsonBody.code, "no_membership");
+  assert.equal((await call("GET", { alias: "k0m4" })).status, 404);
+  assert.deepEqual((await call("GET", lookup)).jsonBody, { id: "legacy" });
+
+  const renamed = await call("PATCH", legacy, undefined, ada, existing[0].jsonBody.etag);
+  assert.equal(renamed.jsonBody.title, "New title");
+  assert.equal(renamed.jsonBody.alias, alias);
+  assert.equal((await call("DELETE", legacy, undefined, ada, renamed.jsonBody.etag)).status, 204);
+  assert.equal((await call("GET", lookup, undefined, bob)).status, 404);
+  assert.equal((await table.getEntity(partitionKey, `alias!${alias}`)).albumId, "legacy");
+
+  let draws = 0;
+  const replacement = await call("POST", {}, () => draws++ < 4 ? Number(alias[0]) - 2 : 2, bob);
+  assert.equal(replacement.status, 201);
+  assert.equal(replacement.jsonBody.alias, "4444");
+  assert.equal(draws, 8, "one full code was retried after colliding with the deleted album");
+  assert.equal((await call("GET", lookup, undefined, bob)).status, 404);
+
+  for (const [length, threshold] of [[4, 9_236], [5, 286_292]]) {
+    await table.upsertEntity({ partitionKey, rowKey: `alias-count!${length}`, kind: "album-alias-count",
+      count: String(threshold - 1) }, "Replace");
+    const last = await call("POST", {}, () => 3, bob);
+    const next = await call("POST", {}, () => 4, bob);
+    assert.equal(last.jsonBody.alias, "5".repeat(length));
+    assert.equal(next.jsonBody.alias, "6".repeat(length + 1));
+  }
+  assert.deepEqual((await call("GET", { alias: "4444" }, undefined, bob)).jsonBody, { id: replacement.jsonBody.id });
+}
+
 const exifPrefix = Buffer.from("Exif\0\0", "latin1");
 
 /** Replaces the EXIF chunk of a WebP file. */
@@ -36,6 +94,7 @@ function webpWithExif(webp: Buffer, exif: Buffer) {
 
 test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
   const connection = await azurite(t, "table");
+  await t.test("short album aliases reserve atomically, survive deletion and grow by length", () => checkAlbumAliases(connection));
   const table = TableClient.fromConnectionString(connection, "Mpga2LocalTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
@@ -54,7 +113,9 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   await bootstrap(bootstrapEnv, () => bootstrapTable);
   const initial = [];
   for await (const entity of bootstrapTable.listEntities()) initial.push(entity);
-  assert.equal(initial.length, 3);
+  assert.equal(initial.length, 5);
+  assert.equal(initial.find((entity) => entity.kind === "album-alias").rowKey,
+    `alias!${initial.find((entity) => entity.kind === "album").alias}`);
   assert.equal(initial.find((entity) => entity.kind === "membership").role, "Admin");
   assert.equal(initial.find((entity) => entity.kind === "membership").email, "first@example.com");
   await assert.rejects(bootstrap(bootstrapEnv, () => bootstrapTable), /already has an album/);
@@ -96,7 +157,7 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   assert.deepEqual(removed, ["old/photo"]);
   const remaining = [];
   for await (const row of dev.listEntities()) remaining.push(row.kind);
-  assert.deepEqual(remaining.sort(), ["album", "bootstrap", "membership"]);
+  assert.deepEqual(remaining.sort(), ["album", "album-alias", "album-alias", "album-alias-count", "bootstrap", "membership"]);
   const load = (identity: typeof ada) => createGalleryApi({
     table: deploymentTable, authenticate: async () => identity,
   })({ method: "GET", params: {}, url: "http://localhost/api/albums" });

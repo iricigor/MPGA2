@@ -4,6 +4,7 @@ const { mkdir, open, readFile, rename, stat } = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
+const { readTokenizer } = require("./photo-search-tokenizer");
 const { storageTarget } = require("./storage");
 
 /**
@@ -15,8 +16,8 @@ const model = {
   source: "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/",
   files: {
     vision: {
-      name: "vision_model_quantized.onnx", path: "onnx/vision_model_quantized.onnx", size: 94_553_333,
-      sha256: "5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070",
+      name: "vision_model_q4.onnx", path: "onnx/vision_model_q4.onnx", size: 63_267_466,
+      sha256: "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa",
     },
     text: {
       name: "text_model.onnx", size: 780_585,
@@ -27,14 +28,19 @@ const model = {
       sha256: "d204b8995d504e02ea502cf68c8064850b7acae03e257d172d9035bbc176ae54",
     },
     tokenizer: {
-      name: "tokenizer.json", path: "tokenizer.json", size: 34_363_039,
-      sha256: "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+      name: "tokenizer.bin", size: 9_611_724,
+      sha256: "71dd879130c40734c64b74db8c29faca94fd6e95a4c6b553bdf20c1a0730aaf6",
     },
   },
   // Becomes `text` and `textWeights`. With its weights in a file of their own, the server reads only the parts it uses.
   textSource: {
     name: "text_model_quantized.onnx", path: "onnx/text_model_quantized.onnx", size: 283_438_275,
     sha256: "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+  },
+  // Becomes `tokenizer`; see photo-search-tokenizer.js.
+  tokenizerSource: {
+    name: "tokenizer.json", path: "tokenizer.json", size: 34_363_039,
+    sha256: "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
   },
 };
 const localFolder = path.join(__dirname, "models");
@@ -114,10 +120,7 @@ async function session(file, weights) {
 
 const visionModel = once(() => session(model.files.vision));
 const textModel = once(() => session(model.files.text, model.files.textWeights));
-const tokenizer = once(async () => {
-  const [{ Tokenizer }, place] = await Promise.all([import("@huggingface/tokenizers"), modelFile(model.files.tokenizer)]);
-  return new Tokenizer(JSON.parse(await readFile(place)), {});
-});
+const tokenizer = once(async () => readTokenizer(await readFile(await modelFile(model.files.tokenizer))));
 
 const loadPhotoModel = visionModel;
 const loadTextModel = () => Promise.all([textModel(), tokenizer()]);
@@ -147,9 +150,9 @@ async function describePhoto(data) {
 
 /** The fingerprint of a search text. Its dot product with the fingerprint of a photo says how well they fit. */
 async function describeText(query) {
-  const [text, words] = await loadTextModel();
+  const [text, numbersOf] = await loadTextModel();
   const ids = new BigInt64Array(textLength);
-  ids.set(words.encode(`this is a photo of ${query.toLowerCase()}.`).ids.slice(0, textLength).map(BigInt));
+  ids.set(numbersOf(`this is a photo of ${query.toLowerCase()}.`).slice(0, textLength).map(BigInt));
   const { Tensor } = require("onnxruntime-node");
   const { pooler_output: output } = await text.run({ input_ids: new Tensor("int64", ids, [1, textLength]) });
   return toUnitLength(output.data);

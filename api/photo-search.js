@@ -6,7 +6,7 @@ const { galleryTable, storageTarget } = require("./storage");
 const queueName = "photo-search";
 const messageVersion = 1;
 /** Belongs to the model, the picture given to it and the number format. A change of any of them needs a new version. */
-const fingerprintVersion = 1;
+const fingerprintVersion = 2;
 const scale = 32767;
 const bytesPerFingerprint = dimensions * 2;
 

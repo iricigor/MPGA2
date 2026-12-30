@@ -2,6 +2,7 @@ const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { galleryTable } = require("./storage");
 const { partitionKey, albumKey, memberKey } = require("./gallery");
+const { albumAliases } = require("./album-aliases");
 
 /** Explicit operator-only seeding, not an HTTP endpoint or an admission bypass. */
 async function bootstrap(env = process.env, connect = galleryTable) {
@@ -24,10 +25,10 @@ async function seed(table, { subject, email, name, title }, deployment = false) 
     if (entity) throw new Error("This table already has an album. Bootstrap is only for an empty gallery.");
   }
   const id = randomUUID();
-  await table.submitTransaction([
+  await albumAliases(table, partitionKey).allocate(id, (alias) => [
     ["create", { partitionKey, rowKey: "bootstrap!done", kind: "bootstrap" }],
     ["create", {
-      partitionKey, rowKey: albumKey(id), kind: "album", id, title,
+      partitionKey, rowKey: albumKey(id), kind: "album", id, title, alias,
       description: "", location: "", date: "", photoCount: 0, coverPhotoId: "", revision: 0,
     }],
     ["create", {
@@ -61,11 +62,12 @@ async function seedDeployment(env, connect = galleryTable) {
     }
     // Keep the table and its scoped RBAC assignment; drain only gallery records.
     const pages = table.listEntities({ queryOptions: {
-      filter: `PartitionKey eq '${partitionKey}'`, select: ["PartitionKey", "RowKey", "blobPrefix"],
+      filter: `PartitionKey eq '${partitionKey}'`, select: ["PartitionKey", "RowKey", "blobPrefix", "kind"],
     } });
     for await (const page of pages.byPage({ maxPageSize: 100 })) {
+      const disposable = page.filter(({ kind }) => kind !== "album-alias" && kind !== "album-alias-count");
       // Retain only cleanup pointers for the runtime identity, not media permissions for CI.
-      if (page.length) await table.submitTransaction(page.map((row) => row.blobPrefix
+      if (disposable.length) await table.submitTransaction(disposable.map((row) => row.blobPrefix
         ? ["update", { ...row, kind: "photo", state: "cleaning" }, "Replace", { etag: row.etag }]
         : ["delete", row]));
     }

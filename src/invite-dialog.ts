@@ -231,7 +231,8 @@ export function openInviteDialog({ store, albums, albumId, draft, openDialog, an
     ], [
       button("Close", () => dialog.close()),
       ...(added.length ? [button("Copy message", async () => {
-        copied.textContent = (await copyInvitation(added, who)).message;
+        const albums = added.map((album) => ({ ...album, alias: store.album(album.id)?.alias }));
+        copied.textContent = (await copyInvitation(albums, who)).message;
       })] : []),
       ...(left.length ? [primary(`${stopped ? "Continue with" : "Retry"} ${albumsText(left.length)}`)] : []),
     ], left.length ? run : undefined);

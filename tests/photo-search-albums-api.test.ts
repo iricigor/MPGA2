@@ -9,7 +9,7 @@ const { BlobServiceClient } = require("@azure/storage-blob");
 const { createGalleryApi, albumKey, memberKey, partitionKey, photoKey } = require("./gallery");
 const { mediaStore } = require("./media");
 const { sweep } = require("./photos");
-const { fingerprintKey, listFingerprints } = require("./photo-search");
+const { fingerprintKey, fingerprintVersion, listFingerprints } = require("./photo-search");
 const { processMessage, photoSearchProgress } = require("./photo-search-albums");
 
 const person = (name: string) => ({ subject: `user_${name.toLowerCase()}`, name, emails: [`${name.toLowerCase()}@example.com`] });
@@ -217,7 +217,7 @@ test("the cleanup finishes what was interrupted", { timeout: 60_000 }, async (t)
   assert.deepEqual(await progress(), { total: 2, done: 2, failed: 0 });
 
   // A fingerprint without its photo, and a removal that stopped halfway.
-  await table.createEntity({ partitionKey, rowKey: fingerprintKey("a", "gone"), kind: "fingerprint", version: 1 });
+  await table.createEntity({ partitionKey, rowKey: fingerprintKey("a", "gone"), kind: "fingerprint", version: fingerprintVersion });
   await sweep(table, media);
   assert.equal((await rows()).includes(fingerprintKey("a", "gone")), false);
   await table.updateEntity({ partitionKey, rowKey: "g!!a", state: "removing" }, "Merge");

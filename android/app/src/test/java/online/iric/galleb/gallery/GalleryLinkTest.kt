@@ -25,6 +25,14 @@ class GalleryLinkTest {
     }
 
     @Test
+    fun `shortens albums without replacing internal IDs in photo links`() {
+        assertEquals("$site/a/k7m4", GalleryLink("split", alias = "k7m4").address)
+        assertEquals("$site/albums/split/photos/$photo", GalleryLink("split", photo, "k7m4").address)
+        assertEquals(GalleryLink(null, alias = "z8x7w"), GalleryLink.parse("$site/a/z8x7w/?utm_source=chat#top"))
+        assertNull(GalleryLink.parse("$site/a/k0m4"))
+    }
+
+    @Test
     fun `ignores every other address`() {
         listOf(
             null,

@@ -32,6 +32,7 @@ import online.iric.galleb.gallery.InvitationState
 import online.iric.galleb.gallery.Member
 import online.iric.galleb.gallery.MemberInput
 import online.iric.galleb.gallery.NamedAlbum
+import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.Role
 import online.iric.galleb.ui.theme.palette
 
@@ -85,7 +86,7 @@ fun InviteDialogs(
         InviteConfirmation(input, chosen, known, onBack = { isConfirming = false }) {
             // A refusal leads back to the form.
             isConfirming = false
-            invitations.start(input, chosen.map { AlbumInvitation(it.id, it.title) })
+            invitations.start(input, chosen.map { AlbumInvitation(it.id, it.title, alias = it.alias) })
         }
         return
     }
@@ -218,7 +219,10 @@ private fun InviteResult(state: InvitationsState, onRetry: () -> Unit, onClose: 
                 }
                 if (added.isNotEmpty()) {
                     MutedText(stringResource(R.string.invite_send))
-                    FlowRow { InvitationButtons(added.map { it.albumId to it.title }, input.name.ifEmpty { null }, input.email) }
+                    FlowRow {
+                        InvitationButtons(added.map { it.title to GalleryLink(it.albumId, alias = it.alias) },
+                            input.name.ifEmpty { null }, input.email)
+                    }
                 }
             }
         },

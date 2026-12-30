@@ -198,6 +198,9 @@ class GalleryApi(
     override suspend fun album(id: String): Album =
         get(url("albums", id)) { json.decodeFromString<AlbumJson>(it).toAlbum() }
 
+    override suspend fun resolveAlbumAlias(alias: String): String =
+        get(url("a", alias)) { json.decodeFromString<AlbumAliasJson>(it).id }
+
     override suspend fun photos(albumId: String): List<Photo> =
         list(url("albums", albumId, "photos")) { json.decodeFromString<Page<PhotoJson>>(it).map(PhotoJson::toPhoto) }
             .distinctBy(Photo::id)
@@ -572,6 +575,9 @@ private class Page<T>(
 }
 
 @Serializable
+private class AlbumAliasJson(val id: String)
+
+@Serializable
 private class AlbumJson(
     val id: String,
     val title: String,
@@ -593,8 +599,9 @@ private class AlbumJson(
     val coverVersion: Int = 0,
     val recognition: RecognitionRules? = null,
     val photoSearch: PhotoSearchRules? = null,
+    val alias: String? = null,
 ) {
-    fun toAlbum() = Album(id, title, role?.let(::details))
+    fun toAlbum() = Album(id, title, role?.let(::details), alias)
 
     private fun details(role: Role) = AlbumDetails(
         role = role,
