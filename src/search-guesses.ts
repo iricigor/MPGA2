@@ -1,11 +1,11 @@
 import { el } from "./dom";
 import { GalleryApiError } from "./gallery-api";
 import { photoSizes } from "./photo-grid";
-import type { PhotoGuesses } from "./photo-search";
+import type { GuessQuery, PhotoGuesses } from "./photo-search";
 import { photoTile } from "./photo-tile";
 import type { LoadThumbnail } from "./photo-tile";
 import { preference } from "./preferences";
-import { searchAddress, withoutFilters } from "./search";
+import { searchAddress, searchQuery } from "./search";
 import type { SearchQuery } from "./search";
 import type { FavoritePhoto, GalleryStore } from "./store";
 
@@ -26,8 +26,10 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   onWanted: (photoId: string) => void;
   onChange: () => void;
 }) {
-  /** What to look for; empty when there is nothing to guess. */
-  let q = "";
+  /** What to look for; undefined when there is nothing to guess. */
+  let target: GuessQuery | undefined;
+  /** Whether only the filters are in the way of guesses. */
+  let isFiltered = false;
   let wanted = wantedId;
   let latestRun = 0;
   let running = false;
@@ -45,35 +47,41 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
   const messages = el("div", {}, understood, status, waiting);
   messages.setAttribute("role", "status");
   const retry = el("button", {
-    type: "button", className: "button", onclick: () => { status.focus(); void run(found() ? undefined : q); },
+    type: "button", className: "button", onclick: () => { status.focus(); void run(found() ? undefined : target); },
   }, "Retry");
   const list = el("ul", { className: "photo-grid" });
   const groups = el("div", { className: "photo-groups is-fill" }, list);
   groups.style.setProperty("--size", `${preference("photo-size", photoSizes, "200").value}px`);
   const more = el("button", { type: "button", className: "button", onclick: () => { if (!running) void run(); } }, "Show more");
-  const element = el("section", { className: "search-guesses", hidden: true }, heading,
-    el("p", { className: "muted" }, "These are guesses from what is in the photos, so some will be wrong."),
-    el("p", { className: "muted" }, "Combine words with AND, OR and NOT in capitals, for example (child OR dog) AND NOT cat. A ! is short for NOT."),
+  const about = [
+    "These are guesses from what is in the photos, so some will be wrong.",
+    "Combine words with AND, OR and NOT in capitals, for example (child OR dog) AND NOT cat. A ! is short for NOT.",
+  ].map((text) => el("p", { className: "muted" }, text));
+  const element = el("section", { className: "search-guesses", hidden: true }, heading, ...about,
     el("div", { className: "search-status" }, messages, retry), groups, more);
   element.setAttribute("aria-labelledby", heading.id);
 
-  const textOf = (query: SearchQuery): string =>
-    store.guess && store.albums().some(({ role, photoSearch }) => role !== null && photoSearch?.on) &&
-      searchAddress(query) === searchAddress(withoutFilters(query)) ? query.q : "";
+  function aim(query: SearchQuery): void {
+    const { q, album } = query;
+    const isPossible = q !== "" && store.guess !== undefined && store.albums().some(({ id, role, photoSearch }) =>
+      role !== null && photoSearch?.on && (!album || id === album));
+    isFiltered = isPossible && searchAddress(query) !== searchAddress(searchQuery({ q, album }));
+    target = isPossible && !isFiltered ? { q, album } : undefined;
+  }
 
   function found(): PhotoGuesses | undefined {
-    const guesses = q ? store.guesses?.() : undefined;
-    return guesses?.q === q ? guesses : undefined;
+    const guesses = store.guesses?.();
+    return target && guesses?.q === target.q && guesses.album === target.album ? guesses : undefined;
   }
 
   /** Can wait a moment, because each letter would otherwise cost the service a whole search. */
   function start(query: SearchQuery, delay = 0): void {
     stop();
-    q = textOf(query);
+    aim(query);
     problem = hint = "";
-    running = q !== "";
+    running = target !== undefined;
     show();
-    if (q) timer = window.setTimeout(() => void run(q), delay);
+    if (target) timer = window.setTimeout(() => void run(target), delay);
   }
 
   function stop(): void {
@@ -81,7 +89,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
     latestRun++;
   }
 
-  async function run(first?: string): Promise<void> {
+  async function run(first?: GuessQuery): Promise<void> {
     const current = ++latestRun;
     running = true;
     problem = hint = "";
@@ -116,8 +124,10 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
     const isOld = running && !guesses;
     if (!isOld) showPhotos(guesses?.photos ?? []);
     groups.inert = isOld;
-    element.hidden = !q || (!running && !problem && !hint && !shown.length && !guesses?.waiting);
-    const message = running ? "Looking at what is in the photos…"
+    element.hidden = !isFiltered && (!target || (!running && !problem && !hint && !shown.length && !guesses?.waiting));
+    for (const line of about) line.hidden = isFiltered;
+    const message = isFiltered ? "This works only without filters, or with just the Album filter."
+      : running ? "Looking at what is in the photos…"
       : problem ? `Looking at what is in the photos did not work. ${problem}`
       : hint ? hint
       : shown.length ? count(shown.length, "photo") : "No photos found";
@@ -159,7 +169,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
     stop,
     /** Shows the guesses that the store still has, or looks for them. */
     begin(query: SearchQuery, reuse: boolean): void {
-      q = textOf(query);
+      aim(query);
       if (!reuse || !found()) {
         start(query);
         return;

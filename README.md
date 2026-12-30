@@ -165,8 +165,9 @@ not edit your account or change any role.
   comments are not searched, and albums of other people are never mentioned.
   Where the server has [photo search](#photo-search), **Photos that may match** below the
   results shows photos by what is in them, for albums that have it turned on. These are
-  guesses, the best first, 12 at a time with **Show more**. They appear only for text without
-  filters. The page says how many photos are still being processed. Words can be combined with
+  guesses, the best first, 12 at a time with **Show more**. They appear for text without filters,
+  or with just the **Album** filter, and then come only from that album. With any other filter a
+  short note says why there are none. The page says how many photos are still being processed. Words can be combined with
   `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
   how it understood them. The Android app has the same section and the same
   setting of an album.
@@ -847,7 +848,7 @@ The standalone API exposes:
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
-| `/api/photo-search` | GET photos of your own albums by what is in them, the best first; only with [photo search](#photo-search) |
+| `/api/photo-search` | GET photos of your own albums, or of one with `album`, by what is in them, the best first; only with [photo search](#photo-search) |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
@@ -1348,6 +1349,10 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
 best first, how many photos are still being processed, and where the next 12 start, or `null` at the end. Every photo has
 some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
 the setting the address gives 404. The code is in `api/photo-content-search.js`.
+
+With `&album={albumId}` only that album takes part, exactly as if the person had no other albums. A cursor continues only
+the same text in the same album. An album that is unknown, closed to the person or without photo search gives the same
+empty answer, so nothing tells whether it exists.
 
 **Combining words.** `api/photo-search-query.js` reads `AND`, `OR` and `NOT` in capitals, `!` in front of a word or
 bracket, and brackets. `NOT` comes before `AND`, and `AND` before `OR`; between two parts without an operator, `AND` is

@@ -46,10 +46,19 @@ class PhotoGuessesApiTest {
         assertNull(step.understood)
         assertEquals(mapOf("q" to text), parameters())
 
-        val last = api.guesses.find(text, "next")
+        val last = api.guesses.find(text, cursor = "next")
         assertEquals(0 to null, last.waiting to last.cursor)
         assertEquals("(child or dog), without cat", last.understood)
         assertEquals(mapOf("q" to text, "cursor" to "next"), parameters())
+    }
+
+    @Test
+    fun `asks for guesses from one album`() = runBlocking {
+        repeat(2) { reply("""{"items":[],"waiting":0,"cursor":null}""") }
+        api.guesses.find("boat", "a")
+        api.guesses.find("boat", "a", "next")
+        assertEquals(mapOf("q" to "boat", "album" to "a"), parameters())
+        assertEquals(mapOf("q" to "boat", "album" to "a", "cursor" to "next"), parameters())
     }
 
     @Test

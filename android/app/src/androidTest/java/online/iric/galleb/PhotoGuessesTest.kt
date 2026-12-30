@@ -119,7 +119,22 @@ class PhotoGuessesTest {
     }
 
     @Test
-    fun aFilterLeavesNothingToGuess() {
+    fun guessesComeFromTheChosenAlbum() {
+        val gallery = connect(FakeGuesses(order))
+        compose.onNodeWithText("Summer in Split").performClick()
+        waitFor(hasText("Search this album"))
+        compose.onNodeWithText("Search this album").performScrollTo().performClick()
+        search("IMG_2", isOpen = true)
+        waitFor(hasText(SHOW))
+        scrollTo(hasText("Show more"))
+        compose.onNodeWithText("Show more").performClick()
+        scrollTo(hasText("14 photos"))
+        assertEquals(listOf("split", "split"), gallery.requests.filter { it.url.encodedPath == "/api/photo-search" }
+            .map { it.url.queryParameter("album") })
+    }
+
+    @Test
+    fun anotherFilterLeavesOnlyANote() {
         val gallery = connect(FakeGuesses(order))
         search("IMG_2")
         waitFor(hasText(SHOW))
@@ -128,6 +143,7 @@ class PhotoGuessesTest {
         waitFor(hasText("Has a location"))
         compose.onNodeWithText("Has a location").performScrollTo().performClick()
         compose.waitUntilDoesNotExist(hasText(SHOW), TIMEOUT)
+        scrollTo(hasText("This works only without filters, or with just the Album filter."))
         assertEquals(asked, gallery.asked())
     }
 

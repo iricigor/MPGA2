@@ -16,10 +16,22 @@ import androidx.compose.ui.unit.sp
 import online.iric.galleb.R
 import online.iric.galleb.ui.theme.palette
 
-/** The [photos] are the lines of the page that show the guesses. */
+/**
+ * @param isFiltered whether only the filters prevent guesses. A note says so.
+ * @param photos the lines of the page that show the guesses.
+ */
 internal fun LazyGridScope.guesses(
-    state: GuessesState, controller: GuessesController, heading: FocusRequester, photos: LazyGridScope.() -> Unit,
+    state: GuessesState, isFiltered: Boolean, controller: GuessesController, heading: FocusRequester, photos: LazyGridScope.() -> Unit,
 ) {
+    if (isFiltered) {
+        item(key = "guesses-filtered") {
+            Column(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 12.dp)) {
+                Heading(stringResource(R.string.guesses), 20.sp)
+                MutedText(stringResource(R.string.guesses_filtered), Modifier.padding(vertical = 8.dp).announced())
+            }
+        }
+        return
+    }
     if (!state.isShown) return
     item(key = "guesses") { AboutGuesses(state, controller, heading) }
     photos()

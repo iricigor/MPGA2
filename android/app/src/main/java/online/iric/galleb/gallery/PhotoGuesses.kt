@@ -27,10 +27,10 @@ interface PhotoGuesses {
     /**
      * Looks in the albums of the user that have photo search turned on.
      *
-     * @param text has to be the same for every step.
-     * @param cursor continues after an earlier step.
+     * @param albumId looks only in this one of them, or in all of them when empty.
+     * @param cursor continues after an earlier step with the same text and album.
      */
-    suspend fun find(text: String, cursor: String? = null): GuessStep
+    suspend fun find(text: String, albumId: String = "", cursor: String? = null): GuessStep
 
     /** Turning it off deletes the search data of the album. */
     suspend fun switch(albumId: String, isOn: Boolean): SwitchResult

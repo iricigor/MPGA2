@@ -2,7 +2,7 @@ const { ApiError, photoPrefix } = require("./gallery");
 const { fingerprintKey, fingerprintPrefix, fingerprintVersion, scoreAt } = require("./photo-search");
 const { fingerprintsOf, rankPhotos, readSearch } = require("./photo-search-query");
 const { listRows, withPrefix } = require("./photos");
-const { candidates, inGroups, short } = require("./search");
+const { candidates, identifier, inGroups, short } = require("./search");
 
 const pageItems = 12;
 /** The most that Table Storage returns at once. */
@@ -68,15 +68,16 @@ async function compareAlbum(table, albumId, wanted, inTurn) {
   };
 }
 
-const scopeOf = (text) => `photo-search:${text}`;
-const cursorFor = (text, offset) => Buffer.from(JSON.stringify({ scope: scopeOf(text), offset })).toString("base64url");
+/** Without an album it stays as it was, because published apps and open pages may still hold such a token. */
+const scopeOf = (text, albumId) => albumId ? JSON.stringify(["photo-search", albumId, text]) : `photo-search:${text}`;
+const cursorFor = (scope, offset) => Buffer.from(JSON.stringify({ scope, offset })).toString("base64url");
 
-function offsetFrom(token, text) {
+function offsetFrom(token, wantedScope) {
   if (!token) return 0;
   try {
     if (token.length > 8192) throw new Error();
     const { scope, offset } = JSON.parse(Buffer.from(token, "base64url").toString());
-    if (scope !== scopeOf(text) || !Number.isSafeInteger(offset) || offset < 0) throw new Error();
+    if (scope !== wantedScope || !Number.isSafeInteger(offset) || offset < 0) throw new Error();
     return offset;
   } catch { throw new ApiError(400, "Invalid continuation token for this query."); }
 }
@@ -96,19 +97,22 @@ async function photosFrom(ranking, offset, get) {
 /**
  * Finds the photos that fit a text best by what is in them, the best first. These are guesses: every photo has a score.
  * Only albums with photo search on that this person can open take part, also in the number of photos still being processed.
+ * With `album` only that one can. When it does not take part, the answer is the same as for an album that does not exist.
  */
 async function searchByContent(request, identity, { table, get, liveAlbum, memberFor, photoDtos, describeText }) {
   const params = new URL(request.url).searchParams;
   const q = short(params, "q", 200);
   if (!q) throw new ApiError(400, "Enter what to search for.", "q");
+  const albumId = identifier(params, "album", /^[a-zA-Z0-9_-]{1,100}$/);
   const { sides, understood } = readSearch(q);
   const explained = understood === undefined ? {} : { understood };
-  const start = offsetFrom(params.get("cursor"), q);
+  const scope = scopeOf(q, albumId);
+  const start = offsetFrom(params.get("cursor"), scope);
   const searchable = async (album) => {
     const member = album?.photoSearch === true && await memberFor(album, identity);
     return member ? { album, member } : undefined;
   };
-  const opened = (await inGroups(await candidates(identity, undefined, { table, liveAlbum }), 10, ({ album }) => searchable(album))).filter(Boolean);
+  const opened = (await inGroups(await candidates(identity, albumId, { table, liveAlbum }), 10, ({ album }) => searchable(album))).filter(Boolean);
   if (!opened.length) return { items: [], waiting: 0, cursor: null, ...explained };
 
   // After a pause the model needs seconds to load, so the rows are read meanwhile.
@@ -133,7 +137,7 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
   return {
     items: photos.map(({ albumId, id }) => described.get(`${albumId}!${id}`)),
     waiting: allowed.reduce((sum, { waiting }) => sum + waiting, 0),
-    cursor: offset < ranking.length ? cursorFor(q, offset) : null,
+    cursor: offset < ranking.length ? cursorFor(scope, offset) : null,
     ...explained,
   };
 }
