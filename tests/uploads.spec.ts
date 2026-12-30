@@ -452,12 +452,12 @@ test("with 1,000 photos in the queue, one photo changes only its own row", async
   await panel(page).getByRole("button", { name: "Show files" }).click();
   await expect(history(page).getByRole("listitem")).toHaveCount(1000);
   // The panel stays in view above such a long list, and must not cover its beginning.
-  await expect(history(page).locator("summary")).toBeFocused();
+  const summary = history(page).locator("summary");
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport({ ratio: 1 });
   await expect(panel(page)).toBeInViewport({ ratio: 1 });
-  expect(await history(page).locator("summary").evaluate((summary) => {
-    const { left, top } = summary.getBoundingClientRect();
-    return summary.contains(document.elementFromPoint(left + 10, top + 1));
-  })).toBe(true);
+  const above = (await panel(page).boundingBox())!;
+  expect((await summary.boundingBox())!.y).toBeGreaterThan(above.y + above.height);
   await expect.poll(() => service.waiting.length).toBe(3);
   await history(page).evaluate((element) => {
     const changed = new Set<string>();
