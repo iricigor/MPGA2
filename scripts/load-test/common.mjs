@@ -84,3 +84,45 @@ export async function serverLog(since = 0) {
   }
   return processes.sort((a, b) => a.at - b.at);
 }
+
+export const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+
+/** All stored photos of an album, as the table has them. */
+export async function photoRows(albumId) {
+  const { photoPrefix } = require("./gallery");
+  const rows = [];
+  const filter = `PartitionKey eq '${require("./gallery").partitionKey}' and RowKey ge '${photoPrefix(albumId)}' and RowKey lt '${photoPrefix(albumId)}~'`;
+  for await (const row of storage().table.listEntities({ queryOptions: { filter } })) rows.push(row);
+  return rows;
+}
+
+/** The numbers of all servers since a time. Memory is without the file cache, which the system can free at any time. */
+export async function serverReport(since) {
+  const processes = await serverLog(since);
+  const calls = processes.flatMap((process) => process.calls);
+  const kindOf = ({ calls: own }) => own.some(({ name }) => name === "photoSearch") ? "photo search" : own.some(({ method }) => method) ? "requests" : "idle";
+  const running = (own) => {
+    const seconds = new Map();
+    for (const { memory } of own) for (const { at } of memory) seconds.set(Math.floor(at / 1000), (seconds.get(Math.floor(at / 1000)) ?? 0) + 1);
+    return seconds;
+  };
+  const report = {};
+  for (const kind of ["requests", "photo search", "idle"]) {
+    const own = processes.filter((process) => kindOf(process) === kind);
+    if (!own.length) continue;
+    const highest = own.map(({ memory }) => Math.max(0, ...memory.map(({ withoutIdleFiles }) => withoutIdleFiles)));
+    const seconds = running(own);
+    report[kind] = {
+      servers: new Set(own.map(({ server }) => server)).size, mostAtOnce: Math.max(0, ...seconds.values()),
+      highestMemory: Math.max(...highest), medianOfHighest: median(highest),
+      mostRequestsAtOnce: Math.max(0, ...own.flatMap((process) => process.calls.map(({ active }) => active))),
+    };
+  }
+  const starts = Map.groupBy(processes, ({ server }) => server);
+  return {
+    ...report, perSecond: running(processes),
+    crashed: [...starts].filter(([, own]) => own.length > 1).map(([server, own]) => ({ server, starts: own.map(({ at }) => new Date(at).toISOString()) })),
+    errors: Object.fromEntries([...Map.groupBy(calls.filter(({ errors, status }) => errors || status >= 500),
+      ({ name, status, answer, errors }) => `${name} ${status ?? ""} ${answer ?? ""} ${errors?.[0].split("\n")[0] ?? ""}`)].map(([text, rows]) => [text, rows.length])),
+  };
+}
