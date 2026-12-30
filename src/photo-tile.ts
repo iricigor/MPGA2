@@ -22,9 +22,10 @@ export function photoTile(photo: Photo, { load, onclick, onShape }: {
     ...marks, ...uploaderBadge(photo), el("span", { className: "photo-marks" }, star, ...responsesBadge(photo)));
   button.dataset.photoId = photo.id;
   const item = el("li", {}, button);
+  let picture: HTMLImageElement;
 
   function place(link: MediaLink | undefined, retry: boolean): void {
-    const image = el("img", { alt: photo.name });
+    const image = picture = el("img", { alt: photo.name });
     image.onload = () => onShape?.(image.naturalWidth, image.naturalHeight);
     button.querySelector(".photo-missing")?.remove();
     button.prepend(image);
@@ -46,5 +47,9 @@ export function photoTile(photo: Photo, { load, onclick, onShape }: {
     else load(image, link, failed);
   }
   place(photo.media, false);
-  return { item, button, star };
+  return {
+    item, button, star,
+    /** Whether the picture is loaded or on its way, so that the tile can leave the page and come back with it. */
+    hasImage: () => button.contains(picture) && picture.hasAttribute("src") && (!picture.complete || picture.naturalWidth > 0),
+  };
 }

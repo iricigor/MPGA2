@@ -152,7 +152,7 @@ export function createAlbumsView({ albums, state, hasSearch, canCreate, roleOf, 
 
   function timeline(shown: readonly Album[], newestFirst: boolean): Node[] {
     const periods = byPeriod(shown, albumDate, newestFirst);
-    jump.replaceChildren(...periodJump(results, periods));
+    jump.replaceChildren(...periodJump(periods, (key) => showPeriod(results, key)));
     let lastYear = "";
     return periods.map(({ key, label, items }) => {
       const year = key.slice(0, 4);

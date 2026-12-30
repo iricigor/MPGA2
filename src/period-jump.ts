@@ -13,11 +13,11 @@ export function showPeriod(root: HTMLElement, key: string): void {
 }
 
 /** Stands in for the sidebar timeline while the sidebar is hidden; the stylesheet decides when. */
-export function periodJump(root: HTMLElement, periods: readonly Period<unknown>[], unit = "month"): HTMLElement[] {
+export function periodJump(periods: readonly Period<unknown>[], jump: (key: string) => void, unit = "month"): HTMLElement[] {
   if (periods.length < 2) return [];
   const select = el("select", {
     onchange: () => {
-      if (select.value !== "none") showPeriod(root, select.value);
+      if (select.value !== "none") jump(select.value);
       select.value = "none";
     },
   }, el("option", { value: "none" }, `Choose a ${unit}`),

@@ -242,7 +242,7 @@ export function createPhotoGrid({
   });
   const toolbar = el("div", { className: "toolbar" },
     field("Thumbnail size", range),
-    ...periodJump(groups, periods, unit),
+    ...periodJump(periods, (key) => showPeriod(groups, key), unit),
     segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
       (next) => { shape.value = next; display(); }),
     ...(canSelect ? [start] : []));
