@@ -1274,6 +1274,11 @@ export function startGallery(
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
     onSwitched: showSwitched,
   });
+  /** Whether these photos are still selected, and no others. They can be fewer than the chosen ones, as some may be gone. */
+  function isSelection(photos: readonly Photo[], chosen: readonly string[]): boolean {
+    const wanted = new Set(chosen);
+    return photos.every(({ id }) => selection.ids.has(id)) && [...selection.ids].every((id) => wanted.has(id));
+  }
   /** The visit of a page whose selection is loading. */
   let loadingSelection: number | undefined;
   /** The complete photos of a selection, unless somebody goes on to something else or changes it before they are there. */
@@ -1287,9 +1292,7 @@ export function startGallery(
       const photos = await loadDetails(albumId, photoIds);
       if (!isHere()) return undefined;
       if (!photos.length) announce("The selected photos are no longer in the album.");
-      const wanted = new Set(photoIds);
-      const isSame = photos.every(({ id }) => selection.ids.has(id)) && [...selection.ids].every((id) => wanted.has(id));
-      return isSame ? photos : undefined;
+      return isSelection(photos, photoIds) ? photos : undefined;
     } catch (reason) {
       if (isHere()) announce(reason instanceof Error ? reason.message : "The details of the selected photos could not be loaded.", true);
       return undefined;
@@ -1628,8 +1631,8 @@ export function startGallery(
       run: (ids) => {
         const chosen = new Set(ids);
         const photos = shown.filter(({ id }) => chosen.has(id));
-        void download.start(album, count(photos.length, "photo"), photos, () => {
-          if (view.name === "album" && view.id === album.id) photoGrid?.endSelection();
+        void download.start(album, count(photos.length, "photo"), photos, (started) => {
+          if (view.name === "album" && view.id === album.id && isSelection(started, ids)) photoGrid?.endSelection();
         });
       },
     }];

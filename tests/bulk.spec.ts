@@ -292,6 +292,40 @@ test("a download waits until the names of all photos are known, and leaves out a
   await expect(page.locator("[data-photo-id]")).toHaveCount(3);
 });
 
+test("a selection ends with its download, but one that was changed meanwhile stays, and so does the focus", async ({ page }) => {
+  await offerFiles(page);
+  const service = await signIn(page, { role: "Reader" });
+  const start = page.getByRole("button", { name: "Select", exact: true });
+  const prepare = async () => {
+    const details = Promise.withResolvers<void>();
+    service.details = details.promise;
+    await page.goto(`${origin}/albums/one`);
+    await start.click();
+    await photo(page, 0).click();
+    await action(page, "Download").press("Enter");
+    await expect(download(page)).toContainText("Preparing the download of Trip");
+    return details;
+  };
+  (await prepare()).resolve();
+  await expect(download(page)).toContainText('Download complete.1 photo saved in "Trip - 1 photo.zip".');
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(start).toBeFocused();
+
+  let details = await prepare();
+  await photo(page, 1).press("Space");
+  details.resolve();
+  await expect(download(page)).toContainText('Download complete.1 photo saved in "Trip - 1 photo.zip".');
+  await expect(count(page)).toHaveText("2 selected");
+  await expect(photo(page, 1)).toBeFocused();
+
+  details = await prepare();
+  await page.getByRole("slider", { name: "Thumbnail size" }).focus();
+  details.resolve();
+  await expect(download(page)).toContainText("Download complete.");
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(page.getByRole("slider", { name: "Thumbnail size" })).toBeFocused();
+});
+
 test("a browser that keeps the ZIP in memory offers smaller parts before it starts", async ({ page }) => {
   await page.addInitScript(() => Object.assign(window, { showSaveFilePicker: undefined }));
   const large = 200 * 1024 * 1024;

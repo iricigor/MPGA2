@@ -215,8 +215,8 @@ export function createAlbumDownload({ load, openDialog }: {
   return {
     elements: panel.elements,
 
-    /** Asks where to save, where the browser can; onStarted runs once the download begins. */
-    async start(album: Album, about: string, photos: readonly Photo[], onStarted?: () => void): Promise<void> {
+    /** Asks where to save, where the browser can; onStarted gets the photos of the download once it begins. */
+    async start(album: Album, about: string, photos: readonly Photo[], onStarted?: (photos: readonly Photo[]) => void): Promise<void> {
       if (running) {
         panel.point("Another download is still running. Wait for it or cancel it first.");
         return;
@@ -247,7 +247,7 @@ export function createAlbumDownload({ load, openDialog }: {
       }
       const begin = (parts: readonly (readonly Photo[])[]) => {
         void run(name, about, parts, photos.length - known.length, target);
-        onStarted?.();
+        onStarted?.(known);
       };
       const parts = target || !known.length ? [known] : zipParts(known, largestInMemory());
       if (parts.length === 1) begin(parts);
