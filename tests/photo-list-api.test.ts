@@ -109,15 +109,18 @@ test("an album that takes too long comes in steps, and a cursor leads to no othe
   const { table, row, addPhoto, send, list } = await gallery(t);
   await table.submitTransaction(Array.from({ length: 100 }, (_, index) => ["create", row(id(index))]));
   await table.submitTransaction(Array.from({ length: 50 }, (_, index) => ["create", row(id(100 + index))]));
+  // The key of the oldest photos does not follow from their ID.
+  await addPhoto("beach", { rowKey: "p!a!0!beach" });
   await addPhoto(id(1), { albumId: "b" });
   let now = Date.now();
   const clock = t.mock.method(Date, "now", () => now += 10_000);
   const first = await list();
   const second = await list(ada, `?cursor=${first.cursor}`);
   clock.mock.restore();
-  assert.deepEqual([first.items.length, second.items.length, second.cursor], [100, 50, null]);
+  assert.deepEqual([first.items.length, second.items.length, second.cursor], [100, 51, null]);
   const whole = (await list()).items;
   assert.deepEqual([...first.items, ...second.items], whole);
+  assert.deepEqual((await list(ada, `?cursor=${first.cursor}`)).items, second.items, "the same photos follow when the album was remembered meanwhile");
 
   assert.equal((await send(eve, "GET", { albumId: "b", query: `?cursor=${first.cursor}` })).status, 400);
   // A cursor can be rewritten by anybody.

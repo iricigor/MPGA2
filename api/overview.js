@@ -1,5 +1,5 @@
 const { deflateRawSync, inflateRawSync } = require("node:zlib");
-const { ApiError, albumKey, overviewPrefix, partitionKey, photoKey } = require("./gallery");
+const { ApiError, albumKey, overviewPrefix, partitionKey } = require("./gallery");
 const { listRows, withPrefix } = require("./photos");
 const {
   candidates, day, dayIn, factsOf, inGroups, isBefore, pace, photoDate, positionFrom, readPhotos, rowIn, short, tokenFor,
@@ -79,7 +79,8 @@ async function remembered(table, album) {
  * of the album, or read in bounded steps. `last` is the row to continue after when the step was used up.
  */
 async function photoFacts(album, row, known, { table, liveAlbum, step }) {
-  if (known) return { facts: known.filter(({ id }) => photoKey(album.id, id) > row) };
+  // The keys of the oldest photos do not follow from their IDs, so only the rows themselves tell what comes after a given one.
+  if (known && !row) return { facts: known };
   const facts = [];
   const last = await readPhotos(album.id, row, { table, step, columns, visit(photo) { facts.push(shortEntry(photo)); } });
   if (!row && !last) await remember(table, liveAlbum, album, facts);
