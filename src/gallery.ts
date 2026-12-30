@@ -472,7 +472,7 @@ export function startGallery(
     const leftPhoto = leftPhotoId && photoButton(leftPhotoId);
     if (leftPerson) leftPerson.focus();
     else if (leftPhoto) focusPhoto(leftPhoto);
-    else if (tab) tab.focus();
+    else if (tab) focusInView(tab);
     else if (next.name === "search" && searchPage) {
       if (searchPage.restore()) content.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
       else {
@@ -846,10 +846,15 @@ export function startGallery(
       content.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
       return;
     }
-    button.focus();
-    const { top, bottom } = button.getBoundingClientRect();
+    focusInView(button);
+  }
+
+  /** Behind an open viewer nothing gets the focus, but the page still moves to the element. */
+  function focusInView(element: HTMLElement): void {
+    element.focus();
+    const { top, bottom } = element.getBoundingClientRect();
     // Safari scrolls to it only after a moment, and not at all if something else moves the page before.
-    if (top < 0 || bottom > window.innerHeight) button.scrollIntoView({ behavior: "instant", block: "center" });
+    if (top < 0 || bottom > window.innerHeight) element.scrollIntoView({ behavior: "instant", block: "center" });
   }
 
   function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
