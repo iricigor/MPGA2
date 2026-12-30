@@ -409,11 +409,11 @@ export function createSearchView({
     wanted = "";
   }
 
-  function showResults(): void {
+  function showResults(isRefresh = false): void {
     const found = isEmptyQuery(query) ? [] : store.found().photos;
     photos = byPeriod(found, dateOf).flatMap(({ items }) => items);
     const next = photos.map((photo) => `${photo.id} ${dateOf(photo)?.value}`).join();
-    if (!next || next !== shownPhotos) showPhotos();
+    if (!next || next !== shownPhotos) showPhotos(isRefresh);
     shownPhotos = next;
     results.inert = false;
     slideshow.hidden = photos.length < 2;
@@ -428,10 +428,11 @@ export function createSearchView({
     }
   }
 
-  function showPhotos(): void {
+  function showPhotos(isRefresh: boolean): void {
     const focused = document.activeElement instanceof HTMLElement && results.contains(document.activeElement)
       ? document.activeElement.dataset.photoId : undefined;
     const place = currentPlace();
+    const position = window.scrollY;
     grid?.dispose();
     grid = undefined;
     if (photos.length) {
@@ -451,7 +452,8 @@ export function createSearchView({
       grid.layOut();
     } else results.replaceChildren(...withoutPhotos());
     prune();
-    if (place) goTo(place);
+    // The first photo in the window can be the one that lost its star, and with it its place among the favorites.
+    if (place && !goTo(place) && isRefresh) window.scrollTo({ top: position, behavior: "instant" });
     if (focused) buttonOf(focused)?.focus({ preventScroll: true });
   }
 
@@ -540,7 +542,7 @@ export function createSearchView({
     change,
     /** Shows changes made in the viewer, such as a removed star. */
     refresh(): void {
-      showResults();
+      showResults(true);
       guesses.refresh();
     },
     /** Shows what became known about the albums, such as the dates of their covers. */
