@@ -1,7 +1,7 @@
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { icon } from "./icons";
-import { loadMedia, loadUrl } from "./media";
+import { hasPicture, loadMedia, loadUrl } from "./media";
 import { responsesBadge } from "./photo-responses";
 import type { MediaLink, Photo } from "./store";
 import { uploaderBadge } from "./uploader";
@@ -50,6 +50,6 @@ export function photoTile(photo: Photo, { load, onclick, onShape }: {
   return {
     item, button, star,
     /** Whether the picture is loaded or on its way, so that the tile can leave the page and come back with it. */
-    hasImage: () => button.contains(picture) && picture.hasAttribute("src") && (!picture.complete || picture.naturalWidth > 0),
+    hasImage: () => button.contains(picture) && hasPicture(picture),
   };
 }

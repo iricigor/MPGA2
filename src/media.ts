@@ -8,6 +8,10 @@ export function loadUrl(image: HTMLImageElement, url: string, failed: (message: 
   image.src = url;
 }
 
+/** Whether the picture is loaded or on its way. Its image can then leave the page and come back with it. */
+export const hasPicture = (image: HTMLImageElement): boolean =>
+  image.hasAttribute("src") && (!image.complete || image.naturalWidth > 0);
+
 /** A Blob image error does not expose its HTTP status. Reauthorize once. */
 export async function loadMedia(
   image: HTMLImageElement, link: MediaLink, variant: Parameters<MediaLink>[0],
