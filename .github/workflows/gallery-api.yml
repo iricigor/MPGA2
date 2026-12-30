@@ -110,7 +110,7 @@ jobs:
             find node_modules/onnxruntime-node/bin -mindepth 2 -maxdepth 3 -type d \( -path '*/darwin*' -o -path '*/win32*' -o -path '*/linux/arm64' \) -prune -exec rm -r {} +
             test -f node_modules/onnxruntime-node/bin/napi-v*/linux/x64/onnxruntime_binding.node
           else
-            rm -r node_modules/onnxruntime-node node_modules/onnxruntime-common node_modules/@huggingface
+            rm -r node_modules/onnxruntime-node node_modules/onnxruntime-common
           fi
           du -sh .
       - uses: Azure/functions-action@v1

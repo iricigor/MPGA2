@@ -1266,8 +1266,11 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
   (Apache 2.0). Its files are in the private `models` container of the storage account of the Functions host, not in the
   repository or the package. The API copies them to its temporary disk and checks their SHA-256 each time it loads them. The
   script moves the weights of the text model to a file of their own, `text_model.data`, so that the server does not need all
-  of them in memory. `describePhoto` takes the stored 2048 px
-  copy of a photo and `describeText` a search text; compare the two with a dot product.
+  of them in memory. The photo model is the official 4-bit version, whose results are closer to the unreduced model than those
+  of the 8-bit version. `api/photo-search-tokenizer.js` turns a search text into the numbers for the model. The
+  script makes its file, `tokenizer.bin`, from the tokenizer.json of the model.
+  `describePhoto` takes the stored 2048 px copy of a photo and `describeText` a search text; compare the two with a dot
+  product.
 - **Setting of an album:** albums return `photoSearch`, `{on}`, for members, and clients that do not receive it hide the
   setting. It is off by default. `g!!{albumId}` exists while it is on or its data is being deleted, as for face recognition;
   see `api/album-switch.js`. Turning it off deletes the fingerprints of the album, and `cleanupPending` tells that the
@@ -1325,7 +1328,7 @@ gh variable set GALLERY_PHOTO_SEARCH --env development --body true
 
 Then run the Gallery API workflow and leave its reset field blank.
 
-**Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (412 MB) into `api/models/`, which Git
+**Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (381 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
 `api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
 
