@@ -762,6 +762,15 @@ export function startGallery(
   const thumbnailOf = (photoId: string, isGuess?: boolean) =>
     visibleThumbnail(photoButton(photoId, isGuess)?.querySelector("img") ?? null);
 
+  /** Gives a photo the focus and brings it into view. Without its button, the heading of the page gets the focus. */
+  function focusPhoto(button: HTMLElement | null | undefined): void {
+    (button ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    if (!button) return;
+    const { top, bottom } = button.getBoundingClientRect();
+    // Safari scrolls to it only after a moment, and not at all if something else moves the page before.
+    if (top < 0 || bottom > window.innerHeight) button.scrollIntoView({ behavior: "instant", block: "center" });
+  }
+
   function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
     // Before the dialog hides the scroll bar of the page. With more room, the photo would no longer be where it was seen.
     const thumbnail = photoButton(photoId)?.querySelector("img") ?? null;
@@ -1850,7 +1859,7 @@ export function startGallery(
     }
     if (!active || current !== navigation || container.querySelector("dialog")) return;
     render();
-    (photoButton(photoId) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    focusPhoto(photoButton(photoId));
   }
 
   function showSearch({ query, photoId, isGuess }: Extract<View, { name: "search" }>): void {
@@ -2527,7 +2536,7 @@ export function startGallery(
     if (next.name === "favorites" && store.favorites().length !== (photoGrid?.total ?? 0)) render();
     searchPage?.refresh();
     const button = photoButton(closedPhotoId, wasGuess);
-    (button ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    focusPhoto(button);
     const top = button?.getBoundingClientRect().top ?? 0;
     // After this event the browser returns to where the viewer was opened, which can be far from this photo.
     requestAnimationFrame(() => {
