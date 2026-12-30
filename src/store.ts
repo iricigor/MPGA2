@@ -48,6 +48,11 @@ export interface Uploader {
 
 export interface Photo extends PhotoDates {
   readonly id: string;
+  /**
+   * Set until `loadPhotos` completed the photo. "missing": only its dates, size, place and tags are known, and the name
+   * is empty. "outdated": the rest is from before the album was loaded again.
+   */
+  readonly details?: "missing" | "outdated";
   readonly name: string;
   readonly url: string;
   readonly file?: File;
@@ -189,6 +194,8 @@ export interface Album extends AlbumDetails {
   readonly movePhotos?: number;
   /** Absent when photos cannot be edited. */
   readonly editPhotos?: boolean;
+  /** How many photos can be completed with one request; absent when the album comes with everything about its photos. */
+  readonly photoList?: number;
   /** Changes when the cover may look different, although it is still the same photo. */
   readonly coverVersion?: number;
   /** Absent with older services, which do not support adjusting covers. */
@@ -284,6 +291,11 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   load?(): Promise<void>;
   resolveAlbumAlias?(alias: string): Promise<string>;
   loadAlbum?(id: string): Promise<void>;
+  /**
+   * Loads the details that the given photos of an album still lack, or all of its photos.
+   * Photos that somebody deleted or moved meanwhile leave the album.
+   */
+  loadPhotos?(albumId: string, photoIds?: readonly string[]): Promise<void>;
   /** Reads only the people of an album. Without it, `album` has them. */
   loadUsers?(id: string): Promise<readonly User[]>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;

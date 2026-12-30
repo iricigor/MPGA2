@@ -1,83 +1,12 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import test, { type TestContext } from "node:test";
-import { azurite } from "./azurite.ts";
+import test from "node:test";
+import { ada, bob, carol, eve, gallery, id, linkTo, person, uploadedAt } from "./small-gallery.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
-const { createGalleryApi, partitionKey, albumKey, batchKey, commentPrefix, memberKey, photoKey, reactionPrefix } = require("./gallery");
+const { partitionKey, albumKey, commentPrefix, memberKey, photoKey, reactionPrefix } = require("./gallery");
 const { sweep } = require("./photos");
 const { countResponses } = require("./responses");
-const { TableClient } = require("@azure/data-tables");
-
-type Identity = { subject: string; name: string; emails: string[] };
-type Entry = { id: string; [field: string]: unknown };
-const person = (name: string): Identity => ({ subject: `user_${name}`, name, emails: [`${name.toLowerCase()}@example.com`] });
-const [ada, bob, carol, eve] = ["Ada", "Bob", "Carol", "Eve"].map(person);
-
-const batch = (upload: number) => `00000000-0000-4000-8000-${String(upload).padStart(12, "0")}`;
-const id = (index: number, upload = 1) => `${String(upload).padStart(12, "0")}${String(index).padStart(9, "0")}-${batch(upload)}`;
-const uploadedAt = "2026-05-01T12:00:00Z";
-
-async function gallery(t: TestContext) {
-  const table = TableClient.fromConnectionString(await azurite(t, "table"), "PhotoList", { allowInsecureConnection: true });
-  await table.createTable();
-  const filters: string[] = [];
-  const listEntities = table.listEntities.bind(table);
-  table.listEntities = (options: { queryOptions: { filter: string } }) => {
-    filters.push(options.queryOptions.filter);
-    return listEntities(options);
-  };
-  const media = {
-    remove: async () => {},
-    link: async (prefix: string, variant: string) => {
-      if (prefix === "broken") throw new Error("no address");
-      return { url: `https://photos.example/${prefix}/${variant}`, expiresOn: "2026-05-01T12:05:00.000Z" };
-    },
-  };
-  for (const albumId of ["a", "b"]) {
-    await table.createEntity({
-      partitionKey, rowKey: albumKey(albumId), kind: "album", id: albumId, title: albumId, description: "", location: "", date: "2020-01-01",
-      photoCount: 9, coverPhotoId: "", revision: 0, createdAt: "2020-02-02T12:00:00Z",
-    });
-  }
-  for (const [albumId, { subject, name, emails: [email] }, role] of
-    [["a", ada, "Admin"], ["a", bob, "Contributor"], ["a", carol, "Reader"], ["b", eve, "Admin"]] as const) {
-    await table.createEntity({ partitionKey, rowKey: memberKey(albumId, email), kind: "membership", id: name, albumId, email, name, role, subject });
-  }
-  for (const [upload, { subject }] of [[1, ada], [2, bob]] as const) {
-    await table.createEntity({ partitionKey, rowKey: batchKey("a", batch(upload)), kind: "batch", albumId: "a", subject });
-  }
-  const row = (photoId: string, { properties = [], albumId = "a", ...fields }: { properties?: string[][]; albumId?: string; [field: string]: unknown } = {}) => ({
-    partitionKey, rowKey: photoKey(albumId, photoId), kind: "photo", state: "ready", albumId, id: photoId, name: "Private name.jpg",
-    contentType: "image/jpeg", size: 7, width: 40, height: 30, uploadedAt, blobPrefix: `files-of-${photoId}`, digest: "private-digest",
-    properties: JSON.stringify(properties), ...fields,
-  });
-  const addPhoto = (photoId: string, fields = {}) => table.createEntity(row(photoId, fields));
-  type Options = { resource?: string; recordId?: string; variant?: string; albumId?: string; query?: string; body?: unknown };
-  const send = async (identity: Identity, method: string,
-    { resource = "photo-list", recordId, variant, albumId = "a", query = "", body }: Options = {}) =>
-    createGalleryApi({ table, media, authenticate: async () => identity })({
-      method, params: { albumId, resource, recordId, variant }, headers: new Headers(),
-      url: `http://localhost/api/albums/${albumId}/${resource}${query}`, text: async () => JSON.stringify(body),
-    });
-  const list = async (identity = ada, query = ""): Promise<{ items: Entry[]; cursor: string | null }> => {
-    const { status, jsonBody } = await send(identity, "GET", { query });
-    assert.equal(status, 200, JSON.stringify(jsonBody));
-    return jsonBody;
-  };
-  const details = async (identity: Identity, ...photoIds: string[]): Promise<Entry[]> => {
-    const { status, jsonBody } = await send(identity, "POST", { body: { photoIds } });
-    assert.equal(status, 201, JSON.stringify(jsonBody));
-    return jsonBody.items;
-  };
-  /** The filters of the queries for photos that the given action needs. */
-  const photoQueries = async (action: () => Promise<unknown>) => {
-    filters.length = 0;
-    await action();
-    return filters.filter((filter) => /'p!|kind eq 'photo'/.test(filter));
-  };
-  return { table, row, addPhoto, send, list, details, photoQueries };
-}
 
 test("the short list tells every member what arranging the photos needs, and nothing else", { timeout: 60_000 }, async (t) => {
   const { table, addPhoto, list, send } = await gallery(t);
@@ -146,9 +75,8 @@ test("details are the same as in the whole list, with the rights and stars of wh
     assert.deepEqual(items.map(({ thumbnail: _, ...photo }) => photo), whole, identity.name);
     assert.deepEqual(items.map(({ canDelete }) => canDelete), own);
     assert.deepEqual(items.filter(({ favorite }) => favorite).map((photo) => photo.id), stars);
-    const expiresOn = "2026-05-01T12:05:00.000Z";
     assert.deepEqual(items.map(({ thumbnail }) => thumbnail), [
-      { url: `https://photos.example/files-of-${id(1)}/thumbnail`, expiresOn }, undefined, { url: "https://photos.example/edited/thumbnail", expiresOn },
+      linkTo(`files-of-${id(1)}`, "thumbnail"), undefined, linkTo("edited", "thumbnail"),
     ]);
   }
 });
