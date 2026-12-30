@@ -77,25 +77,27 @@ test("all public pages declare favicon assets with matching formats and dimensio
     dimensions.push(width);
     const imageOffset = ico.readUInt32LE(offset + 12);
     const imageLength = ico.readUInt32LE(offset + 8);
-    assertTransparentFavicon(ico.subarray(imageOffset, imageOffset + imageLength), width);
+    const image = ico.subarray(imageOffset, imageOffset + imageLength);
+    assertTransparentFavicon(image, width);
+    if (width !== 48) {
+      assert.deepEqual(image, readFileSync(new URL(`../public/favicon-${width}.png`, import.meta.url)));
+    }
   }
   assert.deepEqual(dimensions, [16, 32, 48, 256]);
 });
 
-test("16px browser-tab icons have smooth outer edges without a pale background fringe", () => {
-  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
-  const offset = ico.readUInt32LE(18);
-  const length = ico.readUInt32LE(14);
-  for (const png of [
-    readFileSync(new URL("../public/favicon-16.png", import.meta.url)),
-    ico.subarray(offset, offset + length),
-  ]) {
-    const pixels = assertTransparentFavicon(png, 16);
-    for (const [x, y] of [[0, 7], [8, 0]]) {
-      const pixel = pixels.subarray((y * 16 + x) * 4, (y * 16 + x + 1) * 4);
-      assert.ok(pixel[3] > 0 && pixel[3] < 255, "Outer edge must have partial alpha coverage");
-      assert.ok(Math.min(pixel[0], pixel[1], pixel[2]) < 180, "Edge RGB must retain artwork color, not white matte");
-    }
+test("the 16px favicon uses the selected crop with no pale background fringe", () => {
+  const png = readFileSync(new URL("../public/favicon-16.png", import.meta.url));
+  const selected = readFileSync(new URL("../docs/icon-options/favicon-option-3-regenerated.png", import.meta.url));
+  const pixels = assertTransparentFavicon(png, 16);
+  assert.deepEqual(pixels, assertTransparentFavicon(selected, 16));
+  for (const [x, y] of [[0, 7], [15, 7], [8, 0], [8, 15]]) {
+    assert.equal(pixels[(y * 16 + x) * 4 + 3], 255, "Artwork should extend past the canvas edge");
+  }
+  for (const [x, y] of [[0, 3], [3, 0], [15, 3], [3, 15]]) {
+    const pixel = pixels.subarray((y * 16 + x) * 4, (y * 16 + x + 1) * 4);
+    assert.ok(pixel[3] > 0 && pixel[3] < 255, "Curved edges must have partial alpha coverage");
+    assert.ok(Math.min(pixel[0], pixel[1], pixel[2]) < 180, "Edge RGB must retain artwork color, not white matte");
   }
 });
 
