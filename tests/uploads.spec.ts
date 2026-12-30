@@ -112,6 +112,8 @@ const files = (...names: string[]) => names.map((name) => ({ name, mimeType: "im
 const copyOf = (original: string, name: string) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from(original) });
 const area = (page: Page) => page.locator("button.drop-area");
 const panel = (page: Page) => page.getByRole("region", { name: "Upload progress" });
+/** The lines of the panel. A small queue has no line for its speed. */
+const lines = (page: Page) => panel(page).locator("strong, .download-detail:not([hidden])");
 const bar = (page: Page) => page.getByRole("progressbar", { name: "Photo upload progress" });
 
 /** Collects what a screen reader is told. */
@@ -271,8 +273,10 @@ test("the progress shows preparing, uploading, failures and success, and counts 
   await expect(panel(page)).toContainText("3 of 4 photos uploaded");
   await expect(panel(page)).toContainText("1 failed");
   await expect(bar(page)).toHaveAttribute("aria-valuetext", "4 of 4 photos, 1 failed");
-  const width = (name: string) => page.locator(name).evaluate((part) => (part as HTMLElement).style.width);
-  expect([await width(".upload-bar-done"), await width(".upload-bar-failed")]).toEqual(["75%", "25%"]);
+  // The bar follows the size: 7 of 22 bytes failed.
+  const width = (name: string) => page.locator(name).evaluate((part) => parseFloat((part as HTMLElement).style.width));
+  expect(await width(".upload-bar-done")).toBeCloseTo(100 * 15 / 22);
+  expect(await width(".upload-bar-failed")).toBeCloseTo(100 * 7 / 22);
 
   // The list of files has the reason and tries again; only that file counts now.
   await panel(page).getByRole("button", { name: "Show files" }).click();
@@ -324,10 +328,10 @@ const history = (page: Page) => page.locator(".upload-history");
 test("duplicates are set aside during the uploads, and reviewed together at the end", async ({ page }) => {
   const service = await importWithDuplicates(page, true);
   // One more file is held back, because it is a duplicate only once its original is uploaded.
-  await expect(panel(page)).toContainText("Uploading 0 of 3 photos2 duplicates");
+  await expect(lines(page)).toHaveText(["Uploading 0 of 3 photos · 0 of 22 B", "2 duplicates"]);
   await expect.poll(() => service.waiting.length).toBe(2);
   service.waiting.shift()!();
-  await expect(panel(page)).toContainText("Uploading 1 of 2 photos3 duplicates");
+  await expect(lines(page)).toHaveText(["Uploading 1 of 2 photos · 7 of 15 B", "3 duplicates"]);
   await expect(review(page)).toHaveCount(0);
   service.waiting.shift()!();
 
@@ -359,7 +363,7 @@ test("reviewed duplicates can be uploaded anyway, and each selection has its own
   const service = await importWithDuplicates(page, true);
   await expect(panel(page)).toContainText("Uploading 0 of 3 photos");
   await drag(page, ".gallery-content h1", "drop", ["Lake.jpg", "Sea.jpg"]);
-  await expect(panel(page)).toContainText("Uploading 0 of 4 photos3 duplicates");
+  await expect(lines(page)).toHaveText(["Uploading 0 of 4 photos · 0 of 29 B", "3 duplicates"]);
   service.holdUploads = false;
   service.waiting.splice(0).forEach((next) => next());
   await expect(review(page)).toContainText("3 of 5 files");
