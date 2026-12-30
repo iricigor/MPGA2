@@ -131,8 +131,8 @@ async function responseRoute(request, identity, { table, get, access, readyPhoto
   throw new ApiError(405, "This method or route is not supported.");
 }
 
-/** So many rows are read together before the rest is read for each photo on its own. */
-const rangeRows = 250;
+/** So many rows are read together before the rest is read for each photo on its own. Table Storage returns no more at once. */
+const rangeRows = 1000;
 
 /**
  * Counts the reactions and comments of a page of photos. If the photos are neighbours in the order of their upload, or the

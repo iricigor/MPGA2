@@ -215,7 +215,7 @@ test("reactions and comments are counted for photos far apart, also with many ot
   const rows: { photoId: string; rowKey: string }[] = [];
   for (let index = 0; index < 60; index++) {
     const photoId = id(index);
-    counts.set(photoId, index % 7 ? index % 5 : 90);
+    counts.set(photoId, index % 7 ? index % 5 : 300);
     for (let number = 0; number < counts.get(photoId)!; number++) {
       rows.push(...[reactionPrefix, commentPrefix].map((prefix) => ({ photoId, rowKey: `${prefix("a", photoId)}${String(number).padStart(4, "0")}` })));
     }
