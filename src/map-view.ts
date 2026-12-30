@@ -1,5 +1,6 @@
 import { el } from "./dom";
 import type { GalleryMap } from "./map";
+import { mapStyle } from "./map-settings";
 import { groupPlaces, photosOfGroup, placeLabel, placeZoom, unplaced } from "./overview";
 import type { MapQuery, OverviewPhoto, PlaceGroup } from "./overview";
 import { countBadge, counted, createOpenedPhotos, createOverviewHeader, createOverviewReader } from "./overview-page";
@@ -8,7 +9,8 @@ import { formatDate } from "./photo-dates";
 import { preference } from "./preferences";
 import { listThumbnail } from "./thumbnails";
 
-const mapChoice = preference("map", ["ask", "shown"], "ask");
+// The old "shown" permission was only for OpenStreetMap, never for a new provider.
+const mapChoice = preference("map", ["ask", "shown", "openfreemap"], "ask");
 const placesAtFirst = 50;
 
 /** From when to when, in months, or the day when there is only one. */
@@ -31,6 +33,9 @@ export const placesOf = (photos: readonly OverviewPhoto[]) => {
  */
 export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewPage<MapQuery> {
   const { album, load, prune, onQuery, onChange } = options;
+  const style = mapStyle.value;
+  const permission = style === "standard" ? "shown" : "openfreemap";
+  const provider = style === "standard" ? "OpenStreetMap" : "OpenFreeMap";
   let query = options.query;
   let map: GalleryMap | undefined;
   let mapRun = 0;
@@ -52,11 +57,11 @@ export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewP
   mapProblem.setAttribute("role", "status");
   const allow = el("button", {
     type: "button", className: "button primary",
-    onclick: () => { mapChoice.value = "shown"; showMap(); canvas.focus({ preventScroll: true }); },
+    onclick: () => { mapChoice.value = permission; showMap(); canvas.focus({ preventScroll: true }); },
   }, "Show the map");
   const question = el("div", { className: "map-question" },
     el("h2", {}, "Show these places on a map?"),
-    el("p", {}, "The map comes from OpenStreetMap. Your browser loads it from their servers, which see your IP address and " +
+    el("p", {}, `The map comes from ${provider}. Your browser loads it from their servers, which see your IP address and ` +
       "which part of the world you look at. Galleb does not send them your photos, their names or exact locations."),
     el("p", { className: "muted" }, "Your choice is saved in this browser only. The list of places works without the map. ",
       el("a", { href: "/privacy", target: "_blank", rel: "noopener" }, "Privacy")),
@@ -104,7 +109,7 @@ export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewP
   // The map.
 
   function showMap(): void {
-    const isWanted = mapChoice.value === "shown";
+    const isWanted = mapChoice.value === permission;
     if (!isWanted) {
       mapRun++;
       isStarting = false;
@@ -125,9 +130,13 @@ export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewP
     canvas.tabIndex = 0;
     canvas.setAttribute("aria-busy", "true");
     try {
-      const { createMap } = await import("./map");
+      const [{ createMap }, vector] = await Promise.all([
+        import("./map"),
+        style === "standard" ? undefined : import("./openfreemap").then(({ openFreeMap }) => openFreeMap(style)),
+      ]);
       if (current !== mapRun) return;
       map = createMap(canvas, {
+        vector,
         groupsAt,
         label: describe,
         picture: (group) => el("span", { className: "map-picture" }, listThumbnail(group.photos[0], load),
@@ -140,10 +149,14 @@ export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewP
         },
       });
       map.update();
-    } catch {
+    } catch (error) {
       if (current !== mapRun) return;
+      console.error("Could not start the map.", error);
+      map?.dispose();
+      map = undefined;
       mapProblem.hidden = false;
-      mapProblem.replaceChildren("The map could not be loaded. The list below has the same places. ", el("button", {
+      mapProblem.replaceChildren("The map could not be loaded. The list below has the same places. ",
+        ...(style === "standard" ? [] : ["You can also choose OpenStreetMap Standard in Settings. "]), el("button", {
         type: "button", className: "button", onclick: () => { mapProblem.hidden = true; canvas.focus(); void startMap(); },
       }, "Retry"));
     } finally {

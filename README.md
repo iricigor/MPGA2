@@ -174,7 +174,7 @@ not edit your account or change any role.
 - **Map** shows where photos were taken, for all your albums from the sidebar or for one with
   **Map** in the album. Photos close to each other share a picture with their number, and open
   together. The same places are in the list below, also for the keyboard and screen readers.
-  The map itself comes from OpenStreetMap and loads only after you choose **Show the map**;
+  The map itself loads only after you choose **Show the map** for the selected provider;
   see [Map service](#map-service). Photos without a location are counted, and **Show them**
   opens them. Places have no names, and locations cannot be added or changed.
 - **Calendar** shows a month with a picture and a number on each day that has photos, for all
@@ -375,7 +375,7 @@ groups when there is room and stacks them on narrower screens.
 
 | Group | Choices |
 |---|---|
-| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet; background effects: on (default) or off |
+| Appearance | Light or dark theme; accent color: Blue (default), Teal, Green, Amber, Rose or Violet; background effects: on (default) or off; [map style](#map-service) (web only) |
 | Dates | Date format |
 | Photos | On this day; who uploaded a photo |
 | Storage | Currency of the storage costs and a link to the storage overview, for the global administrator only |
@@ -475,8 +475,17 @@ release certificate and must change if that certificate ever does.
 
 ### Map service
 
-The map uses the standard map pictures ("tiles") of [OpenStreetMap](https://www.openstreetmap.org/copyright),
-which are free, need no key, and have a [usage policy](https://operations.osmfoundation.org/policies/tiles/):
+On the website, **Settings → Appearance → Map style** applies to all albums and the gallery map.
+Neither provider needs an account or API key. Both use OpenStreetMap data.
+
+- **OpenFreeMap Colourful** (default) uses Liberty in light mode and Fiord in dark mode.
+- **OpenFreeMap Minimal** uses Positron in light mode and Dark in dark mode.
+  Both [OpenFreeMap](https://openfreemap.org/) styles use MapLibre with WebGL 2, show fewer labels,
+  and omit ferry routes and maritime borders. Keep the OpenMapTiles and OpenStreetMap credits visible.
+- **OpenStreetMap Standard** is the detailed map, with a color filter for dark mode. It works without WebGL.
+
+Android and the web's Standard option use the [OpenStreetMap Foundation's tiles](https://www.openstreetmap.org/copyright)
+under its [usage policy](https://operations.osmfoundation.org/policies/tiles/):
 
 - The credit "© OpenStreetMap contributors" is always on the map. Do not cover or remove it.
 - Tiles are cached as their HTTP headers say and are never loaded in advance or for offline use.
@@ -486,10 +495,11 @@ which are free, need no key, and have a [usage policy](https://operations.osmfou
   heavy use, choose another provider: the address is in one place on each platform, `tiles` in
   `src/map.ts` and `TILE_ADDRESS` in `MapTiles.kt`.
 
-OpenStreetMap learns a person's IP address and which part of the world is on the screen, and
-nothing about photos. The map does not zoom in further than level 14, a small town on a
-screen, and starts further out. Nothing is loaded from there before the person agrees, which each
-device remembers and the map page can undo.
+The selected provider learns a person's IP address and which part of the world is on the screen,
+not photo names or exact locations. The map starts zoomed out and never zooms further than level 14.
+The browser remembers permission for one provider at a time. Switching between OpenFreeMap styles
+keeps that permission; permission for OpenStreetMap alone never enables OpenFreeMap. **Stop using
+the map** withdraws permission. The list of places works even when the map cannot load.
 
 ### Storage overview
 
@@ -554,7 +564,7 @@ The account-free demo remains session-only:
 - Everything is kept in memory in the browser tab. Nothing is uploaded or saved, and refreshing or logging out clears it all.
 - It opens with three albums of drawn pictures, uploaded by several fictional people, with sample captions, tags, people to tag, activity, reactions and comments, one favorite and one pending invitation. Search works across all of them. **Trips over the years** has photos from several places, and from today's date in earlier years whenever the demo is opened. No album is featured until you choose one, and that choice is also only kept in memory.
 - A fourth album, **Sprite Fright**, is for trying [face recognition](#face-recognition). Its pictures are from the animated film of that name by Blender Studio, licensed under CC BY 4.0, so they show no real person. The demo really scans them on your device with the same recognition files, and keeps the results in memory.
-- Its map loads the same map pictures from OpenStreetMap, after the same question.
+- Its map loads OpenStreetMap Standard after the same question.
 - The [Android app](#android-app) has the same demo in the app's memory; logging out or closing the app clears it.
 - It cannot call the API, so your browser or phone creates the pictures of edited photos,
   with the same calculations.
@@ -1623,7 +1633,7 @@ cancels a download and removes its file.
 As on the website, the sun/moon button on the sign-in page and in the gallery
 header switches between Light and Dark. The phone's theme sets the initial
 choice only, also for installations that used the former System option.
-**Settings** in the menu has the same [choices](#settings) as the website, saved on the phone only,
+**Settings** in the menu has the same [choices](#settings) as the website except for map style, saved on the phone only,
 with **Like this phone** as the third date format and examples as the names of the other two. It shows the installed version name and code,
 apart from any newer version that is available. The cover in the page background and the stacked
 album covers are only on the website.

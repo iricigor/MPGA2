@@ -112,6 +112,8 @@ for (const width of [360, 1280]) {
     await open("Settings");
     await expect(heading(page)).toBeFocused();
     await expect(page.getByRole("radio", { name: "Blue" })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "OpenFreeMap Colourful" })).toBeChecked();
+    await page.getByRole("radio", { name: "OpenFreeMap Minimal" }).check();
     await expect(page.getByRole("radio", { name: "dd.mm.yyyy" })).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
@@ -133,6 +135,7 @@ for (const width of [360, 1280]) {
     await expect(page.locator("body")).toHaveCSS("background-color", background);
     await open("Settings");
     await expect(page.getByRole("radio", { name: "Teal" })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "OpenFreeMap Minimal" })).toBeChecked();
     await expect(page.getByRole("radio", { name: "yyyy-mm-dd" })).toBeChecked();
     await page.goBack();
     await expect(heading(page)).toHaveText("All albums");

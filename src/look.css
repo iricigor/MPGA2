@@ -249,6 +249,19 @@ body.gallery-open:has(.album-imprint)::before {
   margin-top: 10px;
 }
 
+.settings-group .map-styles {
+  flex-direction: column;
+}
+
+.map-styles label {
+  justify-content: start;
+}
+
+.map-styles label + label {
+  border-top: 1px solid var(--border);
+  border-left: 0;
+}
+
 .accent-swatch {
   width: 16px;
   height: 16px;
