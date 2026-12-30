@@ -123,6 +123,8 @@ test("on a phone, a scan can be paused, cancelled and finished later, and the vi
   await notices(page).getByRole("button", { name: "Close" }).click();
 
   await tab(page, "Photos").click();
+  // On a phone, the photo is too far down to be on the page before somebody scrolls.
+  await content(page).locator(".photo-button").last().scrollIntoViewIfNeeded();
   await content(page).getByRole("button", { name: /All five\.webp/ }).click();
   const panel = page.locator(".viewer-faces");
   const guesses = panel.locator(".face-guesses > li");

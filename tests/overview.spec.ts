@@ -260,7 +260,7 @@ test("the service answers in steps, a stopped reading goes on, and many photos o
   await page.getByRole("button", { name: "Show more photos" }).click();
   await expectTotal(page, 100);
   await photos(page).last().click();
-  await expect(inViewer(page)).toContainText("Trip 99.jpg");
+  await expect(inViewer(page)).toContainText("Photo 100 of 100");
   await expectTotal(page, 120);
   expect(service.opened).toEqual([50, 50, 20]);
   await page.keyboard.press("Escape");
