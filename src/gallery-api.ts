@@ -580,7 +580,8 @@ export function createApiStore(
       replace({ ...album, users: users.items.map(userFrom),
         photos: photoDetails.renew(id, photos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`))) });
     },
-    loadPhotos: photoDetails.load,
+    loadPhotos: async (albumId, photoIds) =>
+      (await photoDetails.load(albumId, photoIds)).filter(({ id }) => !deletedPhotos.has(`${albumId}/${id}`)),
     async loadUsers(id) {
       return (await all(`${path(id)}/users`)).items.map(userFrom);
     },

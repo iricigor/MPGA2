@@ -172,9 +172,26 @@ test("a photo that is gone leaves the album with its details, while a failure re
 
   state.failure = undefined;
   state.photos = state.photos.filter(({ id }) => id !== "p1");
-  await store.loadPhotos("one", ["p1", "p2"]);
+  assert.deepEqual(names(await store.loadPhotos("one", ["p2", "p1"])), ["p2 2.jpg"]);
   assert.deepEqual(names(photos()), ["p0 - missing", "p2 2.jpg"]);
   assert.equal(store.album("one")!.photoCount, 2);
+  assert.deepEqual(names(await store.loadPhotos("one")), ["p0 0.jpg", "p2 2.jpg"]);
+});
+
+test("whoever asks for photos gets them all, even if the list of albums is loaded again meanwhile", async (t) => {
+  const { store, photos, holdDetails } = await opened(t, numbered(120));
+  await store.loadAlbum("one");
+  await store.loadPhotos("one", ["p0"]);
+  const release = holdDetails();
+  const loading = store.loadPhotos("one");
+  await store.load();
+  assert.equal(photos().length, 0);
+  release();
+  assert.deepEqual(names(await loading), numbered(120).map(({ id, name }) => `${id} ${name}`));
+
+  const older = await opened(t, numbered(3), { photoList: null });
+  await older.store.loadAlbum("one");
+  assert.deepEqual(names(await older.store.loadPhotos("one", ["p2", "p0"])), ["p2 2.jpg", "p0 0.jpg"], "an older service gave all details at once");
 });
 
 test("details that arrive late do not undo what the user changed meanwhile", async (t) => {
@@ -188,7 +205,7 @@ test("details that arrive late do not undo what the user changed meanwhile", asy
   await store.deletePhoto("one", "p2");
   state.photos = state.photos.map((photo) => photo.id === "p0" ? { ...photo, date: "1998" } : photo.id === "p1" ? { ...photo, favorite: true } : photo);
   release();
-  await loading;
+  assert.deepEqual(names(await loading), ["p0 0.jpg", "p1 1.jpg", "p3 3.jpg"]);
   assert.deepEqual(asked(), ["p0,p1,p2,p3", "p0,p1"], "what changed is asked for again");
   assert.deepEqual(names(photos()), ["p0 0.jpg", "p1 1.jpg", "p3 3.jpg"], "a deleted photo stays away");
   assert.deepEqual(photos().map(({ date, favorite }) => [date, favorite]), [["1998", undefined], [undefined, true], [undefined, undefined]]);

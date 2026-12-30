@@ -292,10 +292,10 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   resolveAlbumAlias?(alias: string): Promise<string>;
   loadAlbum?(id: string): Promise<void>;
   /**
-   * Loads the details that the given photos of an album still lack, or all of its photos.
-   * Photos that somebody deleted or moved meanwhile leave the album.
+   * Loads the details that the given photos of an album still lack, or all of its photos, and returns these photos.
+   * Those that somebody deleted or moved meanwhile leave the album and are not returned.
    */
-  loadPhotos?(albumId: string, photoIds?: readonly string[]): Promise<void>;
+  loadPhotos?(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]>;
   /** Reads only the people of an album. Without it, `album` has them. */
   loadUsers?(id: string): Promise<readonly User[]>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
