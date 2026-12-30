@@ -21,6 +21,9 @@ test.beforeAll(async () => {
     plugins: [{
       name: "slow-uploads",
       configureServer({ middlewares }) {
+        middlewares.use("/api/albums/one/duplicates", (_, response) => {
+          response.writeHead(201, { "content-type": "application/json" }).end('{"items":[]}');
+        });
         middlewares.use("/api/albums/one/photos", (request, response) => { slowUploads.push({ request, response }); });
       },
     }],
@@ -333,12 +336,16 @@ test("the progress goes on while other pages are open, and still counts what was
 const history = (page: Page) => page.locator(".upload-history");
 
 test("a photo shows how much of it is sent, starts again after a lost connection, and then waits for the server", async ({ page }) => {
-  const service = await signIn(page);
-  await page.route("**/api/albums/one/photos?**", (route) => route.request().method() === "POST" ? route.continue() : route.fallback());
+  slowUploads.length = 0;
+  await signIn(page);
   await page.goto(`${origin}/albums/one`);
+  await expect(area(page)).toBeVisible();
+  // While any answer is faked, the browser hands each photo to the test before it sends it, which takes long for a large one.
+  await page.unrouteAll({ behavior: "wait" });
   await page.locator('input[type="file"]').setInputFiles({ name: "Lake.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(4 << 20) });
   await panel(page).getByRole("button", { name: "Show files" }).click();
   const row = history(page).getByRole("listitem");
+  await expect(row).toContainText("Uploading…");
   await expect.poll(() => slowUploads.length).toBe(1);
   const first = slowUploads[0].request;
   let received = 0;
@@ -360,6 +367,7 @@ test("a photo shows how much of it is sent, starts again after a lost connection
   request.resume();
   await expect(row).toContainText("Processing…");
   await expect(lines(page)).toHaveText(["Uploading 0 of 1 photo · 4.0 of 4.0 MB · processing…"]);
+  const service = await signIn(page);
   service.photos.push({ id: "lake", name: "Lake.jpg" });
   response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify(service.photos[0]));
   await expect(panel(page)).toContainText("1 photo uploaded");
