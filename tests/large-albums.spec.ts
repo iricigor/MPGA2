@@ -461,7 +461,8 @@ test("a deletion that waits for details can be tried again, and leaves out a pho
 
   service.gone.add("p150");
   service.details = Promise.resolve();
-  await action(page, "Delete").click();
+  // With the keyboard, because Safari doesn't give a button the focus when it is clicked.
+  await action(page, "Delete").press("Enter");
   const dialog = page.getByRole("dialog", { name: "Delete 199 photos?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
