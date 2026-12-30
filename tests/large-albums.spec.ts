@@ -32,21 +32,21 @@ const signedIn = `<!DOCTYPE html><html lang="en"><head>
 
 const shapes = [[4000, 3000], [3000, 4000], [1920, 1080], [3024, 4032], [1000, 1000], [5000, 1800]] as const;
 
-/** Photos in the order of the album, 60 for each month from January 2016 on. */
-function samplePhotos(count: number, { sameShape = false, turned = false } = {}) {
+/** Photos in the order of the album, 60 for each month from January 2016 on. Bob added those in `own`, by their number. */
+function samplePhotos(count: number, { sameShape = false, turned = false, own = [] as readonly number[] } = {}) {
   return Array.from({ length: count }, (_, index) => {
     const real = sameShape ? shapes[0] : shapes[(index * 5 + (index >> 3)) % shapes.length];
     // Phones store a portrait as a landscape, with a note to turn it. The gallery only knows the stored size.
     const [width, height] = turned && real[0] < real[1] ? [real[1], real[0]] : real;
     const captured = new Date(Date.UTC(2016, Math.floor(index / 60), 1 + Math.floor(index % 60 / 3), 10));
-    return { id: `p${index}`, name: `Photo ${String(index).padStart(5, "0")}.jpg`, width, height, real, caption: "", tags: [],
-      favorite: false, properties: [["Date taken", captured.toISOString().slice(0, 16).replace("T", " ")]] };
+    return { id: `p${index}`, name: `Photo ${String(index).padStart(5, "0")}.jpg`, width, height, real, caption: "", tags: [] as string[], descriptionVersion: 0,
+      digest: `file ${index}`, canDelete: own.includes(index), canDescribe: own.includes(index), favorite: false, properties: [["Date taken", captured.toISOString().slice(0, 16).replace("T", " ")]] };
   });
 }
 
-/** Opens an album that somebody else shares, or another page of the gallery with its photos. `held` can hold back answers. */
+/** Opens an album that somebody else shares, or another page of the gallery with its photos. Promises hold back answers. */
 async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, path = "/albums/one",
-  held: { list?: Promise<unknown>; details?: Promise<unknown> } = {}) {
+  { role = "Reader", ...held }: { role?: string; list?: Promise<unknown>; details?: Promise<unknown> } = {}) {
   const service = {
     /** How often each thumbnail was downloaded. */
     downloads: new Map<string, number>(),
@@ -54,17 +54,22 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     ready: Promise.resolve(),
     /** What the short list of the photos waits for. If this fails, the service is out of order. */
     list: Promise.resolve() as Promise<unknown>,
-    /** What the details of photos wait for. */
+    /** What the details of photos wait for. If this fails, the service is out of order. */
     details: Promise.resolve() as Promise<unknown>,
     /** The photos whose details were asked for, one entry for each request. */
     asked: [] as string[][],
+    /** Photos that are no longer in the album. */
+    gone: new Set<string>(),
+    /** Photos that were deleted or described here, in this order. */
+    changed: [] as string[],
     ...held,
   };
-  const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
-    photoCount: photos.length, coverPhotoId: null, etag: "v1", photoList: 50 };
+  const left = () => photos.filter(({ id }) => !service.gone.has(id));
+  const album = () => ({ id: "one", title: "Trip", description: "", location: "", date: "", role, binDays: 30,
+    photoCount: left().length, coverPhotoId: null, etag: "v1", photoList: 50 });
   const linkTo = (id: string, variant: string) => ({
     url: `https://test.blob.core.windows.net/${id}/${variant}`, expiresOn: new Date(Date.now() + 300_000) });
-  const favorites = () => photos.filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: album.id, albumTitle: album.title }));
+  const favorites = () => photos.filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: "one", albumTitle: "Trip" }));
   await page.route((url) => url.origin === origin && /^\/(albums\/.*|favorites|search)$/.test(url.pathname),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
   await page.route("**/api/favorites**", (route) => route.fulfill({ json: { items: favorites(), cursor: null } }));
@@ -73,27 +78,41 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     ...(route.request().url().includes("choices=") ? { tags: [], cameras: [], uploaders: [] } : { items: favorites() }) } }));
   await page.route("**/api/albums**", async (route) => {
     const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
-    if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false, favorites: true, search: true } });
-    if (!resource) return route.fulfill({ json: album });
-    if (resource === "photo-list" && route.request().method() === "POST") {
+    if (!id) return route.fulfill({ json: { items: [album()], cursor: null, canCreate: false, favorites: true, search: true } });
+    if (!resource) return route.fulfill({ json: album() });
+    const method = route.request().method();
+    if (resource === "photo-list" && method === "POST") {
       const { photoIds } = route.request().postDataJSON() as { photoIds: string[] };
       service.asked.push(photoIds);
-      await service.details;
-      return route.fulfill({ status: 201, json: { items: photoIds.map((id) => ({ ...photos[Number(id.slice(1))], thumbnail: linkTo(id, "thumbnail") })) } });
+      const isWorking = await service.details.then(() => true, () => false);
+      if (!isWorking) return route.fulfill({ status: 500, json: { error: "Out of order." } });
+      return route.fulfill({ status: 201, json: { items: photoIds.filter((id) => !service.gone.has(id))
+        .map((id) => ({ ...photos[Number(id.slice(1))], thumbnail: linkTo(id, "thumbnail") })) } });
     }
     if (resource === "photo-list") {
       const isWorking = await service.list.then(() => true, () => false);
       return route.fulfill(isWorking ? { json: { cursor: null,
-        items: photos.map(({ id, width, height, properties }) => ({ id, width, height, captured: properties[0][1] })) } }
+        items: left().map(({ id, width, height, tags, properties }) => ({ id, width, height, tags, captured: properties[0][1] })) } }
         : { status: 500, json: { error: "Out of order." } });
     }
     if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
-    if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
+    if (!photoId) return route.fulfill({ json: { items: left(), cursor: null } });
     const photo = photos[Number(photoId.slice(1))];
+    if (!action && method === "DELETE") {
+      service.changed.push(photoId);
+      service.gone.add(photoId);
+      return route.fulfill({ json: { cleanupPending: false, album: album() } });
+    }
     if (!action) return route.fulfill({ json: photo });
     if (action === "favorite") {
-      photo.favorite = route.request().method() === "PUT";
+      photo.favorite = method === "PUT";
       return route.fulfill({ json: { favorite: photo.favorite } });
+    }
+    if (action === "description") {
+      const { caption, tags, version } = route.request().postDataJSON() as { caption: string; tags: string[]; version: number };
+      if (version !== photo.descriptionVersion) return route.fulfill({ status: 409, json: { error: "Changed.", code: "description_changed" } });
+      service.changed.push(photoId);
+      return route.fulfill({ json: { photo: Object.assign(photo, { caption, tags, descriptionVersion: version + 1 }), album: album() } });
     }
     return route.fulfill({ json: linkTo(photoId, action) });
   });
@@ -115,6 +134,8 @@ const tile = (page: Page, id: string) => page.locator(`.photo-grid [data-photo-i
 const viewer = (page: Page) => page.locator("dialog.viewer");
 const strip = (page: Page) => page.locator(".viewer-strip").getByRole("button");
 const month = (page: Page, name: string) => page.getByRole("navigation", { name: "Gallery" }).getByRole("button", { name });
+const action = (page: Page, name: string) => page.locator(".selection-actions").getByRole("button", { name, exact: true });
+const status = (page: Page) => page.locator(".gallery-status");
 const scrollTop = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
 
 /** Where the photos in view are, from the top of the window. */
@@ -122,6 +143,11 @@ const inView = (page: Page) => tiles(page).evaluateAll((buttons) => Object.fromE
   .map((button) => ({ id: (button as HTMLElement).dataset.photoId!, place: button.getBoundingClientRect() }))
   .filter(({ place }) => place.bottom > 0 && place.top < window.innerHeight)
   .map(({ id, place }) => [id, Math.round(place.top)])));
+
+async function selectAll(page: Page) {
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+}
 
 /** Waits until the pictures around the window have loaded and then nothing has moved for a while. */
 async function settle(page: Page, { pictures = true } = {}) {
@@ -295,6 +321,89 @@ test("a linked photo stays open if its album can't be loaded, which can be tried
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(tile(page, "p0")).toBeInViewport();
   await expect(viewer(page)).toBeHidden();
+});
+
+test("tags and deletions of all photos include those whose details come later, and follow the rights for each of them", async ({ page }) => {
+  const photos = samplePhotos(300, { own: [2, 120, 299] });
+  photos[120].tags = ["Beach"];
+  const details = Promise.withResolvers<void>();
+  const service = await openGallery(page, photos, "/albums/one", { role: "Contributor", details: details.promise });
+  await selectAll(page);
+  await action(page, "Edit tags").click();
+  await expect(action(page, "Edit tags")).toHaveAttribute("aria-busy", "true");
+  await expect(status(page)).toHaveText("Loading the details of the selected photos…");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  details.resolve();
+  const tags = page.getByRole("dialog", { name: "Edit tags of 3 photos" });
+  await expect(tags).toContainText("297 photos will be skipped, because you can tag only photos that you added.");
+  await expect(tags.getByRole("button", { name: "Remove Beach from 1 photo" })).toBeVisible();
+  await expect(status(page)).toHaveText("");
+  expect(service.asked.flat().sort(), "each photo is asked for once").toEqual(photos.map(({ id }) => id).sort());
+  await tags.getByLabel("Add tags").fill("Sea");
+  await tags.getByRole("button", { name: "Save" }).click();
+  await expect(status(page)).toContainText("297 photos skipped: you can tag only photos that you added.");
+  expect(service.changed.splice(0)).toEqual(["p2", "p120", "p299"]);
+  expect(photos[120].tags).toEqual(["Beach", "Sea"]);
+
+  await selectAll(page);
+  await action(page, "Delete").click();
+  await page.getByRole("dialog", { name: "Delete 3 photos?" }).getByRole("button", { name: "Delete 3 photos" }).click();
+  await expect(status(page)).toContainText("3 photos moved to the recycle bin. 297 photos skipped: you can delete only photos that you added.");
+  expect(service.changed).toEqual(["p2", "p120", "p299"]);
+  await expect(month(page, "January 59")).toBeVisible();
+});
+
+test("a deletion that waits for details can be tried again, and leaves out a photo that is gone by then", async ({ page }) => {
+  const photos = samplePhotos(200, { own: Array.from({ length: 200 }, (_, index) => index) });
+  const details = Promise.withResolvers<void>();
+  const service = await openGallery(page, photos, "/albums/one", { role: "Contributor", details: details.promise });
+  await selectAll(page);
+  await action(page, "Delete").click();
+  details.reject(new Error("Out of order."));
+  await expect(status(page)).toHaveText("Out of order.");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  service.gone.add("p150");
+  service.details = Promise.resolve();
+  await action(page, "Delete").click();
+  const dialog = page.getByRole("dialog", { name: "Delete 199 photos?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(action(page, "Delete")).toBeFocused();
+  await expect(page.getByText("199 selected")).toBeVisible();
+  await expect(month(page, "March 59")).toBeVisible();
+});
+
+test("nothing opens for a selection that somebody changed while its details were loading", async ({ page }) => {
+  const details = Promise.withResolvers<void>();
+  await openGallery(page, samplePhotos(200, { own: [0, 1, 2] }), "/albums/one", { role: "Contributor", details: details.promise });
+  await selectAll(page);
+  await action(page, "Delete").click();
+  await tile(page, "p0").click();
+  await expect(page.getByText("199 selected")).toBeVisible();
+  details.resolve();
+  await expect(action(page, "Delete")).not.toHaveAttribute("aria-busy");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await action(page, "Delete").click();
+  await expect(page.getByRole("dialog", { name: "Delete 2 photos?" })).toBeVisible();
+});
+
+test("duplicates are found among all photos of an album, also far apart", async ({ page }) => {
+  const photos = samplePhotos(300, { own: Array.from({ length: 300 }, (_, index) => index) });
+  photos[280].digest = photos[3].digest;
+  const details = Promise.withResolvers<void>();
+  const service = await openGallery(page, photos, "/albums/one", { role: "Admin", details: details.promise });
+  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Find duplicates" }).click();
+  await expect(status(page)).toHaveText("Loading…");
+  details.resolve();
+  const group = page.getByRole("group", { name: "2 identical photos" });
+  await expect(group.getByRole("radio")).toHaveCount(2);
+  await expect(group).toContainText("Photo 00003.jpg");
+  await expect(group).toContainText("Photo 00280.jpg");
+  await expect(page.getByText("could not be compared")).toHaveCount(0);
+  expect(new Set(service.asked.flat()).size).toBe(300);
 });
 
 test("closing the viewer far from where it was opened shows the photo it went on to, with its new star", async ({ page }) => {

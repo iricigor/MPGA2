@@ -767,6 +767,8 @@ export function startGallery(
     const photoId = focused?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId;
     render();
     if (!focused) return;
+    // A button that is still at work has a new one without this mark.
+    focused.removeAttribute("aria-busy");
     const next = photoId ? photoButton(photoId)
       : [...content.querySelectorAll<HTMLElement>(focused.tagName)].find((candidate) => candidate.isEqualNode(focused));
     (next ?? content.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true });
