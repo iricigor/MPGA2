@@ -1,4 +1,5 @@
 import { fileDigest, type Match } from "./duplicates.ts";
+import { isHeic } from "./heic.ts";
 import type { GalleryStore, KnownPhoto, UploadPosition } from "./store.ts";
 import { createUploadLimit, type UploadLimit, type UploadResult } from "./upload-limit.ts";
 
@@ -86,7 +87,7 @@ export interface UploadQueueOptions {
   readonly onSettled: (selection: UploadSelection) => void;
 }
 
-/** How many files may be fingerprinted before it is their turn. */
+/** How many files may be fingerprinted before it is their turn. HEIC photos are counted on their own. */
 const lookAhead = 12;
 /** Enough files for one duplicate check while others are ready for their upload. */
 const checkSize = 6;
@@ -94,6 +95,8 @@ const checkSize = 6;
 const mostRetries = 2;
 
 type Item = { -readonly [Key in keyof UploadItem]: UploadItem[Key] } & {
+  /** Unknown until the queue has looked at the file. */
+  heic?: boolean;
   retries: number;
   readonly selection: {
     readonly albumId: string;
@@ -114,6 +117,8 @@ const isTimeout = (reason: unknown) => reason instanceof DOMException && reason.
 /**
  * Uploads files in the order they were chosen. Each file is read shortly before its turn, so that even a large
  * selection starts right away. Duplicates are set aside, and the rest carries on.
+ *
+ * HEIC photos upload one at a time, because the server needs a lot of memory for each. Others go past those that wait.
  */
 export function createUploadQueue({
   sizeLimit = Infinity, limit = createUploadLimit(), digest = fileDigest, find, upload, isTransient = () => false, onChange, onSettled,
@@ -155,16 +160,30 @@ export function createUploadQueue({
     queueMicrotask(() => {
       scheduled = false;
       startUploads();
-      const next = at("queued")[0];
+      const queued = at("queued");
       const unchecked = at("checking");
-      const ready = at("ready").length;
-      if (next && !reading && unchecked.length + at("waiting").length + ready < lookAhead) void prepare(next);
+      const ready = at("ready");
+      const ahead = [...unchecked, ...ready, ...at("waiting")];
+      const count = (items: readonly Item[], heic: boolean) => items.filter((item) => item.heic === heic).length;
+
+      const canReadHeic = count(ahead, true) < lookAhead;
+      const next = count(ahead, false) < lookAhead ? queued.find(({ heic }) => !heic || canReadHeic) : undefined;
+      if (next && !reading) void (next.heic === undefined ? look(next) : prepare(next));
+
       // Checking a few files together saves requests, as long as no upload has to wait for it.
-      if (unchecked.length && !comparing && (unchecked.length >= checkSize || ready < limit.allowed || !next && !reading ||
-          unchecked.some(({ attempted }) => attempted))) {
+      const isUrgent = ({ attempted, heic = false }: Item) => attempted || count(ready, heic) < (heic ? 1 : limit.allowed);
+      if (unchecked.length && !comparing &&
+          (unchecked.length >= checkSize || !queued.length && !reading || unchecked.some(isUrgent))) {
         void check(unchecked.filter(({ albumId }) => albumId === unchecked[0].albumId));
       }
     });
+  }
+
+  async function look(item: Item): Promise<void> {
+    reading = true;
+    item.heic = await isHeic(item.file!);
+    reading = false;
+    advance();
   }
 
   async function prepare(item: Item): Promise<void> {
@@ -208,7 +227,8 @@ export function createUploadQueue({
   function startUploads(): void {
     for (const item of at("ready")) {
       if (uploading.size >= limit.allowed) return;
-      if (!uploading.has(item)) void send(item);
+      const mustWait = item.heic && [...uploading].some(({ heic }) => heic);
+      if (!mustWait && !uploading.has(item)) void send(item);
     }
   }
 
@@ -280,6 +300,7 @@ export function createUploadQueue({
       const failed = item as Item;
       if (failed.stage !== "failed" || !failed.file) return;
       failed.retries = 0;
+      if (!failed.digest) failed.heic = undefined;
       line = new Set([failed, ...line]);
       // The user already decided about a duplicate that was uploaded anyway.
       set(failed, failed.match ? "ready" : failed.digest ? "checking" : "queued");
