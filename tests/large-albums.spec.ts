@@ -97,20 +97,20 @@ const inView = (page: Page) => tiles(page).evaluateAll((buttons) => Object.fromE
   .filter(({ place }) => place.bottom > 0 && place.top < window.innerHeight)
   .map(({ id, place }) => [id, Math.round(place.top)])));
 
-/** Waits until the pictures around the window have loaded and nothing has moved for a while. */
-async function settle(page: Page) {
-  await page.waitForFunction(() => {
+/** Waits until nothing has moved for a while, and before that for the pictures around the window. */
+async function settle(page: Page, { pictures = true } = {}) {
+  await page.waitForFunction((pictures) => {
     const state = window as typeof window & { still?: { places: string; since: number } };
     const near = [...document.querySelectorAll<HTMLImageElement>(".photo-grid img")]
       .map((image) => ({ image, place: image.getBoundingClientRect() }))
       .filter(({ place }) => place.bottom > -250 && place.top < window.innerHeight + 250);
     const places = near.map(({ image, place }) => `${image.alt} ${place.left} ${place.top}`).join();
-    if (!near.length || near.some(({ image }) => !image.naturalWidth) || state.still?.places !== places) {
+    if (!near.length || pictures && near.some(({ image }) => !image.naturalWidth) || state.still?.places !== places) {
       state.still = { places, since: performance.now() };
       return false;
     }
     return performance.now() - state.still.since > 400;
-  });
+  }, pictures);
 }
 
 test("an album of 5,000 photos has hardly more elements than one of 500, at the start, at the end and in the viewer", async ({ page }) => {
@@ -268,4 +268,62 @@ test("the keyboard reaches every photo in turn, and a photo keeps the focus when
   await page.keyboard.press("Shift+Tab");
   await expect(tile(page, "p67")).toBeFocused();
   await expect(tile(page, "p67")).toBeInViewport();
+});
+
+// iPhones ignore a new scroll position while a finger is on the screen, and many stop there while the page moves on.
+test("photos above only get their real shape once a finger has left the screen and the page has come to rest", async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  const service = await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await page.getByLabel("Jump to date", { exact: true }).selectOption("2016-12");
+  const heading = page.getByRole("heading", { name: "December 2016" });
+  await expect(heading).toBeFocused();
+  await settle(page);
+  /** Where the page is, and where the heading is in the window. */
+  const places = () => heading.evaluate((element) => [window.scrollY, element.getBoundingClientRect().top].map(Math.round));
+  /** Photos near the window that are shown as a landscape, although they turned out to be portraits. */
+  const wrong = () => page.locator(".photo-grid img").evaluateAll((images) => (images as HTMLImageElement[]).filter((image) => {
+    const { top, bottom, width, height } = image.getBoundingClientRect();
+    return bottom > -250 && top < window.innerHeight + 250 && image.naturalWidth < image.naturalHeight && width > height;
+  }).length);
+  expect(await wrong()).toBe(0);
+
+  let arrive = () => {};
+  service.ready = new Promise<void>((resolve) => { arrive = resolve; });
+  const touch = await context.newCDPSession(page);
+  const finger = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    touch.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 200, y }] });
+  const [from] = await places();
+  await finger("touchStart", 300);
+  for (let y = 320; y <= 700; y += 20) await finger("touchMove", y);
+  await settle(page, { pictures: false });
+  const [held, heldTop] = await places();
+  expect(held).toBeLessThan(from - 300);
+  arrive();
+  await settle(page);
+  expect(await wrong(), "the pictures are there, their shapes wait").toBeGreaterThan(0);
+  expect(await places()).toEqual([held, heldTop]);
+
+  // The page moves on by itself after a swipe. Any other movement in between would stop it.
+  await finger("touchEnd");
+  const moved = await page.evaluate(async () => {
+    const positions = [Math.round(window.scrollY)];
+    for (let step = 0; step < 60; step++) {
+      window.scrollBy({ top: -1, behavior: "instant" });
+      await new Promise(requestAnimationFrame);
+      positions.push(Math.round(window.scrollY));
+    }
+    return positions;
+  });
+  expect(moved).toEqual(moved.map((_, step) => held - step));
+  expect(await wrong()).toBeGreaterThan(0);
+
+  await expect.poll(wrong).toBe(0);
+  await settle(page);
+  const [end, endTop] = await places();
+  expect(end, "photos above did change").not.toBe(held - 60);
+  expect(Math.abs(endTop - heldTop - 60), "the heading in view stays").toBeLessThanOrEqual(1);
+  await context.close();
 });
