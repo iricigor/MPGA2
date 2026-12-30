@@ -72,7 +72,7 @@ function firstRow(rows: readonly Row[], holds: (row: Row) => boolean): number {
  * and what is in view keeps its place when photos turn out to have another shape than expected.
  * Photos are numbered through all groups.
  */
-export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize, keyOf, shapeOf, build, prune, onScroll }: {
+export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize, keyOf, shapeOf, build, prune, onNear, onScroll }: {
   root: HTMLElement;
   /** What is above the photos of a group, the list they belong into, and how many there are. */
   groups: readonly { header: HTMLElement; list: HTMLElement; photos: number }[];
@@ -85,6 +85,8 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   build: (photo: number) => T;
   /** Called after tiles have left the page. */
   prune: () => void;
+  /** Receives the photos that are on the page now: those in view first, then the others by their distance from it. */
+  onNear: (photos: readonly number[]) => void;
   /** Called at most once per frame while somebody scrolls, but not during a jump. */
   onScroll: () => void;
 }) {
@@ -271,23 +273,26 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     return tile;
   }
 
-  /** The photos within one screen of the window, and those the keyboard can reach next. */
+  /** The photos within one screen of the window, beginning with those in view, and those the keyboard can reach next. */
   function nearby(): Set<number> {
-    const photos = new Set([0, groupOf.length - 1]);
-    const focus = focused();
-    if (focus) {
-      const photo = focus.photo ?? focus.group.first;
-      for (const each of [photo - 1, photo, photo + 1]) if (groupOf[each]) photos.add(each);
-    }
     // At least as far as thumbnails.ts loads them. If somebody zooms in on an iPhone, innerHeight is only the part in
     // view, and moving around in the rest of the window doesn't count as scrolling.
     const margin = Math.max(window.innerHeight, document.documentElement.clientHeight, 300);
     const [from, to] = [Math.min(0, ahead) - margin, Math.max(0, ahead) + window.innerHeight + margin];
-    for (const group of all) {
+    const rows = all.flatMap((group) => {
       const { top } = group.list.getBoundingClientRect();
-      for (const { start, end } of rowsBetween(group, from - top, to - top)) {
-        for (let index = start; index < end; index++) photos.add(group.first + index);
-      }
+      return rowsBetween(group, from - top, to - top).map((row) => ({
+        first: group.first + row.start, end: group.first + row.end,
+        away: Math.max(0, top + row.top - window.innerHeight, -(top + row.bottom)),
+      }));
+    }).sort((a, b) => a.away - b.away);
+    const photos = new Set<number>();
+    for (const { first, end } of rows) for (let photo = first; photo < end; photo++) photos.add(photo);
+    photos.add(0).add(groupOf.length - 1);
+    const focus = focused();
+    if (focus) {
+      const photo = focus.photo ?? focus.group.first;
+      for (const each of [photo - 1, photo, photo + 1]) if (groupOf[each]) photos.add(each);
     }
     return photos;
   }
@@ -331,6 +336,7 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
       next = tile.item;
     }
     if (removed) prune();
+    onNear([...wanted]);
   }
 
   function layOut(asked?: number): void {
