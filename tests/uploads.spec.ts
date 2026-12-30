@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
 let origin: string;
+/** Photos that a test really sends. They get no further than the test reads them, as over a slow connection. */
+const slowUploads: { request: IncomingMessage; response: ServerResponse }[] = [];
 
 test.beforeAll(async () => {
   server = await createServer({
@@ -13,7 +16,14 @@ test.beforeAll(async () => {
     define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""' },
     root: fileURLToPath(new URL("..", import.meta.url)),
     logLevel: "error",
-    server: { host: "127.0.0.1", port: 0 },
+    // Over a connection that was used before, the browser itself would send a photo again when that is lost.
+    server: { host: "127.0.0.1", port: 0, headers: { connection: "close" } },
+    plugins: [{
+      name: "slow-uploads",
+      configureServer({ middlewares }) {
+        middlewares.use("/api/albums/one/photos", (request, response) => { slowUploads.push({ request, response }); });
+      },
+    }],
   });
   await server.listen();
   origin = new URL(server.resolvedUrls!.local[0]).origin;
@@ -96,6 +106,16 @@ const drag = (page: Page, selector: string, type: "dragover" | "drop", names: st
     element.dispatchEvent(event);
     return { isHandled: event.defaultPrevented };
   }, { type, names });
+
+/** Drops this many different photos on the empty album. */
+const dropMany = (page: Page, total: number, size: number) => area(page).evaluate((element, { total, size }) => {
+  const dataTransfer = new DataTransfer();
+  for (let index = 1; index <= total; index++) {
+    const name = `${index}.jpg`;
+    dataTransfer.items.add(new File([name, new Uint8Array(size - name.length)], name, { type: "image/jpeg" }));
+  }
+  element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+}, { total, size });
 
 /** Pastes files or text into an element, and says whether the page took them. */
 const paste = (page: Page, selector: string, pasted: [name: string, type: string][], text = "") =>
@@ -310,6 +330,102 @@ test("the progress goes on while other pages are open, and still counts what was
   await expect(panel(page)).toContainText("3 photos uploaded");
 });
 
+const history = (page: Page) => page.locator(".upload-history");
+
+test("a photo shows how much of it is sent, starts again after a lost connection, and then waits for the server", async ({ page }) => {
+  const service = await signIn(page);
+  await page.route("**/api/albums/one/photos?**", (route) => route.request().method() === "POST" ? route.continue() : route.fallback());
+  await page.goto(`${origin}/albums/one`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "Lake.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(20 << 20) });
+  await panel(page).getByRole("button", { name: "Show files" }).click();
+  const row = history(page).getByRole("listitem");
+  await expect.poll(() => slowUploads.length).toBe(1);
+  const first = slowUploads[0].request;
+  let received = 0;
+  first.on("data", (part: Buffer) => {
+    received += part.length;
+    if (received > 10 << 20) first.pause();
+  });
+  await expect(row).toContainText(/Uploading… [5-9]\d%/);
+  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · 1\d\.\d of 20\.0 MB$/]);
+  await expect(bar(page)).toHaveAttribute("aria-valuenow", "0");
+
+  first.destroy();
+  await expect(row).toContainText(/Retrying \(1\/2\) · [1-4]?\d%/);
+  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · \d\.\d of 20\.0 MB$/]);
+
+  const { request, response } = slowUploads[1];
+  request.resume();
+  await expect(row).toContainText("Processing…");
+  await expect(lines(page)).toHaveText(["Uploading 0 of 1 photo · 20.0 of 20.0 MB · processing…"]);
+  service.photos.push({ id: "lake", name: "Lake.jpg" });
+  response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify(service.photos[0]));
+  await expect(panel(page)).toContainText("1 photo uploaded");
+  await expect(page.getByAltText("Lake.jpg")).toBeVisible();
+});
+
+test("a large upload shows its speed and the time remaining, and says only now and then how far it is", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-06-01T12:00:00") });
+  const service = await signIn(page);
+  service.holdUploads = true;
+  await page.goto(`${origin}/albums/one`);
+  await expect(area(page)).toBeVisible();
+  await listen(page);
+  await page.clock.pauseAt(new Date("2026-06-01T12:10:00"));
+  await dropMany(page, 40, 1 << 20);
+  await expect(lines(page)).toHaveText(["Uploading 0 of 40 photos · 0.0 of 40.0 MB", "Estimating the time remaining…",
+    "3 uploading · 0 processing · 37 queued"]);
+  /** Lets one photo after the other arrive, each after six seconds. */
+  const receive = async (from: number, to: number) => {
+    for (let finished = from; finished <= to; finished++) {
+      await page.clock.runFor(6000);
+      await expect.poll(() => service.waiting.length).toBeGreaterThan(0);
+      service.waiting.shift()!();
+      await expect(panel(page)).toContainText(`Uploading ${finished} of 40 photos`);
+    }
+  };
+  await receive(1, 20);
+  await expect(lines(page)).toHaveText(["Uploading 20 of 40 photos · 20.0 of 40.0 MB", "0.17 MB/s · 10 photos/min · about 2 min remaining",
+    "3 uploading · 0 processing · 17 queued"]);
+  await page.setViewportSize({ width: 360, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+
+  await receive(21, 39);
+  service.waiting.shift()!();
+  await expect(lines(page)).toHaveText(["40 photos uploaded"]);
+  expect(await heard(page)).toEqual(["Preparing 40 photos.", "Uploading 40 photos.",
+    "Uploading 10 of 40 photos, 10.0 of 40.0 MB, about 3 minutes remaining.",
+    "Uploading 20 of 40 photos, 20.0 of 40.0 MB, about 2 minutes remaining.",
+    expect.stringMatching(/^Uploading 30 of 40 photos, 30\.0 of 40\.0 MB, .* minute remaining\.$/),
+    "Photo uploads: 40 succeeded"]);
+});
+
+test("with 1,000 photos in the queue, one photo changes only its own row", async ({ page }) => {
+  const service = await signIn(page);
+  service.holdUploads = true;
+  await page.goto(`${origin}/albums/one`);
+  await dropMany(page, 1000, 1000);
+  await expect(panel(page)).toContainText("Uploading 0 of 1,000 photos");
+  await panel(page).getByRole("button", { name: "Show files" }).click();
+  await expect(history(page).getByRole("listitem")).toHaveCount(1000);
+  await expect.poll(() => service.waiting.length).toBe(3);
+  await history(page).evaluate((element) => {
+    const changed = new Set<string>();
+    Object.assign(window, { changed });
+    new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        const row = (target instanceof Element ? target : target.parentElement)?.closest("li");
+        if (row) changed.add(row.querySelector("strong")!.textContent!);
+      }
+    }).observe(element, { childList: true, subtree: true, characterData: true, attributes: true });
+  });
+  service.waiting.shift()!();
+  await expect(lines(page).last()).toHaveText("3 uploading · 0 processing · 996 queued");
+  await expect.poll(() => service.waiting.length).toBe(3);
+  // The one that arrived, the next one to upload, and the next one to prepare.
+  expect(await page.evaluate(() => [...(window as unknown as { changed: Set<string> }).changed])).toEqual(["1.jpg", "4.jpg", "16.jpg"]);
+});
+
 /** Chooses two new photos and three duplicates: of a photo in the album, of one in its bin, and of a new one. */
 async function importWithDuplicates(page: Page, holdUploads = false) {
   const service = await signIn(page);
@@ -323,7 +439,6 @@ async function importWithDuplicates(page: Page, holdUploads = false) {
   return service;
 }
 const review = (page: Page) => page.getByRole("dialog", { name: "Skip the duplicates?" });
-const history = (page: Page) => page.locator(".upload-history");
 
 test("duplicates are set aside during the uploads, and reviewed together at the end", async ({ page }) => {
   const service = await importWithDuplicates(page, true);
