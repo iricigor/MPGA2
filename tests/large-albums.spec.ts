@@ -1,0 +1,209 @@
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite";
+
+let server: ViteDevServer;
+let origin: string;
+
+test.beforeAll(async () => {
+  server = await createServer({
+    configFile: false,
+    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""', "import.meta.env.VITE_GALLERY_API_ORIGIN": '""' },
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0 },
+  });
+  await server.listen();
+  origin = new URL(server.resolvedUrls!.local[0]).origin;
+});
+test.afterAll(() => server.close());
+
+// The real gallery and API client, without a live authentication service.
+const signedIn = `<!DOCTYPE html><html lang="en"><head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <link rel="stylesheet" href="/appearance.css"></head><body>
+  <div id="api-health-position"><span id="api-health"></span></div><div id="gallery"></div>
+  <script type="module">
+    import { startGallery } from "/src/gallery.ts";
+    import { createApiStore } from "/src/gallery-api.ts";
+    const user = { id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader" };
+    startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => "token"));
+  </script></body></html>`;
+
+const shapes = [[4000, 3000], [3000, 4000], [1920, 1080], [3024, 4032], [1000, 1000], [5000, 1800]] as const;
+
+/** Photos in the order of the album, 60 for each month from January 2016 on. */
+function samplePhotos(count: number, { sameShape = false, turned = false } = {}) {
+  return Array.from({ length: count }, (_, index) => {
+    const real = sameShape ? shapes[0] : shapes[(index * 5 + (index >> 3)) % shapes.length];
+    // Phones store a portrait as a landscape, with a note to turn it. The gallery only knows the stored size.
+    const [width, height] = turned && real[0] < real[1] ? [real[1], real[0]] : real;
+    const captured = new Date(Date.UTC(2016, Math.floor(index / 60), 1 + Math.floor(index % 60 / 3), 10));
+    return { id: `p${index}`, name: `Photo ${String(index).padStart(5, "0")}.jpg`, width, height, real, caption: "", tags: [],
+      favorite: false, properties: [["Date taken", captured.toISOString().slice(0, 16).replace("T", " ")]] };
+  });
+}
+
+/** Opens an album, or one of its photos, that somebody else shares. */
+async function openAlbum(page: Page, photos: ReturnType<typeof samplePhotos>, path = "") {
+  const service = {
+    /** How often each thumbnail was downloaded. */
+    downloads: new Map<string, number>(),
+    /** What the pictures wait for before they arrive. */
+    ready: Promise.resolve(),
+  };
+  const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
+    photoCount: photos.length, coverPhotoId: null, etag: "v1" };
+  await page.route((url) => url.origin === origin && url.pathname.startsWith("/albums/"),
+    (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
+  await page.route("**/api/albums**", (route) => {
+    const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
+    if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false, favorites: true } });
+    if (!resource) return route.fulfill({ json: album });
+    if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
+    if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
+    const photo = photos[Number(photoId.slice(1))];
+    if (!action) return route.fulfill({ json: photo });
+    if (action === "favorite") {
+      photo.favorite = route.request().method() === "PUT";
+      return route.fulfill({ json: { favorite: photo.favorite } });
+    }
+    return route.fulfill({ json: {
+      url: `https://test.blob.core.windows.net/${photoId}/${action}`, expiresOn: new Date(Date.now() + 300_000) } });
+  });
+  await page.route("https://test.blob.core.windows.net/**", async (route) => {
+    const [, id, variant] = new URL(route.request().url()).pathname.split("/");
+    if (variant === "thumbnail") service.downloads.set(id, (service.downloads.get(id) ?? 0) + 1);
+    await service.ready;
+    const [width, height] = photos[Number(id.slice(1))].real;
+    return route.fulfill({ contentType: "image/svg+xml", headers: { "Cache-Control": "private, no-store" },
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width / 10}" height="${height / 10}">
+        <rect width="100%" height="100%" fill="hsl(${Number(id.slice(1)) * 47 % 360} 45% 55%)"/></svg>` });
+  });
+  await page.goto(`${origin}/albums/one${path}`);
+  return service;
+}
+
+const tiles = (page: Page) => page.locator(".photo-grid [data-photo-id]");
+const tile = (page: Page, id: string) => page.locator(`.photo-grid [data-photo-id=${id}]`);
+const viewer = (page: Page) => page.locator("dialog.viewer");
+const strip = (page: Page) => page.locator(".viewer-strip").getByRole("button");
+const month = (page: Page, name: string) => page.getByRole("navigation", { name: "Gallery" }).getByRole("button", { name });
+const scrollTop = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
+
+/** Where the photos in view are, from the top of the window. */
+const inView = (page: Page) => tiles(page).evaluateAll((buttons) => Object.fromEntries(buttons
+  .map((button) => ({ id: (button as HTMLElement).dataset.photoId!, place: button.getBoundingClientRect() }))
+  .filter(({ place }) => place.bottom > 0 && place.top < window.innerHeight)
+  .map(({ id, place }) => [id, Math.round(place.top)])));
+
+/** Waits until the pictures around the window have loaded and nothing has moved for a while. */
+async function settle(page: Page) {
+  await page.waitForFunction(() => {
+    const state = window as typeof window & { still?: { places: string; since: number } };
+    const near = [...document.querySelectorAll<HTMLImageElement>(".photo-grid img")]
+      .map((image) => ({ image, place: image.getBoundingClientRect() }))
+      .filter(({ place }) => place.bottom > -250 && place.top < window.innerHeight + 250);
+    const places = near.map(({ image, place }) => `${image.alt} ${place.left} ${place.top}`).join();
+    if (!near.length || near.some(({ image }) => !image.naturalWidth) || state.still?.places !== places) {
+      state.still = { places, since: performance.now() };
+      return false;
+    }
+    return performance.now() - state.still.since > 400;
+  });
+}
+
+test("an album of 5,000 photos has hardly more elements than one of 500, at the start, at the end and in the viewer", async ({ page }) => {
+  const counts = [];
+  for (const total of [500, 5000]) {
+    await openAlbum(page, samplePhotos(total, { sameShape: true }));
+    await settle(page);
+    const start = await tiles(page).count();
+    await page.mouse.move(700, 400);
+    for (let step = 0; step < 20; step++) await page.mouse.wheel(0, total * 3);
+    await page.keyboard.press("End");
+    await expect(tile(page, `p${total - 1}`)).toBeInViewport();
+    await settle(page);
+    const end = await tiles(page).count();
+    await tile(page, `p${total - 1}`).click();
+    await expect(page.locator(".viewer-strip [aria-current]")).toHaveAccessibleName(`Photo ${total} of ${total}`);
+    counts.push({ start, end, viewer: await strip(page).count() });
+    await page.unrouteAll();
+  }
+  const [small, large] = counts;
+  for (const part of ["start", "end", "viewer"] as const) {
+    expect(small[part], part).toBeLessThan(100);
+    expect(Math.abs(large[part] - small[part]) / small[part], part).toBeLessThanOrEqual(0.1);
+  }
+});
+
+test("a jump to a far month ends at its heading, even if photos on the way turn out to be portraits", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await settle(page);
+  await month(page, "December 60").click();
+  const heading = page.getByRole("heading", { name: "December 2016" });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  await settle(page);
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  expect((await heading.boundingBox())!.y).toBeLessThan(100);
+  await expect(tile(page, "p660")).toBeInViewport({ ratio: 1 });
+});
+
+test("nothing in view moves while somebody scrolls up and photos above turn out to be portraits", async ({ page }) => {
+  // The jump then takes no time, so none of the photos above are known yet.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await month(page, "December 60").click();
+  await expect(tile(page, "p660")).toBeInViewport();
+  await settle(page);
+  await page.mouse.move(700, 400);
+  let corrections = 0;
+  for (let step = 0; step < 12; step++) {
+    const [before, from] = [await inView(page), await scrollTop(page)];
+    await page.mouse.wheel(0, -150);
+    await expect.poll(() => scrollTop(page)).not.toBe(from);
+    await settle(page);
+    const after = await inView(page);
+    const stayed = Object.keys(before).filter((id) => id in after);
+    expect(stayed.length).toBeGreaterThan(3);
+    expect(stayed.filter((id) => Math.abs(after[id] - before[id] - 150) > 1), `step ${step}`).toEqual([]);
+    if (Math.abs(from - await scrollTop(page) - 150) > 1) corrections++;
+  }
+  expect(corrections, "some rows above did get another height").toBeGreaterThan(0);
+});
+
+test("a link to a photo far down opens it, and closing it leads to its place in the album", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000, { turned: true }), "/photos/p700");
+  const current = page.locator(".viewer-strip [aria-current]");
+  await expect(current).toHaveAccessibleName("Photo 701 of 1000");
+  await expect(current).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  await expect(tile(page, "p700")).toBeFocused();
+  // Photos around it load now and turn out to be portraits.
+  await settle(page);
+  await expect(tile(page, "p700")).toBeInViewport({ ratio: 1 });
+});
+
+test("closing the viewer far from where it was opened shows the photo it went on to, with its new star", async ({ page }) => {
+  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await settle(page);
+  await tile(page, "p3").click();
+  await expect(viewer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Photo 1000 of 1000" }).click();
+  for (const number of [999, 998]) {
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.locator(".viewer-strip [aria-current]")).toHaveAccessibleName(`Photo ${number} of 1000`);
+  }
+  await viewer(page).getByRole("button", { name: "Favorite" }).click();
+  await expect(viewer(page).getByRole("button", { name: "Favorite" })).toHaveAttribute("aria-pressed", "true");
+  await expect(tile(page, "p997"), "the album only shows what is near").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  await expect(tile(page, "p997")).toBeFocused();
+  await settle(page);
+  await expect(tile(page, "p997")).toBeInViewport({ ratio: 1 });
+  await expect(tile(page, "p997").locator(".photo-star")).toBeVisible();
+  await expect(page.locator(".photo-grid .photo-star:visible")).toHaveCount(1);
+});
