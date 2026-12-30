@@ -491,23 +491,35 @@ test("with 1,000 photos in the queue, one photo changes only its own row", async
   expect(await page.evaluate(() => [...(window as unknown as { changed: Set<string> }).changed])).toEqual(["1.jpg", "4.jpg", "16.jpg"]);
 });
 
-test("while five photos upload, passing hundreds of others quickly holds up nothing", async ({ page }) => {
+test("the number of uploads rises to five, and even then passing hundreds of photos quickly holds up nothing", async ({ page }) => {
+  // The real API has another address than the page. Then uploads and all other requests share the browser's six connections to it.
+  await page.addInitScript(() => {
+    const { fetch } = window;
+    window.fetch = (input, options) => fetch(input, { ...options, credentials: "same-origin" });
+  });
   await page.clock.install({ time: new Date("2026-06-01T12:00:00") });
   const service = await signIn(page);
   service.photos.push(...Array.from({ length: 340 }, (_, index) => ({ id: `photo-${index}`, name: `Photo ${index}` })));
-  service.holdUploads = true;
+  // Faked answers would need no connection.
+  await page.route(/\/api\/albums\/one\/(photos|duplicates)/, (route) =>
+    route.request().method() === "POST" || route.request().url().endsWith("/thumbnail") ? route.continue() : route.fallback());
+  /** Photos on the screen that have not appeared. */
+  const missing = () => page.locator(".photo-button").evaluateAll((photos) => photos.filter((photo) => {
+    const { top, bottom } = photo.getBoundingClientRect();
+    return top < innerHeight && bottom > 0 && !photo.querySelector("img")?.naturalWidth;
+  }).length);
   await page.goto(`${origin}/albums/one`);
-  await expect(page.getByAltText("Photo 0", { exact: true })).toBeVisible();
+  await expect(page.locator(".photo-button")).toHaveCount(340);
+  await expect.poll(missing).toBe(0);
+
   await page.clock.pauseAt(new Date("2026-06-01T12:10:00"));
   const input = page.locator('input[type="file"]');
-  await input.setInputFiles(files(...Array.from({ length: 45 }, (_, index) => `New ${index}.jpg`)));
-  // Each photo takes four seconds, however many upload at once. So their number rises.
-  for (const atOnce of [3, 3, 3, 3, 3, 4, 4, 4, 4, 4]) {
-    await expect.poll(() => service.waiting.length).toBe(atOnce);
+  await input.setInputFiles(files(...Array.from({ length: 80 }, (_, index) => `New ${index}.jpg`)));
+  // Every photo takes four seconds, however many are uploaded at once. So more at once are always faster.
+  for (const atOnce of [3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5]) {
+    await expect.poll(() => slowUploads.length).toBe(atOnce);
     await page.clock.runFor(4000);
-    // The server has only the usual six connections to the browser, unlike the answers that a test fakes.
-    if (service.photos.length === 340 + 31) await page.route(/\/api\/albums\/one\/(photos\?|photos\/.*\/thumbnail|duplicates)/, (route) => route.continue());
-    service.waiting.splice(0).forEach((next) => next());
+    for (const { response } of slowUploads.splice(0)) answer(response, { id: "new" });
   }
   await expect.poll(() => slowUploads.length).toBe(5);
   await page.clock.resume();
@@ -520,15 +532,12 @@ test("while five photos upload, passing hundreds of others quickly holds up noth
   });
   await input.setInputFiles(copyOf("Lake.jpg", "Lake again.jpg"));
   await expect(panel(page)).toContainText("1 duplicate");
-  const notLoaded = () => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".photo-button img")]
-    .filter((image) => image.getBoundingClientRect().bottom > 0 && !image.naturalWidth).length);
-  await expect.poll(notLoaded, { timeout: 15_000 }).toBe(0);
-  await expect(page.locator(".photo-missing")).toHaveCount(0);
+  await expect.poll(missing).toBe(0);
 
-  const passed = page.getByAltText("Photo 170", { exact: true });
-  await expect(passed).toHaveJSProperty("naturalWidth", 0);
-  await passed.scrollIntoViewIfNeeded();
-  await expect(passed).toHaveJSProperty("naturalWidth", 16);
+  // The photos that were passed appear once somebody goes back to them.
+  await page.evaluate(() => { window.scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: "instant" }); });
+  expect(await missing()).toBeGreaterThan(8);
+  await expect.poll(missing).toBe(0);
   expect(slowUploads).toHaveLength(5);
 });
 
