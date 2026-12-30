@@ -33,8 +33,6 @@ export interface SearchState {
   filtersOpen: boolean;
   /** Whether the weak matches among the guesses are visible too. */
   showsWeak: boolean;
-  /** Keeps every photo in its place when more are found or the person returns. */
-  ratios: Map<string, number>;
 }
 
 const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -413,11 +411,11 @@ export function createSearchView({
     wanted = "";
   }
 
-  function showResults(): void {
+  function showResults(isRefresh = false): void {
     const found = isEmptyQuery(query) ? [] : store.found().photos;
     photos = byPeriod(found, dateOf).flatMap(({ items }) => items);
     const next = photos.map((photo) => `${photo.id} ${dateOf(photo)?.value}`).join();
-    if (!next || next !== shownPhotos) showPhotos();
+    if (!next || next !== shownPhotos) showPhotos(isRefresh);
     shownPhotos = next;
     results.inert = false;
     slideshow.hidden = photos.length < 2;
@@ -432,10 +430,11 @@ export function createSearchView({
     }
   }
 
-  function showPhotos(): void {
+  function showPhotos(isRefresh: boolean): void {
     const focused = document.activeElement instanceof HTMLElement && results.contains(document.activeElement)
       ? document.activeElement.dataset.photoId : undefined;
     const place = currentPlace();
+    const position = window.scrollY;
     grid?.dispose();
     grid = undefined;
     if (photos.length) {
@@ -446,15 +445,17 @@ export function createSearchView({
         canEdit: false,
         selection: { active: false, ids: new Set(), promptDismissed: true },
         load,
-        ratios: state.ratios,
+        prune,
         onOpen,
         onChangeDate: () => {},
         onPeriod,
       });
       results.replaceChildren(grid.element);
+      grid.layOut();
     } else results.replaceChildren(...withoutPhotos());
     prune();
-    if (place) goTo(place);
+    // The first photo in the window can be the one that lost its star, and with it its place among the favorites.
+    if (place && !goTo(place) && isRefresh) window.scrollTo({ top: position, behavior: "instant" });
     if (focused) buttonOf(focused)?.focus({ preventScroll: true });
   }
 
@@ -492,12 +493,14 @@ export function createSearchView({
     showWayToGuesses();
   }
 
-  const buttonOf = (photoId: string, isGuess = false) =>
-    (isGuess ? guesses.element : results).querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(photoId)}"]`);
+  const buttonOf = (photoId: string, isGuess = false): HTMLElement | null | undefined =>
+    isGuess ? guesses.element.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(photoId)}"]`) : grid?.buttonOf(photoId);
 
   /** The first photo in the window, or nothing at the top of the page. */
   function currentPlace(): Place | undefined {
     if (!window.scrollY) return undefined;
+    // The photos here may not be on the page yet.
+    grid?.layOut();
     for (const list of [results, guesses.element]) {
       for (const button of list.querySelectorAll<HTMLElement>("[data-photo-id]")) {
         const { top, bottom } = button.getBoundingClientRect();
@@ -508,10 +511,9 @@ export function createSearchView({
   }
 
   function goTo({ photoId, top, isGuess }: Place): boolean {
-    grid?.layOut();
     const button = buttonOf(photoId, isGuess);
     if (button) window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
-    return button !== null;
+    return Boolean(button);
   }
 
   /** Goes to where the person was before leaving, if there is such a place. */
@@ -542,7 +544,7 @@ export function createSearchView({
     change,
     /** Shows changes made in the viewer, such as a removed star. */
     refresh(): void {
-      showResults();
+      showResults(true);
       guesses.refresh();
     },
     /** Shows what became known about the albums, such as the dates of their covers. */
@@ -552,6 +554,7 @@ export function createSearchView({
     guesses: guesses.photos,
     focus: () => text.focus(),
     jump: (key: string): void => grid?.jump(key),
+    buttonOf: (photoId: string) => grid?.buttonOf(photoId),
     markFavorite(photoId: string, isFavorite: boolean): void {
       grid?.markFavorite(photoId, isFavorite);
       guesses.markFavorite(photoId, isFavorite);

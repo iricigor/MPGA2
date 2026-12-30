@@ -503,13 +503,16 @@ test("the number of uploads rises to five, and even then passing hundreds of pho
   // Faked answers would need no connection.
   await page.route(/\/api\/albums\/one\/(photos|duplicates)/, (route) =>
     route.request().method() === "POST" || route.request().url().endsWith("/thumbnail") ? route.continue() : route.fallback());
-  /** Photos on the screen that have not appeared. */
-  const missing = () => page.locator(".photo-button").evaluateAll((photos) => photos.filter((photo) => {
-    const { top, bottom } = photo.getBoundingClientRect();
-    return top < innerHeight && bottom > 0 && !photo.querySelector("img")?.naturalWidth;
-  }).length);
+  /** Photos on the screen that have not appeared, or -1 as long as not even their buttons are there. */
+  const missing = () => page.locator(".photo-button").evaluateAll((photos) => {
+    const onScreen = photos.filter((photo) => {
+      const { top, bottom } = photo.getBoundingClientRect();
+      return top < innerHeight && bottom > 0;
+    });
+    return onScreen.length ? onScreen.filter((photo) => !photo.querySelector("img")?.naturalWidth).length : -1;
+  });
   await page.goto(`${origin}/albums/one`);
-  await expect(page.locator(".photo-button")).toHaveCount(500);
+  await expect(page.locator(".photo-grid > li").last()).toHaveAttribute("aria-setsize", "500");
   await expect.poll(missing).toBe(0);
 
   await page.clock.pauseAt(new Date("2026-06-01T12:10:00"));
@@ -536,7 +539,7 @@ test("the number of uploads rises to five, and even then passing hundreds of pho
 
   // The photos that were passed appear once somebody goes back to them.
   await page.evaluate(() => { window.scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: "instant" }); });
-  expect(await missing()).toBeGreaterThan(8);
+  await expect.poll(missing, { intervals: [20] }).toBeGreaterThan(8);
   await expect.poll(missing).toBe(0);
   expect(slowUploads).toHaveLength(5);
 });

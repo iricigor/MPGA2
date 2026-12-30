@@ -57,7 +57,7 @@ export function createGuesses({ store, state, wantedId = "", load, prune, onOpen
     type: "button", className: "button", onclick: () => { status.focus(); void run(found() ? undefined : target); },
   }, "Retry");
   const list = el("ul", { className: "photo-grid" });
-  const groups = el("div", { className: "photo-groups is-fill" }, list);
+  const groups = el("div", { className: "photo-groups" }, list);
   groups.style.setProperty("--size", `${preference("photo-size", photoSizes, "200").value}px`);
   const more = el("button", { type: "button", className: "button", onclick: showMore });
   const about = [

@@ -43,6 +43,8 @@ export interface OverviewPage<Query> {
   /** Loads more before the viewer runs out of photos. */
   follow(photoId: string): void;
   markFavorite(photoId: string, favorite: boolean): void;
+  /** The button of a photo, which is built for this if necessary. */
+  buttonOf(photoId: string): HTMLElement | undefined;
   /** Its months for the sidebar, or nothing when it has none of its own. */
   timeline(): readonly TimelineEntry[] | undefined;
   /** Goes to a month of the timeline, if it has one. */
@@ -132,7 +134,6 @@ export function createOpenedPhotos({ openPhotos, dateOf, load, prune, photoId, o
 Omit<OverviewPageOptions<unknown>, "query" | "read" | "album" | "onQuery">) {
   /** Those that are gone meanwhile have no photo. */
   const known = new Map<string, FavoritePhoto | undefined>();
-  const ratios = new Map<string, number>();
   let places: readonly OverviewPhoto[] = [];
   let goal = openedAtOnce;
   let photos: readonly FavoritePhoto[] = [];
@@ -206,12 +207,12 @@ Omit<OverviewPageOptions<unknown>, "query" | "read" | "album" | "onQuery">) {
       grid = createPhotoGrid({
         photos, dateOf: ({ id }) => dates.get(id), canEdit: false,
         selection: { active: false, ids: new Set(), promptDismissed: true },
-        load, ratios, onOpen, onChangeDate: () => {}, onPeriod,
+        load, prune, onOpen, onChangeDate: () => {}, onPeriod,
       });
       results.replaceChildren(grid.element);
       grid.layOut();
       window.scrollTo({ top: position, behavior: "instant" });
-      if (focused) results.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      if (focused) grid.buttonOf(focused)?.focus({ preventScroll: true });
     } else results.replaceChildren();
     prune();
     onChange();
@@ -254,6 +255,7 @@ Omit<OverviewPageOptions<unknown>, "query" | "read" | "album" | "onQuery">) {
     photos: () => photos,
     timeline: (): TimelineEntry[] => byPeriod(photos, dateOf).map(({ key, items }) => ({ key, total: items.length })),
     jump: (key: string): void => grid?.jump(key),
+    buttonOf: (id: string) => grid?.buttonOf(id),
     markFavorite(id: string, favorite: boolean): void {
       const photo = known.get(id);
       if (photo) known.set(id, { ...photo, favorite });

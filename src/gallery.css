@@ -873,10 +873,6 @@ progress {
   background: var(--selected);
 }
 
-.photo-groups {
-  --row: calc(var(--size) * var(--scale, 1));
-}
-
 .photo-period {
   scroll-margin-top: 16px;
 }
@@ -901,16 +897,14 @@ progress {
   display: none;
 }
 
-/* photo-rows.ts sizes whole photos so that each row shares one height. */
+/* photo-window.ts gives every photo its place, and keeps those in view where they are. */
 .photo-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  position: relative;
 }
 
 .photo-grid li {
-  position: relative;
-  min-width: 0;
+  position: absolute;
+  overflow-anchor: none;
 }
 
 .photo-button {
@@ -952,14 +946,16 @@ progress {
   filter: brightness(1.08);
 }
 
-.is-fill .photo-grid {
+/* There are never many guesses, so they are all on the page. */
+.search-guesses .photo-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--row) * 0.85)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--size) * var(--scale, 1) * 0.85)), 1fr));
+  gap: 6px;
 }
 
-.is-fill .photo-grid li {
-  width: auto !important;
-  height: auto !important;
+.search-guesses .photo-grid li {
+  position: relative;
+  min-width: 0;
   aspect-ratio: 1;
 }
 
@@ -1588,6 +1584,7 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   padding: 0;
 }
 
+/* Only the photos near the visible part are on the page. viewer-strip.ts counts on the sizes and spaces here. */
 .viewer-strip {
   position: relative;
   display: flex;

@@ -6,14 +6,25 @@ import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources } from "./photo-dates";
 import type { BestDate, DateSource } from "./photo-dates";
 import { responsesBadge } from "./photo-responses";
-import { photoRows } from "./photo-rows";
 import { photoTile } from "./photo-tile";
 import type { LoadThumbnail } from "./photo-tile";
+import { createPhotoWindow } from "./photo-window";
 import { preference } from "./preferences";
 import type { Photo } from "./store";
 
 export const photoSizes = ["120", "160", "200", "240", "280", "320"] as const;
 const estimates: readonly (DateSource | undefined)[] = [undefined, "file", "uploaded", "created"];
+
+/** Shapes known from the pictures while the page is open. The stored size of a photo ignores that it may be turned. */
+const knownShapes = new Map<string, number>();
+const keyOf = ({ id, editVersion = 0 }: Photo) => `${id}:${editVersion}`;
+/** Very long panoramas and scrolls would leave no usable thumbnail. */
+const limited = (ratio: number) => Math.min(3, Math.max(0.5, ratio));
+
+function shapeOf(photo: Photo): number {
+  const [width, height] = [photo.shownWidth ?? photo.width, photo.shownHeight ?? photo.height];
+  return knownShapes.get(keyOf(photo)) ?? (width && height ? limited(width / height) : 4 / 3);
+}
 
 /** Kept by the caller, so a refresh after an upload does not lose the choice. */
 export interface PhotoSelection {
@@ -30,9 +41,9 @@ export interface SelectionAction {
   readonly run: (photoIds: readonly string[]) => void;
 }
 
-/** Photos by month or year, with display options and a selection. */
+/** Photos by month or year, with display options and a selection. Only those near the visible area are on the page. */
 export function createPhotoGrid({
-  photos, dateOf, byYear = false, canEdit, actions = [], selection, load, ratios = new Map(), onOpen, onChangeDate, onPeriod,
+  photos, dateOf, byYear = false, canEdit, actions = [], selection, load, prune, onOpen, onChangeDate, onPeriod,
 }: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
@@ -44,8 +55,8 @@ export function createPhotoGrid({
   actions?: readonly SelectionAction[];
   selection: PhotoSelection;
   load: LoadThumbnail;
-  /** Shapes known from their images, for a page that builds its grid more than once. */
-  ratios?: Map<string, number>;
+  /** Forgets thumbnails that have left the page. */
+  prune: () => void;
   onOpen: (photoId: string) => void;
   onChangeDate: (photoIds: readonly string[]) => void;
   /** Reports the period being looked at. */
@@ -55,65 +66,33 @@ export function createPhotoGrid({
   const shape = preference("photo-shape", ["fit", "fill"], "fit");
   const unit = byYear ? "year" : "month";
   const periods = byPeriod(photos, dateOf, false, unit);
-  const buttons = new Map<string, HTMLButtonElement>();
-  const known = new Set(photos.map(({ id }) => id));
-  for (const id of selection.ids) if (!known.has(id)) selection.ids.delete(id);
+  /** All photos in their order, as they are now: a tile that is built later shows the marks set until then. */
+  const shown = periods.flatMap(({ items }) => items);
+  const order = shown.map(({ id }) => id);
+  const numbers = new Map(order.map((id, number) => [id, number]));
+  for (const id of selection.ids) if (!numbers.has(id)) selection.ids.delete(id);
   const canSelect = canEdit || actions.length > 0;
   if (!canSelect) selection.active = false;
-  const order = periods.flatMap(({ items }) => items.map(({ id }) => id));
   let anchor: string | undefined;
   let shiftHeld = false;
 
-  const groups = el("div", { className: "photo-groups" });
-  const stars = new Map<string, HTMLElement>();
-  let layoutFrame = 0;
-
-  function layOut(): void {
-    layoutFrame = 0;
-    const width = groups.clientWidth;
-    if (!width || shape.value === "fill") return;
-    const wanted = Number(size.value) * (Number(getComputedStyle(groups).getPropertyValue("--scale")) || 1);
-    for (const { items } of periods) {
-      const shapes = items.map(({ id }) => ratios.get(id) ?? 4 / 3);
-      // One pixel less, so that rounding cannot push the last photo of a row to the next one.
-      photoRows(shapes, width - 1, wanted, 6).forEach((height, index) => {
-        const item = buttons.get(items[index].id)!.parentElement!;
-        item.style.width = `${height * shapes[index]}px`;
-        item.style.height = `${height}px`;
-      });
-    }
-  }
-  const layOutSoon = () => { layoutFrame ||= requestAnimationFrame(layOut); };
-  const resized = new ResizeObserver(layOut);
-  resized.observe(groups);
-
-  const display = () => {
-    groups.style.setProperty("--size", `${size.value}px`);
-    groups.classList.toggle("is-fill", shape.value === "fill");
-    layOutSoon();
-  };
-
-  function photoItem(photo: Photo): HTMLElement {
-    const setRatio = (width: number, height: number) => {
-      // Very long panoramas and scrolls would leave no usable thumbnail.
-      const ratio = Math.min(3, Math.max(0.5, width / height));
-      if (!ratio || Math.abs(ratio - (ratios.get(photo.id) ?? 0)) < 0.01) return;
-      ratios.set(photo.id, ratio);
-      layOutSoon();
-    };
-    const { item, button, star } = photoTile(photo, {
+  function buildTile(number: number) {
+    const photo = shown[number];
+    const tile = photoTile(photo, {
       load,
-      onShape: setRatio,
+      onShape: (width, height) => {
+        const ratio = limited(width / height);
+        if (!(Math.abs(ratio - shapeOf(photo)) >= 0.01)) return;
+        knownShapes.set(keyOf(photo), ratio);
+        view.changeShape(number);
+      },
       onclick: (event) => {
         if (!selection.active) return onOpen(photo.id);
         choose(photo.id, event.shiftKey || (event.detail === 0 && shiftHeld));
       },
     }, el("span", { className: "photo-check" }, icon("check")));
-    stars.set(photo.id, star);
-    buttons.set(photo.id, button);
-    const [width, height] = [photo.shownWidth ?? photo.width, photo.shownHeight ?? photo.height];
-    if (width && height) setRatio(width, height);
-    return item;
+    showChoice(photo.id, tile.button);
+    return tile;
   }
 
   function dateHint(photos: readonly Photo[]): string {
@@ -139,17 +118,29 @@ export function createPhotoGrid({
     }, `Select ${unit}`);
     all.setAttribute("aria-label", `Select ${unit}: ${label}`);
     const hint = key ? dateHint(items) : "";
-    const section = el("section", { className: "photo-period" },
-      el("div", { className: "period-header" },
-        el("h2", { tabIndex: -1 }, label),
-        el("span", { className: "muted" }, String(items.length), ...(hint ? [` · ${hint}`] : [])),
-        ...(canSelect ? [all] : [])),
-      el("ul", { className: "photo-grid" }, ...items.map(photoItem)));
+    const header = el("div", { className: "period-header" },
+      el("h2", { tabIndex: -1 }, label),
+      el("span", { className: "muted" }, String(items.length), ...(hint ? [` · ${hint}`] : [])),
+      ...(canSelect ? [all] : []));
+    const list = el("ul", { className: "photo-grid" });
+    const section = el("section", { className: "photo-period" }, header, list);
     section.dataset.period = key;
-    return section;
+    return { section, header, list, photos: items.length };
   });
-  groups.append(...sections);
-  display();
+  const groups = el("div", { className: "photo-groups" }, ...sections.map(({ section }) => section));
+  const view = createPhotoWindow({
+    root: groups,
+    groups: sections,
+    rowSize: () => ({
+      wanted: Number(size.value) * (Number(getComputedStyle(groups).getPropertyValue("--scale")) || 1),
+      square: shape.value === "fill",
+    }),
+    keyOf: (number) => keyOf(shown[number]),
+    shapeOf: (number) => shapeOf(shown[number]),
+    build: buildTile,
+    prune,
+    onScroll: reportPeriod,
+  });
 
   const total = el("p", { className: "selection-count" });
   total.setAttribute("aria-live", "polite");
@@ -219,13 +210,15 @@ export function createPhotoGrid({
     if (!active) start.focus({ preventScroll: true });
   }
 
+  function showChoice(id: string, button: HTMLButtonElement): void {
+    if (selection.active) button.setAttribute("aria-pressed", String(selection.ids.has(id)));
+    else button.removeAttribute("aria-pressed");
+  }
+
   function showSelection(): void {
     groups.classList.toggle("is-selecting", selection.active);
     start.setAttribute("aria-pressed", String(selection.active));
-    for (const [id, button] of buttons) {
-      if (selection.active) button.setAttribute("aria-pressed", String(selection.ids.has(id)));
-      else button.removeAttribute("aria-pressed");
-    }
+    for (const [number, { button }] of view.tiles()) showChoice(order[number], button);
     bar.hidden = !selection.active;
     total.textContent = selection.ids.size ? `${selection.ids.size} selected` : "Choose photos";
     rangeHint.hidden = selection.ids.size > 0;
@@ -236,25 +229,26 @@ export function createPhotoGrid({
 
   const range = el("input", {
     type: "range", min: photoSizes[0], max: photoSizes[photoSizes.length - 1], step: "40", value: size.value,
-    oninput: () => { size.value = range.value as typeof size.value; display(); },
+    oninput: () => { size.value = range.value as typeof size.value; view.layOut(); },
   });
   const toolbar = el("div", { className: "toolbar" },
     field("Thumbnail size", range),
-    ...periodJump(groups, periods, unit),
+    ...periodJump(periods, jump, unit),
     segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
-      (next) => { shape.value = next; display(); }),
+      (next) => { shape.value = next; view.layOut(); }),
     ...(canSelect ? [start] : []));
 
-  let frame = 0;
-  let jumping = 0;
   function reportPeriod(): void {
-    frame = 0;
-    if (performance.now() < jumping) return;
-    const passed = sections.filter((section) => section.getBoundingClientRect().top <= 160);
-    onPeriod((passed[passed.length - 1] ?? sections[0])?.dataset.period ?? "");
+    const passed = sections.filter(({ section }) => section.getBoundingClientRect().top <= 160);
+    onPeriod((passed[passed.length - 1] ?? sections[0])?.section.dataset.period ?? "");
   }
-  const onScroll = () => { frame ||= requestAnimationFrame(reportPeriod); };
-  window.addEventListener("scroll", onScroll, { passive: true });
+
+  function jump(key: string): void {
+    view.startJump();
+    showPeriod(groups, key);
+    // The last months may be too short to reach the top, so say which one was chosen.
+    onPeriod(key);
+  }
 
   return {
     element: el("div", {
@@ -270,23 +264,30 @@ export function createPhotoGrid({
       // The space bar presses a button when it is released.
       onkeyup: (event) => { if (event.key === "Shift") shiftHeld = false; },
     }, prompt, toolbar, groups, bar),
+    /** How many photos there are, on the page or not. */
+    total: shown.length,
     reportPeriod,
-    /** Gives the photos their places at once, for a page that then scrolls to one of them. */
-    layOut,
-    jump(key: string): void {
-      // The last months may be too short to reach the top, so say which one was chosen.
-      jumping = performance.now() + 1000;
-      showPeriod(groups, key);
-      onPeriod(key);
+    layOut: view.layOut,
+    jump,
+    /** The button of a photo, which is built for this if necessary. It only stays if it gets the focus or comes into view. */
+    buttonOf(photoId: string): HTMLButtonElement | undefined {
+      const number = numbers.get(photoId);
+      return number === undefined ? undefined : view.buttonOf(number);
     },
     /** Follows a star that was set in the viewer above the grid. */
     markFavorite(photoId: string, favorite: boolean): void {
-      const star = stars.get(photoId);
-      if (star) star.hidden = !favorite;
+      const number = numbers.get(photoId);
+      if (number === undefined) return;
+      shown[number] = { ...shown[number], favorite };
+      const tile = view.tileOf(number);
+      if (tile) tile.star.hidden = !favorite;
     },
     /** Shows the counts of a photo again, without building the grid. */
     showResponses(photo: Photo): void {
-      const marks = buttons.get(photo.id)?.querySelector(".photo-marks");
+      const number = numbers.get(photo.id);
+      if (number === undefined) return;
+      shown[number] = { ...shown[number], reactionCount: photo.reactionCount, commentCount: photo.commentCount };
+      const marks = view.tileOf(number)?.button.querySelector(".photo-marks");
       marks?.querySelector(".photo-counts")?.remove();
       marks?.append(...responsesBadge(photo));
     },
@@ -294,11 +295,6 @@ export function createPhotoGrid({
     endSelection: () => select(false),
     /** Keeps the focus here after an action ended the selection; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),
-    dispose(): void {
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(layoutFrame);
-      resized.disconnect();
-      window.removeEventListener("scroll", onScroll);
-    },
+    dispose: view.dispose,
   };
 }

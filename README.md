@@ -643,6 +643,15 @@ It asks for the links of at most six thumbnails at a time (`src/thumbnails.ts`),
 photos that were scrolled past before their turn. So a quick look through a large album
 does not hold up other requests, even while photos upload.
 
+The page holds only the photos near the screen (`src/photo-window.ts`): the rows in view and
+about one screen above and below, or up to two in the direction of quick scrolling. This goes
+for albums, favorites, people, the map, the calendar and search results. The filmstrip of the
+viewer does the same sideways (`src/viewer-strip.ts`). So the number of elements does not grow
+with the album. The page is still as long as with all photos, and month jumps, links, selection
+and the keyboard reach every photo. Code that needs the button of a photo asks the grid for it
+(`buttonOf`), because it may not be on the page yet. The last 300 photos that left the page
+stay in memory, so scrolling back does not download them again.
+
 The approved #29 policy is:
 - Only users with an existing Admin or Contributor membership may create albums.
   A creator becomes Admin of the new album. An operator seeds the first album

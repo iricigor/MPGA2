@@ -180,6 +180,7 @@ export function createCalendarPage(options: OverviewPageOptions<CalendarQuery>):
     photos: opened.photos,
     follow: opened.follow,
     markFavorite: opened.markFavorite,
+    buttonOf: opened.buttonOf,
     timeline: () => byPeriod(reader.photos(), ({ date }) => date ? { value: date, source: "captured" } : undefined, true)
       .map(({ key, items }) => ({ key, total: items.length })),
     jump(key) {

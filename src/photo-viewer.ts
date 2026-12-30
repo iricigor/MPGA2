@@ -14,8 +14,8 @@ import type { Property } from "./photo-properties";
 import { preference } from "./preferences";
 import { createSlideshow } from "./slideshow";
 import type { Description, Photo } from "./store";
-import { createThumbnails } from "./thumbnails";
 import { uploadDetails } from "./uploader";
+import { createViewerStrip } from "./viewer-strip";
 
 interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
@@ -80,7 +80,6 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   let photoId = options.photoId;
   let latestRead = 0;
   const information = preference("photo-information", ["automatic", "open", "closed"], "automatic");
-  const thumbnails = createThumbnails();
   const motion = createPhotoMotion();
   const previews = createPreviews();
   let finishClose: PhotoViewer["finishClose"] | undefined;
@@ -136,7 +135,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
         // The photo may have moved to another place in the order.
         if (!dialog.open) return;
         describe();
-        showStrip();
+        strip.show(options.photos(), photoId);
         editDate.focus();
       });
     },
@@ -221,43 +220,9 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     type: "button", className: "viewer-button viewer-exit", onclick: () => leaveFullScreen(),
   }, icon("shrink"), exitText);
 
-  const strip = el("ol", { className: "viewer-strip" });
-  strip.setAttribute("aria-label", options.collection ?? "Photos in this album");
-  let stripIds = "";
-  const stripButtons = new Map<string, HTMLButtonElement>();
+  const strip = createViewerStrip(options.collection ?? "Photos in this album", go);
 
   const current = () => options.photos().find(({ id }) => id === photoId);
-
-  function showStrip(): void {
-    const photos = options.photos();
-    const ids = photos.map(({ id, editVersion = 0 }) => `${id}:${editVersion}`).join();
-    const focused = strip.contains(document.activeElement);
-    strip.hidden = photos.length < 2;
-    if (ids !== stripIds) {
-      stripIds = ids;
-      thumbnails.clear();
-      stripButtons.clear();
-      strip.replaceChildren(...photos.map((photo, index) => {
-        const small = el("img", { alt: "" });
-        if (photo.media) thumbnails.add(small, photo.media, () => small.remove());
-        else small.src = photo.url;
-        const button = el("button", { type: "button", onclick: () => go(photo.id) }, small);
-        button.setAttribute("aria-label", `Photo ${index + 1} of ${photos.length}`);
-        stripButtons.set(photo.id, button);
-        return el("li", {}, button);
-      }));
-    }
-    for (const [id, button] of stripButtons) {
-      // One Tab stop; the arrow keys move between photos from anywhere in the viewer.
-      button.tabIndex = id === photoId ? 0 : -1;
-      if (id === photoId) button.setAttribute("aria-current", "true");
-      else button.removeAttribute("aria-current");
-    }
-    const active = stripButtons.get(photoId);
-    if (!active) return;
-    strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
-    if (focused) active.focus({ preventScroll: true });
-  }
 
   function showCover(error = ""): void {
     const isCover = photoId === options.coverId();
@@ -450,7 +415,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
     options.faces?.placeOver(image, previous.hidden, fullSize && isEdited);
     showCover();
-    showStrip();
+    strip.show(options.photos(), photoId);
     void showProperties();
   }
 
@@ -577,7 +542,6 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     wake();
     if (document.fullscreenElement === frame) void document.exitFullscreen().catch(() => {});
     button.focus();
-    showStrip();
   }
 
   const onFullScreenChange = () => { if (!document.fullscreenElement) leaveFullScreen(); };
@@ -605,7 +569,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   const frame = el("div", { className: "viewer-frame", onpointermove: wake, onpointerdown: wake },
     el("div", { className: "viewer-bar" }, caption, favoriteButton, original, editButton, linkButton, informationButton,
       slideshowButton, fullScreenButton, closeButton),
-    el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip), panel));
+    el("div", { className: "viewer-body" }, el("div", { className: "viewer-main" }, stage, strip.element), panel));
   frame.addEventListener("focusin", wake);
 
   /** Closes what is open inside the viewer, one thing at a time. */
@@ -660,7 +624,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     window.clearTimeout(idle);
     window.clearTimeout(noticeTimer);
     immersive = false;
-    thumbnails.clear();
+    strip.dispose();
     previews.clear();
     options.responses?.show(undefined);
     options.faces?.show(undefined);

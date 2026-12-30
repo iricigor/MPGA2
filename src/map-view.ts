@@ -272,6 +272,7 @@ export function createMapPage(options: OverviewPageOptions<MapQuery>): OverviewP
     photos: opened.photos,
     follow: opened.follow,
     markFavorite: opened.markFavorite,
+    buttonOf: opened.buttonOf,
     timeline: () => query.group ? opened.timeline() : undefined,
     jump(key) {
       if (!query.group) return false;

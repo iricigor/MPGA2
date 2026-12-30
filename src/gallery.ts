@@ -194,7 +194,7 @@ export function startGallery(
       // Whoever left the editor while it was saving may be in the grid already.
       const focused = document.activeElement?.closest<HTMLElement>(".gallery-content [data-photo-id]")?.dataset.photoId;
       render();
-      if (focused) content.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      if (focused) photoButton(focused)?.focus({ preventScroll: true });
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
@@ -237,7 +237,7 @@ export function startGallery(
   let searchPage: ReturnType<typeof createSearchView> | undefined;
   /** The map or the calendar. */
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
-  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, showsWeak: false, ratios: new Map() };
+  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, showsWeak: false };
   const albumsState = { query: "" };
   const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
@@ -329,10 +329,18 @@ export function startGallery(
     else action();
   }
 
+  /** Adds a page to the history, or a photo that opens over the current page. */
+  function addToHistory(next: View): void {
+    // Closing the photo shows the one it went on to, see onPopState. An iPhone would still return to the old place after that.
+    history.scrollRestoration = "photoId" in next && next.photoId ? "manual" : "auto";
+    history.pushState(next, "", addressOfView(next));
+    history.scrollRestoration = "auto";
+  }
+
   function navigate(next: View, period?: string): void {
     navigateAfterViewerClose(() => {
       pendingPeriod = period;
-      history.pushState(next, "", addressOfView(next));
+      addToHistory(next);
       void show(next);
     });
   }
@@ -577,6 +585,7 @@ export function startGallery(
   }
 
   function render(): void {
+    const position = window.scrollY;
     uploads.sync(store.albums());
     profileButton.hidden = false;
     storageButton.hidden = !store.canViewStorage?.();
@@ -687,7 +696,12 @@ export function startGallery(
       showPhotos(album);
     }
     updateShell();
-    photoGrid?.reportPeriod();
+    if (photoGrid) {
+      // The page was too short for its position until the photos had their places.
+      photoGrid.layOut();
+      window.scrollTo({ top: position, behavior: "instant" });
+      photoGrid.reportPeriod();
+    }
   }
 
   const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
@@ -746,17 +760,35 @@ export function startGallery(
     });
   }
 
-  /** The search page can show a photo twice: among the results and among the guesses. */
+  /**
+   * Photos far from the visible area get their button only now.
+   * The search page can show a photo twice: among the results and among the guesses.
+   */
   const photoButton = (photoId: string, isGuess = view.name === "search" && view.isGuess) =>
+    (isGuess ? undefined : (photoGrid ?? searchPage ?? overviewPage)?.buttonOf(photoId)) ??
     content.querySelector<HTMLElement>(`${isGuess ? ".search-guesses " : ""}[data-photo-id="${CSS.escape(photoId)}"]`);
   const thumbnailOf = (photoId: string, isGuess?: boolean) =>
     visibleThumbnail(photoButton(photoId, isGuess)?.querySelector("img") ?? null);
 
+  /** Gives a photo the focus and brings it into view. Without its button, the heading gets the focus and the page stays where it is. */
+  function focusPhoto(button: HTMLElement | null | undefined): void {
+    if (!button) {
+      content.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+      return;
+    }
+    button.focus();
+    const { top, bottom } = button.getBoundingClientRect();
+    // Safari scrolls to it only after a moment, and not at all if something else moves the page before.
+    if (top < 0 || bottom > window.innerHeight) button.scrollIntoView({ behavior: "instant", block: "center" });
+  }
+
   function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
+    // Before the dialog hides the scroll bar of the page. With more room, the photo would no longer be where it was seen.
+    const thumbnail = photoButton(photoId)?.querySelector("img") ?? null;
     openDialog(viewer.dialog);
     openedViewer = viewer;
     if (slideshow) viewer.startSlideshow();
-    else viewer.appear(thumbnailOf(photoId));
+    else viewer.appear(visibleThumbnail(thumbnail));
   }
 
   function backButton(label: string, target: View): HTMLElement {
@@ -1265,7 +1297,7 @@ export function startGallery(
       album, activity: store.activity(album.id), load: thumbnails.add,
       onOpen: (photoId) => navigateAfterViewerClose(() => {
         view = { name: "album", id: album.id, photoId };
-        history.pushState(view, "", addressOfView(view));
+        addToHistory(view);
         openViewer(album.id, photoId);
       }),
       onOlder: async () => {
@@ -1447,7 +1479,7 @@ export function startGallery(
     });
     const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "album", id: album.id, photoId };
-      history.pushState(view, "", addressOfView(view));
+      addToHistory(view);
       openViewer(album.id, photoId, slideshow);
     });
     const dateOf = (photo: Photo) => photoDate(photo, album);
@@ -1512,6 +1544,7 @@ export function startGallery(
       actions,
       selection,
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: (photoIds) => changeDates(album.id, photoIds),
       onPeriod: (key) => shell.setPeriod(key),
@@ -1537,7 +1570,7 @@ export function startGallery(
     const favorites = store.favorites();
     const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "favorites", photoId };
-      history.pushState(view, "", addressOfView(view));
+      addToHistory(view);
       openFavorite(photoId, slideshow);
     });
     const albums = new Set(favorites.map(({ albumId }) => albumId)).size;
@@ -1560,6 +1593,7 @@ export function startGallery(
       canEdit: false,
       selection: { active: false, ids: new Set(), promptDismissed: true },
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: () => {},
       onPeriod: (key) => shell.setPeriod(key),
@@ -1587,7 +1621,7 @@ export function startGallery(
     const canCorrect = Boolean(album.faces?.connect) && parts.some(({ mayChange, photoCount }) => mayChange && photoCount > 0);
     const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "face", albumId: album.id, personId: shown.id, photoId };
-      history.pushState(view, "", addressOfView(view));
+      addToHistory(view);
       openPersonPhoto(album, shown, photoId, slideshow);
     });
     const action = (label: string, onclick: () => void, danger = false) =>
@@ -1621,6 +1655,7 @@ export function startGallery(
       ] : [],
       selection: personSelection,
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: () => {},
       onPeriod: (key) => shell.setPeriod(key),
@@ -1835,7 +1870,7 @@ export function startGallery(
     }
     if (!active || current !== navigation || container.querySelector("dialog")) return;
     render();
-    (content.querySelector<HTMLElement>(`[data-photo-id="${photoId}"]`) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    focusPhoto(photoButton(photoId));
   }
 
   function showSearch({ query, photoId, isGuess }: Extract<View, { name: "search" }>): void {
@@ -1847,7 +1882,7 @@ export function startGallery(
     const open = (id: string, slideshow = false, isGuess = false) => navigateAfterViewerClose(() => {
       if (view.name !== "search") return;
       view = { ...view, photoId: id, isGuess };
-      history.pushState(view, "", addressOfView(view));
+      addToHistory(view);
       openFound(id, slideshow, isGuess);
     });
     const page = createSearchView({
@@ -1863,7 +1898,7 @@ export function startGallery(
       onQuery: (changed, replace) => {
         view = { name: "search", query: changed };
         if (replace) history.replaceState(view, "", addressOfView(view));
-        else history.pushState(view, "", addressOfView(view));
+        else addToHistory(view);
       },
       onOpen: open,
       onOpenGuess: (id) => open(id, false, true),
@@ -1897,13 +1932,13 @@ export function startGallery(
       onQuery: (changed, replace) => {
         view = viewOf(changed);
         if (replace) history.replaceState(view, "", addressOfView(view));
-        else history.pushState(view, "", addressOfView(view));
+        else addToHistory(view);
       },
       onOpen: (photoId, slideshow = false) => navigateAfterViewerClose(() => {
         if (view.name !== "map" && view.name !== "calendar") return;
         if (view.photoId !== photoId) {
           view = { ...view, photoId };
-          history.pushState(view, "", addressOfView(view));
+          addToHistory(view);
         }
         overviewPage?.follow(photoId);
         openAcrossAlbums(photoId, slideshow, {
@@ -2078,7 +2113,7 @@ export function startGallery(
         if (!photo) return;
         // Closing the photo then leads to its album.
         const album: View = { name: "album", id: photo.albumId };
-        history.pushState(album, "", addressOfView(album));
+        addToHistory(album);
         navigate({ ...album, photoId: id });
       },
       onShow: (id) => {
@@ -2509,13 +2544,18 @@ export function startGallery(
     openedViewer?.beginClose();
     closeDialogs();
     // Unless a photo is no longer one of the favorites shown there.
-    if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
+    if (next.name === "favorites" && store.favorites().length !== (photoGrid?.total ?? 0)) {
+      // The page may have its scroll bar back, and with it the rows and the place from before the viewer.
+      photoGrid?.layOut();
+      render();
+    }
     searchPage?.refresh();
     const button = photoButton(closedPhotoId, wasGuess);
-    (button ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    focusPhoto(button);
     const top = button?.getBoundingClientRect().top ?? 0;
-    // After this event the browser returns to where the viewer was opened, which can be far from this photo.
+    // After Back and Forward, the browser returns to the page's old place after this event, which can be far from this photo.
     requestAnimationFrame(() => {
+      history.scrollRestoration = "auto";
       if (button && document.activeElement === button) {
         window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
       }
@@ -2597,7 +2637,7 @@ export function startGallery(
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };
     history.replaceState(album, "", addressOfView(album));
-    history.pushState(view, "", addressOfView(view));
+    addToHistory(view);
   } else history.replaceState(view, "", addressOfView(view));
   window.addEventListener("popstate", onPopState);
   void show(view);
