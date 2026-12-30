@@ -423,6 +423,8 @@ export function startGallery(
           const opened = store.album(albumIdOf(next));
           if (next.name === "bin" && opened && mayEdit(opened)) await store.loadBin?.(next.albumId);
           if (next.name === "activity" && opened?.activityDays) await store.loadActivity?.(next.albumId);
+          // Only the details tell which files are identical, and who may delete them.
+          if (next.name === "duplicates") await store.loadPhotos(next.albumId);
           await loadFaces(next);
         }
       } catch (reason) {
@@ -1248,7 +1250,7 @@ export function startGallery(
     ? `will be moved to the recycle bin of "${title}" and can be restored for ${binDays} days.`
     : `will be permanently deleted from "${title}" for all members. This cannot be undone.`;
 
-  const download = createAlbumDownload({ openDialog });
+  const download = createAlbumDownload({ load: loadDetails, openDialog });
   /** Shows a page of an album again after one of its settings changed. */
   function showSwitched(albumId: string): void {
     if (!active || (view.name !== "details" && view.name !== "faces") || view.albumId !== albumId) return;
@@ -1265,8 +1267,30 @@ export function startGallery(
     onOpen: (albumId) => navigate({ name: "faces", albumId }),
     onSwitched: showSwitched,
   });
+  let isLoadingSelection = false;
+  /** The complete photos of a selection, unless somebody goes on to something else before they are there. */
+  async function loadSelection(albumId: string, photoIds: readonly string[]): Promise<readonly Photo[] | undefined> {
+    if (isLoadingSelection) return undefined;
+    isLoadingSelection = true;
+    const current = navigation;
+    const isHere = () => active && current === navigation && !container.querySelector("dialog[open]");
+    const announcing = window.setTimeout(() => { if (isHere()) announce("Loading the details of the selected photos…", false, true); }, 300);
+    try {
+      const photos = await loadDetails(albumId, photoIds);
+      if (!isHere()) return undefined;
+      announce(photos.length ? "" : "The selected photos are no longer in the album.");
+      return photos;
+    } catch (reason) {
+      if (isHere()) announce(reason instanceof Error ? reason.message : "The details of the selected photos could not be loaded.", true);
+      return undefined;
+    } finally {
+      window.clearTimeout(announcing);
+      isLoadingSelection = false;
+    }
+  }
   const bulk = createBulkActions({
     store,
+    load: loadSelection,
     openDialog,
     announce: (message, isError) => { if (active) announce(message, isError); },
     async onFinished(albumId, left, outdated) {
@@ -1565,7 +1589,7 @@ export function startGallery(
     ] : [];
     const header = albumHeader(album, "album", ...search, ...overview, ...slideshowButton(periods, open), ...(shown.length ? [
       el("button", {
-        type: "button", className: "button", onclick: () => void download.start(album.title, "", shown),
+        type: "button", className: "button", onclick: () => void download.start(album, "", shown),
       }, "Download album"),
     ] : []), ...(canEdit ? [
       picker, el("button", { type: "button", className: "button primary", onclick: () => picker.click() }, "Add photos"),
@@ -1592,7 +1616,9 @@ export function startGallery(
       run: (ids) => {
         const chosen = new Set(ids);
         const photos = shown.filter(({ id }) => chosen.has(id));
-        void download.start(album.title, count(photos.length, "photo"), photos, () => photoGrid?.endSelection());
+        void download.start(album, count(photos.length, "photo"), photos, () => {
+          if (view.name === "album" && view.id === album.id) photoGrid?.endSelection();
+        });
       },
     }];
     if (canEdit) {

@@ -37,8 +37,8 @@ export interface PhotoSelection {
 export interface SelectionAction {
   readonly label: string;
   readonly icon: IconName;
-  /** Receives the photos in the order shown. */
-  readonly run: (photoIds: readonly string[]) => void;
+  /** Receives the photos in the order shown. The button looks busy until this is done. */
+  readonly run: (photoIds: readonly string[]) => Promise<void> | void;
 }
 
 /** Photos by month or year, with display options and a selection. Only those near the visible area are on the page. */
@@ -151,9 +151,17 @@ export function createPhotoGrid({
   const rangeHint = el("span", { className: "selection-hint muted" }, "Hold Shift for a range");
   const actionButtons = [
     ...(canEdit ? [{ label: "Change date", icon: "calendar", run: onChangeDate } as const] : []), ...actions,
-  ].map(({ label, icon: glyph, run }) => el("button", {
-    type: "button", className: "button", onclick: () => run(order.filter((id) => selection.ids.has(id))),
-  }, icon(glyph), el("span", {}, label)));
+  ].map(({ label, icon: glyph, run }) => {
+    const button = el("button", {
+      type: "button", className: "button",
+      async onclick() {
+        button.setAttribute("aria-busy", "true");
+        await run(order.filter((id) => selection.ids.has(id)));
+        button.removeAttribute("aria-busy");
+      },
+    }, icon(glyph), el("span", {}, label));
+    return button;
+  });
   const bar = el("div", { className: "selection-bar" },
     el("div", { className: "selection-choice" },
       el("div", {}, total, rangeHint),
