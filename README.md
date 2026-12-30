@@ -1628,7 +1628,9 @@ along the albums with a circle at each month, larger and in the accent color whe
 albums without a date are not on the line. Albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
-Touching the screen brings the buttons back; Back leaves full screen first. Unlike the
+The previous and next arrows fade after five seconds. Tap the middle third of the photo
+to hide them, then tap anywhere on the photo to bring them back without changing photos.
+Touching the screen brings back the full-screen controls; Back leaves full screen first. Unlike the
 website, the menu always opens over the page, also on tablets. **On hover or focus**
 works with a mouse, stylus or keyboard.
 [Links to albums and photos](#links-to-albums-and-photos) on `galleb.iric.online` open

@@ -300,6 +300,54 @@ class GallebAppTest {
     }
 
     @Test
+    fun fadesAndRestoresPhotoArrows() {
+        openPhoto()
+        val next = compose.onNodeWithContentDescription("Next photo")
+        // The white chevron loses contrast against its circle as both fade over the photo.
+        fun contrast(): Float {
+            val pixels = next.captureToImage().toPixelMap()
+            val row = (pixels.width / 4 until pixels.width * 3 / 4).map { pixels[it, pixels.height / 2].red }
+            return row.max() - row.min()
+        }
+        val initial = contrast()
+        compose.mainClock.advanceTimeBy(6_000)
+        assertTrue(contrast() / initial in 0.2f..0.4f)
+        next.performTouchInput { click() }
+        waitForPhoto(2)
+        val restored = contrast()
+        assertTrue(restored > initial * 0.6f)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(restored, contrast(), 0.05f)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertTrue(contrast() / restored in 0.2f..0.4f)
+    }
+
+    @Test
+    fun hiddenArrowsLetThePhotoReceiveTheRevealTap() {
+        openPhoto()
+        val photo = compose.onNodeWithContentDescription("IMG_1.jpg")
+        val previous = compose.onNodeWithContentDescription("Previous photo")
+        val next = compose.onNodeWithContentDescription("Next photo")
+        fun tapMiddle() {
+            photo.performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(500)
+        }
+        compose.mainClock.advanceTimeBy(6_000)
+        tapMiddle()
+        previous.assertDoesNotExist()
+        next.assertDoesNotExist()
+        photo.performTouchInput { click(Offset(width - 36.dp.toPx(), centerY)) }
+        compose.mainClock.advanceTimeBy(500)
+        waitForPhoto(1)
+        next.assertIsDisplayed()
+        tapMiddle()
+        next.assertDoesNotExist()
+        tapMiddle()
+        previous.assertIsDisplayed()
+        next.assertIsDisplayed()
+    }
+
+    @Test
     fun zoomsAPhotoAndSwipesToTheNext() {
         openPhoto()
         val photo = compose.onNodeWithContentDescription("IMG_1.jpg")
@@ -316,6 +364,7 @@ class GallebAppTest {
         assertEquals(0.dp, photo.leftEdge())
         photo.performTouchInput { swipeLeft() }
         waitForPhoto(2)
+        compose.onNodeWithContentDescription("Next photo").assertIsDisplayed()
     }
 
     @Test

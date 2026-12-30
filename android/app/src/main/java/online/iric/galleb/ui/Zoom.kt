@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +93,7 @@ class Zoom {
  * Shows a whole photo, or tells why it cannot be shown.
  *
  * @param zoom enlarges the photo with two fingers or a double tap. Null while the photo is not in front.
+ * @param onTap receives the horizontal fraction of the stage tapped once.
  * @param onLoaded tells whether the photo itself is shown, rather than a smaller image of it or nothing.
  * @param overlay lies on the photo once it is shown, and gets the place that the photo has on its stage.
  */
@@ -101,6 +103,7 @@ fun ZoomablePhoto(
     name: String,
     images: ImageLoader,
     zoom: Zoom?,
+    onTap: (Float) -> Unit,
     onLoaded: (Boolean) -> Unit = {},
     overlay: (@Composable (photo: Rect, stage: Size) -> Unit)? = null,
 ) {
@@ -125,7 +128,7 @@ fun ZoomablePhoto(
     }
     val gestures =
         if (zoom == null) Modifier
-        else Modifier.zoomGestures(zoom, photo = { fittedSize(state, stage) }, stage = { stage })
+        else Modifier.zoomGestures(zoom, onTap, photo = { fittedSize(state, stage) }, stage = { stage })
     Box(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { stage = it.toSize() }.then(gestures),
         contentAlignment = Alignment.Center,
@@ -178,13 +181,18 @@ private fun placeOf(state: AsyncImagePainter.State, stage: Size, zoom: Zoom?): R
 }
 
 @Composable
-private fun Modifier.zoomGestures(zoom: Zoom, photo: () -> Size, stage: () -> Size): Modifier {
+private fun Modifier.zoomGestures(zoom: Zoom, onTap: (Float) -> Unit, photo: () -> Size, stage: () -> Size): Modifier {
     val scope = rememberCoroutineScope()
+    val tap by rememberUpdatedState(onTap)
     val transformation = rememberTransformableState { centroid, factor, pan, _ ->
         zoom.change(centroid, factor, pan, photo(), stage())
     }
     return pointerInput(zoom) {
+        // A press can wake slideshow controls before the single tap is confirmed.
+        var tapAtPress = tap
         detectTapGestures(
+            onPress = { tapAtPress = tap },
+            onTap = { tapAtPress(it.x / size.width) },
             onDoubleTap = { point ->
                 val factor = if (zoom.isActive) 1 / zoom.scale else DOUBLE_TAP_SCALE
                 scope.launch { transformation.animateZoomBy(factor, centroid = point) }

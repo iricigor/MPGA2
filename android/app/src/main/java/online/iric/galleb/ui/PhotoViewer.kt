@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -106,6 +107,7 @@ import online.iric.galleb.ui.theme.palette
 
 /** How long the buttons stay on a photo in full screen after the last touch. */
 private const val IDLE_MILLIS = 2500L
+private const val ARROW_IDLE_MILLIS = 5000L
 
 /**
  * One photo on the whole screen. Swiping goes to the photos before and after it, and so does a slideshow by itself.
@@ -184,10 +186,14 @@ fun PhotoViewer(
     // Counted too, as a finger can come and go before anything notices.
     var touches by remember { mutableIntStateOf(0) }
     val isPaused = slideshow.isOn && !slideshow.isPlaying
-    val showsControls = showsControls(canHide = isFullScreen && !isPaused, isTouched = fingers > 0, touches)
+    val showsControls = staysActive(isFullScreen && !isPaused, fingers > 0, touches, IDLE_MILLIS)
     fun leaveFullScreen() = if (slideshow.isOn) slideshow.stop() else isExpanded = false
     BackHandler { if (isFullScreen) leaveFullScreen() else onClose() }
     val tagging = faces?.controller?.takeIf { it.isTagging }
+    val hasArrows = pages.size > 1 && tagging == null
+    var arrowsHidden by remember(hasArrows, slideshow.isOn) { mutableStateOf(false) }
+    val showsArrows = hasArrows && !arrowsHidden && (showsControls || !slideshow.isPlaying)
+    val arrowsActive = staysActive(hasArrows && !arrowsHidden, fingers > 0, touches, ARROW_IDLE_MILLIS)
     BackHandler(enabled = tagging != null) {
         tagging?.back()
         if (tagging?.isTagging == false) tagging.wantsFocus = FacePart.Start
@@ -248,7 +254,13 @@ fun PhotoViewer(
                         // A finger draws while the user is tagging people.
                         isStill = fingers > 1 || tagging != null,
                         showsControls,
-                        onStep = if (pages.size > 1 && tagging == null) ::step else null,
+                        arrowsActive = arrowsActive,
+                        onStep = if (showsArrows) {
+                            { by ->
+                                touches++
+                                step(by)
+                            }
+                        } else null,
                         onExit = if (isFullScreen) ::leaveFullScreen else null,
                         exitLabel = stringResource(if (slideshow.isOn) R.string.exit_slideshow else R.string.exit_full_screen),
                         Modifier.fillMaxSize(),
@@ -266,6 +278,11 @@ fun PhotoViewer(
                             name = shown.name,
                             images = images,
                             zoom = if (page == position) zoom else null,
+                            onTap = { x ->
+                                if (hasArrows && (!showsArrows || x in 1f / 3..2f / 3)) {
+                                    arrowsHidden = showsArrows
+                                }
+                            },
                             onLoaded = { loaded[shown.id] = it },
                             overlay = faces?.controller
                                 ?.takeIf { page == position && showsInformation && it.photoId == shown.id && variant != PhotoVariant.Unedited }
@@ -348,17 +365,17 @@ fun PhotoViewer(
     }
 }
 
-/** Whether to show the buttons on the photo. They leave it alone after a while where they [can][canHide]. */
+/** Keeps controls active through a touch and for [timeout] afterwards. */
 @Composable
-private fun showsControls(canHide: Boolean, isTouched: Boolean, touches: Int): Boolean {
+private fun staysActive(canIdle: Boolean, isTouched: Boolean, touches: Int, timeout: Long): Boolean {
     var isIdle by remember { mutableStateOf(false) }
     val usesKeys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     // Longer, or forever, for people who need more time or a screen reader.
     val patience = LocalAccessibilityManager.current
-        ?.calculateRecommendedTimeoutMillis(IDLE_MILLIS, containsControls = true) ?: IDLE_MILLIS
-    LaunchedEffect(canHide, isTouched, touches, usesKeys) {
+        ?.calculateRecommendedTimeoutMillis(timeout, containsControls = true) ?: timeout
+    LaunchedEffect(canIdle, isTouched, touches, usesKeys, patience) {
         isIdle = false
-        if (canHide && !isTouched && !usesKeys) {
+        if (canIdle && !isTouched && !usesKeys) {
             delay(patience)
             isIdle = true
         }
@@ -442,6 +459,7 @@ private fun Stage(
     zoom: Zoom,
     isStill: Boolean,
     showsControls: Boolean,
+    arrowsActive: Boolean,
     onStep: ((Int) -> Unit)?,
     onExit: (() -> Unit)?,
     exitLabel: String,
@@ -459,12 +477,15 @@ private fun Stage(
         ) { page(it) }
         // In full screen the photo lies under the camera cutout, but the buttons do not.
         val inside = if (onExit == null) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+        if (onStep != null) {
+            val opacity by animateFloatAsState(if (arrowsActive) 1f else 0.3f)
+            Box(Modifier.fillMaxSize().then(inside).alpha(opacity)) {
+                StepButton(R.drawable.chevron_left, stringResource(R.string.previous_photo), { onStep(-1) }, Modifier.align(Alignment.CenterStart))
+                StepButton(R.drawable.chevron_right, stringResource(R.string.next_photo), { onStep(1) }, Modifier.align(Alignment.CenterEnd))
+            }
+        }
         AnimatedVisibility(showsControls, Modifier.fillMaxSize().then(inside), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxSize()) {
-                if (onStep != null) {
-                    StepButton(R.drawable.chevron_left, stringResource(R.string.previous_photo), { onStep(-1) }, Modifier.align(Alignment.CenterStart))
-                    StepButton(R.drawable.chevron_right, stringResource(R.string.next_photo), { onStep(1) }, Modifier.align(Alignment.CenterEnd))
-                }
                 if (onExit != null) {
                     TextButton(
                         onExit,
