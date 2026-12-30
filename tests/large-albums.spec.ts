@@ -161,6 +161,12 @@ const inView = (page: Page) => tiles(page).evaluateAll((buttons) => Object.fromE
   .filter(({ place }) => place.bottom > 0 && place.top < window.innerHeight)
   .map(({ id, place }) => [id, Math.round(place.top)])));
 
+/** How many photos near the window are shown as a landscape, although their pictures are portraits. */
+const cutPortraits = (page: Page) => page.locator(".photo-grid img").evaluateAll((images) => (images as HTMLImageElement[]).filter((image) => {
+  const { top, bottom, width, height } = image.getBoundingClientRect();
+  return bottom > -250 && top < window.innerHeight + 250 && image.naturalWidth < image.naturalHeight && width > height;
+}).length);
+
 async function selectAll(page: Page) {
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -242,6 +248,33 @@ test("nothing in view moves while somebody scrolls up and photos above turn out 
     if (Math.abs(from - await scrollTop(page) - 150) > 1) corrections++;
   }
   expect(corrections, "some rows above did get another height").toBeGreaterThan(0);
+});
+
+// Each step of a search builds the page again too.
+test("photos get their real shape even if the page is built again before their pictures arrive", async ({ page }) => {
+  // Both pages share one download, and browsers tell their images in any order. Here those that left are always first.
+  await page.addInitScript(() => document.addEventListener("load", (event) => {
+    const { isTrusted, target } = event;
+    if (!isTrusted || !(target instanceof HTMLImageElement)) return;
+    event.stopImmediatePropagation();
+    setTimeout(() => target.dispatchEvent(new Event("load")), 50);
+  }, true));
+  const service = await openGallery(page, samplePhotos(300, { turned: true }), "/search");
+  const menu = page.getByRole("navigation", { name: "Gallery" });
+  const pictures = Promise.withResolvers<void>();
+  service.ready = pictures.promise;
+  const open = async () => {
+    await menu.getByRole("button", { name: "Trip" }).click();
+    // A portrait that is stored as a landscape.
+    await expect(tile(page, "p5").locator("img")).toHaveAttribute("src", /thumbnail/);
+  };
+  await open();
+  await menu.getByRole("button", { name: "Favorites" }).click();
+  await expect(tiles(page)).toHaveCount(0);
+  await open();
+  pictures.resolve();
+  await settle(page);
+  expect(await cutPortraits(page)).toBe(0);
 });
 
 // On a slow device, the page can move by more than one screen before it gets to build anything.
@@ -756,12 +789,7 @@ test("photos above only get their real shape once a finger has left the screen a
   await settle(page);
   /** Where the page is, and where the heading is in the window. */
   const places = () => heading.evaluate((element) => [window.scrollY, element.getBoundingClientRect().top].map(Math.round));
-  /** Photos near the window that are shown as a landscape, although they turned out to be portraits. */
-  const wrong = () => page.locator(".photo-grid img").evaluateAll((images) => (images as HTMLImageElement[]).filter((image) => {
-    const { top, bottom, width, height } = image.getBoundingClientRect();
-    return bottom > -250 && top < window.innerHeight + 250 && image.naturalWidth < image.naturalHeight && width > height;
-  }).length);
-  expect(await wrong()).toBe(0);
+  expect(await cutPortraits(page)).toBe(0);
 
   let arrive = () => {};
   service.ready = new Promise<void>((resolve) => { arrive = resolve; });
@@ -776,7 +804,7 @@ test("photos above only get their real shape once a finger has left the screen a
   expect(held).toBeLessThan(from - 300);
   arrive();
   await settle(page);
-  expect(await wrong(), "the pictures are there, their shapes wait").toBeGreaterThan(0);
+  expect(await cutPortraits(page), "the pictures are there, their shapes wait").toBeGreaterThan(0);
   expect(await places()).toEqual([held, heldTop]);
 
   // The page moves on by itself after a swipe. Any other movement in between would stop it.
@@ -791,9 +819,9 @@ test("photos above only get their real shape once a finger has left the screen a
     return positions;
   });
   expect(moved).toEqual(moved.map((_, step) => held - step));
-  expect(await wrong()).toBeGreaterThan(0);
+  expect(await cutPortraits(page)).toBeGreaterThan(0);
 
-  await expect.poll(wrong).toBe(0);
+  await expect.poll(() => cutPortraits(page)).toBe(0);
   await settle(page);
   const [end, endTop] = await places();
   expect(end, "photos above did change").not.toBe(held - 60);
