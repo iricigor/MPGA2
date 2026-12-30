@@ -177,6 +177,83 @@ test("the search text is required, limited and tied to its next page", { timeout
   }
 });
 
+test("with an album, photos and counts come only from that one, in the order they have without the others", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, find } = await gallery(t);
+  /** A photo or text with a dog on one axis and a child on another. */
+  const showing = (dog: number, child: number, other = 0) => {
+    const length = Math.hypot(dog, child, other);
+    return Float32Array.from({ length: 768 }, (_, axis) => ([other, dog, child][axis] ?? 0) / length);
+  };
+  const describeText = async (text: string) => showing(Number(text.includes("dog")), Number(text.includes("child")));
+  const add = async (albumId: string, index: number, fingerprint: Float32Array) => {
+    await addPhoto(albumId, id(index));
+    await saveFingerprint(table, albumId, id(index), fingerprint);
+  };
+  const all = async (query: Record<string, string>) => {
+    const pages = [await find(ada, query, { describeText })];
+    while (pages.at(-1).cursor) pages.push(await find(ada, { ...query, cursor: pages.at(-1).cursor }, { describeText }));
+    return pages.map(({ items, waiting }) => ({ ids: items.map((photo: { id: string }) => photo.id), waiting }));
+  };
+  await addAlbum("one", { photoSearch: true }, ada);
+  for (let index = 1; index <= 15; index++) await add("one", index, showing(index, 16 - index, 10 + index % 4));
+  await addPhoto("one", id(16));
+  const searches = ["dog", "dog OR child", "dog AND !child"];
+  const alone = await Promise.all(searches.map((q) => all({ q })));
+
+  // These are better than all photos of the other album, and change the averages of a combined search.
+  await addAlbum("two", { photoSearch: true }, ada);
+  for (let index = 21; index <= 40; index++) await add("two", index, showing(1, index % 3));
+  await addPhoto("two", id(41));
+  assert.notDeepEqual(await all({ q: "dog OR child" }), alone[1]);
+  assert.deepEqual(await Promise.all(searches.map((q) => all({ q, album: "one" }))), alone);
+  assert.deepEqual(alone.map((pages) => pages.map(({ ids, waiting }) => [ids.length, waiting])), searches.map(() => [[12, 1], [3, 1]]));
+});
+
+test("an album that cannot be searched answers like one that does not exist", { timeout: 60_000 }, async (t) => {
+  const { table, addAlbum, addPhoto, find, respond, texts } = await gallery(t);
+  await addAlbum("open", { photoSearch: true }, ada);
+  await addAlbum("shared", { photoSearch: true }, ada, bob);
+  await addAlbum("off", { photoSearch: false }, ada);
+  await addAlbum("private", { photoSearch: true }, bob);
+  for (const album of ["open", "shared", "off", "private"]) {
+    await addPhoto(album, id(1), 0.5);
+    await addPhoto(album, id(2));
+  }
+  const nothing = { items: [], waiting: 0, cursor: null };
+  for (const album of ["unknown", "private", "off"]) {
+    assert.deepEqual(await find(ada, { q: "a dog", album }), nothing, album);
+    assert.deepEqual(await find(ada, { q: "a dog AND !a cat", album }), { ...nothing, understood: "a dog, without a cat" }, album);
+  }
+  assert.deepEqual(texts, [], "the model is not needed without an album");
+  assert.equal((await respond(ada, { q: "a dog", album: "a/b" })).status, 400);
+
+  assert.equal((await find(ada, { q: "a dog", album: "shared" })).items.length, 1);
+  assert.deepEqual(await find(ada, { q: "a dog", album: "shared" }, {
+    describeText: async () => {
+      await table.deleteEntity(partitionKey, memberKey("shared", "ada@example.com"));
+      return scoring(1);
+    },
+  }), nothing, "access was lost during the search");
+  assert.deepEqual(await find(ada, { q: "a dog", album: "shared" }), nothing, "access was lost before the search");
+  assert.equal((await find(bob, { q: "a dog", album: "shared" })).items.length, 1);
+});
+
+test("the next page belongs to the album of the first one", { timeout: 60_000 }, async (t) => {
+  const { addAlbum, addPhoto, find, respond } = await gallery(t);
+  for (const album of ["one", "two"]) {
+    await addAlbum(album, { photoSearch: true }, ada);
+    for (let index = 1; index <= 13; index++) await addPhoto(album, id(index), 0.1);
+  }
+  const [everywhere, one] = [await find(ada), await find(ada, { q: "a dog", album: "one" })];
+  for (const query of [{ album: "one", cursor: everywhere.cursor }, { album: "two", cursor: one.cursor }, { cursor: one.cursor }]) {
+    assert.equal((await respond(ada, { q: "a dog", ...query })).status, 400, JSON.stringify(query));
+  }
+  assert.equal((await find(ada, { q: "a dog", album: "one", cursor: one.cursor })).items.length, 1);
+  // Published apps and open pages may still hold a token like this.
+  const token = Buffer.from(JSON.stringify({ scope: "photo-search:a dog", offset: 12 })).toString("base64url");
+  assert.equal((await find(ada, { q: "a dog", cursor: token })).items.length, 12);
+});
+
 test("nothing answers while the setting is off, and a failure does not log the search text", { timeout: 60_000 }, async (t) => {
   const { addAlbum, addPhoto, respond, texts } = await gallery(t);
   await addAlbum("sea", { photoSearch: true }, ada);

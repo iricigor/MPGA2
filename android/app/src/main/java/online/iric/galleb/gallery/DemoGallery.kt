@@ -73,7 +73,7 @@ class DemoGallery(
 
     /** The demo cannot tell what is in a photo, so its albums do not offer photo search. */
     override val guesses = object : PhotoGuesses {
-        override suspend fun find(text: String, cursor: String?) = refuse()
+        override suspend fun find(text: String, albumId: String, cursor: String?) = refuse()
         override suspend fun switch(albumId: String, isOn: Boolean) = refuse()
         override suspend fun progress(albumId: String) = refuse()
 

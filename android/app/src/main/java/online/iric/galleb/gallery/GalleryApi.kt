@@ -539,8 +539,9 @@ class GalleryApi(
     }
 
     private inner class Guesses : PhotoGuesses {
-        override suspend fun find(text: String, cursor: String?): GuessStep {
+        override suspend fun find(text: String, albumId: String, cursor: String?): GuessStep {
             val target = url("photo-search").newBuilder().addQueryParameter("q", text)
+            if (albumId.isNotEmpty()) target.addQueryParameter("album", albumId)
             if (cursor != null) target.addQueryParameter("cursor", cursor)
             return get(target.build(), guessHttp) { body ->
                 val page = photosOfAlbums(body)
