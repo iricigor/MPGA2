@@ -43,6 +43,13 @@ interface Anchor {
   readonly photo?: number;
 }
 
+/** What rows depend on besides the shapes of their photos. */
+interface Layout {
+  readonly width: number;
+  readonly wanted: number;
+  readonly square: boolean;
+}
+
 /** Where the anchor begins, from the top of a window of this height. */
 interface Place {
   readonly top: number;
@@ -94,14 +101,14 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   const kept = new Map<number, T>();
   /** Photos whose new shape has not been applied yet. */
   const waiting = new Set<number>();
-  let laidOut = { width: 0, wanted: 0, square: false };
+  let laidOut: Layout = { width: 0, wanted: 0, square: false };
   /** Whether rows changed since the tiles got their places. */
   let moved = false;
   /**
-   * What was in view where somebody last scrolled to, its place in the window, and the layout it had there. It keeps
-   * that place with other widths too, so that a phone that is turned back shows the same photos again.
+   * What was in view where somebody last scrolled to, its place in the window, and all rows as they were there. It keeps
+   * that place with other widths too, and a phone that is turned back shows the same rows again.
    */
-  let remembered: { anchor: Anchor; place: Place; layout: typeof laidOut } | undefined;
+  let remembered: { anchor: Anchor; place: Place; layout: Layout; groups: Pick<Group, "shapes" | "rows">[] } | undefined;
   /** Where the page was put to keep something in its place. */
   let corrected: number | undefined;
   let scrolled = false;
@@ -291,7 +298,8 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     if (asked !== undefined && groupOf[asked]) wanted.add(asked);
     if (!remembered || remembered.layout === laidOut) {
       const anchor = anchorFor();
-      remembered = anchor && { anchor, place: placeOf(anchor), layout: laidOut };
+      const groups = all.map(({ shapes, rows }) => ({ shapes, rows }));
+      remembered = anchor && { anchor, place: placeOf(anchor), layout: laidOut, groups };
     }
     let removed = false;
     for (const [photo, tile] of tiles) {
@@ -329,19 +337,30 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     const { wanted, square } = rowSize();
     // Whole photos leave one pixel free. With it, some rows would end at another photo than they always did.
     const width = root.clientWidth - (square ? 0 : 1);
-    if (width !== laidOut.width || wanted !== laidOut.wanted || square !== laidOut.square) {
+    const isLike = (layout: Layout) => width === layout.width && wanted === layout.wanted && square === layout.square;
+    if (!isLike(laidOut)) {
+      const before = remembered && isLike(remembered.layout) ? remembered : undefined;
       // Where the anchor was, because something above the photos may already have another height with this width.
       hold(remembered ? remembered.anchor : anchorFor(), () => {
-        laidOut = { width, wanted, square };
+        laidOut = before?.layout ?? { width, wanted, square };
         waiting.clear();
-        for (const group of all) {
-          const photos = Array.from({ length: group.end - group.first }, (_, index) => group.first + index);
-          group.shapes = photos.map((photo) => square ? 1 : shapeOf(photo));
-          stack(group, square ? squareRows(photos.length, width, wanted, gap)
-            : photoRows(group.shapes, width, wanted, gap, 0, (start) => knownRows.get(rowKey(group.first + start))));
-        }
+        all.forEach((group, index) => {
+          const photos = Array.from({ length: group.end - group.first }, (_, photo) => group.first + photo);
+          const shapes = photos.map((photo) => square ? 1 : shapeOf(photo));
+          if (before) {
+            group.shapes = before.groups[index].shapes;
+            stack(group, before.groups[index].rows);
+            // Those that got another shape since then.
+            for (const photo of photos) if (shapes[photo - group.first] !== group.shapes[photo - group.first]) waiting.add(photo);
+          } else {
+            group.shapes = shapes;
+            stack(group, square ? squareRows(photos.length, width, wanted, gap)
+              : photoRows(shapes, width, wanted, gap, 0, (start) => knownRows.get(rowKey(group.first + start))));
+          }
+        });
       }, remembered?.place);
-    } else if (waiting.size) reshape();
+    }
+    if (waiting.size) reshape();
     show(asked);
   }
 
