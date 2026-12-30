@@ -164,14 +164,14 @@ export function createUploadQueue({
       const unchecked = at("checking");
       const ready = at("ready");
       const ahead = [...unchecked, ...ready, ...at("waiting")];
-      const count = (items: readonly Item[], heic: boolean) => items.filter((item) => item.heic === heic).length;
+      const count = (items: readonly Item[], heic?: boolean) => items.filter((item) => item.heic === heic).length;
 
       const canReadHeic = count(ahead, true) < lookAhead;
       const next = count(ahead, false) < lookAhead ? queued.find(({ heic }) => !heic || canReadHeic) : undefined;
       if (next && !reading) void (next.heic === undefined ? look(next) : prepare(next));
 
       // Checking a few files together saves requests, as long as no upload has to wait for it.
-      const isUrgent = ({ attempted, heic = false }: Item) => attempted || count(ready, heic) < (heic ? 1 : limit.allowed);
+      const isUrgent = ({ attempted, heic }: Item) => attempted || count(ready, heic) < limit.allowed;
       if (unchecked.length && !comparing &&
           (unchecked.length >= checkSize || !queued.length && !reading || unchecked.some(isUrgent))) {
         void check(unchecked.filter(({ albumId }) => albumId === unchecked[0].albumId));
