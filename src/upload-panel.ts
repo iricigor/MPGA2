@@ -1,7 +1,9 @@
 import { el } from "./dom";
 import { icon } from "./icons";
-import { isActive } from "./upload-queue";
-import type { UploadItem, UploadStage } from "./upload-queue";
+import { formatBytesOf } from "./photo-properties";
+import { createUploadProgress } from "./upload-progress";
+import type { UploadPace } from "./upload-progress";
+import type { UploadItem } from "./upload-queue";
 
 interface PanelOptions {
   /** What happens to the photos; the demo keeps them in the browser. */
@@ -16,22 +18,53 @@ interface PanelOptions {
   onReview: () => void;
 }
 
+/** Parts of a text, such as "3 uploading" and "563 queued". Empty ones are left out. */
+type Parts = readonly (string | HTMLElement)[];
+
 /** How long a success stays. A failure stays until it is dismissed. */
 const successDelay = 8000;
 
-const photos = (total: number) => `${total} photo${total === 1 ? "" : "s"}`;
+const photos = (total: number) => `${total.toLocaleString()} photo${total === 1 ? "" : "s"}`;
+
+function timeLeft(minutes: number, unitDisplay: "short" | "long"): string {
+  if (!minutes) return "less than a minute remaining";
+  const parts = ([[Math.floor(minutes / 60), "hour"], [minutes % 60, "minute"]] as const).filter(([amount]) => amount);
+  return `about ${parts.map(([amount, unit]) =>
+    amount.toLocaleString("en", { style: "unit", unit, unitDisplay })).join(" ")} remaining`;
+}
+
+function describePace({ bytesPerSecond, photosPerMinute, minutesLeft }: UploadPace): Parts {
+  const megabytes = bytesPerSecond / 1024 ** 2;
+  const rate = photosPerMinute < 1 ? photosPerMinute.toFixed(1) : Math.round(photosPerMinute).toLocaleString();
+  return [
+    `${megabytes.toFixed(megabytes < 1 ? 2 : 1)} MB/s`,
+    `${rate} photo${rate === "1" ? "" : "s"}/min`,
+    timeLeft(minutesLeft, "short"),
+  ];
+}
+
+/** Leaves a text alone that is still right, so that it can be selected and read out in peace. */
+function write(element: HTMLElement, parts: Parts): void {
+  const shown = parts.filter(Boolean);
+  const next = el("span", {}, ...shown.flatMap((part, index) => index < shown.length - 1
+    ? [el("span", { className: "upload-part" }, part, " ·"), " "]
+    : [el("span", { className: "upload-part" }, part)]));
+  if (element.innerHTML !== next.innerHTML) element.replaceChildren(...next.childNodes);
+  element.hidden = !shown.length;
+}
 
 /** Shows how far the current files are, on every page of the gallery. */
 export function createUploadPanel({ verb, announce, summary, onShowFiles, hasReview, onReview }: PanelOptions) {
   const did = verb === "Adding" ? "added" : "uploaded";
   const failure = `A photo could not be ${did}.`;
-  const batch = new Set<UploadItem>();
+  const progress = createUploadProgress();
   let phase: "hidden" | "preparing" | "active" | "finished" = "hidden";
   let toldFailure = false;
   let toldQuarters = 0;
   let timer = 0;
 
   const title = el("strong");
+  const pace = el("span", { className: "download-detail" });
   const detail = el("span", { className: "download-detail" });
   const done = el("div", { className: "upload-bar-done" });
   const failed = el("div", { className: "upload-bar-failed" });
@@ -44,7 +77,7 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
   const buttons = [review, showFiles, dismiss];
   const element = el("section", { className: "download-panel upload-panel", hidden: true },
     icon("upload"),
-    el("div", { className: "download-text" }, title, detail, bar),
+    el("div", { className: "download-text" }, title, pace, detail, bar),
     el("div", { className: "download-buttons" }, ...buttons));
   element.setAttribute("aria-label", "Upload progress");
 
@@ -58,7 +91,7 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
   function hide(): void {
     const hadFocus = element.contains(document.activeElement);
     keepOpen();
-    batch.clear();
+    progress.clear();
     phase = "hidden";
     element.hidden = true;
     announce("");
@@ -72,12 +105,22 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
     }, successDelay);
   }
 
-  function show(next: "preparing" | "active" | "finished", heading: string, details: readonly string[], unreviewed: boolean): void {
+  /** Without a value the bar is indeterminate. */
+  function describeBar(text: string, value?: number, max?: number): void {
+    const attributes = { valuemin: value === undefined ? undefined : 0, valuemax: max, valuenow: value, valuetext: text };
+    for (const [key, next] of Object.entries(attributes)) {
+      const name = `aria-${key}`;
+      if (next === undefined) bar.removeAttribute(name);
+      else if (bar.getAttribute(name) !== String(next)) bar.setAttribute(name, String(next));
+    }
+  }
+
+  function show(next: "preparing" | "active" | "finished", heading: Parts, speed: Parts, details: Parts, unreviewed: boolean): void {
     phase = next;
     for (const name of ["preparing", "active", "finished"]) element.classList.toggle(`is-${name}`, name === next);
-    title.textContent = heading;
-    detail.textContent = details.join(" · ");
-    detail.hidden = !details.length;
+    write(title, heading);
+    write(pace, speed);
+    write(detail, details);
     const focused = buttons.find((button) => button === document.activeElement);
     review.hidden = !unreviewed;
     dismiss.hidden = next !== "finished" || unreviewed;
@@ -87,53 +130,55 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
   }
 
   function update(): void {
-    const items = [...batch];
-    const count = (...stages: UploadStage[]) => items.filter(({ stage }) => stages.includes(stage)).length;
-    const active = items.filter(({ stage }) => isActive(stage)).length;
+    const now = progress.read();
+    const { total, finished, failed: problems, duplicates, active, bytes } = now;
     const unreviewed = hasReview();
-    if (!active && !unreviewed && (!items.length || !onShowFiles)) {
+    if (!active && !unreviewed && (!(total || duplicates) || !onShowFiles)) {
       if (!element.hidden) hide();
       return;
     }
-    const problems = count("failed");
-    const duplicates = count("duplicate", "skipped");
-    // Duplicates are set aside, so they are none of the photos to upload.
-    const total = items.length - duplicates;
-    const finished = total - active;
     const previous = phase;
     if (active || problems || unreviewed) keepOpen();
     element.classList.toggle("is-error", problems > 0);
-    done.style.width = total ? `${100 * (finished - problems) / total}%` : "0";
-    failed.style.width = total ? `${100 * problems / total}%` : "0";
+    // Photos without any bytes can only be counted.
+    const share = (size: number, count: number) => `${100 * (bytes.total ? size / bytes.total : count / (total || 1))}%`;
+    done.style.width = share(bytes.sent, finished - problems);
+    failed.style.width = share(bytes.failed, problems);
     bar.hidden = !total;
 
-    if (active && !finished && !items.some(({ stage, attempted }) => stage === "ready" || attempted && isActive(stage))) {
-      // Without a value the bar is indeterminate.
-      for (const name of ["aria-valuemin", "aria-valuemax", "aria-valuenow"]) bar.removeAttribute(name);
-      bar.setAttribute("aria-valuetext", "Checking for duplicates");
-      show("preparing", `Preparing ${photos(active)}…`,
-        ["Checking for duplicates", ...duplicates ? [`${duplicates} found`] : []], unreviewed);
+    const speed = !now.isLarge || !active ? [] : now.pace ? describePace(now.pace) : ["Estimating the time remaining…"];
+    if (now.isPreparing) {
+      describeBar("Checking for duplicates");
+      show("preparing", [`Preparing ${photos(active)}…`], speed,
+        ["Checking for duplicates", duplicates ? `${duplicates.toLocaleString()} found` : ""], unreviewed);
       if (previous !== "preparing") announce(`Preparing ${photos(active)}.`);
       return;
     }
 
-    const details = [
-      ...problems ? [`${problems} failed`] : [],
-      ...duplicates ? [`${duplicates} duplicate${duplicates === 1 ? "" : "s"}`] : [],
-    ];
-    bar.setAttribute("aria-valuemin", "0");
-    bar.setAttribute("aria-valuemax", String(total));
-    bar.setAttribute("aria-valuenow", String(finished));
-    bar.setAttribute("aria-valuetext", [`${finished} of ${photos(total)}`, ...details].join(", "));
+    const failedText = problems ? `${problems.toLocaleString()} failed` : "";
+    const asideText = duplicates ? `${duplicates.toLocaleString()} duplicate${duplicates === 1 ? "" : "s"}` : "";
+    const details = [failedText && el("span", { className: "upload-error" }, failedText), asideText];
+    describeBar([`${finished.toLocaleString()} of ${photos(total)}`, failedText, asideText].filter(Boolean).join(", "), finished, total);
     if (!active) {
-      const heading = `${problems ? `${finished - problems} of ` : ""}${photos(total)} ${did}`;
-      show("finished", total ? heading : "No new photos", details, unreviewed);
+      const heading = `${problems ? `${(finished - problems).toLocaleString()} of ` : ""}${photos(total)} ${did}`;
+      show("finished", [total ? heading : "No new photos"], [], details, unreviewed);
       if (previous !== "finished") announce(`Photo uploads: ${summary()}`);
       if (!problems && !unreviewed && !timer) hideLater();
       return;
     }
-    const heading = `${verb} ${finished} of ${photos(total)}`;
-    show("active", heading, details, unreviewed);
+    const heading = `${verb} ${finished.toLocaleString()} of ${photos(total)}`;
+    const size = formatBytesOf(bytes.sent, bytes.total);
+    if (now.isLarge) {
+      const queued = active - now.uploading - now.processing;
+      show("active", [heading, size], speed, [
+        `${now.uploading} ${verb.toLowerCase()}`,
+        verb === "Uploading" ? `${now.processing} processing` : "",
+        queued ? `${queued.toLocaleString()} queued` : "",
+        ...details,
+      ], unreviewed);
+    } else {
+      show("active", [heading, size, now.processing === active ? "processing…" : ""], [], details, unreviewed);
+    }
     const quarters = Math.floor(4 * finished / total);
     // The rest is only shown: a message for every file would be too much to listen to.
     if (previous !== "active") {
@@ -145,26 +190,20 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
       announce(failure);
     } else if (total >= 10 && quarters > toldQuarters) {
       toldQuarters = quarters;
-      announce(`${heading}.`);
+      announce(`${[heading, size, ...now.pace ? [timeLeft(now.pace.minutesLeft, "long")] : []].join(", ")}.`);
     }
   }
 
   return {
     element,
     update,
+    /** Follows a change of one file. It shows with the next update. */
+    count: progress.count,
+    remove: progress.remove,
 
     /** Counts these files with those still under way, or starts over when there are none. */
     add(items: readonly UploadItem[]): void {
-      if (![...batch].some(({ stage }) => isActive(stage))) {
-        // Duplicates still wait for their review.
-        for (const item of batch) if (item.stage !== "duplicate") batch.delete(item);
-        phase = "hidden";
-      }
-      for (const item of items) batch.add(item);
-    },
-
-    remove(items: readonly UploadItem[]): void {
-      for (const item of items) batch.delete(item);
+      if (progress.add(items)) phase = "hidden";
     },
   };
 }

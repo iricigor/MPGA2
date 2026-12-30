@@ -204,7 +204,8 @@ export function startGallery(
     sizeLimit: store.persistent ? 25_000_000 : undefined,
     simultaneous: store.persistent ? 3 : 1,
     find: (albumId, digests) => store.findPhotos(albumId, digests),
-    upload: (item, file, onNote) => store.uploadPhoto?.(item.albumId, file, item.position, onNote) ?? addToDemo(item, file),
+    upload: (item, file, onNote, onSent) =>
+      store.uploadPhoto?.(item.albumId, file, item.position, onNote, onSent) ?? addToDemo(item, file),
     onSettled: (chosen) => { void finishUploads(chosen); },
     onReview: () => {
       const [next] = uploads.reviews();

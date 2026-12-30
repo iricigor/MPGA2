@@ -3,14 +3,23 @@ export { describeMetadata };
 
 export type Property = readonly [label: string, value: string];
 
+const units = [
+  { name: "GB", size: 1024 ** 3, from: 1000 * 1024 ** 2, digits: 1 },
+  { name: "MB", size: 1024 ** 2, from: 1024 ** 2, digits: 1 },
+  { name: "KB", size: 1024, from: 1024, digits: 0 },
+];
+
+const unitFor = (bytes: number) => units.find(({ from }) => bytes >= from) ?? { name: "B", size: 1, digits: 0 };
+
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  const kilobytes = bytes / 1024;
-  if (kilobytes < 1024) return `${kilobytes.toFixed(0)} KB`;
-  const megabytes = kilobytes / 1024;
-  return megabytes < 1000 ? `${megabytes.toFixed(1)} MB` : `${(megabytes / 1024).toFixed(1)} GB`;
+  const { name, size, digits } = unitFor(bytes);
+  return `${(bytes / size).toFixed(digits)} ${name}`;
+}
+
+/** Shows both in the unit of the total, as in "4.2 of 10.0 GB". */
+export function formatBytesOf(part: number, total: number): string {
+  const { size, digits } = unitFor(total);
+  return `${(part / size).toFixed(digits)} of ${formatBytes(total)}`;
 }
 
 /** Reads metadata embedded in the file. The file never leaves the browser. */

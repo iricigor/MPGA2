@@ -482,6 +482,16 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
+/* A line breaks between the parts, not within one. */
+.upload-part {
+  display: inline-block;
+}
+
+/* Only the number of failed photos is red. */
+.upload-panel.is-error .download-detail {
+  color: var(--muted);
+}
+
 .upload-panel.is-finished:not(.is-error) > .icon {
   color: var(--accent);
 }
@@ -526,7 +536,7 @@ progress {
     animation: upload-preparing 1.4s ease-in-out infinite;
   }
 
-  /* Large photos take a while, and the bar only moves when one is finished. */
+  /* The bar stands still while the server works on what it received. */
   .upload-panel.is-active .upload-bar::after {
     position: absolute;
     inset: 0;
@@ -1190,6 +1200,7 @@ progress {
   cursor: pointer;
 }
 
+/* The rows out of view cost nothing, also when there are a thousand of them. */
 .upload-list li {
   display: flex;
   flex-wrap: wrap;
@@ -1197,6 +1208,8 @@ progress {
   align-items: center;
   padding: 12px 16px;
   border-top: 1px solid var(--border);
+  content-visibility: auto;
+  contain-intrinsic-height: auto 63px;
 }
 
 .upload-details {
