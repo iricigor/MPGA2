@@ -750,7 +750,7 @@ Set `AZURE_*` as repository variables and the other variables per environment:
 | `CLERK_ISSUER` | Exact JWT issuer URL for that instance |
 | `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact trusted frontend origins; local example `http://localhost:3000`, never `*` |
 | `CLERK_ALLOW_NATIVE` | `true` to accept sign-ins from the mobile app; off when unset or `false`. Development only until the owner approves production |
-| `GALLERY_PHOTO_SEARCH` | `true` turns on the server part of [photo search](#photo-search); off when unset. Development only |
+| `GALLERY_PHOTO_SEARCH` | `true` turns on the server part of [photo search](#photo-search); off when unset. On in development and production |
 | `GALLERY_POLICY_APPROVED` | `true` for cloud activation, only after owner approval/publication of current persistent-gallery privacy and terms text; not required locally |
 
 In Clerk Dashboard -> PhotoGalleryApp -> select the matching instance -> API
@@ -1283,9 +1283,9 @@ rejections stay. A new `onnxruntime-web` needs new values in `runtimeFiles` in
 
 #### Photo search
 
-In development, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
-search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. An Admin turns this on for
-an album in its details.
+On in development and production, see [#179](https://github.com/iricigor/MPGA2/issues/179). The server describes each photo and each
+search text with 768 numbers, a fingerprint; photos whose fingerprint fits that of the text best are found. It is off in every
+album until an Admin turns it on in the album details.
 
 `GALLERY_PHOTO_SEARCH` is the only setting. Unless it is `true`, the API has no queue trigger, loads no model and
 its package has neither the model library nor the queue extension. Only deletion works without it, so that nothing is left
@@ -1347,16 +1347,19 @@ meant. A search without operators is one phrase, exactly as typed. The search of
   website and the Android app show the other results.
 - Searching writes nothing, and the API logs neither the words nor the fingerprints.
 
-**Setup of an environment.** An operator does this once, before turning the setting on. The person who
-uploads the model also needs the role Storage Blob Data Contributor on that account.
+**Setup of an environment.** An operator does this once, in this order; `<environment>` is `development` or `production`.
+The person who uploads the model needs the role Storage Blob Data Contributor on that account, only until the four files are
+there. In the first minutes after the role is given, the upload can still be refused; then run it again.
 
 ```sh
-az deployment group create --resource-group <group> --template-file infra/photo-search.bicep --parameters mode=development
+az deployment group create --resource-group <group> --template-file infra/photo-search.bicep --parameters mode=<environment>
 node scripts/photo-search-models.mjs --upload <gallebhost account>
-gh variable set GALLERY_PHOTO_SEARCH --env development --body true
+gh variable set GALLERY_PHOTO_SEARCH --env <environment> --body true
 ```
 
-Then run the Gallery API workflow and leave its reset field blank.
+Then deploy. For development, run the Gallery API workflow and leave its reset field blank. For production, run "Deploy to
+Azure Static Web Apps" on `main`; the Gallery API workflow deploys only development when it is run by hand. To turn photo
+search off, set the variable to `false` and deploy the same way.
 
 **Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (381 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
