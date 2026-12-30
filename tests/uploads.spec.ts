@@ -9,6 +9,11 @@ let server: ViteDevServer;
 let origin: string;
 /** Photos that a test really sends. They get no further than the test reads them, as over a slow connection. */
 const slowUploads: { request: IncomingMessage; response: ServerResponse }[] = [];
+/** Answers what a test lets through to the server, after about as much time as the real API needs. */
+const answer = (response: ServerResponse, json: unknown) => setTimeout(() => {
+  response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
+}, 100);
+const addressOf = (photoId: string) => ({ url: `https://test.blob.core.windows.net/${photoId}`, expiresOn: new Date(Date.now() + 300_000) });
 
 test.beforeAll(async () => {
   server = await createServer({
@@ -22,13 +27,21 @@ test.beforeAll(async () => {
     plugins: [{
       name: "slow-uploads",
       configureServer({ middlewares }) {
-        middlewares.use("/api/albums/one/photos", (request, response) => { slowUploads.push({ request, response }); });
+        middlewares.use("/api/albums/one/photos", (request, response) => {
+          if (request.method === "POST") slowUploads.push({ request, response });
+          else answer(response, addressOf(request.url!.split("/")[1]));
+        });
+        middlewares.use("/api/albums/one/duplicates", (request, response) => {
+          request.resume();
+          answer(response, { items: [{ digest: digestOf("Lake.jpg"), id: "photo-0", name: "Lake.jpg", inBin: false }] });
+        });
       },
     }],
   });
   await server.listen();
   origin = new URL(server.resolvedUrls!.local[0]).origin;
 });
+test.beforeEach(() => { slowUploads.length = 0; });
 test.afterAll(() => server.close());
 
 // The real gallery and API client, without a live authentication service.
@@ -90,7 +103,7 @@ async function signIn(page: Page) {
       service.photos.push({ id: `photo-${service.photos.length}`, name });
       return route.fulfill({ status: 201, json: service.photos.at(-1) });
     }
-    if (photoId) return route.fulfill({ json: { url: `https://test.blob.core.windows.net/${photoId}`, expiresOn: new Date(Date.now() + 300_000) } });
+    if (photoId) return route.fulfill({ json: addressOf(photoId) });
     return route.fulfill({ json: { items: resource === "photos" && id === "one" ? service.photos : [], cursor: null } });
   });
   await page.route("https://test.blob.core.windows.net/**", (route) =>
@@ -429,8 +442,9 @@ test("a large upload shows its speed and the time remaining, and says only now a
     }
   };
   await receive(1, 20);
+  // Meanwhile it is being tried whether four at a time are faster.
   await expect(lines(page)).toHaveText(["Uploading 20 of 40 photos · 20.0 of 40.0 MB", "0.17 MB/s · 10 photos/min · about 2 min remaining",
-    "3 uploading · 0 processing · 17 queued"]);
+    "4 uploading · 0 processing · 16 queued"]);
   await page.setViewportSize({ width: 360, height: 640 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 
@@ -475,6 +489,47 @@ test("with 1,000 photos in the queue, one photo changes only its own row", async
   await expect.poll(() => service.waiting.length).toBe(3);
   // The one that arrived, the next one to upload, and the next one to prepare.
   expect(await page.evaluate(() => [...(window as unknown as { changed: Set<string> }).changed])).toEqual(["1.jpg", "4.jpg", "16.jpg"]);
+});
+
+test("while five photos upload, passing hundreds of others quickly holds up nothing", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-06-01T12:00:00") });
+  const service = await signIn(page);
+  service.photos.push(...Array.from({ length: 340 }, (_, index) => ({ id: `photo-${index}`, name: `Photo ${index}` })));
+  service.holdUploads = true;
+  await page.goto(`${origin}/albums/one`);
+  await expect(page.getByAltText("Photo 0", { exact: true })).toBeVisible();
+  await page.clock.pauseAt(new Date("2026-06-01T12:10:00"));
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles(files(...Array.from({ length: 45 }, (_, index) => `New ${index}.jpg`)));
+  // Each photo takes four seconds, however many upload at once. So their number rises.
+  for (const atOnce of [3, 3, 3, 3, 3, 4, 4, 4, 4, 4]) {
+    await expect.poll(() => service.waiting.length).toBe(atOnce);
+    await page.clock.runFor(4000);
+    // The server has only the usual six connections to the browser, unlike the answers that a test fakes.
+    if (service.photos.length === 340 + 31) await page.route(/\/api\/albums\/one\/(photos\?|photos\/.*\/thumbnail|duplicates)/, (route) => route.continue());
+    service.waiting.splice(0).forEach((next) => next());
+  }
+  await expect.poll(() => slowUploads.length).toBe(5);
+  await page.clock.resume();
+
+  await page.evaluate(async () => {
+    for (let step = 1; step <= 60; step++) {
+      window.scrollTo({ top: step / 60 * document.documentElement.scrollHeight, behavior: "instant" });
+      await new Promise((resolve) => { requestAnimationFrame(resolve); });
+    }
+  });
+  await input.setInputFiles(copyOf("Lake.jpg", "Lake again.jpg"));
+  await expect(panel(page)).toContainText("1 duplicate");
+  const notLoaded = () => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".photo-button img")]
+    .filter((image) => image.getBoundingClientRect().bottom > 0 && !image.naturalWidth).length);
+  await expect.poll(notLoaded, { timeout: 15_000 }).toBe(0);
+  await expect(page.locator(".photo-missing")).toHaveCount(0);
+
+  const passed = page.getByAltText("Photo 170", { exact: true });
+  await expect(passed).toHaveJSProperty("naturalWidth", 0);
+  await passed.scrollIntoViewIfNeeded();
+  await expect(passed).toHaveJSProperty("naturalWidth", 16);
+  expect(slowUploads).toHaveLength(5);
 });
 
 /** Chooses two new photos and three duplicates: of a photo in the album, of one in its bin, and of a new one. */
