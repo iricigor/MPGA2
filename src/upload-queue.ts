@@ -1,5 +1,6 @@
 import { fileDigest, type Match } from "./duplicates.ts";
 import type { GalleryStore, KnownPhoto, UploadPosition } from "./store.ts";
+import { createUploadLimit, type UploadLimit, type UploadResult } from "./upload-limit.ts";
 
 /** Where a chosen file is on its way into its album. */
 export type UploadStage =
@@ -71,13 +72,14 @@ export interface UploadSelection {
 export interface UploadQueueOptions {
   /** Larger files fail without being read. */
   readonly sizeLimit?: number;
-  readonly simultaneous?: number;
+  /** How many photos may upload at once. All selections and retries share it. */
+  readonly limit?: UploadLimit;
   readonly digest?: (file: File) => Promise<string>;
   readonly find: GalleryStore["findPhotos"];
-  /** Stores one file, and rejects when that finally failed. It may tell how many bytes the current attempt has sent. */
-  readonly upload: (
-    item: UploadItem, file: File, onNote: (note: string) => void, onSent: (bytes: number) => void,
-  ) => Promise<unknown>;
+  /** Tries once to store a file. It may tell how many bytes it has sent. */
+  readonly upload: (item: UploadItem, file: File, onSent: (bytes: number) => void) => Promise<unknown>;
+  /** Whether an upload that failed for this reason is worth another attempt. */
+  readonly isTransient?: (reason: unknown) => boolean;
   /** Runs for every new stage, and also when a file stays in its stage but more of it was sent or its note is new. */
   readonly onChange: (item: UploadItem, previous: UploadStage) => void;
   /** Runs each time that the queue has nothing left to do for a selection. */
@@ -88,8 +90,11 @@ export interface UploadQueueOptions {
 const lookAhead = 12;
 /** Enough files for one duplicate check while others are ready for their upload. */
 const checkSize = 6;
+/** How often an upload is repeated before the photo counts as failed. */
+const mostRetries = 2;
 
 type Item = { -readonly [Key in keyof UploadItem]: UploadItem[Key] } & {
+  retries: number;
   readonly selection: {
     readonly albumId: string;
     readonly items: readonly Item[];
@@ -104,15 +109,18 @@ const isStored = ({ position: { batch, index } }: Item, photo: KnownPhoto) =>
 const isCopy = (one: Item, other: Item) =>
   one !== other && one.digest !== "" && one.digest === other.digest && one.albumId === other.albumId;
 
+const isTimeout = (reason: unknown) => reason instanceof DOMException && reason.name === "TimeoutError";
+
 /**
  * Uploads files in the order they were chosen. Each file is read shortly before its turn, so that even a large
  * selection starts right away. Duplicates are set aside, and the rest carries on.
  */
 export function createUploadQueue({
-  sizeLimit = Infinity, simultaneous = 3, digest = fileDigest, find, upload, onChange, onSettled,
+  sizeLimit = Infinity, limit = createUploadLimit(), digest = fileDigest, find, upload, isTransient = () => false, onChange, onSettled,
 }: UploadQueueOptions) {
   /** Every file that is not done yet. Files that are dropped leave it, and nothing more happens to them. */
   let line = new Set<Item>();
+  /** The files that take up one of the allowed uploads: they are on their way, or were until just before their next attempt. */
   const uploading = new Set<Item>();
   let reading = false;
   let comparing = false;
@@ -152,7 +160,7 @@ export function createUploadQueue({
       const ready = at("ready").length;
       if (next && !reading && unchecked.length + at("waiting").length + ready < lookAhead) void prepare(next);
       // Checking a few files together saves requests, as long as no upload has to wait for it.
-      if (unchecked.length && !comparing && (unchecked.length >= checkSize || ready < simultaneous || !next && !reading ||
+      if (unchecked.length && !comparing && (unchecked.length >= checkSize || ready < limit.allowed || !next && !reading ||
           unchecked.some(({ attempted }) => attempted))) {
         void check(unchecked.filter(({ albumId }) => albumId === unchecked[0].albumId));
       }
@@ -199,34 +207,49 @@ export function createUploadQueue({
 
   function startUploads(): void {
     for (const item of at("ready")) {
-      if (uploading.size >= simultaneous) return;
-      void send(item);
+      if (uploading.size >= limit.allowed) return;
+      if (!uploading.has(item)) void send(item);
     }
   }
 
   async function send(item: Item): Promise<void> {
     uploading.add(item);
-    set(item, "uploading", { attempted: true });
-    let problem: string | undefined;
+    set(item, "uploading", { attempted: true, note: item.note });
+    const ended = limit.start(item.size);
+    let result: UploadResult = "stored";
+    let problem = "";
+    let isWorthRetrying = false;
     try {
-      await upload(item, item.file!, (note) => {
-        if (line.has(item)) set(item, "uploading", { note });
-      }, (bytes) => progress(item, bytes));
+      await upload(item, item.file!, (bytes) => progress(item, bytes));
     } catch (error) {
       problem = error instanceof Error ? error.message : "Upload failed.";
+      isWorthRetrying = isTransient(error);
+      // A file that cannot be read, or that fails again and again, may be the reason itself.
+      result = isTimeout(error) ? "timeout" : isWorthRetrying && item.digest && !item.retries ? "unavailable" : "rejected";
     }
+    const again = line.has(item) && isWorthRetrying && item.retries < mostRetries;
+    if (again) {
+      item.retries++;
+      set(item, "ready", { note: `Retrying (${item.retries}/${mostRetries})` });
+    } else if (line.has(item)) {
+      finish(item, result === "stored" ? undefined : problem);
+    }
+    ended(result, [...line].reduce((largest, { size }) => Math.max(largest, size), 0));
+    // It takes up its place meanwhile. Otherwise a short outage would let all the other photos fail as well.
+    if (again) await new Promise((resolve) => setTimeout(resolve, 500 * item.retries));
     uploading.delete(item);
-    if (line.has(item)) {
-      const copies = at("waiting").filter((other) => isCopy(item, other));
-      if (problem === undefined) set(item, "uploaded");
-      else set(item, "failed", { note: problem });
-      for (const copy of copies) {
-        if (problem === undefined) set(copy, "duplicate", { match: { file: item.name } });
-        // Checked once more, because the server may have stored the photo and only its answer got lost.
-        else set(copy, "checking");
-      }
-    }
     advance();
+  }
+
+  function finish(item: Item, problem: string | undefined): void {
+    const copies = at("waiting").filter((other) => isCopy(item, other));
+    if (problem === undefined) set(item, "uploaded");
+    else set(item, "failed", { note: problem });
+    for (const copy of copies) {
+      if (problem === undefined) set(copy, "duplicate", { match: { file: item.name } });
+      // Checked once more, because the server may have stored the photo and only its answer got lost.
+      else set(copy, "checking");
+    }
   }
 
   return {
@@ -239,7 +262,7 @@ export function createUploadQueue({
       files.forEach((file, index) => {
         const tooLarge = file.size > sizeLimit;
         const item: Item = {
-          albumId, name: file.name, size: file.size, sent: 0, position: { batch, index }, digest: "", attempted: false, selection,
+          albumId, name: file.name, size: file.size, sent: 0, position: { batch, index }, digest: "", attempted: false, retries: 0, selection,
           ...(tooLarge ? { stage: "failed", note: `Photos must be at most ${sizeLimit / 1_000_000} MB.` }
             : { stage: "queued", note: "", file }),
         };
@@ -256,6 +279,7 @@ export function createUploadQueue({
     retry(item: UploadItem): void {
       const failed = item as Item;
       if (failed.stage !== "failed" || !failed.file) return;
+      failed.retries = 0;
       line = new Set([failed, ...line]);
       // The user already decided about a duplicate that was uploaded anyway.
       set(failed, failed.match ? "ready" : failed.digest ? "checking" : "queued");
