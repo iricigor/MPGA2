@@ -13,7 +13,8 @@ const slowUploads: { request: IncomingMessage; response: ServerResponse }[] = []
 test.beforeAll(async () => {
   server = await createServer({
     configFile: false,
-    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""' },
+    // Photos that are really sent stay here, even when the environment names another server.
+    define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": '""', "import.meta.env.VITE_GALLERY_API_ORIGIN": '""' },
     root: fileURLToPath(new URL("..", import.meta.url)),
     logLevel: "error",
     // Over a connection that was used before, the browser itself would send a photo again when that is lost.
