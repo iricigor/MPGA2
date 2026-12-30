@@ -288,7 +288,7 @@ for (const viewport of [{ width: 1840, height: 900 }, { width: 1280, height: 900
     const box = async (locator: Locator) => (await locator.boundingBox())!;
     await page.goto(`${origin}/search?q=lake`);
     await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
-    await expect(results(page)).toHaveCount(100);
+    await expectLastResult(page, "p199");
     expect((await box(guesses(page))).width).toBe((await box(page.locator(".search-results"))).width);
 
     await field(page).fill("zebra");
