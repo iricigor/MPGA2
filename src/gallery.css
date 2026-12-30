@@ -1056,7 +1056,8 @@ progress {
   max-width: calc(100% - 12px);
 }
 
-.photo-counts {
+.photo-counts,
+.photo-note {
   padding: 2px 8px;
   color: #ffffff;
   background: rgb(0 0 0 / 70%);

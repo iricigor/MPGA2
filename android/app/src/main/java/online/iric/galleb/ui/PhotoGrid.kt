@@ -50,6 +50,7 @@ import kotlin.math.roundToInt
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.Period
+import online.iric.galleb.gallery.MatchStrength
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
@@ -83,6 +84,7 @@ class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) 
  * @param album the one that a photo belongs to.
  * @param byYear whether the headings are years instead of months.
  * @param keyPrefix is needed when the page shows the same photo in another place too.
+ * @param match how well a photo matches, where that matters.
  */
 fun LazyGridScope.photos(
     lines: List<PhotoLine>,
@@ -93,6 +95,7 @@ fun LazyGridScope.photos(
     selection: Selection,
     byYear: Boolean = false,
     keyPrefix: String = "",
+    match: (Photo) -> MatchStrength? = { null },
     onOpen: (Photo) -> Unit,
 ) {
     items(
@@ -112,7 +115,9 @@ fun LazyGridScope.photos(
                 Arrangement.spacedBy(PHOTO_GAP),
             ) {
                 line.photos.forEach { photo ->
-                    PhotoCell(photo, album(photo).id, images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp))
+                    PhotoCell(
+                        photo, album(photo).id, match(photo), images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp),
+                    )
                 }
             }
         }
@@ -147,6 +152,7 @@ private fun PeriodHeading(period: Period<Photo>, album: (Photo) -> Album, select
 private fun PhotoCell(
     photo: Photo,
     albumId: String,
+    match: MatchStrength?,
     images: ImageLoader,
     attempt: Int,
     views: ViewSettings,
@@ -189,8 +195,9 @@ private fun PhotoCell(
             }
         }
         UploaderBadge(photo, views, images, interactions, Modifier.align(Alignment.BottomStart))
-        // A narrow photo shows the star above the totals.
+        // A narrow photo shows them below each other.
         FlowRow(Modifier.align(Alignment.TopEnd), Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+            if (match != null) MatchBadge(match)
             if (photo.isFavorite == true) FavoriteBadge()
             ResponseBadge(photo)
         }

@@ -31,6 +31,8 @@ export interface SearchState {
   goal: number;
   place?: Place;
   filtersOpen: boolean;
+  /** Whether the weak matches among the guesses are visible too. */
+  showsWeak: boolean;
   /** Keeps every photo in its place when more are found or the person returns. */
   ratios: Map<string, number>;
 }
@@ -333,7 +335,7 @@ export function createSearchView({
     onclick: () => { if (photos.length) onOpen(photos[0].id, true); },
   }, "Slideshow");
   const guesses = createGuesses({
-    store, wantedId: wantsGuess ? wantedId : "", load, prune, onOpen: onOpenGuess, onWanted: onWantedGuess,
+    store, state, wantedId: wantsGuess ? wantedId : "", load, prune, onOpen: onOpenGuess, onWanted: onWantedGuess,
     onChange: showWayToGuesses,
   });
   const toGuesses = el("button", {

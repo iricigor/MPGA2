@@ -237,7 +237,7 @@ export function startGallery(
   let searchPage: ReturnType<typeof createSearchView> | undefined;
   /** The map or the calendar. */
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
-  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
+  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, showsWeak: false, ratios: new Map() };
   const albumsState = { query: "" };
   const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };

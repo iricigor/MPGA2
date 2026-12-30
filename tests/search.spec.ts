@@ -53,6 +53,12 @@ async function signIn(page: Page, modern = true) {
     guessFails: false,
     guessGate: undefined as Promise<void> | undefined,
     waiting: 0,
+    /** How many of the guesses match strongly and how many possibly; the others are weak. Older services do not tell. */
+    matches: undefined as readonly [strong: number, possible: number] | undefined,
+  };
+  const matchOf = (index: number) => {
+    const [strong, possible] = service.matches!;
+    return index < strong ? "strong" : index < strong + possible ? "possible" : "weak";
   };
   const album = (id: "one" | "two") => ({ id, title: titles[id], description: "", location: "", date: "", role: "Reader",
     photoCount: photos.filter(({ albumId }) => albumId === id).length, coverPhotoId: id === "one" ? "p0" : null, etag: "v1",
@@ -90,7 +96,9 @@ async function signIn(page: Page, modern = true) {
     const from = Number(searchParams.get("cursor") ?? 0);
     await route.fulfill({ json: {
       ...(q.includes(" OR ") && { understood: q.replace(" OR ", " or ") }),
-      items: guessed.slice(from, from + 12).map((id) => photos.find((photo) => photo.id === id)),
+      items: guessed.slice(from, from + 12).map((id, index) =>
+        ({ ...photos.find((photo) => photo.id === id), ...(service.matches && { match: matchOf(from + index) }) })),
+      ...(service.matches && { nextMatch: from + 12 < guessed.length ? matchOf(from + 12) : null }),
       waiting: service.waiting,
       cursor: from + 12 < guessed.length ? String(from + 12) : null,
     } });
@@ -424,6 +432,103 @@ test("guesses for an earlier text never appear", async ({ page }) => {
   await page.waitForTimeout(300);
   await expect(guesses(page)).toBeHidden();
   await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(0);
+});
+
+const guessTiles = (page: Page) => guesses(page).locator("[data-photo-id]");
+const guessButtons = (page: Page) => guesses(page).locator(":scope > button");
+
+test("each guess says how well it matches, and weak matches wait behind the same button", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  service.matches = [2, 12];
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(guessTiles(page)).toHaveCount(12);
+  await expect(guessTiles(page).nth(1)).toHaveAccessibleName(/Strong match/);
+  await expect(guessTiles(page).nth(1).getByText("Strong match")).toBeVisible();
+  await expect(guessTiles(page).nth(2)).toHaveAccessibleName(/Possible match/);
+  await expect(results(page).first()).not.toHaveAccessibleName(/match/);
+  await expect(guesses(page).getByRole("status")).toHaveText("12 photos");
+  await expect(guessButtons(page)).toHaveText(["Show more"]);
+
+  // The second dozen has 2 possible matches; its 10 weak ones stay hidden.
+  await guessButtons(page).click();
+  await expect(guessTiles(page)).toHaveCount(14);
+  await expect(guesses(page).getByText("Weak match", { exact: true })).toHaveCount(0);
+  await expect(guesses(page).getByRole("status")).toHaveText("14 photos");
+  await expect(guessButtons(page)).toHaveText(["Show weak matches"]);
+  await expect(guessButtons(page)).toBeFocused();
+
+  // They are here already, so showing them asks for nothing.
+  const searches = service.guessSearches.length;
+  await page.keyboard.press("Enter");
+  await expect(guessTiles(page)).toHaveCount(24);
+  expect(service.guessSearches.length).toBe(searches);
+  expect(await idsOf(guesses(page))).toEqual(guessed.slice(0, 24));
+  await expect(guessTiles(page).nth(14)).toHaveAccessibleName(/Weak match/);
+  await expect(guesses(page).getByRole("status")).toHaveText("14 photos and 10 weak matches");
+  await expect(guessButtons(page)).toHaveText(["Show more weak matches"]);
+  await page.keyboard.press("Enter");
+  await expect(guessTiles(page)).toHaveCount(30);
+  await expect(guessButtons(page)).toBeHidden();
+  await expect(guesses(page).locator("p:focus")).toHaveText("14 photos and 16 weak matches");
+
+  // Another text hides them again.
+  await field(page).fill("hill");
+  await expect(guesses(page).getByRole("status")).toHaveText("12 photos");
+  await expect(guessTiles(page)).toHaveCount(12);
+});
+
+for (const search of ["?q=lake", "?q=lake&album=one", "?q=lake+OR+boat"]) {
+  test(`only weak matches are said to be weak and can be shown: ${search}`, async ({ page }) => {
+    const service = await signIn(page);
+    service.guesses = true;
+    service.matches = [0, 0];
+    await page.goto(`${origin}/search${search}`);
+    await expect(guesses(page).getByRole("status")).toContainText("Only weak matches found");
+    await expect(guessTiles(page)).toHaveCount(0);
+    await expect(guessButtons(page)).toHaveText(["Show weak matches"]);
+    await guessButtons(page).click();
+    await expect(guessTiles(page)).toHaveCount(12);
+    await expect(guesses(page).getByRole("status")).toContainText("12 weak matches");
+    await expect(guessButtons(page)).toHaveText(["Show more weak matches"]);
+  });
+}
+
+test("weak matches that are not here yet come with the first press", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  service.matches = [0, 12];
+  await page.goto(`${origin}/search?q=lake`);
+  await expect(guesses(page).getByRole("status")).toHaveText("12 photos, no strong matches");
+  await guessButtons(page).getByText("Show weak matches").click();
+  await expect(guessTiles(page)).toHaveCount(24);
+  await expect(guesses(page).getByRole("status")).toHaveText("12 photos and 12 weak matches");
+});
+
+test("the viewer leaves hidden weak matches out, and shown ones stay after a return and a reload", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  service.matches = [1, 1];
+  await page.goto(`${origin}/search?q=lake`);
+  await guessTiles(page).nth(1).click();
+  await expect(inViewer(page)).toContainText(`${guessed[1].slice(1)}.jpg`);
+  await expect(page.getByRole("button", { name: /^Photo \d+ of 2$/ })).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(guessTiles(page)).toHaveCount(2);
+
+  await guessButtons(page).click();
+  await expect(guessTiles(page)).toHaveCount(12);
+  await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
+  await expect(field(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(guessTiles(page)).toHaveCount(12);
+
+  await guessTiles(page).nth(5).click();
+  await expect(inViewer(page)).toContainText(`${guessed[5].slice(1)}.jpg`);
+  await page.reload();
+  await expect(inViewer(page)).toContainText(`${guessed[5].slice(1)}.jpg`);
+  await viewerButton(page, "Next photo").click();
+  await expect(inViewer(page)).toContainText(`${guessed[6].slice(1)}.jpg`);
 });
 
 test("the viewer keeps the order of the guesses and leads back to them", async ({ page }) => {

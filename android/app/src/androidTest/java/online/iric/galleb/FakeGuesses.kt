@@ -16,13 +16,25 @@ class FakeGuesses(private val order: List<Int>, private var isOn: Boolean = true
     @Volatile
     var refusal: Answer? = null
 
+    /** How many of the guesses match strongly and how many possibly; the others are weak. Older services do not tell. */
+    @Volatile
+    var matches: Pair<Int, Int>? = null
+
+    private fun matchOf(index: Int): String = matches!!.let { (strong, possible) ->
+        if (index < strong) "strong" else if (index < strong + possible) "possible" else "weak"
+    }
+
     /** Every text finds the same photos. */
     fun find(url: HttpUrl, photo: (Int) -> String): Answer {
         refusal?.let { return it }
         val start = url.queryParameter("cursor")?.toInt() ?: 0
         val end = start + STEP
-        val items = order.drop(start).take(STEP).joinToString { """{${photo(it)},"albumId":"split","albumTitle":"Summer in Split"}""" }
-        return Answer(200, """{"items":[$items],"waiting":$waiting,"cursor":${if (end < order.size) "\"$end\"" else null}}""")
+        val items = order.withIndex().drop(start).take(STEP).joinToString { (index, number) ->
+            val match = if (matches == null) "" else ""","match":"${matchOf(index)}""""
+            """{${photo(number)},"albumId":"split","albumTitle":"Summer in Split"$match}"""
+        }
+        val next = if (matches != null && end < order.size) ""","nextMatch":"${matchOf(end)}"""" else ""
+        return Answer(200, """{"items":[$items],"waiting":$waiting,"cursor":${if (end < order.size) "\"$end\"" else null}$next}""")
     }
 
     /** @param change changes what the gallery knows of the album, and tells the result. */

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
+import online.iric.galleb.gallery.MatchStrength
 import online.iric.galleb.gallery.PhotoGuesses
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.UNCLEAR_SEARCH
@@ -18,9 +19,11 @@ import online.iric.galleb.gallery.UNCLEAR_SEARCH
 private const val GUESS_PAUSE = 100L
 
 /**
- * @property text what the [photos] may show, or empty when there is nothing to guess.
+ * @property text what the photos may show, or empty when there is nothing to guess.
  * @property albumId the only album to look in, or empty for all of them.
- * @property photos the best guess first.
+ * @property found the best guess first, and the weak matches last.
+ * @property showsWeak whether the user asked for the weak matches too.
+ * @property nextMatch how well the first photo that is not [found] yet matches, if the gallery service tells it.
  * @property waiting how many photos cannot be found yet.
  * @property understood how the gallery service reads a text that combines searches, or null for a plain text.
  * @property isComplete whether there are no more guesses.
@@ -29,7 +32,9 @@ private const val GUESS_PAUSE = 100L
 data class GuessesState(
     val text: String = "",
     val albumId: String = "",
-    val photos: List<Favorite> = emptyList(),
+    val found: List<Favorite> = emptyList(),
+    val showsWeak: Boolean = false,
+    val nextMatch: MatchStrength? = null,
     val waiting: Int = 0,
     val understood: String? = null,
     val isRunning: Boolean = false,
@@ -37,12 +42,22 @@ data class GuessesState(
     val isCurrent: Boolean = true,
     val problem: Problem? = null,
 ) {
+    /** The ones to show. */
+    val photos: List<Favorite> = if (showsWeak) found else found.filter { it.match != MatchStrength.Weak }
+
+    /** Whether all other matches are [found]. The weak ones come after them. */
+    val hasOnlyWeakLeft: Boolean get() = nextMatch == MatchStrength.Weak || found.any { it.match == MatchStrength.Weak }
+
+    /** Whether [GuessesController.more] has anything to add to the [photos]. */
+    val hasMore: Boolean
+        get() = isCurrent && !isRunning && problem == null && found.isNotEmpty() && (!isComplete || photos.size < found.size)
+
     /** What to change in the text, when it cannot be searched for as it is. Asking again does not help then. */
     val hint: String? get() = (problem as? Problem.Failed)?.takeIf { it.code == UNCLEAR_SEARCH }?.message
 
     /** Whether there is anything to tell. */
     val isShown: Boolean
-        get() = text.isNotEmpty() && (isRunning || problem != null || photos.isNotEmpty() || waiting > 0)
+        get() = text.isNotEmpty() && (isRunning || problem != null || found.isNotEmpty() || waiting > 0)
 }
 
 /** Photos that may show what the user searches for. They come apart from the results of the [SearchController]. */
@@ -67,9 +82,16 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
         }
     }
 
+    /** Shows more photos, and the weak matches once there are no others. */
     fun more() {
-        if (!_state.value.isRunning) run(cursor)
+        val state = _state.value
+        if (state.isRunning) return
+        val isEnough = state.photos.size < state.found.size
+        if (state.hasOnlyWeakLeft) showWeak()
+        if (!isEnough) run(cursor)
     }
+
+    fun showWeak() = _state.update { it.copy(showsWeak = true) }
 
     /** Goes on after a problem, or starts over when nothing was found before it. */
     fun retry() {
@@ -80,8 +102,8 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
     fun refresh(): Job {
         val state = _state.value
         if (state.text.isEmpty()) return scope.launch { }
-        isOutdated = state.isCurrent && state.photos.isNotEmpty()
-        return run(null, goal = if (isOutdated) state.photos.size else 0)
+        isOutdated = state.isCurrent && state.found.isNotEmpty()
+        return run(null, goal = if (isOutdated) state.found.size else 0)
     }
 
     /** The user goes from the guesses to an album, where the photos may change. */
@@ -91,7 +113,7 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
 
     fun showFavorite(photoId: String, isFavorite: Boolean) = _state.update { state ->
         state.copy(
-            photos = state.photos.map { if (it.photo.id == photoId) it.copy(photo = it.photo.copy(isFavorite = isFavorite)) else it },
+            found = state.found.map { if (it.photo.id == photoId) it.copy(photo = it.photo.copy(isFavorite = isFavorite)) else it },
         )
     }
 
@@ -102,7 +124,7 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
         if (text.isEmpty()) {
             _state.value = GuessesState()
         } else {
-            _state.update { GuessesState(text, albumId, it.photos, isCurrent = false) }
+            _state.update { GuessesState(text, albumId, it.found, it.showsWeak, isCurrent = false) }
             run(null, pause = GUESS_PAUSE)
         }
     }
@@ -121,22 +143,27 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
                 val found = mutableListOf<Favorite>()
                 var waiting = 0
                 var understood: String? = null
+                var nextMatch: MatchStrength? = null
                 var next = from
                 inSteps(from) { place ->
                     val step = api.find(text, albumId, place)
                     found += step.photos
                     waiting = step.waiting
                     understood = step.understood
+                    nextMatch = step.nextMatch
                     next = step.cursor
                     next.takeIf { found.size < goal }
                 }
                 cursor = next
                 isOutdated = false
                 _state.update { state ->
-                    val before = if (from == null) emptyList() else state.photos
+                    val before = if (from == null) emptyList() else state.found
                     state.copy(
                         // The order can change between two steps, and then a photo may come twice.
-                        photos = (before + found).distinctBy { it.photo.id },
+                        found = (before + found).distinctBy { it.photo.id },
+                        // Another text or album starts without the weak matches.
+                        showsWeak = state.showsWeak && state.isCurrent,
+                        nextMatch = nextMatch,
                         waiting = waiting,
                         understood = understood,
                         isComplete = next == null,
@@ -148,7 +175,7 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
                 e.problem
             }
             _state.update { state ->
-                val known = if (state.isCurrent) state else state.copy(photos = emptyList(), isCurrent = true)
+                val known = if (state.isCurrent) state else state.copy(found = emptyList(), showsWeak = false, isCurrent = true)
                 known.copy(isRunning = false, problem = problem)
             }
         }.also { running = it }

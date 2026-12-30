@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GuessStep
+import online.iric.galleb.gallery.MatchStrength
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoGuesses
 import online.iric.galleb.gallery.PhotoSearchProgress
@@ -30,6 +31,9 @@ class GuessesControllerTest {
     /** The photos of every step, in the order of the answer. */
     private var steps = listOf(listOf("z", "b"), listOf("b", "a"), listOf("m"))
     private var waiting = 0
+
+    /** Photos without a match are of an older gallery service. */
+    private var matches = emptyMap<String, MatchStrength>()
     private val api = object : PhotoGuesses {
         override suspend fun find(text: String, albumId: String, cursor: String?): GuessStep {
             asked += text to cursor
@@ -37,8 +41,8 @@ class GuessesControllerTest {
             gate?.await()
             problem?.let { throw GalleryException(it) }
             val step = cursor?.toInt() ?: 0
-            val photos = steps[step].map { Favorite(Photo("$text-$it", "p.jpg"), "a", "Alps") }
-            return GuessStep(photos, waiting, "${step + 1}".takeIf { step < steps.lastIndex })
+            val photos = steps[step].map { Favorite(Photo("$text-$it", "p.jpg"), "a", "Alps", matches[it]) }
+            return GuessStep(photos, waiting, "${step + 1}".takeIf { step < steps.lastIndex }, null, matches[steps.getOrNull(step + 1)?.first()])
         }
 
         override suspend fun switch(albumId: String, isOn: Boolean): SwitchResult = error("Not used")
@@ -68,6 +72,69 @@ class GuessesControllerTest {
         assertEquals(listOf("sea-z", "sea-b", "sea-a", "sea-m"), guesses.found)
         assertTrue(guesses.state.value.isComplete)
         assertEquals(listOf(null, "1", "2"), asked.map { it.second })
+    }
+
+    @Test
+    fun `shows weak matches only on request, and hides them again for another text`() = runTest {
+        steps = listOf(listOf("a", "b"), listOf("c", "d"), listOf("e"))
+        matches = mapOf("a" to MatchStrength.Strong, "b" to MatchStrength.Possible, "c" to MatchStrength.Possible, "d" to MatchStrength.Weak, "e" to MatchStrength.Weak)
+        val guesses = GuessesController(this, api)
+        guesses.follow("sea")
+        advanceUntilIdle()
+        assertFalse(guesses.state.value.hasOnlyWeakLeft)
+        guesses.more()
+        advanceUntilIdle()
+        assertEquals(listOf("sea-a", "sea-b", "sea-c"), guesses.found)
+        assertTrue(guesses.state.value.hasOnlyWeakLeft)
+
+        guesses.more()
+        assertEquals(listOf("sea-a", "sea-b", "sea-c", "sea-d"), guesses.found)
+        advanceUntilIdle()
+        assertEquals(2, asked.size)
+        assertTrue(guesses.state.value.hasMore)
+        guesses.more()
+        advanceUntilIdle()
+        assertEquals(listOf("sea-a", "sea-b", "sea-c", "sea-d", "sea-e"), guesses.found)
+        assertFalse(guesses.state.value.hasMore)
+        guesses.refresh()
+        advanceUntilIdle()
+        assertEquals(5, guesses.found.size)
+
+        guesses.follow("lake")
+        assertEquals(5, guesses.found.size)
+        advanceUntilIdle()
+        guesses.more()
+        advanceUntilIdle()
+        assertEquals(listOf("lake-a", "lake-b", "lake-c"), guesses.found)
+    }
+
+    @Test
+    fun `offers the weak matches when there are no others`() = runTest {
+        steps = listOf(listOf("a"), listOf("b"))
+        matches = mapOf("a" to MatchStrength.Weak, "b" to MatchStrength.Weak)
+        val guesses = GuessesController(this, api)
+        guesses.follow("sea")
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guesses.found)
+        assertTrue(guesses.state.value.run { isShown && hasMore && hasOnlyWeakLeft })
+        guesses.more()
+        assertEquals(listOf("sea-a"), guesses.found)
+        guesses.more()
+        advanceUntilIdle()
+        assertEquals(listOf("sea-a", "sea-b"), guesses.found)
+        assertFalse(guesses.state.value.hasMore)
+    }
+
+    @Test
+    fun `asks for weak matches that are not here yet with the first press`() = runTest {
+        steps = listOf(listOf("a"), listOf("b"))
+        matches = mapOf("a" to MatchStrength.Possible, "b" to MatchStrength.Weak)
+        val guesses = GuessesController(this, api)
+        guesses.follow("sea")
+        advanceUntilIdle()
+        guesses.more()
+        advanceUntilIdle()
+        assertEquals(listOf("sea-a", "sea-b"), guesses.found)
     }
 
     @Test
