@@ -215,6 +215,8 @@ class DemoGallery(
 
     override suspend fun album(id: String): Album = find(id).toAlbum()
 
+    override suspend fun resolveAlbumAlias(alias: String): String = throw GalleryException(Problem.Failed(404, null))
+
     override suspend fun members(albumId: String): List<Member> = find(albumId).members
 
     override suspend fun addMember(albumId: String, input: MemberInput): Member {

@@ -16,16 +16,15 @@ import online.iric.galleb.gallery.knownName
 /** The gallery sends no email, so an admin passes on the message for someone who has not signed in yet. */
 @Composable
 fun InvitationButtons(album: Album, member: Member, enabled: Boolean) =
-    InvitationButtons(listOf(album.id to album.title), member.knownName, member.email, enabled)
+    InvitationButtons(listOf(album.title to GalleryLink(album.id, alias = album.alias)), member.knownName, member.email, enabled)
 
 /**
- * @param albums the IDs and titles of the albums that the message is about.
+ * @param links the titles and links of the albums that the message is about.
  * @param name null when only the [email] is known.
  */
 @Composable
-fun InvitationButtons(albums: List<Pair<String, String>>, name: String?, email: String, enabled: Boolean = true) {
+fun InvitationButtons(links: List<Pair<String, GalleryLink>>, name: String?, email: String, enabled: Boolean = true) {
     val context = LocalContext.current
-    val links = albums.map { (id, title) -> title to GalleryLink(id) }
     val isDemo = links.any { (_, link) -> link.isDemo }
     val greeting = if (name == null) stringResource(R.string.invitation_greeting) else stringResource(R.string.invitation_greeting_named, name)
     val single = links.singleOrNull()

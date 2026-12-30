@@ -11,7 +11,7 @@ import { noFilter, seesAccess } from "./access";
 import { accessView } from "./access-view";
 import type { AccessViewState } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
-import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
+import { addressOf, albumAliasAt, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
 import { createAlbumImprint } from "./album-imprint";
 import { albumDateLabel, createAlbumsView, loadingAlbums } from "./albums-view";
@@ -91,7 +91,8 @@ type GalleryView =
   | { name: "access" }
   | { name: "storage" };
 
-type View = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
+type ResolvedView = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
+type View = ResolvedView | { name: "alias"; alias: string; previous?: ResolvedView };
 
 function albumIdOf(view: View): string {
   if (view.name === "album") return view.id;
@@ -99,17 +100,18 @@ function albumIdOf(view: View): string {
 }
 
 /** Albums, their photos, the favorites, searches, the map and the calendar have addresses; everything else is at the start page. */
-function addressOfView(view: View): string {
+function viewAddress(view: View, aliasOf?: (id: string) => string | undefined): string {
   if (view.name === "search") return searchAddress(view.query);
   if (view.name === "favorites") return favoritesAddress;
   if (view.name === "map") return mapAddress(view);
   if (view.name === "calendar") return calendarAddress(view);
+  if (view.name === "alias") return `/a/${view.alias}`;
   const albumId = albumIdOf(view);
-  return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }) : "/";
+  return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }, aliasOf?.(albumId)) : "/";
 }
 
 /** The view at the current address. Its history entry knows more, such as which page of the album was open. */
-function viewHere(): View {
+function viewHere(addressOfView: (view: View) => string): View {
   const known = history.state as View | null;
   if (window.location.pathname === searchPath) {
     return {
@@ -123,7 +125,9 @@ function viewHere(): View {
   if (window.location.pathname === calendarPath) {
     return { name: "calendar", ...parseCalendar(window.location.search), photoId: known?.name === "calendar" ? known.photoId : undefined };
   }
-  if (known?.name && addressOfView(known) === window.location.pathname) return known;
+  const alias = albumAliasAt(window.location.pathname);
+  if (known?.name && (addressOfView(known) === window.location.pathname || viewAddress(known) === window.location.pathname)) return known;
+  if (alias) return { name: "alias", alias, previous: known && known.name !== "alias" ? known : undefined };
   if (window.location.pathname === favoritesAddress) return { name: "favorites" };
   const place = placeAt(window.location.pathname);
   return place ? { name: "album", id: place.albumId, photoId: place.photoId } : { name: "albums" };
@@ -173,6 +177,7 @@ export function startGallery(
     throw new Error("API health indicator is missing.");
   }
   const store: GalleryStore = galleryStore ?? createDemoStore(signedInUser);
+  const addressOfView = (view: View) => viewAddress(view, (id) => store.album(id)?.alias);
   const emptyAlbumCover = createEmptyAlbumCover();
   const photoUrls = new Set<string>();
   const edits = createEditDialogs({
@@ -304,7 +309,7 @@ export function startGallery(
     onclick: () => { if (view.name !== "settings") navigate({ name: "settings", returnTo: pageBehind() }); },
   }, icon("settings"), el("span", { className: "nav-label" }, "Settings"));
   /** Where the profile and the settings lead back to. */
-  const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view;
+  const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view.name === "alias" ? { name: "albums" } : view;
 
   let clearStatus = 0;
   /** Problems stay until something else happens; confirmations make way for the photos again. */
@@ -370,6 +375,14 @@ export function startGallery(
         ...(next.name === "albums" ? [loadingAlbums()] : []));
       announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
+        if (next.name === "alias" && store.resolveAlbumAlias) {
+          const id = await store.resolveAlbumAlias(next.alias);
+          if (!active || current !== navigation) return;
+          const previous = next.previous;
+          const resolved = previous && albumIdOf(previous) === id ? previous : { name: "album", id } as const;
+          history.replaceState(resolved, "", addressOfView(next));
+          view = next = resolved;
+        }
         // The settings and the version stay readable without a connection.
         if (next.name === "settings") {
           await store.load?.().catch((reason: unknown) => {
@@ -393,6 +406,12 @@ export function startGallery(
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
           showNoAccess();
+          return;
+        }
+        if (next.name === "alias" && isMissing(reason)) {
+          announce("");
+          render();
+          content.querySelector<HTMLElement>("h1")?.focus();
           return;
         }
         if (albumIdOf(next)) forgetInaccessible(albumIdOf(next), reason);
@@ -609,7 +628,7 @@ export function startGallery(
       showSearch(view);
     } else if (isOverview(view) && !albumIdOf(view)) {
       showOverview();
-    } else if (!album && albumIdOf(view)) {
+    } else if (!album && (albumIdOf(view) || view.name === "alias")) {
       setContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Album not found"),
@@ -1347,7 +1366,7 @@ export function startGallery(
   }
 
   async function copyAlbumLink(albumId: string): Promise<void> {
-    const { copied, message } = await copyLink({ albumId });
+    const { copied, message } = await copyLink({ albumId }, store.album(albumId)?.alias);
     if (active) announce(message, !copied);
   }
 
@@ -2367,8 +2386,8 @@ export function startGallery(
       const copy = el("button", {
         type: "button", className: "button",
         onclick: async () => {
-          const title = store.album(album.id)?.title ?? album.title;
-          const { copied, message } = await copyInvitation([{ id: album.id, title }], user);
+          const current = store.album(album.id) ?? album;
+          const { copied, message } = await copyInvitation([current], user);
           if (active && list.isConnected) announce(message, !copied);
         },
       }, "Copy message");
@@ -2458,7 +2477,7 @@ export function startGallery(
   function onPopState(): void {
     const pending = afterViewerClose;
     afterViewerClose = undefined;
-    const next = viewHere();
+    const next = viewHere(addressOfView);
     // The viewer opens over the photos or over the activity, unless a change has replaced that page.
     const behind = content.querySelector(".activity-list") ? "activity" : "album";
     const samePage = view.name === "album" ? next.name === behind && albumIdOf(next) === view.id
@@ -2562,8 +2581,8 @@ export function startGallery(
 
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
-  const opened = viewHere();
-  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || opened.name === "access" || isOverview(opened)) view = opened;
+  const opened = viewHere(addressOfView);
+  if (albumIdOf(opened) || opened.name === "alias" || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || opened.name === "access" || isOverview(opened)) view = opened;
   if (view.name === "album" && view.photoId && !history.state) {
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };

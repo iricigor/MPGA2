@@ -26,6 +26,7 @@ data class AlbumInvitation(
     val state: InvitationState = InvitationState.Waiting,
     val problem: Problem? = null,
     val previousRole: Role? = null,
+    val alias: String? = null,
 ) {
     val isOpen: Boolean get() = state == InvitationState.Waiting || state == InvitationState.Failed
 }

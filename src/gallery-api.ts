@@ -286,7 +286,7 @@ export function createApiStore(
         !(value.coverPhotoId === null || typeof value.coverPhotoId === "string")) invalid();
     const coverVersion = tally(value.coverVersion);
     return {
-      id, title, role: value.role, description: string(value.description), location: string(value.location),
+      id, alias: optional(value.alias), title, role: value.role, description: string(value.description), location: string(value.location),
       date: string(value.date), etag: string(value.etag), photoCount: Number(value.photoCount),
       coverPhotoId: value.coverPhotoId, photos: [], users: [],
       coverFraming: value.coverFraming === undefined ? undefined : framingFrom(value.coverFraming),
@@ -496,6 +496,11 @@ export function createApiStore(
       hasFeatured = object(result.featured);
       // An answer that was already on its way must not undo a later choice.
       if (changes === featuredChanges) featured = hasFeatured ? featuredFrom(result.featured) : null;
+    },
+    async resolveAlbumAlias(alias) {
+      const value = await request(`/a/${encodeURIComponent(alias)}`);
+      if (!object(value)) invalid();
+      return string(value.id);
     },
     async loadAlbum(id) {
       const album = albumFrom(await request(path(id)));

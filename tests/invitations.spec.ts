@@ -89,10 +89,10 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width, height: 700 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    const albumOf = (id: string, title: string, role: string) => ({ id, title, description: "", location: "", date: "", role,
+    const albumOf = (id: string, title: string, role: string, alias?: string) => ({ id, title, description: "", location: "", date: "", role, alias,
       photoCount: 0, coverPhotoId: null, etag: "v1" });
-    const albums = [albumOf("one", "Trip", "Admin"), albumOf("two", "Home", "Admin"), albumOf("five", "Office", "Admin"),
-      albumOf("three", "A garden with a very long name that needs more than one line", "Admin"), albumOf("four", "Only looking", "Reader")];
+    const albums = [albumOf("one", "Trip", "Admin", "k7m4"), albumOf("two", "Home", "Admin", "ab23"), albumOf("five", "Office", "Admin"),
+      albumOf("three", "A garden with a very long name that needs more than one line", "Admin", "z8x7w"), albumOf("four", "Only looking", "Reader")];
     const sent: { path: string; body: unknown }[] = [];
     let isBusy = true;
     const bob = (id: string, role: string) => ({ id: `bob-${id}`, name: "bob@example.com", email: "bob@example.com", role, isSelf: false,
@@ -193,9 +193,9 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await expect(dialog.getByRole("status")).toContainText("Send it to bob@example.com yourself.");
     const message = await page.evaluate(() => navigator.clipboard.readText());
     expect(message).toMatch(/^Hi,/);
-    expect(message).toContain("/albums/one");
-    expect(message).toContain("/albums/three");
-    expect(message).not.toContain("/albums/two");
+    expect(message).toContain("/a/k7m4");
+    expect(message).toContain("/a/z8x7w");
+    expect(message).not.toContain("/a/ab23");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Email")).toHaveValue("");

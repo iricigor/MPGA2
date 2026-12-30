@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,6 +56,7 @@ import online.iric.galleb.auth.demoAccount
 import online.iric.galleb.auth.Provider
 import online.iric.galleb.auth.SessionState
 import online.iric.galleb.gallery.AlbumDownloads
+import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.Problem
@@ -442,13 +446,38 @@ private fun Pages(
             }
         }
     }
-    LaunchedEffect(link) {
+    var linkProblem by remember(link) { mutableStateOf<Problem?>(null) }
+    var linkAttempt by remember(link) { mutableStateOf(0) }
+    LaunchedEffect(link, linkAttempt) {
         if (link == null) return@LaunchedEffect
         if (!drawer.isClosed) drawer.close()
-        navigation.navigate(AlbumRoute(link.albumId, link.photoId)) { popUpTo(AlbumsRoute) }
+        val albumId = try {
+            link.albumId ?: gallery.api.resolveAlbumAlias(checkNotNull(link.alias))
+        } catch (e: GalleryException) {
+            if (e.problem == Problem.NoAccess) gallery.albums.refresh() else linkProblem = e.problem
+            return@LaunchedEffect
+        }
+        navigation.navigate(AlbumRoute(albumId, link.photoId)) { popUpTo(AlbumsRoute) }
         // A user without access to any album leaves these pages. The link then opens once they were given access.
         gallery.albums.state.first { it.data != null }
         onLinkDone(link)
+    }
+    if (link != null) linkProblem?.let { problem ->
+        val close = { onLinkDone(link) }
+        AlertDialog(
+            onDismissRequest = close,
+            text = { Text(problem.text()) },
+            confirmButton = {
+                if (problem.isTemporary) {
+                    TextButton({ linkProblem = null; linkAttempt++ }) { Text(stringResource(R.string.retry)) }
+                } else {
+                    TextButton(close) { Text(stringResource(R.string.close)) }
+                }
+            },
+            dismissButton = if (problem.isTemporary) {
+                { TextButton(close) { Text(stringResource(R.string.close)) } }
+            } else null,
+        )
     }
 }
 

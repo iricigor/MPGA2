@@ -11,6 +11,8 @@ export interface Place {
 }
 
 const placePath = /^\/albums\/([\w-]{1,100})(?:\/photos\/([\w-]{1,100}))?\/?$/;
+const aliasPath = /^\/a\/([23456789abcdefghjkmnpqrstuvwxyz]{4,100})\/?$/;
+export const albumAliasAt = (path: string): string | undefined => aliasPath.exec(path)?.[1];
 
 /** The place at a path of this site, or nothing for every other text. */
 export function placeAt(path: string): Place | undefined {
@@ -18,8 +20,8 @@ export function placeAt(path: string): Place | undefined {
   return albumId ? { albumId, photoId } : undefined;
 }
 
-export const addressOf = ({ albumId, photoId }: Place): string =>
-  `/albums/${albumId}${photoId ? `/photos/${photoId}` : ""}`;
+export const addressOf = ({ albumId, photoId }: Place, alias?: string): string =>
+  !photoId && alias ? `/a/${alias}` : `/albums/${albumId}${photoId ? `/photos/${photoId}` : ""}`;
 
 /** The page with the signed-in person's favorites. It has no photo addresses; those belong to the albums. */
 export const favoritesAddress = "/favorites";
@@ -30,6 +32,8 @@ const knownAddress = (address: string): string | undefined => {
   if (path === searchPath) return searchAddress(parseSearch(search));
   if (path === mapPath) return mapAddress(parseMap(search));
   if (path === calendarPath) return calendarAddress(parseCalendar(search));
+  const alias = albumAliasAt(path);
+  if (alias) return `/a/${alias}`;
   const place = placeAt(path);
   return place && addressOf(place);
 };
@@ -42,9 +46,9 @@ export const demoIsTemporary = "This link leads to demo content, which is tempor
   "browser tab where it was added, and is gone once that tab is refreshed or the demo is closed.";
 
 /** Copies the full address of a place. The message says how that went. */
-export async function copyLink(place: Place): Promise<{ copied: boolean; message: string }> {
+export async function copyLink(place: Place, alias?: string): Promise<{ copied: boolean; message: string }> {
   try {
-    await navigator.clipboard.writeText(window.location.origin + addressOf(place));
+    await navigator.clipboard.writeText(window.location.origin + addressOf(place, alias));
   } catch {
     return { copied: false, message: "The link was not copied. Copy it from the address bar of the browser instead." };
   }
@@ -57,9 +61,9 @@ export async function copyLink(place: Place): Promise<{ copied: boolean; message
 }
 
 /** Copies a message for somebody who was added to albums, because the gallery sends none itself. */
-export async function copyInvitation(albums: readonly { id: string; title: string }[], person: { name: string; email: string }):
+export async function copyInvitation(albums: readonly { id: string; title: string; alias?: string }[], person: { name: string; email: string }):
 Promise<{ copied: boolean; message: string }> {
-  const links = albums.map(({ id, title }) => ({ title, link: window.location.origin + addressOf({ albumId: id }) }));
+  const links = albums.map(({ id, title, alias }) => ({ title, link: window.location.origin + addressOf({ albumId: id }, alias) }));
   const who = person.name || person.email;
   const isOne = links.length === 1;
   try {

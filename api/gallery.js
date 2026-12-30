@@ -1,5 +1,6 @@
 const { randomUUID, createHash } = require("node:crypto");
 const { describeUploaders, publicName } = require("./uploaders");
+const { albumAliases } = require("./album-aliases");
 
 const roles = ["Admin", "Contributor", "Reader"];
 const partitionKey = "gallery";
@@ -80,7 +81,7 @@ const activityDays = 90;
 function describeAlbum(album, member, photoSearch) {
   if (!member) return { id: album.id, title: album.title, role: null };
   return {
-    id: album.id, title: album.title, description: album.description,
+    id: album.id, alias: album.alias, title: album.title, description: album.description,
     location: album.location, date: album.date, photoCount: album.photoCount,
     coverPhotoId: album.coverPhotoId || null, role: member.role, etag: album.etag,
     // Tells clients that deleted photos can be restored, and for how long.
@@ -185,7 +186,7 @@ function nextCursor(scope, token) {
  * One environment-specific table/partition keeps permission checks and writes atomic.
  * `photoSearch` is the queue for photos to process, and undefined while that feature is off.
  */
-function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing, photoSearch,
+function createGalleryApi({ table, authenticate, media, globalAdminEmail, people = async () => new Map(), storagePricing, photoSearch, aliasRandom,
   describeText = (text) => require("./photo-search-model").describeText(text) }) {
   const albumDto = (album, member) => describeAlbum(album, member, photoSearch);
   const globalAdmin = globalAdminEmail?.trim().toLowerCase();
@@ -203,7 +204,22 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     return album?.kind === "album" ? album : undefined;
   }
 
-  const transact = (operations) => table.submitTransaction(operations);
+  const aliases = albumAliases(table, partitionKey, aliasRandom);
+
+  /** Existing albums get an alias the first time a member reads them. */
+  async function ensureAlias(album) {
+    for (let attempt = 0; album && !album.alias; attempt++) {
+      try {
+        await aliases.allocate(album.id, (alias) => [
+          ["update", { partitionKey, rowKey: album.rowKey, alias }, "Merge", { etag: album.etag }],
+        ]);
+      } catch (error) {
+        if (![404, 412].includes(error.statusCode) || attempt >= 7) throw error;
+      }
+      album = await liveAlbum(album.id);
+    }
+    return album;
+  }
 
   const guard = (album) => ["update", { ...album, revision: (album.revision || 0) + 1 }, "Replace", { etag: album.etag }];
 
@@ -358,12 +374,20 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   }
 
   async function route(request, identity) {
-    const { albumId, resource, recordId } = request.params;
+    const { albumId, resource, recordId, alias } = request.params;
     for (const id of [albumId, recordId].filter(Boolean)) {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new ApiError(400, "Invalid record ID.");
     }
     const method = request.method;
-    if (!albumId && resource === "storage") {
+    if (alias !== undefined) {
+      if (method === "GET") {
+        const id = await aliases.resolve(alias);
+        if (!id) throw new ApiError(404, "Album not found.");
+        const { album } = await access(id, identity);
+        if (album.alias !== alias) throw new ApiError(404, "Album not found.");
+        return { id };
+      }
+    } else if (!albumId && resource === "storage") {
       if (!isGlobalAdmin(identity)) throw new ApiError(403, "Only the global administrator can view storage usage.");
       if (method === "GET") {
         const currency = new URL(request.url).searchParams.get("currency") ?? "none";
@@ -400,7 +424,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         const seen = await lastSeen(table, identity);
         for (const album of result.items) {
           const member = await memberFor(album, identity);
-          items.push(withNews(albumDto(album, member), album, member, identity, seen));
+          const current = member ? await ensureAlias(album) : album;
+          if (current) items.push(withNews(albumDto(current, member), current, member, identity, seen));
         }
         return { items, cursor: result.cursor, canCreate: Boolean(await canCreate(identity)), canViewStorage: isGlobalAdmin(identity),
           // Tells clients that this service has favorites.
@@ -425,7 +450,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
           name: identity.name, email: identity.emails[0], role: "Admin",
           addedAt: album.createdAt, joinedAt: album.createdAt,
         };
-        await transact([guard(eligible.album), ["create", album], ["create", member]]);
+        await aliases.allocate(id, (alias) => [guard(eligible.album), ["create", { ...album, alias }], ["create", member]]);
         return albumDto(await get(album.rowKey), member);
       }
     } else if (!resource) {
@@ -434,8 +459,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         if (!album) throw new ApiError(404, "Album not found.");
         const member = await memberFor(album, identity);
         if (!member) return albumDto(album);
+        const current = await ensureAlias(album);
+        if (!current) throw new ApiError(404, "Album not found.");
         const { lastSeen, withNews } = activity();
-        return withNews(albumDto(album, member), album, member, identity, await lastSeen(table, identity));
+        return withNews(albumDto(current, member), current, member, identity, await lastSeen(table, identity));
       }
       if (method === "PATCH") {
         const { album, member } = await access(albumId, identity, ["Admin", "Contributor"]);

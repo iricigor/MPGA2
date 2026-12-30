@@ -42,7 +42,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
       // Gradle locks files in the Android build output, which crashes the watcher.
       watch: { ignored: ['**/android/**'] },
       proxy: local ? {
-        '^/api/(health|albums|favorites|featured|search|photo-search|overview)(/|\\?|$)': 'http://localhost:7071',
+        '^/api/(health|a|albums|favorites|featured|search|photo-search|overview)(/|\\?|$)': 'http://localhost:7071',
       } : undefined,
     },
   }
