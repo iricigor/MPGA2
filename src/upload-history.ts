@@ -103,6 +103,8 @@ export function createUploadHistory({ verb, listed, onReview, ...options }: Hist
     summary: () => summary.textContent ?? "",
     onShowFiles: listed ? () => {
       details.open = true;
+      // The panel and other notices stay at the top of the window, so a long list has to start below them.
+      footer.style.scrollMarginTop = `${panel.element.parentElement!.getBoundingClientRect().bottom + 12}px`;
       footer.scrollIntoView({ block: "nearest" });
       summary.focus();
     } : undefined,

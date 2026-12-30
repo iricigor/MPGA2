@@ -482,6 +482,11 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
+/* A line breaks between the parts, not within one. */
+.upload-part {
+  display: inline-block;
+}
+
 /* Only the number of failed photos is red. */
 .upload-panel.is-error .download-detail {
   color: var(--muted);

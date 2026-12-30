@@ -451,6 +451,13 @@ test("with 1,000 photos in the queue, one photo changes only its own row", async
   await expect(panel(page)).toContainText("Uploading 0 of 1,000 photos");
   await panel(page).getByRole("button", { name: "Show files" }).click();
   await expect(history(page).getByRole("listitem")).toHaveCount(1000);
+  // The panel stays in view above such a long list, and must not cover its beginning.
+  await expect(history(page).locator("summary")).toBeFocused();
+  await expect(panel(page)).toBeInViewport({ ratio: 1 });
+  expect(await history(page).locator("summary").evaluate((summary) => {
+    const { left, top } = summary.getBoundingClientRect();
+    return summary.contains(document.elementFromPoint(left + 10, top + 1));
+  })).toBe(true);
   await expect.poll(() => service.waiting.length).toBe(3);
   await history(page).evaluate((element) => {
     const changed = new Set<string>();

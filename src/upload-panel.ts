@@ -1,5 +1,4 @@
 import { el } from "./dom";
-import type { Child } from "./dom";
 import { icon } from "./icons";
 import { formatBytesOf } from "./photo-properties";
 import { createUploadProgress } from "./upload-progress";
@@ -19,6 +18,9 @@ interface PanelOptions {
   onReview: () => void;
 }
 
+/** Parts of a text, such as "3 uploading" and "563 queued". Empty ones are left out. */
+type Parts = readonly (string | HTMLElement)[];
+
 /** How long a success stays. A failure stays until it is dismissed. */
 const successDelay = 8000;
 
@@ -31,21 +33,24 @@ function timeLeft(minutes: number, unitDisplay: "short" | "long"): string {
     amount.toLocaleString("en", { style: "unit", unit, unitDisplay })).join(" ")} remaining`;
 }
 
-function describePace({ bytesPerSecond, photosPerMinute, minutesLeft }: UploadPace): string {
+function describePace({ bytesPerSecond, photosPerMinute, minutesLeft }: UploadPace): Parts {
   const megabytes = bytesPerSecond / 1024 ** 2;
   const rate = photosPerMinute < 1 ? photosPerMinute.toFixed(1) : Math.round(photosPerMinute).toLocaleString();
   return [
     `${megabytes.toFixed(megabytes < 1 ? 2 : 1)} MB/s`,
     `${rate} photo${rate === "1" ? "" : "s"}/min`,
     timeLeft(minutesLeft, "short"),
-  ].join(" · ");
+  ];
 }
 
 /** Leaves a text alone that is still right, so that it can be selected and read out in peace. */
-function write(element: HTMLElement, ...content: readonly Child[]): void {
-  const next = el("span", {}, ...content);
+function write(element: HTMLElement, parts: Parts): void {
+  const shown = parts.filter(Boolean);
+  const next = el("span", {}, ...shown.flatMap((part, index) => index < shown.length - 1
+    ? [el("span", { className: "upload-part" }, part, " ·"), " "]
+    : [el("span", { className: "upload-part" }, part)]));
   if (element.innerHTML !== next.innerHTML) element.replaceChildren(...next.childNodes);
-  element.hidden = !element.textContent;
+  element.hidden = !shown.length;
 }
 
 /** Shows how far the current files are, on every page of the gallery. */
@@ -110,14 +115,12 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
     }
   }
 
-  function show(
-    next: "preparing" | "active" | "finished", heading: string, paceText: string, details: readonly Child[], unreviewed: boolean,
-  ): void {
+  function show(next: "preparing" | "active" | "finished", heading: Parts, speed: Parts, details: Parts, unreviewed: boolean): void {
     phase = next;
     for (const name of ["preparing", "active", "finished"]) element.classList.toggle(`is-${name}`, name === next);
     write(title, heading);
-    write(pace, paceText);
-    write(detail, ...details.filter(Boolean).flatMap((part, index) => index ? [" · ", part] : [part]));
+    write(pace, speed);
+    write(detail, details);
     const focused = buttons.find((button) => button === document.activeElement);
     review.hidden = !unreviewed;
     dismiss.hidden = next !== "finished" || unreviewed;
@@ -143,10 +146,10 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
     failed.style.width = share(bytes.failed, problems);
     bar.hidden = !total;
 
-    const paceText = !now.isLarge || !active ? "" : now.pace ? describePace(now.pace) : "Estimating the time remaining…";
+    const speed = !now.isLarge || !active ? [] : now.pace ? describePace(now.pace) : ["Estimating the time remaining…"];
     if (now.isPreparing) {
       describeBar("Checking for duplicates");
-      show("preparing", `Preparing ${photos(active)}…`, paceText,
+      show("preparing", [`Preparing ${photos(active)}…`], speed,
         ["Checking for duplicates", duplicates ? `${duplicates.toLocaleString()} found` : ""], unreviewed);
       if (previous !== "preparing") announce(`Preparing ${photos(active)}.`);
       return;
@@ -158,7 +161,7 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
     describeBar([`${finished.toLocaleString()} of ${photos(total)}`, failedText, asideText].filter(Boolean).join(", "), finished, total);
     if (!active) {
       const heading = `${problems ? `${(finished - problems).toLocaleString()} of ` : ""}${photos(total)} ${did}`;
-      show("finished", total ? heading : "No new photos", "", details, unreviewed);
+      show("finished", [total ? heading : "No new photos"], [], details, unreviewed);
       if (previous !== "finished") announce(`Photo uploads: ${summary()}`);
       if (!problems && !unreviewed && !timer) hideLater();
       return;
@@ -167,14 +170,14 @@ export function createUploadPanel({ verb, announce, summary, onShowFiles, hasRev
     const size = formatBytesOf(bytes.sent, bytes.total);
     if (now.isLarge) {
       const queued = active - now.uploading - now.processing;
-      show("active", `${heading} · ${size}`, paceText, [
+      show("active", [heading, size], speed, [
         `${now.uploading} ${verb.toLowerCase()}`,
         verb === "Uploading" ? `${now.processing} processing` : "",
         queued ? `${queued.toLocaleString()} queued` : "",
         ...details,
       ], unreviewed);
     } else {
-      show("active", `${heading} · ${size}${now.processing === active ? " · processing…" : ""}`, "", details, unreviewed);
+      show("active", [heading, size, now.processing === active ? "processing…" : ""], [], details, unreviewed);
     }
     const quarters = Math.floor(4 * finished / total);
     // The rest is only shown: a message for every file would be too much to listen to.
