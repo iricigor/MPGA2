@@ -17,7 +17,7 @@ process.env.GALLERY_ENVIRONMENT = "local";
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { packFingerprint, scoreAt } = require("./photo-search");
 const { describePhoto, describeText, model } = require("./photo-search-model");
-const { fingerprintsOf, rankPhotos, readSearch } = require("./photo-search-query");
+const { fingerprintsOf, rankPhotos, rate, readSearch, weakLast } = require("./photo-search-query");
 
 const shown = 12;
 const folder = process.argv[2];
@@ -47,8 +47,10 @@ async function describeOnce(text) {
 }
 
 async function search(q) {
-  const sides = await fingerprintsOf(readSearch(q).sides, describeOnce);
-  return rankPhotos(photos.map((photo) => ({ ...photo, scores: sides.map((side) => scoreAt(photo.data, 0, side)) })), shown);
+  const { fingerprints, sides } = await fingerprintsOf(readSearch(q).sides, describeOnce);
+  return weakLast(rankPhotos(photos.map((photo) => ({
+    ...photo, ...rate(fingerprints.map((fingerprint) => scoreAt(photo.data, 0, fingerprint)), sides),
+  })), shown));
 }
 
 const count = (test) => photos.filter((photo) => test(photo.labels)).length;
@@ -57,9 +59,14 @@ const pairs = labels.flatMap((a, index) => labels.slice(index + 1).map((b) => [a
 
 /** Counts right and unwanted photos among the first results of several searches. */
 async function measure(cases) {
-  const total = { searches: cases.length, right: 0, unwanted: 0, places: 0, missing: 0 };
+  const total = { searches: cases.length, right: 0, unwanted: 0, places: 0, missing: 0, matches: { right: {}, wrong: {} } };
   for (const { q, right, unwanted = () => false, sides = [], places = shown } of cases) {
-    const first = (await search(q)).slice(0, places);
+    const ranking = await search(q);
+    for (const { labels, match } of ranking) {
+      const matches = total.matches[right(labels) ? "right" : "wrong"];
+      matches[match] = (matches[match] ?? 0) + 1;
+    }
+    const first = ranking.slice(0, places);
     total.places += first.length;
     total.right += first.filter((photo) => right(photo.labels)).length;
     total.unwanted += first.filter((photo) => unwanted(photo.labels)).length;
@@ -96,6 +103,8 @@ for (const [q, places] of Object.entries(queries)) {
   found += ranking.slice(0, shown).filter(({ place }) => places.includes(place)).length;
 }
 
+const plain = await measure(labels.map((a) => ({ q: words[a], right: (has) => has.has(a) })));
+
 const plural = Object.keys(queries).length;
 console.log(`Model ${model.name}, ${photos.length} photos, first ${shown} results`);
 console.log(`Plain searches: ${sameOrder} of ${plural} in the order of the model, ${found} of ${expected} expected photos found`);
@@ -103,4 +112,11 @@ console.log(`A without B, ${without.searches} searches: right ${percent(without.
 console.log(`A and B, ${both.searches} searches: right ${percent(both.right, both.places)}`);
 console.log(`A or B, ${either.searches} searches: right ${percent(either.right, either.places)}, sides missing ${either.missing}`);
 console.log(`A or B or C, ${three.searches} searches: right ${percent(three.right, three.places)}, sides missing ${three.missing}`);
+for (const [name, { matches }] of Object.entries({ "one thing": plain, "A without B": without, "A and B": both, "A or B": either })) {
+  for (const [kind, counts] of Object.entries(matches)) {
+    const all = Object.values(counts).reduce((sum, value) => sum + value, 0);
+    console.log(`Matches for ${name}, ${kind} photos: ${["strong", "possible", "weak"].map((match) =>
+      `${match} ${percent(counts[match] ?? 0, all)}`).join(", ")}`);
+  }
+}
 console.log(`Reading one word or phrase took ${(textTime / (texts - 1)).toFixed(0)} ms on average`);

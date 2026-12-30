@@ -165,7 +165,11 @@ not edit your account or change any role.
   comments are not searched, and albums of other people are never mentioned.
   Where the server has [photo search](#photo-search), **Photos that may match** below the
   results shows photos by what is in them, for albums that have it turned on. These are
-  guesses, the best first, 12 at a time with **Show more**. They appear for text without filters,
+  guesses, the best first, 12 at a time with **Show more**. Each photo says whether it is a
+  **strong**, **possible** or **weak match**. Weak ones come last and stay hidden until
+  **Show weak matches**, which takes the place of **Show more** once there are no others. Some
+  photos that do show it are only weak matches, so the page says when there are no strong ones or
+  only weak ones. They appear for text without filters,
   or with just the **Album** filter, and then come only from that album. With any other filter a
   short note says why there are none. The page says how many photos are still being processed. Words can be combined with
   `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
@@ -858,7 +862,7 @@ The standalone API exposes:
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
-| `/api/photo-search` | GET photos of your own albums, or of one with `album`, by what is in them, the best first; only with [photo search](#photo-search) |
+| `/api/photo-search` | GET photos of your own albums, or of one with `album`, by what is in them, the best first, each with how well it matches; only with [photo search](#photo-search) |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
@@ -1355,10 +1359,24 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
   `fingerprintVersion` stands for the model, the picture given to it and this format. A change of any of them needs a new
   version, and every photo then has to be processed again.
 
-**Searching.** GET `/api/photo-search?q=` returns `{items,waiting,cursor}`: 12 photos with `albumId` and `albumTitle`, the
-best first, how many photos are still being processed, and where the next 12 start, or `null` at the end. Every photo has
-some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
-the setting the address gives 404. The code is in `api/photo-content-search.js`.
+**Searching.** GET `/api/photo-search?q=` returns `{items,waiting,cursor,nextMatch}`: 12 photos with `albumId`,
+`albumTitle` and `match`, the best first, how many photos are still being processed, where the next 12 start, or `null` at
+the end, and the `match` of the first of those. Every photo has some likeness to every text, so the list ends only after all
+photos. The answer has no scores and no fingerprints. Without the setting the address gives 404. The code is in
+`api/photo-content-search.js`.
+
+**How well a photo matches.** `match` is `strong`, `possible` or `weak`. Weak photos come after all others, also for
+clients that do not know `match`. Clients show the match in words, and hide weak photos until the person asks for them.
+They must accept answers without `match` and `nextMatch`, and then show everything without a match.
+
+- The limits are at the top of `api/photo-search-query.js`. A photo is strong from a likeness of 0.09 and weak below 0.065.
+  With `NOT`, one that is 0.09 or more like an unwanted text is weak, and from 0.08 it is not strong. With `OR` the side
+  that fits best counts.
+- The limits belong to the model. When `fingerprintVersion` changes, measure them again with
+  `scripts/photo-search-quality.mjs`, which also prints how many right and wrong photos get each match.
+- They are rules of thumb, not certainty. In albums of 11 public photos of which 3 were right, 10% of the right photos were
+  weak and 0.8% of the wrong ones strong. In a private collection of 200 varied photos, 20% of the right ones were weak.
+  [#279](https://github.com/iricigor/MPGA2/issues/279) has all results, and why there is no percentage.
 
 With `&album={albumId}` only that album takes part, exactly as if the person had no other albums. A cursor continues only
 the same text in the same album. An album that is unknown, closed to the person or without photo search gives the same
@@ -1373,10 +1391,10 @@ meant. A search without operators is one phrase, exactly as typed. The search of
 - A search that cannot be understood, has more than 8 words or phrases, or says only what not to show, gives 400 with
   `code: "unclear_search"` and an `error` to show as it is. Trying again does not help. It is found before any photo is read.
 - `AND` compares photos with one text, "a and b". For `NOT`, half of the fingerprint of the unwanted text is taken off. This
-  moves photos down and hides none.
+  moves photos down, and those that look much like the unwanted text become weak matches.
 - For `OR`, the scores of each side are measured against the average and spread of that side, and the best one counts. The two
-  best photos of each side are always among the first 12, or fewer with many sides. Only photos that the person can open
-  count. No rule depends on the scores of a certain model.
+  best photos of each side are among the first 12, or fewer with many sides, unless they are weak matches. Only photos that
+  the person can open count. This order does not depend on the scores of a certain model; only `match` does.
 
 - **Access:** only albums that the person can open and whose row has `photoSearch: true` take part, also in the number of
   photos still being processed. Albums and memberships are read again before the answer, and each photo in it too, so a lost
@@ -1663,7 +1681,8 @@ Storage permission comes only from
 `canViewStorage: true` on the album list, never an album role.
 **Search** and the album details show [photo search](#photo-search) only when the album list says that
 the server has it: albums then have `photoSearch`. The app keeps the order of the guesses, also in the
-viewer, and has no model of its own.
+viewer, shows how well each matches like the website, and has no model of its own. Versions up to 0.1.43 show all
+guesses without a match.
 **Continue as demo admin** opens the account-free demo on the start page, on the
 loading page when Clerk keeps it waiting, and on the page for accounts without
 access, after signing out. `DemoGallery` replaces the API behind the same gallery

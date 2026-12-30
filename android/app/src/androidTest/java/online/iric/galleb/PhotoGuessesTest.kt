@@ -94,6 +94,42 @@ class PhotoGuessesTest {
     }
 
     @Test
+    fun weakMatchesWaitBehindTheButton() {
+        connect(FakeGuesses(order).apply { matches = 1 to 2 })
+        search("boat")
+        scrollTo(hasText("3 photos"))
+        scrollTo(hasContentDescription("IMG_7.jpg") and hasText("Strong match"))
+        scrollTo(hasContentDescription("IMG_2.jpg") and hasText("Possible match"))
+        assertTrue(compose.onAllNodes(hasText("Show more")).fetchSemanticsNodes().isEmpty())
+        scrollTo(hasText("Show weak matches"))
+        assertTrue(compose.onAllNodes(hasText("Weak match")).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Show weak matches").performClick()
+        scrollTo(hasText("3 photos and 9 weak matches"))
+        scrollTo(hasContentDescription("IMG_30.jpg") and hasText("Weak match"))
+        scrollTo(hasText("Show more weak matches"))
+        compose.onNodeWithText("Show more weak matches").performClick()
+        scrollTo(hasText("3 photos and 11 weak matches"))
+
+        // The viewer goes through all of them, and they stay after it.
+        scrollTo(hasContentDescription("IMG_30.jpg"))
+        compose.onNodeWithContentDescription("IMG_30.jpg").performClick()
+        waitForPhoto(4, 14)
+        goBack()
+        scrollTo(hasText("3 photos and 11 weak matches"))
+    }
+
+    @Test
+    fun onlyWeakMatchesAreSaidToBeWeak() {
+        connect(FakeGuesses(order).apply { matches = 0 to 0 })
+        search("IMG_2")
+        waitFor(hasText(SHOW))
+        scrollTo(hasText("Only weak matches found"))
+        scrollTo(hasText("Show weak matches"))
+        compose.onNodeWithText("Show weak matches").performClick()
+        scrollTo(hasText("12 weak matches"))
+    }
+
+    @Test
     fun tellsAboutProblemsAndMissingPhotos() {
         val guesses = FakeGuesses(listOf(7)).apply {
             waiting = 2

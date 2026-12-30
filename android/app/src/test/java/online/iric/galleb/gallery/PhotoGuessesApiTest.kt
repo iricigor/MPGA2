@@ -53,6 +53,21 @@ class PhotoGuessesApiTest {
     }
 
     @Test
+    fun `reads how well photos match, also from older and newer gallery services`() = runBlocking {
+        fun photo(id: String, match: String = "") = """{"id":"$id","name":"$id.jpg","albumId":"a","albumTitle":"Alps"$match}"""
+        val photos = listOf(
+            photo("s", ""","match":"strong""""), photo("p", ""","match":"possible""""), photo("w", ""","match":"weak""""),
+            photo("new", ""","match":"perfect""""), photo("old"),
+        )
+        reply("""{"items":[${photos.joinToString()}],"waiting":0,"cursor":"next","nextMatch":"weak"}""")
+        reply("""{"items":[],"waiting":0,"cursor":null,"nextMatch":null}""")
+        val step = api.guesses.find("boat")
+        assertEquals(listOf(MatchStrength.Strong, MatchStrength.Possible, MatchStrength.Weak, null, null), step.photos.map { it.match })
+        assertEquals(MatchStrength.Weak, step.nextMatch)
+        assertNull(api.guesses.find("boat", cursor = "next").nextMatch)
+    }
+
+    @Test
     fun `asks for guesses from one album`() = runBlocking {
         repeat(2) { reply("""{"items":[],"waiting":0,"cursor":null}""") }
         api.guesses.find("boat", "a")

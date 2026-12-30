@@ -109,8 +109,12 @@ fun SearchScreen(
     LaunchedEffect(state.isRunning, index < 0) { if (!state.isRunning && index < 0) viewedId = null }
     val guessPlaces = remember(guesses.photos, albums.data) { placesOf(guesses.photos, albums.data) }
     val guessPhotos = remember(guesses.photos) { guesses.photos.map { it.photo } }
+    val matches = remember(guesses.photos) { guesses.photos.associate { it.photo.id to it.match } }
     val guessIndex = guessPhotos.indexOfFirst { it.id == viewedGuessId }
-    val isGuessGone = guesses.text.isNotEmpty() && !guesses.isRunning && guessIndex < 0
+    // Android may have removed the app from memory while a weak match was open.
+    val isGuessHidden = guessIndex < 0 && guesses.found.any { it.photo.id == viewedGuessId }
+    LaunchedEffect(isGuessHidden) { if (isGuessHidden) gallery.guesses.showWeak() }
+    val isGuessGone = guesses.text.isNotEmpty() && !guesses.isRunning && guessIndex < 0 && !isGuessHidden
     LaunchedEffect(isGuessGone) { if (isGuessGone) viewedGuessId = null }
     val openAlbum = { id: String, photoId: String? ->
         search.expectChanges()
@@ -219,7 +223,7 @@ fun SearchScreen(
             FilterLabels(query, names, search)
             val total = own.filter { query.albumId.isEmpty() || it.album.id == query.albumId }.sumOf { it.details.photoCount }
             SearchProgress(state, total)
-            if (photos.isNotEmpty() && !isFiltered && guesses.isCurrent && guesses.photos.isNotEmpty()) {
+            if (photos.isNotEmpty() && !isFiltered && guesses.isCurrent && guesses.found.isNotEmpty()) {
                 LinkButton(stringResource(R.string.guesses_show), onClick = {
                     scope.launch {
                         place.grid.scrollToItem(place.end + 1)
@@ -267,6 +271,7 @@ fun SearchScreen(
                 photos(
                     guessLines, { guessPlaces.getValue(it.id) }, gallery.images, albums.attempt, views, Selection(null, null),
                     keyPrefix = "guess:",
+                    match = { matches[it.id] },
                     onOpen = { if (guesses.isCurrent) viewedGuessId = it.id },
                 )
             }

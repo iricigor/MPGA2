@@ -671,7 +671,7 @@
     <string name="search_quoted">“%1$s”</string>
     <string name="search_more">Show more results</string>
     <string name="guesses">Photos that may match</string>
-    <string name="guesses_note">These are guesses from what is in the photos, so some will be wrong.</string>
+    <string name="guesses_note">These are guesses from what is in the photos. Some will be wrong, and a weak match can still be right.</string>
     <string name="guesses_filtered">This works only without filters, or with just the Album filter.</string>
     <string name="guesses_understood">Looking for: %1$s</string>
     <string name="guesses_show">See photos that may match</string>
@@ -682,6 +682,18 @@
         <item quantity="other">%1$d photos are still being processed and cannot be found here yet.</item>
     </plurals>
     <string name="guesses_more">Show more</string>
+    <string name="guesses_weak">Show weak matches</string>
+    <string name="guesses_more_weak">Show more weak matches</string>
+    <string name="guesses_only_weak">Only weak matches found</string>
+    <string name="guesses_none_strong">%1$s, no strong matches</string>
+    <string name="guesses_and_weak">%1$s and %2$s</string>
+    <plurals name="weak_matches">
+        <item quantity="one">%1$d weak match</item>
+        <item quantity="other">%1$d weak matches</item>
+    </plurals>
+    <string name="match_strong">Strong match</string>
+    <string name="match_possible">Possible match</string>
+    <string name="match_weak">Weak match</string>
     <string name="search_more_albums">Show all %1$d albums</string>
     <string name="search_clear">Clear the search</string>
     <string name="search_clear_filters">Clear filters</string>
