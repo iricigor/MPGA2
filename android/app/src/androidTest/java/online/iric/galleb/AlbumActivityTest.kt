@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import online.iric.galleb.auth.AuthStatus
@@ -103,6 +104,36 @@ class AlbumActivityTest {
         val several = compose.onNodeWithText("Add to several albums…").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertEquals(one.top, several.top)
         assertTrue("$one, $several", one.right < several.left)
+    }
+
+    @Test
+    fun copiesOneInvitationForSeveralAlbums() {
+        openDemo()
+        openAlbum()
+        compose.onNodeWithText("People").performClick()
+        waitFor("Add to several albums…")
+        compose.onNodeWithText("Add to several albums…").performScrollTo().performClick()
+        compose.onNode(hasText("Email") and hasAnyAncestor(isDialog())).performTextInput("bob@example.com")
+        compose.onNode(hasText("Autumn in Šarac") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        compose.onNodeWithText("Continue").performClick()
+        waitFor("Give access to 2 albums?")
+        compose.waitUntilAtLeastOneExists(hasText("New in this album"), TIMEOUT)
+        compose.onNode(hasText("Give access") and hasAnyAncestor(isDialog())).performClick()
+        waitFor("Access given")
+        compose.onNode(hasContentDescription("Copy message for bob@example.com") and hasAnyAncestor(isDialog()))
+            .performScrollTo().performClick()
+        compose.runOnUiThread {
+            val copied = app.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
+            val lines = copied.lines()
+            assertEquals(
+                listOf("Hi,", "", "I shared these albums with you on Galleb. Open any link below and sign in with bob@example.com.", ""),
+                lines.take(4),
+            )
+            val albumLinks = lines.drop(4).sorted()
+            assertEquals(2, albumLinks.size)
+            assertTrue(copied, albumLinks[0].matches(Regex("- Autumn in Šarac: https://\\S+")))
+            assertTrue(copied, albumLinks[1].matches(Regex("- Sample weekend: https://\\S+")))
+        }
     }
 
     private fun openDemo() {
