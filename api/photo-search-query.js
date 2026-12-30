@@ -5,6 +5,14 @@ const mostPhrases = 8;
 const unwantedShare = 0.5;
 /** How many of its best photos each side of OR has among the first results, if there is room. */
 const ownPlaces = 2;
+/**
+ * How alike a photo and a text must be. They were measured in #279 and belong to the model: measure them again when
+ * `fingerprintVersion` changes.
+ */
+const strongFrom = 0.09;
+const possibleFrom = 0.065;
+/** A photo this much like an unwanted thing is never a strong match. */
+const unwantedFrom = 0.08;
 
 const unclear = (message) => new ApiError(400, message, "q", "unclear_search");
 const missingWord = () => unclear("Something is missing. Put a word on both sides of AND and OR, and after NOT or !");
@@ -101,26 +109,44 @@ function readSearch(q) {
   return { sides, understood: describe(tree) };
 }
 
-/** The fingerprint to compare photos with, for each side. */
+/** The fingerprints to compare photos with. Each side has the places of its own ones among them. */
 async function fingerprintsOf(sides, describeText) {
-  const known = new Map();
+  const places = new Map();
+  const fingerprints = [];
   // One after the other, because the server has one processor core.
-  const fingerprint = async (text) => {
-    if (!known.has(text)) known.set(text, await describeText(text));
-    return known.get(text);
+  const placeOf = async (text) => {
+    if (!places.has(text)) places.set(text, fingerprints.push(await describeText(text)) - 1);
+    return places.get(text);
   };
-  const results = [];
+  const placed = [];
   for (const { wanted, unwanted } of sides) {
     // The model understands "a and b" better than two separate comparisons.
-    const result = Float32Array.from(await fingerprint(wanted.join(" and ")));
-    for (const text of unwanted) {
-      const other = await fingerprint(text);
-      result.forEach((value, index) => { result[index] = value - unwantedShare * other[index]; });
-    }
-    results.push(result);
+    const side = { wanted: await placeOf(wanted.join(" and ")), unwanted: [] };
+    for (const text of unwanted) side.unwanted.push(await placeOf(text));
+    placed.push(side);
   }
-  return results;
+  return { fingerprints, sides: placed };
 }
+
+/** How well a photo fits one side in words. `likeness` is how alike it is to each fingerprint. */
+function matchOf(likeness, { wanted, unwanted }) {
+  const mostUnwanted = Math.max(-1, ...unwanted.map((place) => likeness[place]));
+  if (likeness[wanted] < possibleFrom || mostUnwanted >= strongFrom) return "weak";
+  return likeness[wanted] >= strongFrom && mostUnwanted < unwantedFrom ? "strong" : "possible";
+}
+
+/** The score of a photo for each side, and its match, which is that of the side that fits best. */
+function rate(likeness, sides) {
+  const matches = sides.map((side) => matchOf(likeness, side));
+  return {
+    scores: sides.map(({ wanted, unwanted }) =>
+      unwanted.reduce((score, place) => score - unwantedShare * likeness[place], likeness[wanted])),
+    match: ["strong", "possible"].find((match) => matches.includes(match)) ?? "weak",
+  };
+}
+
+/** Puts weak matches after all others, because people see them only when they ask for them. */
+const weakLast = (ranking) => [...ranking.filter(({ match }) => match !== "weak"), ...ranking.filter(({ match }) => match === "weak")];
 
 /**
  * Puts photos in order, the best first. `scores` of a photo has one score for each side. The scores of a common word are
@@ -149,4 +175,4 @@ function rankPhotos(photos, firstResults) {
   return [...ranking.filter((photo) => first.has(photo)), ...ranking.filter((photo) => !first.has(photo))];
 }
 
-module.exports = { fingerprintsOf, rankPhotos, readSearch };
+module.exports = { fingerprintsOf, rankPhotos, rate, readSearch, weakLast };

@@ -1,6 +1,6 @@
 const { ApiError, photoPrefix } = require("./gallery");
 const { fingerprintKey, fingerprintPrefix, fingerprintVersion, scoreAt } = require("./photo-search");
-const { fingerprintsOf, rankPhotos, readSearch } = require("./photo-search-query");
+const { fingerprintsOf, rankPhotos, rate, readSearch, weakLast } = require("./photo-search-query");
 const { listRows, withPrefix } = require("./photos");
 const { candidates, identifier, inGroups, short } = require("./search");
 
@@ -42,10 +42,12 @@ async function comparePhotos(table, albumId, photos, wanted) {
       missing.delete(photoId);
     }
   }
-  const sides = await wanted;
+  const { fingerprints, sides } = await wanted;
   return {
     waiting: missing.size,
-    found: prints.map(([rowKey, data]) => ({ albumId, rowKey, scores: sides.map((side) => scoreAt(data, 0, side)) })),
+    found: prints.map(([rowKey, data]) => ({
+      albumId, rowKey, ...rate(fingerprints.map((fingerprint) => scoreAt(data, 0, fingerprint)), sides),
+    })),
   };
 }
 
@@ -89,13 +91,14 @@ async function photosFrom(ranking, offset, get) {
     const next = ranking.slice(offset, offset + pageItems - photos.length);
     offset += next.length;
     const rows = await Promise.all(next.map(({ rowKey }) => get(rowKey)));
-    photos.push(...rows.filter((row) => row?.state === "ready"));
+    photos.push(...rows.flatMap((row, index) => row?.state === "ready" ? [{ ...row, match: next[index].match }] : []));
   }
   return { photos, offset };
 }
 
 /**
  * Finds the photos that fit a text best by what is in them, the best first. These are guesses: every photo has a score.
+ * The score stays here. Each photo says in words how well it matches, and `nextMatch` how well the one after them does.
  * Only albums with photo search on that this person can open take part, also in the number of photos still being processed.
  * With `album` only that one can. When it does not take part, the answer is the same as for an album that does not exist.
  */
@@ -113,7 +116,7 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
     return member ? { album, member } : undefined;
   };
   const opened = (await inGroups(await candidates(identity, albumId, { table, liveAlbum }), 10, ({ album }) => searchable(album))).filter(Boolean);
-  if (!opened.length) return { items: [], waiting: 0, cursor: null, ...explained };
+  if (!opened.length) return { items: [], waiting: 0, cursor: null, nextMatch: null, ...explained };
 
   // After a pause the model needs seconds to load, so the rows are read meanwhile.
   const wanted = fingerprintsOf(sides, describeText);
@@ -124,7 +127,7 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
   // An album that closed for this person while the rows were read must not leave anything in the answer.
   const current = new Map(await inGroups(opened, 10, async ({ album: { id } }) => [id, await searchable(await liveAlbum(id))]));
   const allowed = compared.filter(({ albumId }) => current.get(albumId));
-  const ranking = rankPhotos(allowed.flatMap(({ found }) => found), pageItems);
+  const ranking = weakLast(rankPhotos(allowed.flatMap(({ found }) => found), pageItems));
   const { photos, offset } = await photosFrom(ranking, start, get);
 
   const described = new Map();
@@ -135,9 +138,10 @@ async function searchByContent(request, identity, { table, get, liveAlbum, membe
     }
   }));
   return {
-    items: photos.map(({ albumId, id }) => described.get(`${albumId}!${id}`)),
+    items: photos.map(({ albumId, id, match }) => ({ ...described.get(`${albumId}!${id}`), match })),
     waiting: allowed.reduce((sum, { waiting }) => sum + waiting, 0),
     cursor: offset < ranking.length ? cursorFor(scope, offset) : null,
+    nextMatch: ranking[offset]?.match ?? null,
     ...explained,
   };
 }

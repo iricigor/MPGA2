@@ -5,9 +5,19 @@ import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 /** The text to guess for, in one album or in every album when that is empty. */
 export type GuessQuery = Pick<SearchQuery, "q" | "album">;
 
-/** Photos that may show what somebody typed, best first. */
+/** How well a photo matches the text. */
+export type Match = "strong" | "possible" | "weak";
+
+/** The match is absent when the gallery service does not tell it yet. */
+export interface GuessedPhoto extends FavoritePhoto {
+  readonly match?: Match;
+}
+
+/** Photos that may show what somebody typed, best first. Weak matches come after all others. */
 export interface PhotoGuesses extends GuessQuery {
-  readonly photos: readonly FavoritePhoto[];
+  readonly photos: readonly GuessedPhoto[];
+  /** How well the first photo that is not here yet matches. */
+  readonly nextMatch?: Match;
   /** How many photos cannot be found this way yet. */
   readonly waiting: number;
   readonly isComplete: boolean;
@@ -101,6 +111,9 @@ const invalid = (): never => { throw new Error("The gallery API returned an inva
 const texts = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item: unknown) => typeof item === "string") : invalid();
 
+const matchFrom = (value: unknown): Match | undefined =>
+  value === "strong" || value === "possible" || value === "weak" ? value : undefined;
+
 function taggedPeople(value: unknown): AlbumPerson[] {
   // A gallery service that does not know people yet leaves them out.
   if (value === undefined) return [];
@@ -153,19 +166,20 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
   async function continueGuess(guess: Guess): Promise<void> {
     const { q, album } = guess.query;
     const params = new URLSearchParams({ q, ...(album && { album }) });
-    const { items, waiting, cursor, understood } = await step(params, guess.cursor, "/photo-search", guessTimeout);
+    const { items, waiting, cursor, understood, nextMatch } = await step(params, guess.cursor, "/photo-search", guessTimeout);
     if (!Array.isArray(items) || typeof waiting !== "number") return invalid();
     const before = guess.found?.photos ?? [];
     // The order can change between two answers.
     const known = new Set(before.map(({ id }) => id));
+    const photos = items.map((item: { match?: unknown }): GuessedPhoto => ({ ...photoFrom(item), match: matchFrom(item.match) }));
     guess.found = {
-      q, album, photos: [...before, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
+      q, album, photos: [...before, ...photos.filter(({ id }) => !known.has(id))], nextMatch: matchFrom(nextMatch),
       waiting, isComplete: cursor === null, ...(typeof understood === "string" && { understood }),
     };
     guess.cursor = cursor;
   }
 
-  function change(update: (photos: readonly FavoritePhoto[]) => readonly FavoritePhoto[]): void {
+  function change(update: <T extends FavoritePhoto>(photos: readonly T[]) => readonly T[]): void {
     if (latest) latest.results = { ...latest.results, photos: update(latest.results.photos) };
     if (latestGuess?.found) latestGuess.found = { ...latestGuess.found, photos: update(latestGuess.found.photos) };
   }

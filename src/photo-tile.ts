@@ -10,16 +10,19 @@ import { uploaderBadge } from "./uploader";
 export type LoadThumbnail = (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
 
 /** One photo in a list of photos: its thumbnail, its marks, and a way to try again when it cannot be loaded. */
-export function photoTile(photo: Photo, { load, onclick, onShape }: {
+export function photoTile(photo: Photo, { load, onclick, onShape, note }: {
   load: LoadThumbnail;
   onclick: (event: MouseEvent) => void;
   /** Reports the size of the loaded image. */
   onShape?: (width: number, height: number) => void;
+  /** Something to say about the photo in this list. */
+  note?: string;
 }, ...marks: Child[]) {
   const star = el("span", { className: "photo-star", hidden: !photo.favorite }, icon("star"),
     el("span", { className: "visually-hidden" }, "Favorite"));
   const button = el("button", { type: "button", className: "photo-button", onclick },
-    ...marks, ...uploaderBadge(photo), el("span", { className: "photo-marks" }, star, ...responsesBadge(photo)));
+    ...marks, ...uploaderBadge(photo), el("span", { className: "photo-marks" },
+      ...(note ? [el("span", { className: "photo-note" }, note)] : []), star, ...responsesBadge(photo)));
   button.dataset.photoId = photo.id;
   const item = el("li", {}, button);
   let picture: HTMLImageElement;

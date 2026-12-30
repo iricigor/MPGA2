@@ -80,6 +80,9 @@ test("the best photos of all open albums come first, twelve at a time", { timeou
   const all = [first, second, third].flatMap(({ items }) => items);
   assert.equal(new Set(all.map((photo) => `${photo.albumId} ${photo.id}`)).size, 31);
   assert.deepEqual(new Set(texts), new Set(["a dog"]));
+  const matchOf = (index: number) => all.find((photo) => photo.id === id(index)).match;
+  assert.deepEqual([30, 10, 8, 7, 6, 1].map(matchOf), ["strong", "strong", "possible", "possible", "weak", "weak"]);
+  assert.deepEqual([first, second, third].map(({ nextMatch }) => nextMatch), ["strong", "possible", null]);
   assert.doesNotMatch(JSON.stringify(first), /score|data|fingerprint/i);
 });
 
@@ -99,7 +102,7 @@ test("photos and counts come only from open albums with photo search on", { time
 
   await table.deleteEntity(partitionKey, memberKey("shared", "ada@example.com"));
   texts.length = 0;
-  assert.deepEqual(await find(ada), { items: [], waiting: 0, cursor: null });
+  assert.deepEqual(await find(ada), { items: [], waiting: 0, cursor: null, nextMatch: null });
   assert.deepEqual(texts, [], "the model is not needed without an album");
 
   await table.deleteEntity(partitionKey, memberKey("off", "ada@example.com"));
@@ -219,7 +222,7 @@ test("an album that cannot be searched answers like one that does not exist", { 
     await addPhoto(album, id(1), 0.5);
     await addPhoto(album, id(2));
   }
-  const nothing = { items: [], waiting: 0, cursor: null };
+  const nothing = { items: [], waiting: 0, cursor: null, nextMatch: null };
   for (const album of ["unknown", "private", "off"]) {
     assert.deepEqual(await find(ada, { q: "a dog", album }), nothing, album);
     assert.deepEqual(await find(ada, { q: "a dog AND !a cat", album }), { ...nothing, understood: "a dog, without a cat" }, album);
@@ -331,6 +334,7 @@ test("a combined search moves unwanted photos down and gives each side of OR a p
   await add("open", 22, { child: 0.3, other: 1 });
   await add("open", 23, { child: 0.2, other: 1 });
   await add("open", 24, { other: 1 });
+  await add("open", 25, { dog: 0.08, other: 1 });
   const idsOf = ({ items }: { items: { id: string }[] }) => items.map((photo) => photo.id);
   const all = async (q: string) => {
     const pages = [await find(ada, { q }, { describeText })];
@@ -340,15 +344,19 @@ test("a combined search moves unwanted photos down and gives each side of OR a p
 
   const without = await all("dog AND !cat");
   assert.equal(without[0].understood, "dog, without cat");
-  assert.equal(without.flatMap(idsOf).indexOf(id(21)), 20, "after all photos of only a dog, but still in the list");
-  assert.equal(without.flatMap(idsOf).length, 24);
+  assert.equal(without.flatMap(idsOf).indexOf(id(21)), 21, "after all photos without a cat that may match, but still in the list");
+  assert.equal(without.flatMap(idsOf).length, 25);
+  const matchesOf = (pages: { items: { id: string; match: string }[] }[]) =>
+    pages.flatMap(({ items }) => items.map(({ match }) => match));
+  assert.deepEqual(matchesOf(without), [...Array(20).fill("strong"), "possible", ...Array(4).fill("weak")]);
 
   const either = await all("dog OR child");
   assert.equal(either[0].understood, "dog or child");
   assert.equal(idsOf(either[0]).length, 12);
   for (const index of [22, 23]) assert.ok(idsOf(either[0]).includes(id(index)));
-  assert.equal(new Set(either.flatMap(idsOf)).size, 24, "each photo is on one page");
-  assert.equal(either.flatMap(idsOf).length, 24);
+  assert.equal(new Set(either.flatMap(idsOf)).size, 25, "each photo is on one page");
+  assert.equal(either.flatMap(idsOf).length, 25);
+  assert.deepEqual(matchesOf(either), [...Array(23).fill("strong"), "possible", "weak"], "the side that fits best counts");
 
   // Another person's photos would change the averages, so the same answer shows that they do not count.
   for (let index = 1; index <= 20; index++) await add("closed", index, { child: 1 });

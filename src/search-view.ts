@@ -31,6 +31,8 @@ export interface SearchState {
   goal: number;
   place?: Place;
   filtersOpen: boolean;
+  /** Whether the weak matches among the guesses are visible too. */
+  showsWeak: boolean;
 }
 
 const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -331,7 +333,7 @@ export function createSearchView({
     onclick: () => { if (photos.length) onOpen(photos[0].id, true); },
   }, "Slideshow");
   const guesses = createGuesses({
-    store, wantedId: wantsGuess ? wantedId : "", load, prune, onOpen: onOpenGuess, onWanted: onWantedGuess,
+    store, state, wantedId: wantsGuess ? wantedId : "", load, prune, onOpen: onOpenGuess, onWanted: onWantedGuess,
     onChange: showWayToGuesses,
   });
   const toGuesses = el("button", {

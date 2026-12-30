@@ -254,8 +254,12 @@ class GalleryApi(
         // Read twice, because such a photo is a photo with a few more fields.
         val photos = json.decodeFromString<Page<PhotoJson>>(body)
         val places = json.decodeFromString<Page<FavoriteJson>>(body).items
-        val items = photos.items.zip(places) { photo, place -> Favorite(photo.toPhoto(), place.albumId, place.albumTitle) }
-        return Page(items, photos.cursor, checked = photos.checked, waiting = photos.waiting, understood = photos.understood)
+        val items = photos.items.zip(places) { photo, place ->
+            Favorite(photo.toPhoto(), place.albumId, place.albumTitle, MatchStrength.of(place.match))
+        }
+        return Page(
+            items, photos.cursor, checked = photos.checked, waiting = photos.waiting, understood = photos.understood, nextMatch = photos.nextMatch,
+        )
     }
 
     override suspend fun searchPhotos(query: SearchQuery, cursor: String?): SearchStep {
@@ -545,7 +549,7 @@ class GalleryApi(
             if (cursor != null) target.addQueryParameter("cursor", cursor)
             return get(target.build(), guessHttp) { body ->
                 val page = photosOfAlbums(body)
-                GuessStep(page.items, requireNotNull(page.waiting), page.cursor?.ifEmpty { null }, page.understood)
+                GuessStep(page.items, requireNotNull(page.waiting), page.cursor?.ifEmpty { null }, page.understood, MatchStrength.of(page.nextMatch))
             }
         }
 
@@ -571,6 +575,7 @@ private class Page<T>(
     val checked: Int? = null,
     val waiting: Int? = null,
     val understood: String? = null,
+    val nextMatch: String? = null,
 ) {
     fun <R> map(transform: (T) -> R) = Page(items.map(transform), cursor)
 }
@@ -681,7 +686,7 @@ private val KNOWN_STEPS = Json { ignoreUnknownKeys = true }
 
 /** What a photo tells in addition in a list from several albums. */
 @Serializable
-private class FavoriteJson(val albumId: String, val albumTitle: String)
+private class FavoriteJson(val albumId: String, val albumTitle: String, val match: String? = null)
 
 @Serializable
 private class OverviewJson(val albums: List<OverviewAlbumJson>, val cursor: String? = null) {
