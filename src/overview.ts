@@ -247,7 +247,7 @@ export interface PhotoOverview {
 }
 
 /** Finds the listed photos in albums that are already loaded. */
-export function photosIn(albums: readonly Album[], places: readonly PhotoPlace[]): FavoritePhoto[] {
+function photosIn(albums: readonly Album[], places: readonly PhotoPlace[]): FavoritePhoto[] {
   const known = new Map<string, { album: Album; photo: Photo }>();
   for (const album of albums) for (const photo of album.photos) known.set(`${album.id}/${photo.id}`, { album, photo });
   return places.flatMap(({ albumId, photoId }) => {

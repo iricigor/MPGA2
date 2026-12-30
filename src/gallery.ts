@@ -44,7 +44,7 @@ import { memberWith, roleHelp } from "./invitations";
 import { confirmRoleChange, openInviteDialog } from "./invite-dialog";
 import { createMapPage } from "./map-view";
 import { createOnThisDay } from "./on-this-day";
-import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap, photosIn } from "./overview";
+import { calendarAddress, calendarPath, coordinatesFrom, mapAddress, mapPath, overviewOf, parseCalendar, parseMap } from "./overview";
 import type { CalendarQuery, MapQuery } from "./overview";
 import type { OverviewPage, OverviewPageOptions } from "./overview-page";
 import { createPasteUpload } from "./paste-upload";
@@ -1391,6 +1391,7 @@ export function startGallery(
   function activityPage(album: Album): Node[] {
     return activityView({
       album, activity: store.activity(album.id), load: thumbnails.add,
+      loadPhotos: (photoIds) => loadDetails(album.id, photoIds),
       onOpen: (photoId) => navigateAfterViewerClose(() => {
         view = { name: "album", id: album.id, photoId };
         addToHistory(view);
@@ -2034,7 +2035,11 @@ export function startGallery(
       query,
       album: album && { title: album.title, onLeave: () => navigate({ name: "album", id: album.id }) },
       read: () => album ? [overviewOf(album)] : store.overview(),
-      openPhotos: async (places) => album ? photosIn([store.album(album.id) ?? album], places) : store.openPhotos(places),
+      openPhotos: async (places) => {
+        if (!album) return store.openPhotos(places);
+        const photos = await store.loadPhotos(album.id, places.map(({ photoId }) => photoId));
+        return photos.map((photo) => ({ ...photo, albumId: album.id, albumTitle: album.title }));
+      },
       dateOf: favoriteDate,
       load: thumbnails.add,
       prune: thumbnails.prune,

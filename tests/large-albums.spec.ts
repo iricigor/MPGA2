@@ -84,7 +84,7 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     ...(route.request().url().includes("choices=") ? { tags: [], cameras: [], uploaders: [] } : { items: favorites() }) } }));
   await page.route("**/api/albums**", async (route) => {
     const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
-    if (!id) return route.fulfill({ json: { items: [album()], cursor: null, canCreate: false, favorites: true, search: true } });
+    if (!id) return route.fulfill({ json: { items: [album()], cursor: null, canCreate: false, favorites: true, search: true, overview: true } });
     if (!resource) return route.fulfill({ json: album() });
     const method = route.request().method();
     if (resource === "photo-list" && method === "POST") {
@@ -419,6 +419,35 @@ test("the Faces page tells whether a scan is needed, and names photos whose deta
   await page.getByRole("button", { name: "Photos", exact: true }).click();
   await page.getByRole("button", { name: "Faces", exact: true }).click();
   await expect(page.getByText("Add photos to find the faces in them.")).toBeVisible();
+});
+
+test("the activity and the calendar of an album complete the photos they show, without those that are gone", async ({ page }) => {
+  const details = Promise.withResolvers<void>();
+  const added = (id: string, photoIds: string[]) => ({ id, type: "photos-added", at: "2026-12-01T10:00:00.000Z",
+    actor: { id: "a", name: "Ana", imageUrl: "", isSelf: false }, count: photoIds.length, photoIds });
+  const service = await openGallery(page, samplePhotos(300), "/albums/one", { details: details.promise, about: { activityDays: 90 },
+    answers: { activity: { items: [added("2", ["p200", "p201"]), added("1", ["p200", "p250"])], cursor: null, latest: "2026-12-01T10:00:00.000Z" } } });
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const openers = page.locator(".activity-list").getByRole("button");
+  await expect(openers).toHaveCount(4);
+  await expect(openers.first()).toHaveAccessibleName("Open a photo");
+  await openers.nth(1).focus();
+  service.gone.add("p201");
+  details.resolve();
+  await expect(openers).toHaveCount(3);
+  await expect(page.locator(".activity-list li").first()).toBeFocused();
+  for (const [index, name] of ["Photo 00200.jpg", "Photo 00200.jpg", "Photo 00250.jpg"].entries()) {
+    await expect(openers.nth(index)).toHaveAccessibleName(`Open ${name}`);
+  }
+
+  await page.getByRole("button", { name: "Photos", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "Calendar", exact: true }).click();
+  const day = page.getByRole("button", { name: "01.05.2016, 3 photos" });
+  await expect(day).toBeVisible();
+  service.gone.add("p241");
+  await day.click();
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(tile(page, "p242").getByRole("img")).toHaveAccessibleName("Photo 00242.jpg");
 });
 
 test("duplicates are found among all photos of an album, also far apart", async ({ page }) => {

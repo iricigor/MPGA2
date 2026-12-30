@@ -11,22 +11,41 @@ function timeOf(at: string): HTMLElement {
 }
 
 /** What happened in one album. The caller supplies the page heading. */
-export function activityView({ album, activity, load, onOpen, onOlder }: {
+export function activityView({ album, activity, load, loadPhotos, onOpen, onOlder }: {
   album: Album;
   activity: AlbumActivity;
   load: (image: HTMLImageElement, link: MediaLink, failed: (message: string) => void) => void;
+  /** Completes photos of the album, without those that are gone. */
+  loadPhotos: (photoIds: readonly string[]) => Promise<readonly Photo[]>;
   onOpen: (photoId: string) => void;
   /** Loads older entries and shows the page again. */
   onOlder: () => Promise<void>;
 }): Node[] {
   const photos = new Map(album.photos.map((photo) => [photo.id, photo]));
+  const openers: HTMLButtonElement[] = [];
 
   function opener(photo: Photo): HTMLElement {
     const button = el("button", { type: "button", className: "activity-photo", onclick: () => onOpen(photo.id) },
       listThumbnail(photo, load));
     button.dataset.photoId = photo.id;
-    button.setAttribute("aria-label", `Open ${photo.name}`);
+    button.setAttribute("aria-label", `Open ${photo.name || "a photo"}`);
+    openers.push(button);
     return button;
+  }
+
+  /** Only screen readers use the names of the photos, so the page does not wait for them. */
+  async function nameOpeners(): Promise<void> {
+    const known = await loadPhotos([...new Set(openers.map(({ dataset }) => dataset.photoId!))]).catch(() => undefined);
+    if (!known) return;
+    const names = new Map(known.map(({ id, name }) => [id, name]));
+    for (const button of openers) {
+      const name = names.get(button.dataset.photoId!);
+      if (name !== undefined) button.setAttribute("aria-label", `Open ${name}`);
+      else {
+        if (button === document.activeElement) button.closest("li")?.focus();
+        button.remove();
+      }
+    }
   }
 
   const rows = activity.entries.flatMap((entry) => {
@@ -37,6 +56,7 @@ export function activityView({ album, activity, load, onOpen, onOlder }: {
       el("div", { className: "activity-text" }, el("p", {}, text), timeOf(entry.at),
         ...(shown.length ? [el("div", { className: "activity-photos" }, ...shown.map(opener))] : [])))];
   });
+  void nameOpeners();
   const older = el("button", {
     type: "button", className: "button",
     onclick: async () => {
