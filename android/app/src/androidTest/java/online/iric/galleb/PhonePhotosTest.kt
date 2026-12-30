@@ -1,7 +1,20 @@
 package online.iric.galleb
 
+import android.Manifest
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
@@ -15,6 +28,7 @@ import online.iric.galleb.gallery.MAX_PHOTO_BYTES
 import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.phonePhoto
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -29,9 +43,128 @@ class PhonePhotosTest {
             "embedded metadata remains untouched".toByteArray()
         image.recycle()
         withPhoto(bytes) { file ->
-            val selected = phonePhoto(context.contentResolver, Uri.fromFile(file), originalLocation = false).read()
+            val selected = phonePhoto(context, Uri.fromFile(file), originalLocation = false).read()
             selected.validate()
             assertArrayEquals(bytes, selected.bytes)
+        }
+    }
+
+    @Test
+    fun gpsRequestRejectsRedactedBytesAndPreservesTaggedOriginals() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val image = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        val jpeg = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        image.recycle()
+        if (Build.VERSION.SDK_INT >= 29) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                context.packageName, Manifest.permission.ACCESS_MEDIA_LOCATION,
+            )
+        }
+        withPhoto(jpeg) { file ->
+            val source = phonePhoto(context, Uri.fromFile(file), originalLocation = true)
+            val problem = failure { source.read() } as Problem.Failed
+            assertTrue(problem.message.orEmpty().contains("No readable GPS coordinates"))
+            assertTrue(problem.message.orEmpty().contains("uncheck Request original GPS metadata"))
+            ExifInterface(file).apply {
+                setLatLong(45.0, -90.0)
+                saveAttributes()
+            }
+            assertArrayEquals(file.readBytes(), source.read().bytes)
+        }
+    }
+
+    @Test
+    fun mediaStoreBatchPreservesTwoTaggedOriginalsAndAllowsAPhotoWithoutGps() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName, Manifest.permission.ACCESS_MEDIA_LOCATION,
+        )
+        val image = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        val jpeg = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        image.recycle()
+        val originals = mutableListOf<ByteArray>()
+        withPhoto(jpeg) { file ->
+            ExifInterface(file).apply { setLatLong(45.0, -90.0); saveAttributes() }
+            originals += file.readBytes()
+            ExifInterface(file).apply { setLatLong(-30.0, 60.0); saveAttributes() }
+            originals += file.readBytes()
+        }
+        originals += jpeg
+        val media = mutableListOf<Uri>()
+        try {
+            originals.forEachIndexed { index, bytes ->
+                val uri = checkNotNull(context.contentResolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, "galleb-gps-test-$index.jpg")
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GallebTests")
+                    },
+                ))
+                media += uri
+                context.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+            }
+            val selected = media.map { phonePhoto(context, it, true).read() }
+            originals.zip(selected).forEach { (expected, actual) -> assertArrayEquals(expected, actual.bytes) }
+            assertArrayEquals(doubleArrayOf(45.0, -90.0), ExifInterface(selected[0].bytes.inputStream()).latLong!!, 0.0001)
+            assertNull(ExifInterface(selected[2].bytes.inputStream()).latLong)
+        } finally {
+            media.forEach { context.contentResolver.delete(it, null, null) }
+        }
+    }
+
+    @Test
+    fun missingPermissionIsNotReportedAsAnUnsupportedProvider() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val denied = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_DENIED
+        }
+        val problem = failure { phonePhoto(denied, Uri.parse("content://unreadable/photo"), true).read() } as Problem.Failed
+        assertTrue(problem.message.orEmpty().contains("permission is missing"))
+        assertFalse(problem.message.orEmpty().contains("provider"))
+    }
+
+    @Test
+    fun unsupportedOriginalIsExplicitAndCanBeReadOnlyAfterChoosingWithoutGps() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val image = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        val jpeg = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        image.recycle()
+        withPhoto(jpeg) { file ->
+            var refuses = true
+            var opens = 0
+            val provider = object : ContentProvider() {
+                override fun onCreate() = true
+                override fun getType(uri: Uri) = "image/jpeg"
+                override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?) =
+                    MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                        addRow(arrayOf<Any>("photo.jpg", jpeg.size))
+                    }
+                override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                    opens++
+                    if (refuses) throw UnsupportedOperationException("No originals")
+                    return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Not used")
+                override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = error("Not used")
+                override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = error("Not used")
+            }
+            provider.attachInfo(context, ProviderInfo().apply { authority = "galleb.test.photos" })
+            val fake = object : ContextWrapper(context) {
+                override fun getApplicationContext() = this
+                override fun getContentResolver() = ContentResolver.wrap(provider)
+                override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_GRANTED
+            }
+            val uri = Uri.parse("content://galleb.test.photos/photo")
+            val problem = failure { phonePhoto(fake, uri, true).read() } as Problem.Failed
+            assertTrue(problem.message.orEmpty().contains("provider cannot supply"))
+            assertEquals(1, opens)
+            refuses = false
+            assertArrayEquals(jpeg, phonePhoto(fake, uri, false).read().bytes)
+            assertEquals(2, opens)
+            val absent = failure { phonePhoto(fake, uri, true).read() } as Problem.Failed
+            assertTrue(absent.message.orEmpty().contains("No readable GPS"))
         }
     }
 
@@ -39,7 +172,7 @@ class PhonePhotosTest {
     fun enforcesByteLimitEvenWhenProviderSizeIsUnknown() = runBlocking {
         withPhoto(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())) { file ->
             RandomAccessFile(file, "rw").use { it.setLength(MAX_PHOTO_BYTES.toLong() + 1) }
-            val problem = failure { phonePhoto(context.contentResolver, Uri.fromFile(file), false).read() }
+            val problem = failure { phonePhoto(context, Uri.fromFile(file), false).read() }
             assertEquals(Problem.Failed(400, "Photos must be at most 25 MB."), problem)
         }
     }
@@ -56,7 +189,7 @@ class PhonePhotosTest {
         header.putInt(29, crc.value.toInt())
         withPhoto(png) { file ->
             assertEquals(Problem.Failed(400, "Photos must be at most 50,000,000 pixels."), failure {
-                phonePhoto(context.contentResolver, Uri.fromFile(file), false).read()
+                phonePhoto(context, Uri.fromFile(file), false).read()
             })
         }
         header.putInt(20, 5_000)
@@ -64,7 +197,7 @@ class PhonePhotosTest {
         crc.update(png, 12, 17)
         header.putInt(29, crc.value.toInt())
         withPhoto(png) { file ->
-            assertArrayEquals(png, phonePhoto(context.contentResolver, Uri.fromFile(file), false).read().bytes)
+            assertArrayEquals(png, phonePhoto(context, Uri.fromFile(file), false).read().bytes)
         }
     }
 
