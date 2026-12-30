@@ -76,11 +76,13 @@ export function createPhotoGrid({
     for (const { items } of periods) {
       const shapes = items.map(({ id }) => ratios.get(id) ?? 4 / 3);
       // One pixel less, so that rounding cannot push the last photo of a row to the next one.
-      photoRows(shapes, width - 1, wanted, 6).forEach((height, index) => {
-        const item = buttons.get(items[index].id)!.parentElement!;
-        item.style.width = `${height * shapes[index]}px`;
-        item.style.height = `${height}px`;
-      });
+      for (const { start, end, height } of photoRows(shapes, width - 1, wanted, 6)) {
+        for (let index = start; index < end; index++) {
+          const item = buttons.get(items[index].id)!.parentElement!;
+          item.style.width = `${height * shapes[index]}px`;
+          item.style.height = `${height}px`;
+        }
+      }
     }
   }
   const layOutSoon = () => { layoutFrame ||= requestAnimationFrame(layOut); };
