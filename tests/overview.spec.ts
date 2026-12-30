@@ -13,7 +13,7 @@ test.beforeAll(async () => {
     logLevel: "error",
     server: { host: "127.0.0.1", port: 0 },
     // Loaded only with the map; found later, it would reload the page in the middle of a test.
-    optimizeDeps: { include: ["leaflet"] },
+    optimizeDeps: { include: ["leaflet", "maplibre-gl", "@maplibre/maplibre-gl-leaflet", "@maplibre/maplibre-gl-style-spec"] },
   });
   await server.listen();
   origin = new URL(server.resolvedUrls!.local[0]).origin;
@@ -25,8 +25,13 @@ const picture = fileURLToPath(new URL("../public/favicon-16.png", import.meta.ur
 /** Answers for the map service, which tests must never reach. */
 async function answerTiles(page: Page) {
   const tiles: Request[] = [];
-  await page.context().route((url) => url.hostname.endsWith("openstreetmap.org"), (route) => {
+  await page.context().route((url) => url.hostname.endsWith("openstreetmap.org") || url.hostname.endsWith("openfreemap.org"), (route) => {
     tiles.push(route.request());
+    if (new URL(route.request().url()).hostname === "tiles.openfreemap.org") {
+      return route.fulfill({ json: { version: 8, sources: {}, layers: [
+        { id: "background", type: "background", paint: { "background-color": "#45516e" } },
+      ] } });
+    }
     return route.fulfill({ path: picture });
   });
   return tiles;
@@ -101,6 +106,7 @@ const memories = (page: Page) => page.getByRole("region", { name: "On this day" 
 
 test("the demo map asks first, tells the map service only the area, and opens the photos of a place", async ({ page }) => {
   const tiles = await answerTiles(page);
+  await page.addInitScript(() => localStorage.setItem("galleb.map-style", "standard"));
   const requests: string[] = [];
   page.on("request", (request) => { if (/^\/api\/(?!health$|.+\.mjs$)/.test(new URL(request.url()).pathname)) requests.push(request.url()); });
   await page.goto(origin);
@@ -144,6 +150,61 @@ test("the demo map asks first, tells the map service only the area, and opens th
   await expect(page.getByRole("button", { name: "Show the map" })).toBeVisible();
   expect(tiles).toHaveLength(before);
   expect(requests).toEqual([]);
+});
+
+test("OpenFreeMap follows the theme and never inherits permission from OpenStreetMap", async ({ page }) => {
+  const tiles = await answerTiles(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => localStorage.setItem("galleb.map", "shown"));
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await menu(page, "Map").click();
+  await expect(page.getByText(/The map comes from OpenFreeMap/)).toBeVisible();
+  expect(tiles).toHaveLength(0);
+  await page.getByRole("button", { name: "Show the map" }).click();
+  const map = page.locator(".map-canvas");
+  const expectStyle = async (style: string) => {
+    await expect.poll(() => tiles.at(-1)?.url()).toBe(`https://tiles.openfreemap.org/styles/${style}`);
+    expect((await tiles.at(-1)!.allHeaders()).referer).toBe(`${origin}/`);
+    await expect(map.locator("canvas")).toBeVisible();
+    await expect(map.locator(".leaflet-tile-pane")).toHaveCSS("filter", "none");
+    await expect(map.getByRole("link", { name: "OpenMapTiles" })).toBeVisible();
+    await expect(map.getByRole("button", { name: /^5 photos near/ })).toBeVisible();
+  };
+  await expectStyle("liberty");
+  await menu(page, "Settings").click();
+  await expect(page.getByRole("radio", { name: "OpenFreeMap Colourful" })).toBeChecked();
+  await page.locator("#appearance").click();
+  await menu(page, "Map").click();
+  await expectStyle("fiord");
+  await menu(page, "Settings").click();
+  await page.getByRole("radio", { name: "OpenFreeMap Minimal" }).check();
+  await menu(page, "Map").click();
+  await expectStyle("dark");
+  await menu(page, "Settings").click();
+  await page.locator("#appearance").click();
+  await menu(page, "Map").click();
+  await expectStyle("positron");
+  await menu(page, "Settings").click();
+  await page.getByRole("radio", { name: "OpenStreetMap Standard" }).check();
+  await menu(page, "Map").click();
+  await expect(page.getByText(/The map comes from OpenStreetMap/)).toBeVisible();
+  expect(tiles).toHaveLength(4);
+});
+
+test("an unavailable OpenFreeMap leaves places usable without contacting another provider", async ({ page }) => {
+  const tiles = await answerTiles(page);
+  await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill({ status: 503 }));
+  await page.goto(origin);
+  await page.locator("#demo-login").click();
+  await menu(page, "Map").click();
+  await page.getByRole("button", { name: "Show the map" }).click();
+  await expect(page.getByText(/Parts of the map could not be loaded/)).toBeVisible();
+  await page.getByRole("button", { name: "Stop using the map" }).click();
+  await expect(page.getByRole("button", { name: "Show the map" })).toBeFocused();
+  await page.getByRole("button", { name: /^50\.0\d° N, 14\.41° E 2 photos/ }).click();
+  await expect(photos(page)).toHaveCount(2);
+  expect(tiles).toHaveLength(0);
 });
 
 test("the list of places does all that the map does, from the keyboard", async ({ page }) => {

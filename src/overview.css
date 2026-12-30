@@ -158,13 +158,13 @@
   bottom: -8px;
 }
 
-/* The map is drawn for light pages. Turned around, it suits dark ones, with water still blue. */
-:root[data-appearance="dark"] .leaflet-tile-pane {
+/* Only the standard raster tiles need a dark treatment. */
+:root[data-appearance="dark"] .osm-standard {
   filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-appearance]) .leaflet-tile-pane {
+  :root:not([data-appearance]) .osm-standard {
     filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
   }
 }
