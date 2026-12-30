@@ -295,7 +295,7 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
    * Loads the details that the given photos of an album still lack, or all of its photos, and returns these photos.
    * Those that somebody deleted or moved meanwhile leave the album and are not returned.
    */
-  loadPhotos?(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]>;
+  loadPhotos(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]>;
   /** Reads only the people of an album. Without it, `album` has them. */
   loadUsers?(id: string): Promise<readonly User[]>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
@@ -501,6 +501,12 @@ export function createStore(
 
     album: (id: string): Album | undefined =>
       albums.filter((album) => album.id === id).map(withDetails)[0],
+
+    /** Everything about the photos of the demo is known. */
+    async loadPhotos(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]> {
+      const photos = new Map(albums.find(({ id }) => id === albumId)?.photos.map((photo) => [photo.id, photo]));
+      return (photoIds ?? [...photos.keys()]).flatMap((id) => photos.get(id) ?? []);
+    },
 
     /** Creates an album with the signed-in user as its first user. */
     createAlbum(details: AlbumDetails): Album {

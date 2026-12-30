@@ -192,9 +192,7 @@ export function startGallery(
         return;
       }
       // Whoever left the editor while it was saving may be in the grid already.
-      const focused = document.activeElement?.closest<HTMLElement>(".gallery-content [data-photo-id]")?.dataset.photoId;
-      render();
-      if (focused) photoButton(focused)?.focus({ preventScroll: true });
+      renderAgain();
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
@@ -468,6 +466,8 @@ export function startGallery(
       pendingPeriod = undefined;
       (photoGrid ?? albumsPage)?.jump(period);
     }
+    // The page moved, so other photos need their details first.
+    photoGrid?.layOut();
     if (next.name === "album" && next.photoId) openViewer(next.id, next.photoId);
     if (next.name === "face" && next.photoId) {
       if (person && album && photosOfPerson(album).some(({ id }) => id === next.photoId)) openPersonPhoto(album, person, next.photoId);
@@ -502,6 +502,20 @@ export function startGallery(
       await store.load?.();
       if (store.album(id)) throw reason;
     }
+  }
+
+  /** Completes photos of an album, or all of them, and shows what is new about those on the page. */
+  async function loadDetails(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]> {
+    const photos = await store.loadPhotos(albumId, photoIds);
+    if (active) showDetails();
+    return photos;
+  }
+
+  function showDetails(): void {
+    const album = store.album(albumIdOf(view));
+    const photos = album && (view.name === "album" ? album.photos : view.name === "face" ? photosOfPerson(album) : undefined);
+    // Photos that somebody deleted or changed meanwhile leave their places.
+    if (photos && photoGrid?.update(photos) === false) renderAgain();
   }
 
   /** Reads what the pages about tagged people show. */
@@ -700,8 +714,20 @@ export function startGallery(
       // The page was too short for its position until the photos had their places.
       photoGrid.layOut();
       window.scrollTo({ top: position, behavior: "instant" });
+      photoGrid.layOut();
       photoGrid.reportPeriod();
     }
+  }
+
+  /** Builds the page again. What had the focus gets it back, or the heading if it is gone. */
+  function renderAgain(): void {
+    const focused = content.contains(document.activeElement) ? document.activeElement : null;
+    const photoId = focused?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId;
+    render();
+    if (!focused) return;
+    const next = photoId ? photoButton(photoId)
+      : [...content.querySelectorAll<HTMLElement>(focused.tagName)].find((candidate) => candidate.isEqualNode(focused));
+    (next ?? content.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true });
   }
 
   const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
@@ -1531,7 +1557,7 @@ export function startGallery(
     }];
     if (canEdit) {
       // An older service has no captions and cannot move photos.
-      if (shown.some(({ caption }) => caption !== undefined)) {
+      if (album.photoList || shown.some(({ caption }) => caption !== undefined)) {
         actions.push({ label: "Edit tags", icon: "tag", run: (ids) => bulk.tag(album.id, ids) });
       }
       if (album.movePhotos) actions.push({ label: "Move", icon: "move", run: (ids) => bulk.move(album.id, ids) });
@@ -1544,6 +1570,7 @@ export function startGallery(
       actions,
       selection,
       load: thumbnails.add,
+      loadDetails: (photoIds) => loadDetails(album.id, photoIds),
       prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: (photoIds) => changeDates(album.id, photoIds),
@@ -1655,6 +1682,7 @@ export function startGallery(
       ] : [],
       selection: personSelection,
       load: thumbnails.add,
+      loadDetails: (photoIds) => loadPersonDetails(album, shown, photoIds),
       prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: () => {},
@@ -1662,6 +1690,16 @@ export function startGallery(
     });
     setContent(...header, grid.element);
     photoGrid = grid;
+  }
+
+  /** The photos of a person can be in several albums. */
+  async function loadPersonDetails(album: Album, of: PersonPhotos, photoIds: readonly string[]): Promise<void> {
+    try {
+      await Promise.all(partsOf(album, of).map((part) =>
+        store.loadPhotos(part.albumId, part.photoIds.filter((id) => photoIds.includes(id)))));
+    } finally {
+      if (active) showDetails();
+    }
   }
 
   const isPersonPage = (personId: string) => active && view.name === "face" && view.personId === personId;
@@ -2079,8 +2117,13 @@ export function startGallery(
     let photos: readonly FavoritePhoto[] = [];
     /** A photo that loses its star stays until the viewer closes, so that the star can be set again. */
     const current = () => {
+      const latest = found();
+      // Their details arrive later, or they turn out to be gone.
+      if (photos.some(({ details }) => details)) {
+        photos = photos.flatMap((photo) => photo.details ? latest.find(({ id }) => id === photo.id) ?? [] : photo);
+      }
       const known = new Set(photos.map(({ id }) => id));
-      const added = found().filter(({ id }) => !known.has(id));
+      const added = latest.filter(({ id }) => !known.has(id));
       if (added.length) {
         const all = [...photos, ...added];
         photos = keepsOrder ? all : byPeriod(all, favoriteDate).flatMap(({ items }) => items);

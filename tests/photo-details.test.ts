@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createApiStore, GalleryApiError } from "../src/gallery-api.ts";
+import { hasSamePlace } from "../src/nearby-details.ts";
 import { byPeriod, photoDate } from "../src/photo-dates.ts";
 import type { Album, GalleryStore } from "../src/store.ts";
 import { ada, bob, carol, gallery, id, type Identity } from "./small-gallery.ts";
@@ -50,6 +51,7 @@ test("the short list gives the same order, months and shapes as all details, als
     const layout = ({ photos }: Album) => plain(photos.map(({ id, width, height, shownWidth, shownHeight, editVersion, location, tags }) =>
       ({ id, width, height, shownWidth, shownHeight, editVersion, location, tags })));
     assert.deepEqual(layout(short.album()), layout(complete.album()));
+    assert.ok(short.album().photos.every((photo, index) => hasSamePlace(photo, complete.album().photos[index])), "details move nothing");
 
     if (identity === ada) {
       // Changes of the open album lead to what somebody sees who loads it from now on.
