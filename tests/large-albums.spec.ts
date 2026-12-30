@@ -44,8 +44,8 @@ function samplePhotos(count: number, { sameShape = false, turned = false } = {})
   });
 }
 
-/** Opens an album, or one of its photos, that somebody else shares. */
-async function openAlbum(page: Page, photos: ReturnType<typeof samplePhotos>, path = "") {
+/** Opens an album that somebody else shares, or another page of the gallery with its photos. */
+async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, path = "/albums/one") {
   const service = {
     /** How often each thumbnail was downloaded. */
     downloads: new Map<string, number>(),
@@ -54,11 +54,16 @@ async function openAlbum(page: Page, photos: ReturnType<typeof samplePhotos>, pa
   };
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
     photoCount: photos.length, coverPhotoId: null, etag: "v1" };
-  await page.route((url) => url.origin === origin && url.pathname.startsWith("/albums/"),
+  const favorites = () => photos.filter(({ favorite }) => favorite).map((photo) => ({ ...photo, albumId: album.id, albumTitle: album.title }));
+  await page.route((url) => url.origin === origin && /^\/(albums\/.*|favorites|search)$/.test(url.pathname),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
+  await page.route("**/api/favorites**", (route) => route.fulfill({ json: { items: favorites(), cursor: null } }));
+  // The only search in this file is the one for favorites.
+  await page.route("**/api/search**", (route) => route.fulfill({ json: { checked: photos.length, cursor: null,
+    ...(route.request().url().includes("choices=") ? { tags: [], cameras: [], uploaders: [] } : { items: favorites() }) } }));
   await page.route("**/api/albums**", (route) => {
     const [, id, resource, photoId, action] = new URL(route.request().url()).pathname.slice("/api/albums".length).split("/");
-    if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false, favorites: true } });
+    if (!id) return route.fulfill({ json: { items: [album], cursor: null, canCreate: false, favorites: true, search: true } });
     if (!resource) return route.fulfill({ json: album });
     if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
     if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
@@ -80,7 +85,7 @@ async function openAlbum(page: Page, photos: ReturnType<typeof samplePhotos>, pa
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width / 10}" height="${height / 10}">
         <rect width="100%" height="100%" fill="hsl(${Number(id.slice(1)) * 47 % 360} 45% 55%)"/></svg>` });
   });
-  await page.goto(`${origin}/albums/one${path}`);
+  await page.goto(`${origin}${path}`);
   return service;
 }
 
@@ -119,7 +124,7 @@ async function settle(page: Page, { pictures = true } = {}) {
 test("an album of 5,000 photos has hardly more elements than one of 500, at the start, at the end and in the viewer", async ({ page }) => {
   const counts = [];
   for (const total of [500, 5000]) {
-    await openAlbum(page, samplePhotos(total, { sameShape: true }));
+    await openGallery(page, samplePhotos(total, { sameShape: true }));
     await settle(page);
     const start = await tiles(page).count();
     await page.mouse.move(700, 400);
@@ -141,7 +146,7 @@ test("an album of 5,000 photos has hardly more elements than one of 500, at the 
 });
 
 test("a jump to a far month ends at its heading, even if photos on the way turn out to be portraits", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await openGallery(page, samplePhotos(1000, { turned: true }));
   await settle(page);
   await month(page, "December 60").click();
   const heading = page.getByRole("heading", { name: "December 2016" });
@@ -156,7 +161,7 @@ test("a jump to a far month ends at its heading, even if photos on the way turn 
 test("nothing in view moves while somebody scrolls up and photos above turn out to be portraits", async ({ page }) => {
   // The jump then takes no time, so none of the photos above are known yet.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await openGallery(page, samplePhotos(1000, { turned: true }));
   await month(page, "December 60").click();
   await expect(tile(page, "p660")).toBeInViewport();
   await settle(page);
@@ -177,7 +182,7 @@ test("nothing in view moves while somebody scrolls up and photos above turn out 
 
 // On a slow device, the page can move by more than one screen before it gets to build anything.
 test("photos are in their places in time while somebody scrolls quickly, and those far away leave afterwards", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000));
+  await openGallery(page, samplePhotos(1000));
   await settle(page);
   for (const [direction, steps] of [[1, 10], [-1, 7]]) {
     const { reached, count } = await page.evaluate(async ({ direction, steps }) => {
@@ -196,8 +201,9 @@ test("photos are in their places in time while somebody scrolls quickly, and tho
     await expect.poll(() => tiles(page).count()).toBeLessThan(0.85 * count);
   }
 });
+
 test("a link to a photo far down opens it, and closing it leads to its place in the album", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000, { turned: true }), "/photos/p700");
+  await openGallery(page, samplePhotos(1000, { turned: true }), "/albums/one/photos/p700");
   const current = page.locator(".viewer-strip [aria-current]");
   await expect(current).toHaveAccessibleName("Photo 701 of 1000");
   await expect(current).toBeInViewport({ ratio: 1 });
@@ -210,7 +216,7 @@ test("a link to a photo far down opens it, and closing it leads to its place in 
 });
 
 test("closing the viewer far from where it was opened shows the photo it went on to, with its new star", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await openGallery(page, samplePhotos(1000, { turned: true }));
   await settle(page);
   await tile(page, "p3").click();
   await expect(viewer(page)).toBeVisible();
@@ -231,8 +237,55 @@ test("closing the viewer far from where it was opened shows the photo it went on
   await expect(page.locator(".photo-grid .photo-star:visible")).toHaveCount(1);
 });
 
+// Playwright hides scroll bars. On most computers they take up some room, and are gone while the viewer is open.
+const scrollBar = "body:not(:has(.viewer[open])) { padding-right: 15px; }";
+
+test("closing the viewer brings back the rows from before, although the page was wider without its scroll bar", async ({ page }) => {
+  await openGallery(page, samplePhotos(1000, { turned: true }));
+  await page.addStyleTag({ content: scrollBar });
+  await settle(page);
+  // The first month begins only a few rows above. Behind the viewer, more of its photos load and turn out to be portraits.
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  await settle(page);
+  const before = await inView(page);
+  const [opened] = Object.keys(before).filter((id) => before[id] > 200);
+  await tile(page, opened).click();
+  await expect(viewer(page)).toBeVisible();
+  await settle(page);
+  expect(await inView(page), "the rows behind the viewer").not.toEqual(before);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.viewer, .viewer-flight")).toHaveCount(0);
+  await settle(page);
+  await expect(tile(page, opened)).toBeFocused();
+  expect(await inView(page)).toEqual(before);
+});
+
+for (const [name, path] of [["the favorites page", "/favorites"], ["a search for favorites", "/search?favorite=1"]]) {
+  test(`${name} stays where it is when the first photo in view loses its star in the viewer`, async ({ page }) => {
+    await openGallery(page, samplePhotos(1000).map((photo) => ({ ...photo, favorite: true })), path);
+    // Chromium can find the place again by itself after the page was too short for it. Other browsers can't.
+    await page.addStyleTag({ content: `${scrollBar} * { overflow-anchor: none; }` });
+    await settle(page);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+    await settle(page);
+    const top = await scrollTop(page);
+    const [first] = Object.keys(await inView(page));
+    await tile(page, first).evaluate((button) => button.click());
+    const star = viewer(page).getByRole("button", { name: "Favorite", exact: true });
+    await star.click();
+    await expect(star).toHaveAttribute("aria-pressed", "false");
+    // Unlike the Escape key, this leaves the viewer open until the page behind it changes.
+    await page.goBack();
+    await expect(page.locator("dialog.viewer, .viewer-flight")).toHaveCount(0);
+    await expect(tile(page, first)).toHaveCount(0);
+    await settle(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    expect(await scrollTop(page)).toBe(top);
+  });
+}
+
 test("a range, a month and all photos are selected even where they aren't on the page", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000));
+  await openGallery(page, samplePhotos(1000));
   await settle(page);
   const count = page.locator(".selection-count");
   const pressed = (state: boolean) => page.locator(`.photo-grid [aria-pressed=${state}]`)
@@ -267,7 +320,7 @@ test("a range, a month and all photos are selected even where they aren't on the
 });
 
 test("the keyboard reaches every photo in turn, and a photo keeps the focus when it is scrolled far away", async ({ page }) => {
-  await openAlbum(page, samplePhotos(1000));
+  await openGallery(page, samplePhotos(1000));
   await settle(page);
   await tile(page, "p8").focus();
   const reached = [];
@@ -299,7 +352,7 @@ test("photos above only get their real shape once a finger has left the screen a
     viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce",
   });
   const page = await context.newPage();
-  const service = await openAlbum(page, samplePhotos(1000, { turned: true }));
+  const service = await openGallery(page, samplePhotos(1000, { turned: true }));
   await page.getByLabel("Jump to date", { exact: true }).selectOption("2016-12");
   const heading = page.getByRole("heading", { name: "December 2016" });
   await expect(heading).toBeFocused();
@@ -357,7 +410,7 @@ for (const { change, sizes } of [
 ]) {
   test(`the first photo in view stays in its place when ${change}, and all are back in theirs`, async ({ page }) => {
     await page.setViewportSize({ width: sizes[0][0], height: sizes[0][1] });
-    await openAlbum(page, samplePhotos(1000, { turned: true }));
+    await openGallery(page, samplePhotos(1000, { turned: true }));
     await settle(page);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
     await settle(page);
@@ -375,7 +428,7 @@ for (const { change, sizes } of [
 
 test("the photo with the focus is still in view when a phone is turned", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await openGallery(page, samplePhotos(1000, { turned: true }));
   await settle(page);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
   await settle(page);
@@ -395,7 +448,7 @@ test("the photo with the focus is still in view when a phone is turned", async (
 });
 
 test("photos aren't downloaded again on the way back", async ({ page }) => {
-  const service = await openAlbum(page, samplePhotos(1000));
+  const service = await openGallery(page, samplePhotos(1000));
   const browser = await page.context().newCDPSession(page);
   await page.mouse.move(700, 400);
   const passed: string[] = [];

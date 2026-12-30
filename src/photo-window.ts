@@ -425,7 +425,9 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     }, listen);
   }
   root.addEventListener("focusin", () => {
-    remembered = undefined;
+    const { group, photo } = focused() ?? {};
+    // When the viewer closes, the photo opened in it gets the focus back, and maybe the page its scroll bar and old width.
+    if (group !== remembered?.anchor.group || photo !== remembered?.anchor.photo) remembered = undefined;
     show();
   }, listen);
   // The body, because the photos also move when something above them grows.
