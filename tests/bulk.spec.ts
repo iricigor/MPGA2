@@ -324,6 +324,22 @@ test("a selection ends with its download, but one that was changed meanwhile sta
   await expect(download(page)).toContainText("Download complete.");
   await expect(page.locator(".selection-bar")).toBeHidden();
   await expect(page.getByRole("slider", { name: "Thumbnail size" })).toBeFocused();
+
+  // This button is only there during a selection.
+  details = await prepare();
+  await page.locator(".period-select").focus();
+  details.resolve();
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(start).toBeFocused();
+
+  details = await prepare();
+  await page.locator(".tabs").getByRole("button", { name: "People" }).click();
+  await expect(photo(page, 0)).toHaveCount(0);
+  details.resolve();
+  await expect(download(page)).toContainText("Download complete.");
+  await page.locator(".tabs").getByRole("button", { name: "Photos" }).click();
+  await expect(photo(page, 0)).toBeVisible();
+  await expect(page.locator(".selection-bar")).toBeHidden();
 });
 
 test("a browser that keeps the ZIP in memory offers smaller parts before it starts", async ({ page }) => {

@@ -1634,7 +1634,10 @@ export function startGallery(
         const chosen = new Set(ids);
         const photos = shown.filter(({ id }) => chosen.has(id));
         void download.start(album, count(photos.length, "photo"), photos, (started) => {
-          if (view.name === "album" && view.id === album.id && isSelection(started, ids)) photoGrid?.endSelection();
+          if (selection.albumId !== album.id || !isSelection(started, ids)) return;
+          selection.active = false;
+          selection.ids.clear();
+          if (view.name === "album") photoGrid?.endSelection();
         });
       },
     }];

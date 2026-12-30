@@ -309,8 +309,12 @@ export function createPhotoGrid({
       if (isSame) for (const photo of changed) change(photo.id, () => photo);
       return isSame;
     },
-    /** The chosen photos are taken care of. The focus stays if it went somewhere else meanwhile. */
-    endSelection: () => select(false, document.activeElement === document.body || bar.contains(document.activeElement)),
+    /** The chosen photos are taken care of. The focus stays if it went to something else that is still there. */
+    endSelection(): void {
+      select(false, false);
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || !focused.getClientRects().length) start.focus({ preventScroll: true });
+    },
     /** Keeps the focus here after an action ended the selection; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),
     dispose(): void {
