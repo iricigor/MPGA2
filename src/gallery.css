@@ -482,6 +482,11 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
+/* Only the number of failed photos is red. */
+.upload-panel.is-error .download-detail {
+  color: var(--muted);
+}
+
 .upload-panel.is-finished:not(.is-error) > .icon {
   color: var(--accent);
 }
@@ -526,7 +531,7 @@ progress {
     animation: upload-preparing 1.4s ease-in-out infinite;
   }
 
-  /* Large photos take a while, and the bar only moves when one is finished. */
+  /* The bar stands still while the server works on what it received. */
   .upload-panel.is-active .upload-bar::after {
     position: absolute;
     inset: 0;
