@@ -274,6 +274,40 @@ test("photos that may show the text are a section of their own, the best first a
   await expect(guesses(page).getByRole("heading")).toBeInViewport();
 });
 
+for (const viewport of [{ width: 1840, height: 900 }, { width: 1280, height: 900 }, { width: 360, height: 640 }]) {
+  test(`guesses start soon after the search and are as wide as the results in a window of ${viewport.width} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const service = await signIn(page);
+    service.guesses = true;
+    const box = async (locator: Locator) => (await locator.boundingBox())!;
+    await page.goto(`${origin}/search?q=lake`);
+    await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+    await expect(results(page)).toHaveCount(100);
+    expect((await box(guesses(page))).width).toBe((await box(page.locator(".search-results"))).width);
+
+    await field(page).fill("zebra");
+    await expect(status(page)).toHaveText("No photos found", visible);
+    await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+    const message = page.locator(".search-results > .empty-state");
+    await expect(message).toContainText("Searched all your albums for “zebra”.");
+    const form = await box(page.getByRole("search"));
+    expect((await box(guesses(page))).y - form.y - form.height).toBeLessThan(viewport.width > 720 ? 150 : 200);
+    if (viewport.width > 720) await expect(guesses(page).locator("[data-photo-id]").first()).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    // Without guesses the message has the page for itself.
+    const small = (await box(message)).height;
+    service.guesses = false;
+    await page.reload();
+    await expect(message).toBeVisible();
+    await expect(guesses(page)).toBeHidden();
+    expect((await box(message)).height).toBeGreaterThan(small + 80);
+    await message.getByRole("button", { name: "Clear the search" }).click();
+    await expect(field(page)).toBeFocused();
+    await expect(page).toHaveURL(`${origin}/search`);
+  });
+}
+
 test("guesses are made only for text without filters, and only where an album allows it", async ({ page }) => {
   const service = await signIn(page);
   service.guesses = true;
