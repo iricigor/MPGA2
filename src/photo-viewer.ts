@@ -369,6 +369,12 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     describeSlide();
   }
 
+  /** The photo some steps further in the slideshow. */
+  function slide(photos: readonly Photo[], step: number): Photo | undefined {
+    const id = slideshow.neighbour(step);
+    return photos.find((photo) => photo.id === id);
+  }
+
   /** Loads the photos on both sides, once the current one no longer needs the connection. */
   function loadAhead(): void {
     const photos = options.photos();
@@ -376,7 +382,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     const photo = photos[index];
     if (!photo) return;
     const neighbours = [1, -1].flatMap((step) => slideshow.active
-      ? photos.find(({ id }) => id === slideshow.neighbour(step)) ?? []
+      ? slide(photos, step) ?? []
       : photos[(index + step + photos.length) % photos.length] ?? []);
     previews.prepare(photo, neighbours);
   }
@@ -388,7 +394,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     const index = photos.findIndex(({ id }) => id === photoId);
     // In a small album, some steps lead to the same photo.
     const near = new Set(slideshow.active
-      ? [0, 1, 2].map((step) => photos.find(({ id }) => id === slideshow.neighbour(step)))
+      ? [0, 1, 2].map((step) => slide(photos, step))
       : nearSteps.map((step) => photos[(index + step + photos.length) % photos.length]));
     details.near([...near].flatMap((photo) => photo?.details ? [photo.id] : []));
   }
