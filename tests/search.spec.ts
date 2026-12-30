@@ -222,13 +222,13 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(page.locator("dialog.viewer")).toBeHidden();
     await expect(page.locator(".search-results").getByAltText("Lake 173.jpg")).toBeInViewport();
 
-    // Photos that are still loading move the rows.
+    // Photos that are still loading move the rows. On a busy computer this takes several seconds.
     let before = NaN;
     await expect.poll(async () => {
       const last = before;
       before = await topOf("Lake 173.jpg");
       return before === last && await nearbyHaveLoaded(page);
-    }, { intervals: [300] }).toBe(true);
+    }, { intervals: [300], timeout: 15_000 }).toBe(true);
     const searches = service.searches.length;
     if (size === "phone") await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();
