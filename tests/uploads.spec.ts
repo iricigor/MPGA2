@@ -24,7 +24,7 @@ test.beforeAll(async () => {
         middlewares.use("/api/albums/one/duplicates", (_, response) => {
           response.writeHead(201, { "content-type": "application/json" }).end('{"items":[]}');
         });
-        middlewares.use("/api/albums/one/photos", (request, response) => { slowUploads.push({ request, response }); });
+        middlewares.use("/api/albums/one/photos", (request, response) => { slowUploads.push({ request, response, at: Date.now() } as never); });
       },
     }],
   });
@@ -335,6 +335,68 @@ test("the progress goes on while other pages are open, and still counts what was
 
 const history = (page: Page) => page.locator(".upload-history");
 
+// TEMPORARY MEASUREMENT
+for (const isIntercepted of [true, false]) for (let run = 1; run <= Number(process.env.MEASURE ?? 30); run++) {
+  test(`MEASURE ${isIntercepted ? "intercepted" : "direct"} ${run}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    slowUploads.length = 0;
+    const { monitorEventLoopDelay } = await import("node:perf_hooks");
+    const delay = monitorEventLoopDelay({ resolution: 10 });
+    const times: [string, number][] = [];
+    const mark = (name: string, at = Date.now()) => { times.push([name, at]); };
+    await page.addInitScript(() => {
+      const times: [string, number][] = (window as any).__times = [];
+      const mark = (name: string) => { times.push([name, Date.now()]); };
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      crypto.subtle.digest = async (...args) => { mark("digest"); const result = await digest(...args); mark("digested"); return result; };
+      const send = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.send = function (...args) {
+        mark("SEND");
+        for (const name of ["loadstart", "progress", "error"]) this.upload.addEventListener(name, (event) => mark(`upload ${name} ${(event as ProgressEvent).loaded}`), { once: true });
+        this.addEventListener("error", () => mark("request error"));
+        return send.apply(this, args);
+      };
+    });
+    await signIn(page);
+    if (isIntercepted) await page.route("**/api/albums/one/photos?**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      mark("route called");
+      await route.continue();
+      mark("route continued");
+    });
+    page.on("load", () => mark("load"));
+    page.on("request", (request) => { if (request.method() === "POST") mark(`request ${new URL(request.url()).pathname.split("/").at(-1)}`); });
+    page.on("requestfailed", (request) => mark(`failed ${request.failure()?.errorText}`));
+    await page.goto(`${origin}/albums/one`);
+    if (!isIntercepted) {
+      await expect(area(page)).toBeVisible();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    delay.enable();
+    mark("choose");
+    await page.locator('input[type="file"]').setInputFiles({ name: "Lake.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(4 << 20) });
+    mark("chosen");
+    await panel(page).getByRole("button", { name: "Show files" }).click();
+    mark("listed");
+    const row = history(page).getByRole("listitem");
+    let state = "";
+    for (const end = Date.now() + 60_000; !slowUploads.length && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) {
+      const next = (await row.innerText({ timeout: 5000 }).catch((error) => String(error))).replace(/\s+/g, " ");
+      if (next !== state) mark(`"${state = next}"`);
+    }
+    delay.disable();
+    const all = [...times, ...await page.evaluate(() => (window as any).__times as [string, number][])];
+    const arrived = (slowUploads[0] as any)?.at as number | undefined;
+    all.push(["ARRIVED", arrived ?? Infinity]);
+    all.sort((first, second) => first[1] - second[1]);
+    const since = (name: string) => arrived === undefined ? "NEVER" : arrived - all.find(([other]) => other === name)![1];
+    console.log(`\nMEASURE ${isIntercepted ? "intercepted" : "direct"} ${run}: listed to arrived ${since("listed")}, send to arrived ${since("SEND")}, longest stall ${Math.round(delay.max / 1e6)} | ` +
+      all.map(([name, at], index) => `${name} +${index ? at - all[index - 1][1] : 0}`).join(", "));
+    slowUploads[0]?.request.resume();
+    slowUploads[0]?.response.writeHead(201, { "content-type": "application/json" }).end('{"id":"lake","name":"Lake.jpg"}');
+  });
+}
+// END OF THE TEMPORARY MEASUREMENT
 test("a photo shows how much of it is sent, starts again after a lost connection, and then waits for the server", async ({ page }) => {
   slowUploads.length = 0;
   await signIn(page);
