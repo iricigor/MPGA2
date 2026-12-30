@@ -33,7 +33,7 @@ test("the demo records each action once and leaves out photos that are gone", ()
   const details = { title: "Trip", description: "", location: "", date: "" };
   const { id } = store.createAlbum(details);
   const kinds = () => store.activity(id).entries.map(({ type, count, photoIds, invited }) => [type, count, photoIds, invited]);
-  store.addPhotos(id, ["a", "b"].map((name) => ({ name, url: `blob:${name}`, file: new File([], name) })));
+  for (const name of ["a", "b"]) store.addPhotos(id, [{ name, url: `blob:${name}`, file: new File([], name) }], "one upload");
   const [first, second] = store.album(id)!.photos.map((photo) => photo.id);
   store.updateAlbum(id, details);
   const user = store.addUser(id, { name: "Bob", email: "bob@example.com", role: "Reader" });

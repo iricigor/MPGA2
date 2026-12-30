@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
@@ -388,11 +389,13 @@ test("in the demo, deleted photos can be restored and identical files are pointe
   const status = page.locator(".gallery-status");
 
   await select(["A.png", "a"], ["B.png", "b"], ["B copy.png", "b"]);
-  await expect(asked).toContainText('1 of 3 files for "Trip" is an exact copy.');
+  await expect(asked).toContainText('1 of 3 files for "Trip" is an exact copy, so it was set aside.');
   await expect(asked.getByRole("listitem")).toHaveText(['B copy.pngSame as "B.png", which you also chose']);
   await expect(asked.getByRole("button", { name: "Skip duplicate" })).toBeFocused();
+  await expect(status).toHaveText("2 photos added.");
+  await expect(photos).toHaveCount(2);
   await page.keyboard.press("Enter");
-  await expect(status).toHaveText("1 duplicate skipped. 2 photos added.");
+  await expect(status).toHaveText("1 duplicate skipped.");
   await expect(photos).toHaveCount(2);
   await select(["Again.png", "a"]);
   await expect(asked.getByRole("listitem")).toHaveText(['Again.pngAlready in the album as "A.png"']);
@@ -451,8 +454,9 @@ test("in the demo, deleted photos can be restored and identical files are pointe
   await select(["B.png", "b"], ["C.png", "c"]);
   await expect(asked.getByRole("listitem")).toHaveText(["B.pngIn the recycle bin"]);
   await expect(asked.getByRole("checkbox", { name: "Restore the photo from the recycle bin" })).toBeChecked();
+  await expect(status).toHaveText("1 photo added.");
   await asked.getByRole("button", { name: "Skip duplicate" }).click();
-  await expect(status).toHaveText('"B.png" restored from the recycle bin. 1 photo added.');
+  await expect(status).toHaveText('"B.png" restored from the recycle bin.');
   await expect(photos).toHaveCount(4);
 
   for (const name of ["A.png", "B.png", "C.png"]) await remove(name);
@@ -470,7 +474,7 @@ test("in the demo, deleted photos can be restored and identical files are pointe
   await expect(page.getByText("The recycle bin is empty.")).toBeVisible();
 });
 
-test("people see only the recycle bin their role allows, and files are checked before they are sent", async ({ page }) => {
+test("people see only the recycle bin their role allows, and duplicates of the album are not sent", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Admin",
     photoCount: 1, coverPhotoId: "first", etag: "v1", binDays: 30 };
@@ -484,8 +488,9 @@ test("people see only the recycle bin their role allows, and files are checked b
     const url = new URL(request.url());
     const path = url.pathname.replace("/api/albums", "");
     if (path === "/one/duplicates") {
+      const copy = createHash("sha256").update("Copy.jpg").digest("hex");
       const { digests } = request.postDataJSON();
-      return route.fulfill({ status: 201, json: { items: [{ digest: digests[0], id: "first", name: "Lake.jpg", inBin: false }] } });
+      return route.fulfill({ status: 201, json: { items: digests.includes(copy) ? [{ digest: copy, id: "first", name: "Lake.jpg", inBin: false }] : [] } });
     }
     if (request.method() !== "GET") {
       calls.push(`${request.method()} ${path}${url.search}${path === "/one/photos" ? ` ${request.headers()["x-photo-name"]}` : ""}`.replace(/batch=[^ ]+/, "batch"));
@@ -534,7 +539,7 @@ test("people see only the recycle bin their role allows, and files are checked b
   await page.locator('input[type="file"]').setInputFiles(["Copy.jpg", "New.jpg"].map((name) =>
     ({ name, mimeType: "image/jpeg", buffer: Buffer.from(name) })));
   await page.getByRole("dialog").getByRole("button", { name: "Skip duplicate" }).click();
-  await expect(page.locator(".upload-history summary")).toHaveText("1 succeeded");
+  await expect(page.locator(".upload-history summary")).toHaveText("1 succeeded · 1 duplicate");
 
   album.role = "Reader";
   await open();

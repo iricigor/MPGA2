@@ -1,7 +1,7 @@
 import type { ActivityEntry, AlbumActivity } from "./activity.ts";
 import type { Place } from "./addresses.ts";
 import { AlreadyMember, DescriptionConflict, EditConflict, ValidationError, roles } from "./store.ts";
-import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, StorageCurrency, StoragePricing, UploadProgress, Uploader, User } from "./store.ts";
+import type { Album, BinnedPhoto, Deletion, FavoritePhoto, Field, GalleryStore, KnownPhoto, MediaLink, MediaUsage, MoveResult, Photo, Role, StorageCurrency, StoragePricing, Uploader, User } from "./store.ts";
 import { editFrom } from "./photo-edit.ts";
 import { coordinatesFrom, createApiOverview } from "./overview.ts";
 import { createApiSearch } from "./photo-search.ts";
@@ -185,7 +185,6 @@ export function createApiStore(
   let featuredChanges = 0;
   let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
-  let queue = Promise.resolve();
   const links = new Map<string, { url: string; expires: number }>();
   // An album load already in flight must not bring a deleted photo back.
   const deletedPhotos = new Set<string>();
@@ -276,45 +275,6 @@ export function createApiStore(
       links.set(key, { url: url.href, expires });
       return url.href;
     };
-  }
-
-  function uploadPhotos(id: string, files: File[], progress: UploadProgress) {
-    const batch = crypto.randomUUID();
-    function enqueue(jobs: { file: File; index: number }[]) {
-      for (const { index } of jobs) progress(index, "Queued", "active");
-      async function worker() {
-        while (jobs.length && !session.signal.aborted) {
-          const job = jobs.shift()!;
-          const { index, file } = job;
-          if (file.size > 25_000_000) {
-            progress(index, "Photos must be at most 25 MB.", "failed");
-            continue;
-          }
-          const modified = file.lastModified > 0 ? `&modified=${encodeURIComponent(new Date(file.lastModified).toISOString())}` : "";
-          for (let attempt = 0; !session.signal.aborted; attempt++) {
-            progress(index, attempt ? `Retrying (${attempt}/2)` : "Uploading…", "active");
-            try {
-              const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file);
-              if (!object(result) || !string(result.id)) invalid();
-              progress(index, "Uploaded", "succeeded");
-              break;
-            } catch (error) {
-              if (session.signal.aborted) return;
-              if (isTransient(error) && attempt < 2) {
-                await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
-                continue;
-              }
-              progress(index, error instanceof Error ? error.message : "Upload failed.", "failed", () => enqueue([job]));
-              break;
-            }
-          }
-        }
-      }
-      // Serialize selections (including manual retries), not individual files.
-      queue = queue.then(async () => { await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker)); });
-      return queue;
-    }
-    return enqueue(files.map((file, index) => ({ file, index })));
   }
 
   function albumFrom(value: unknown): Album {
@@ -674,7 +634,20 @@ export function createApiStore(
       await Promise.all(Array.from({ length: 4 }, worker));
       albums = albums.map((album) => ({ ...album, coverDates: coverDates.get(`${album.id}/${album.coverPhotoId}`) }));
     },
-    uploadPhotos,
+    async uploadPhoto(id, file, { batch, index }, onNote) {
+      const modified = file.lastModified > 0 ? `&modified=${encodeURIComponent(new Date(file.lastModified).toISOString())}` : "";
+      for (let attempt = 0; ; attempt++) {
+        if (attempt) onNote(`Retrying (${attempt}/2)`);
+        try {
+          const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file);
+          if (!object(result) || !string(result.id)) invalid();
+          return;
+        } catch (error) {
+          if (!isTransient(error) || attempt === 2) throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+      }
+    },
     async deletePhoto(id, photoId): Promise<Deletion> {
       const photoPath = `${path(id)}/photos/${encodeURIComponent(photoId)}`;
       const result = await request(photoPath, "DELETE");

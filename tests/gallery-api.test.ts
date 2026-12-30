@@ -164,46 +164,34 @@ test("loads only Table metadata and membership properties, never fake Files or B
   assert.equal(store.addPhotos, undefined);
 });
 
-test("upload queue limits concurrency across selections and retries only failed positions", async () => {
+test("a photo keeps its place in the upload across retries, and only temporary failures are retried", async (t) => {
+  t.mock.method(globalThis, "setTimeout", (next: () => void) => queueMicrotask(next));
   const calls: string[] = [];
-  let active = 0;
-  let maximum = 0;
+  let answers: number[] = [];
   const store = createApiStore(currentUser, async () => "token", async (url, options) => {
-    const path = String(url);
-    calls.push(path);
+    calls.push(String(url));
     assert.equal(options?.method, "POST");
-    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer token");
+    const headers = new Headers(options?.headers);
+    assert.equal(headers.get("Authorization"), "Bearer token");
     assert.ok(options?.body instanceof File);
-    assert.equal(new Headers(options.headers).get("X-Photo-Name"), encodeURIComponent(options.body.name));
-    maximum = Math.max(maximum, ++active);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    active--;
-    if (calls.filter((call) => call === path).length === 1) {
-      if (path.endsWith("index=1")) return Response.json({ error: "Retry" }, { status: 503 });
-      if (path.endsWith("index=2")) return Response.json({ error: "Rejected" }, { status: 400 });
-    }
-    return Response.json({ id: "stored" }, { status: 201 });
+    assert.equal(headers.get("X-Photo-Name"), encodeURIComponent(options.body.name));
+    const status = answers.shift()!;
+    return Response.json(status === 201 ? { id: "stored" } : { error: `Failed with ${status}` }, { status });
   });
-  const files = Array.from({ length: 5 }, (_, i) => new File(["bytes"], `${i} café.jpg`));
-  let retry: (() => Promise<void>) | undefined;
-  const status: string[] = [];
-  await Promise.all([
-    store.uploadPhotos!("one", files, (index, message, _state, again) => {
-      status[index] = message;
-      if (again) retry = again;
-    }),
-    store.uploadPhotos!("one", files.slice(0, 1), () => {}),
-  ]);
-  assert.equal(maximum, 3);
-  assert.deepEqual(status, ["Uploaded", "Uploaded", "Rejected", "Uploaded", "Uploaded"]);
-  assert.equal(calls.length, 7);
-  assert.equal(calls[1], calls[5]);
-  assert.notEqual(calls[0], calls[6]);
-  assert.ok(retry);
-  await retry();
-  assert.equal(calls.length, 8);
-  assert.equal(calls[2], calls[7]);
-  assert.equal(status[2], "Uploaded");
+  const file = new File(["bytes"], "café.jpg", { lastModified: Date.UTC(2024, 0, 2) });
+  const upload = async (...statuses: number[]) => {
+    answers = statuses;
+    calls.length = 0;
+    const notes: string[] = [];
+    const result = await store.uploadPhoto!("one", file, { batch: "batch", index: 7 }, (note) => notes.push(note))
+      .then(() => "stored", (error: Error) => error.message);
+    assert.equal(new Set(calls).size, 1, "every attempt names the same place, so the photo is never added twice");
+    return [result, calls.length, notes];
+  };
+  assert.deepEqual(await upload(503, 201), ["stored", 2, ["Retrying (1/2)"]]);
+  assert.equal(calls[0], "/api/albums/one/photos?batch=batch&modified=2024-01-02T00%3A00%3A00.000Z&index=7");
+  assert.deepEqual(await upload(400), ["Failed with 400", 1, []]);
+  assert.deepEqual(await upload(503, 429, 500), ["Failed with 500", 3, ["Retrying (1/2)", "Retrying (2/2)"]]);
 });
 
 test("media links are reused until near expiry, then reauthorized without stale fallback", async (t) => {

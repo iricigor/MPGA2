@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyToKeep, duplicateGroups, fileDigest, matchFiles } from "../src/duplicates.ts";
+import { copyToKeep, duplicateGroups, fileDigest } from "../src/duplicates.ts";
 
-test("files are matched by content with the album, its recycle bin and each other", async () => {
+test("a file is recognised by its content, and one that can't be read has no fingerprint", async () => {
   const digest = await fileDigest(new Blob(["abc"]));
   assert.equal(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.equal(await fileDigest({ arrayBuffer: async () => { throw new Error("gone"); } } as unknown as Blob), "");
-
-  const known = { digest: "x", id: "1", name: "Lake.jpg", inBin: true };
-  const files = [["Copy.jpg", "x"], ["New.jpg", "y"], ["New (1).jpg", "y"], ["Unreadable.jpg", ""], ["Unreadable.jpg", ""], ["Other.jpg", "z"]]
-    .map(([name, digest]) => ({ name, digest }));
-  assert.deepEqual(matchFiles(files, [known]),
-    [{ photo: known }, undefined, { file: "New.jpg" }, undefined, undefined, undefined]);
 });
 
 test("identical photos form groups that always keep one sensible copy", () => {

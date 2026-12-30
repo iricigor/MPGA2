@@ -491,7 +491,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return require("./moves").movePhotos(albumId, await body(request), identity,
         { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto, photoSearch });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
-      return require("./recycle-bin").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
+      return require("./duplicates").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
     } else if (resource === "cover-framing") {
       return require("./cover-framing").coverFramingRoute(request, identity,
         { table, access, readyPhoto, guard, body, requireMatch, albumDto });
