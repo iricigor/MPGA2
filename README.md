@@ -894,7 +894,7 @@ The standalone API exposes:
 | `/api/albums/{albumId}/face-tags/{photoId}` | GET the people in a photo; POST `{name,area,requestId,join}` |
 | `/api/albums/{albumId}/face-tags/{photoId}/{tagId}` | PATCH `{name,area,join}`; DELETE |
 | `/api/albums/{albumId}/recognition` | PUT `{enabled,version}` to turn face recognition on or off (Admin); GET scanned photos with face data, in pages with `?after={photoId}` (Admin or Contributor) |
-| `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet |
+| `/api/albums/{albumId}/recognition/pending` | GET the photos you may scan and that are not scanned yet; `canScan` tells whether you may scan any photo of the album, also one that is scanned already |
 | `/api/albums/{albumId}/recognition/photos/{photoId}` | PUT `{version,faces:[{area,data}]}` to store a scan |
 | `/api/albums/{albumId}/recognition/names` | POST `{name,faces:[{photoId,id}]}` to name up to 50 faces |
 | `/api/albums/{albumId}/recognition/rejections` | POST `{personId,faces,albumId}` to say who they are not, where `albumId` is that of a person in another album |

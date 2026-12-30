@@ -276,7 +276,10 @@ async function recognitionRoute(request, identity, { table, access, guard, ready
     const mayScan = deletionRule(albumId, member, identity);
     const items = [];
     for (const photo of photos) if (!scanned.has(photo.id) && await mayScan(photo)) items.push(photo.id);
-    return { items };
+    // Without photos to scan, clients still have to know whether everything is done or nothing was added yet.
+    let canScan = items.length > 0;
+    for (const photo of photos) canScan ||= await mayScan(photo);
+    return { items, canScan };
   }
 
   if (recordId && !variant && method === "PUT") {

@@ -82,7 +82,7 @@ async function gallery(t: TestContext) {
 }
 
 test("an Admin turns recognition on, and only those who may correct it get face data", { timeout: 60_000 }, async (t) => {
-  const { send, turn, scan, read, rows } = await gallery(t);
+  const { table, send, turn, scan, read, rows } = await gallery(t);
   const describe = async (identity: Identity, albumId = "a") => (await send(identity, "GET", "", { albumId })).jsonBody.recognition;
   assert.deepEqual(await describe(carol), { version, on: false }, "off by default");
   for (const [method, options] of [["GET", {}], ["GET", { variant: "pending" }]] as const) {
@@ -102,13 +102,19 @@ test("an Admin turns recognition on, and only those who may correct it get face 
   assert.equal(await describe(outsider), undefined, "outsiders learn nothing");
 
   // Contributors scan what they uploaded, and read everything to recognize the people in it.
-  assert.deepEqual((await send(ada, "GET", "recognition", { variant: "pending" })).jsonBody.items, photoIds);
-  assert.deepEqual((await send(bob, "GET", "recognition", { variant: "pending" })).jsonBody.items, [bobs]);
+  const pending = async (identity: Identity) => (await send(identity, "GET", "recognition", { variant: "pending" })).jsonBody;
+  assert.deepEqual(await pending(ada), { items: photoIds, canScan: true });
+  assert.deepEqual(await pending(bob), { items: [bobs], canScan: true });
   assert.equal((await scan(ada, photo, [{ area: left, data: data(1) }])).status, 200);
   assert.equal((await scan(bob, bobs, [])).status, 200);
   assert.equal((await scan(bob, third, [])).status, 403);
   assert.deepEqual((await read(bob)).items.map(({ photoId, faces }: any) => [photoId, faces.length]), [[photo, 1], [bobs, 0]]);
-  assert.deepEqual((await send(ada, "GET", "recognition", { variant: "pending" })).jsonBody.items, [third]);
+  assert.deepEqual((await pending(ada)).items, [third]);
+  assert.deepEqual(await pending(bob), { items: [], canScan: true }, "everything Bob may scan is done");
+  const row = await table.getEntity(partitionKey, memberKey("a", "carol@example.com"));
+  await table.updateEntity({ ...row, role: "Contributor" });
+  assert.deepEqual(await pending(carol), { items: [], canScan: false }, "Carol has not added anything yet");
+  await table.updateEntity({ ...row, role: "Reader" });
 
   const [{ faces: [face] }] = (await read()).items;
   assert.deepEqual(face, { id: face.id, area: left, data: data(1), personId: null, rejected: [] });

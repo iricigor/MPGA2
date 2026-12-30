@@ -110,6 +110,7 @@ export function createRecognitionPages({ store, albums, isAdmin, mayTag, openDia
       }
       page = createFacesPage({
         album, people, showPeople, faces, recognition, state, across, openDialog, announce, load,
+        loadPhotos: (photoIds) => store.loadPhotos(album.id, photoIds),
         askSame: album.faces?.compare ? askSame(album) : undefined,
         isScanning: () => scan.isScanning(album.id), onScan: () => scan.start(album),
       });

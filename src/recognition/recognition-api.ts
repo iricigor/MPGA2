@@ -104,7 +104,10 @@ export function createRecognitionApi(
       } while (after !== null);
       return { photos, people };
     },
-    pending: async (albumId) => list(object(await request(at(albumId, "pending"))).items).map(string),
+    async pending(albumId) {
+      const { items, canScan } = object(await request(at(albumId, "pending")));
+      return { photoIds: list(items).map(string), canScan: typeof canScan === "boolean" ? canScan : undefined };
+    },
     save: async (albumId, photoId, faces) => photoFrom(await request(at(albumId, "photos", photoId), "PUT", {
       version: recognitionVersion, faces: faces.map(({ area, data }) => ({ area: roundArea(area), data: encodeFaceData(data) })),
     })),
