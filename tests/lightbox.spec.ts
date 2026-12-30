@@ -256,6 +256,23 @@ test("the viewer grows out of the thumbnail and shrinks back into the one that i
   await expect(photo(page)).toHaveAttribute("alt", "first.jpg");
 });
 
+test("closing the viewer shows the photo it went on to, even if that was out of view", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 400, height: 300 });
+  await page.goto(`${origin}/albums/one`);
+  await expect(thumbnail(page, "fourth").locator("img")).toBeAttached();
+  await expect(thumbnail(page, "fourth")).not.toBeInViewport();
+  await thumbnail(page, "first").click();
+  for (const name of ["second", "third", "fourth"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(photo(page)).toHaveAttribute("alt", `${name}.jpg`);
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.viewer, .viewer-flight")).toHaveCount(0);
+  await expect(thumbnail(page, "fourth")).toBeFocused();
+  await expect(thumbnail(page, "fourth")).toBeInViewport({ ratio: 1 });
+});
+
 test("without a thumbnail in view the viewer fades, and Back closes it like the button", async ({ page }) => {
   await signIn(page);
   await slowDown(page);

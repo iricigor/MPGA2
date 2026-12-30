@@ -2511,7 +2511,15 @@ export function startGallery(
     // Unless a photo is no longer one of the favorites shown there.
     if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
     searchPage?.refresh();
-    (photoButton(closedPhotoId, wasGuess) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    const button = photoButton(closedPhotoId, wasGuess);
+    (button ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    const top = button?.getBoundingClientRect().top ?? 0;
+    // After this event the browser returns to where the viewer was opened, which can be far from this photo.
+    requestAnimationFrame(() => {
+      if (button && document.activeElement === button) {
+        window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
+      }
+    });
     openedViewer?.finishClose(thumbnailOf(closedPhotoId, wasGuess));
     openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
