@@ -302,8 +302,9 @@ not edit your account or change any role.
   includes its bin.
 - **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
   click the empty area of an album without photos. Folders cannot be dropped. Uploading starts
-  right away, also with many photos. A progress bar shows how many photos are done and how
-  many failed.
+  right away, also with many photos. A progress bar shows how many photos are done, how much
+  of their size has been sent, and how many failed. With more than 20 photos it also shows the
+  speed, the photos per minute and about how long the rest will take.
 - **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
   another chosen file, are not just added. The website sets them aside, uploads the others,
   and asks about all of them at the end; if you cancel, they are left out and the uploaded
@@ -579,9 +580,27 @@ count towards it, and duplicates do not. It disappears after a success and stays
 failure until it is dismissed. When an upload is over, its album asks about the duplicates
 that were set aside, separately for each selection of files. Anywhere else the bar stays
 and offers **Review duplicates**, so nothing interrupts what you are doing.
+
+The bar counts photos and the size of their original files:
+
+```text
+Uploading 420 of 989 photos · 4.2 of 9.9 GB
+12.4 MB/s · 74 photos/min · about 8 min remaining
+2 uploading · 1 processing · 566 queued · 11 duplicates
+```
+
+A photo that is tried again starts from zero and still counts once. One that failed for good
+counts as done, but not as sent. The second line and the numbers of photos being sent,
+processed by the server and waiting appear only for more than 20 photos. Speed, photos per
+minute and time remaining need 10 finished photos and 15 seconds first. They follow the last
+two minutes and are smoothed. The time covers sending and processing, but not the duplicates
+that wait for an answer. Screen readers hear when an upload starts, fails and ends, and for 10
+or more photos also a summary after each quarter.
+
 Upload results appear in a collapsed footer below the gallery, with live totals
 such as `1 failed · 4 succeeded · 2 duplicates`. Expand it for each file's album, status, error
-and Retry button. Each selected file counts once, however often it is retried.
+and Retry button. The status says how much of a photo has been sent, and when the server is
+processing it. Each selected file counts once, however often it is retried.
 Totals cover all albums in the current tab and are never saved: reloading,
 signing out, switching accounts or losing access clears them.
 
@@ -848,8 +867,11 @@ POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
 own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
 selections in one queue (`src/upload-queue.ts`), with three files in flight and two automatic
-retries for transient failures. It reads one file at a time for its digest, at most 12 ahead of
-the uploads, so the first photo uploads while most of a large selection is still unread.
+retries for transient failures. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
+because `fetch` does not report how much has been sent. `src/upload-progress.ts` turns the changes
+of single photos into totals, speed and time remaining without going through the whole queue.
+The queue reads one file at a time for its digest, at most 12 ahead of the uploads, so the first
+photo uploads while most of a large selection is still unread.
 Files over the limit are refused unread. A copy of a file that is still uploading waits for
 it: the copy is a duplicate if that upload succeeds, and is uploaded instead if it fails.
 If `/duplicates` cannot be reached, uploads go on without it. Manual
