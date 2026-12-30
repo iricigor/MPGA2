@@ -36,6 +36,7 @@ import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.Period
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.SearchFilter
 import online.iric.galleb.gallery.SearchQuery
 import online.iric.galleb.gallery.byPeriod
 import online.iric.galleb.gallery.photoDate
@@ -81,10 +82,14 @@ fun SearchScreen(
     LaunchedEffect(hasNoAccess) { if (hasNoAccess) gallery.albums.refresh() }
 
     val guesses by gallery.guesses.state.collectAsStateWithLifecycle()
-    val canGuess = albums.data.orEmpty().any { it.details?.photoSearch?.on == true }
-    // A photo cannot show who added it or when, so filters leave nothing to guess.
-    val guessedText = if (canGuess && state.query.filters.isEmpty()) state.query.text else ""
-    LaunchedEffect(guessedText, isShown) { if (isShown) gallery.guesses.follow(guessedText) }
+    val guessedAlbumId = state.query.albumId
+    val canGuess = state.query.text.isNotEmpty() && albums.data.orEmpty().any {
+        it.details?.photoSearch?.on == true && (guessedAlbumId.isEmpty() || it.id == guessedAlbumId)
+    }
+    // A photo cannot show who added it or when, so all other filters leave nothing to guess.
+    val isFiltered = canGuess && state.query.filters.any { it != SearchFilter.Album }
+    val guessedText = if (canGuess && !isFiltered) state.query.text else ""
+    LaunchedEffect(guessedText, guessedAlbumId, isShown) { if (isShown) gallery.guesses.follow(guessedText, guessedAlbumId) }
 
     var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     var viewedGuessId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -214,7 +219,7 @@ fun SearchScreen(
             FilterLabels(query, names, search)
             val total = own.filter { query.albumId.isEmpty() || it.album.id == query.albumId }.sumOf { it.details.photoCount }
             SearchProgress(state, total)
-            if (photos.isNotEmpty() && guesses.isCurrent && guesses.photos.isNotEmpty()) {
+            if (photos.isNotEmpty() && !isFiltered && guesses.isCurrent && guesses.photos.isNotEmpty()) {
                 LinkButton(stringResource(R.string.guesses_show), onClick = {
                     scope.launch {
                         place.grid.scrollToItem(place.end + 1)
@@ -258,7 +263,7 @@ fun SearchScreen(
                 onOpen = { open(it, asSlideshow = false) },
             )
             if (lines.isNotEmpty()) item(key = "more") { MoreResults(state, search, header.onSignOut) }
-            guesses(guesses, gallery.guesses, guessesHeading) {
+            guesses(guesses, isFiltered, gallery.guesses, guessesHeading) {
                 photos(
                     guessLines, { guessPlaces.getValue(it.id) }, gallery.images, albums.attempt, views, Selection(null, null),
                     keyPrefix = "guess:",

@@ -165,8 +165,9 @@ not edit your account or change any role.
   comments are not searched, and albums of other people are never mentioned.
   Where the server has [photo search](#photo-search), **Photos that may match** below the
   results shows photos by what is in them, for albums that have it turned on. These are
-  guesses, the best first, 12 at a time with **Show more**. They appear only for text without
-  filters. The page says how many photos are still being processed. Words can be combined with
+  guesses, the best first, 12 at a time with **Show more**. They appear for text without filters,
+  or with just the **Album** filter, and then come only from that album. With any other filter a
+  short note says why there are none. The page says how many photos are still being processed. Words can be combined with
   `AND`, `OR`, `NOT` or `!`, and brackets, such as `(child OR dog) AND !cat`, and the page says
   how it understood them. The Android app has the same section and the same
   setting of an album.
@@ -847,7 +848,7 @@ The standalone API exposes:
 | `/api/favorites` | GET your own favorites in all albums, paginated |
 | `/api/featured` | GET your own featured album; PUT `{albumId}` to choose or replace it; DELETE to remove it |
 | `/api/search` | GET photos of your own albums that match, in steps; with `choices=1` the tags, cameras and people to choose from |
-| `/api/photo-search` | GET photos of your own albums by what is in them, the best first; only with [photo search](#photo-search) |
+| `/api/photo-search` | GET photos of your own albums, or of one with `album`, by what is in them, the best first; only with [photo search](#photo-search) |
 | `/api/overview` | GET dates and locations of the photos in your own albums, in steps; with `onThisDay={yyyy-mm-dd}` only those from that day in earlier years; POST `{photos:[{albumId,photoId}]}` for the details of up to 50 |
 | `/api/albums/{albumId}/bin` | GET paginated deleted photos; DELETE `?until={time}` to empty (Admin) |
 | `/api/albums/{albumId}/bin/{photoId}` | DELETE permanently |
@@ -1349,6 +1350,10 @@ best first, how many photos are still being processed, and where the next 12 sta
 some likeness to every text, so the list ends only after all photos. The answer has no scores and no fingerprints. Without
 the setting the address gives 404. The code is in `api/photo-content-search.js`.
 
+With `&album={albumId}` only that album takes part, exactly as if the person had no other albums. A cursor continues only
+the same text in the same album. An album that is unknown, closed to the person or without photo search gives the same
+empty answer, so nothing tells whether it exists.
+
 **Combining words.** `api/photo-search-query.js` reads `AND`, `OR` and `NOT` in capitals, `!` in front of a word or
 bracket, and brackets. `NOT` comes before `AND`, and `AND` before `OR`; between two parts without an operator, `AND` is
 meant. A search without operators is one phrase, exactly as typed. The search of names, captions and tags has no operators.
@@ -1628,7 +1633,9 @@ along the albums with a circle at each month, larger and in the accent color whe
 albums without a date are not on the line. Albums show
 photos by month with the same dates, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
-Touching the screen brings the buttons back; Back leaves full screen first. Unlike the
+The previous and next arrows fade after five seconds. Tap the middle third of the photo
+to hide them, then tap anywhere on the photo to bring them back without changing photos.
+Touching the screen brings back the full-screen controls; Back leaves full screen first. Unlike the
 website, the menu always opens over the page, also on tablets. **On hover or focus**
 works with a mouse, stylus or keyboard.
 [Links to albums and photos](#links-to-albums-and-photos) on `galleb.iric.online` open
@@ -1727,8 +1734,15 @@ already accounts for container and EXIF rotation (#75/#77).
 
 The metadata notice explicitly warns that original bytes can contain GPS and
 that album members can read it. **Request original GPS metadata** requests
-`ACCESS_MEDIA_LOCATION` on Android 10+, then asks the provider for the unredacted
-original. A denied permission or unsupported provider is an explicit error,
+`ACCESS_MEDIA_LOCATION` if needed on Android 10+, once before selecting a batch.
+Android may grant it without a separate permission dialog; device-location access
+is not requested. GPS-inclusive selections use the system file picker because
+the standard photo picker can reject original-file access even with permission.
+Local documents are resolved to MediaStore originals, so a mixed selection can
+include photos with and without GPS. For other providers, the app checks that
+the returned bytes contain readable EXIF coordinates; otherwise it explains that
+GPS may be absent or removed and offers selecting another source or disabling
+the GPS request. A denied permission offers **Choose without GPS** and is an explicit error,
 not a silent fallback. Without that option the app sends exactly the bytes the
 provider exposes, which may still contain metadata or may have been redacted or
 transformed by the provider. This is not a promise that the picker preserves GPS

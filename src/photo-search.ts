@@ -2,9 +2,11 @@ import { choicesOf, joinChoices, matchingPhotos, noResults, searchParams } from 
 import type { AlbumPerson, AlbumPersonPart, PeopleIn, SearchChoices, SearchQuery, SearchResults } from "./search.ts";
 import type { Album, FavoritePhoto, Photo, Uploader } from "./store.ts";
 
+/** The text to guess for, in one album or in every album when that is empty. */
+export type GuessQuery = Pick<SearchQuery, "q" | "album">;
+
 /** Photos that may show what somebody typed, best first. */
-export interface PhotoGuesses {
-  readonly q: string;
+export interface PhotoGuesses extends GuessQuery {
   readonly photos: readonly FavoritePhoto[];
   /** How many photos cannot be found this way yet. */
   readonly waiting: number;
@@ -25,8 +27,8 @@ export interface PhotoSearch {
   searchChoices(albumId: string): Iterable<SearchChoices> | AsyncIterable<SearchChoices>;
   /** What the latest `guess` found so far; undefined until it has an answer. */
   guesses?(): PhotoGuesses | undefined;
-  /** Looks for photos by what is in them, or for more of them when there is no text. Absent when the store cannot. */
-  guess?(q?: string): Promise<void>;
+  /** Looks for photos by what is in them, or for more of them when there is no query. Absent when the store cannot. */
+  guess?(query?: GuessQuery): Promise<void>;
 }
 
 /** Searches the albums of a store that holds everything in memory. */
@@ -86,7 +88,7 @@ interface Search {
 }
 
 interface Guess {
-  readonly q: string;
+  readonly query: GuessQuery;
   found?: PhotoGuesses;
   cursor: string | null;
   running?: Promise<void>;
@@ -149,13 +151,15 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
   }
 
   async function continueGuess(guess: Guess): Promise<void> {
-    const { items, waiting, cursor, understood } = await step(new URLSearchParams({ q: guess.q }), guess.cursor, "/photo-search", guessTimeout);
+    const { q, album } = guess.query;
+    const params = new URLSearchParams({ q, ...(album && { album }) });
+    const { items, waiting, cursor, understood } = await step(params, guess.cursor, "/photo-search", guessTimeout);
     if (!Array.isArray(items) || typeof waiting !== "number") return invalid();
     const before = guess.found?.photos ?? [];
     // The order can change between two answers.
     const known = new Set(before.map(({ id }) => id));
     guess.found = {
-      q: guess.q, photos: [...before, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
+      q, album, photos: [...before, ...items.map(photoFrom).filter(({ id }) => !known.has(id))],
       waiting, isComplete: cursor === null, ...(typeof understood === "string" && { understood }),
     };
     guess.cursor = cursor;
@@ -182,8 +186,8 @@ export function createApiSearch({ request, photoFrom, personFrom }: Service) {
     },
     guesses: (): PhotoGuesses | undefined => latestGuess?.found,
     /** A failed call keeps what was found, and the next call repeats it. */
-    async guess(q?: string): Promise<void> {
-      if (q) latestGuess = { q, cursor: null };
+    async guess(query?: GuessQuery): Promise<void> {
+      if (query) latestGuess = { query, cursor: null };
       const guess = latestGuess;
       if (!guess || guess.found?.isComplete) return;
       guess.running ??= continueGuess(guess).finally(() => { guess.running = undefined; });

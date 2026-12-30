@@ -1,7 +1,7 @@
 package online.iric.galleb.ui
 
 import android.Manifest
-import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,44 +29,84 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.UploadStage
+import online.iric.galleb.gallery.hasMediaLocation
 import online.iric.galleb.gallery.phonePhoto
 import online.iric.galleb.ui.theme.palette
 
+internal enum class PhotoSelection { Photos, RequestPermission, Documents, Denied }
+
+internal fun photoSelection(requestGps: Boolean, granted: Boolean, afterRequest: Boolean = false) = when {
+    !requestGps -> PhotoSelection.Photos
+    granted -> PhotoSelection.Documents
+    afterRequest -> PhotoSelection.Denied
+    else -> PhotoSelection.RequestPermission
+}
+
 @Composable
 fun PhoneUploadButton(album: Album, gallery: GalleryViewModel) {
+    val context = LocalContext.current
+    val check by gallery.uploadCheck.state.collectAsStateWithLifecycle()
+    PhoneUploadPicker(gallery.isDemo, !check.isBusy) { uris, location ->
+        gallery.uploadCheck.start(album, uris.map { phonePhoto(context, it, location) })
+    }
+}
+
+@Composable
+internal fun PhoneUploadPicker(isDemo: Boolean, enabled: Boolean, selected: (List<Uri>, Boolean) -> Unit) {
     val context = LocalContext.current
     var choosing by rememberSaveable { mutableStateOf(false) }
     var location by rememberSaveable { mutableStateOf(false) }
     var denied by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        gallery.uploadCheck.start(album, uris.map { phonePhoto(context.contentResolver, it, location) })
+        selected(uris, false)
     }
-    fun pick() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    // Standard photo-picker URIs can reject requireOriginal even with ACCESS_MEDIA_LOCATION.
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        selected(uris, true)
+    }
+    fun pickOriginals() {
+        choosing = false
+        documents.launch(arrayOf("image/*"))
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { denied = false; choosing = false; pick() } else denied = true
+        denied = photoSelection(true, granted, afterRequest = true) == PhotoSelection.Denied
+        if (!denied) pickOriginals()
     }
     val add = stringResource(R.string.add_photos)
-    val check by gallery.uploadCheck.state.collectAsStateWithLifecycle()
-    ActionButton(add, { choosing = true; denied = false }, isPrimary = true, enabled = !check.isBusy)
+    ActionButton(add, { choosing = true; denied = false }, isPrimary = true, enabled = enabled)
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(add) },
         text = {
             Column {
-                Text(stringResource(if (gallery.isDemo) R.string.demo_upload_notice else R.string.upload_notice))
+                Text(stringResource(if (isDemo) R.string.demo_upload_notice else R.string.upload_notice))
                 if (Build.VERSION.SDK_INT >= 29) Row {
-                    Checkbox(location, { location = it })
+                    Checkbox(location, { location = it; denied = false })
                     Text(stringResource(R.string.upload_gps))
                 }
-                if (denied) Text(stringResource(R.string.upload_gps_denied), color = palette.error.text)
+                if (denied) {
+                    Text(stringResource(R.string.upload_gps_denied), color = palette.error.text)
+                    TextButton(onClick = {
+                        location = false
+                        denied = false
+                        choosing = false
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) { Text(stringResource(R.string.upload_without_gps)) }
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (location && Build.VERSION.SDK_INT >= 29 &&
-                    context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
-                ) permission.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
-                else { choosing = false; pick() }
+                val gps = location && Build.VERSION.SDK_INT >= 29
+                when (photoSelection(gps, gps && hasMediaLocation(context))) {
+                    PhotoSelection.RequestPermission -> permission.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                    PhotoSelection.Documents -> pickOriginals()
+                    PhotoSelection.Denied -> denied = true
+                    PhotoSelection.Photos -> {
+                        choosing = false
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                }
             }) { Text(stringResource(R.string.choose_photos)) }
         },
         dismissButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) } },

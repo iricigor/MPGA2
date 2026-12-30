@@ -280,23 +280,85 @@ test("photos that may show the text are a section of their own, the best first a
   await expect(guesses(page).getByRole("heading")).toBeInViewport();
 });
 
-test("guesses are made only for text without filters, and only where an album allows it", async ({ page }) => {
+for (const viewport of [{ width: 1840, height: 900 }, { width: 1280, height: 900 }, { width: 360, height: 640 }]) {
+  test(`guesses start soon after the search and are as wide as the results in a window of ${viewport.width} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const service = await signIn(page);
+    service.guesses = true;
+    const box = async (locator: Locator) => (await locator.boundingBox())!;
+    await page.goto(`${origin}/search?q=lake`);
+    await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+    await expect(results(page)).toHaveCount(100);
+    expect((await box(guesses(page))).width).toBe((await box(page.locator(".search-results"))).width);
+
+    await field(page).fill("zebra");
+    await expect(status(page)).toHaveText("No photos found", visible);
+    await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+    const message = page.locator(".search-results > .empty-state");
+    await expect(message).toContainText("Searched all your albums for “zebra”.");
+    const form = await box(page.getByRole("search"));
+    expect((await box(guesses(page))).y - form.y - form.height).toBeLessThan(viewport.width > 720 ? 150 : 200);
+    if (viewport.width > 720) await expect(guesses(page).locator("[data-photo-id]").first()).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    // Without guesses the message has the page for itself.
+    const small = (await box(message)).height;
+    service.guesses = false;
+    await page.reload();
+    await expect(message).toBeVisible();
+    await expect(guesses(page)).toBeHidden();
+    expect((await box(message)).height).toBeGreaterThan(small + 80);
+    await message.getByRole("button", { name: "Clear the search" }).click();
+    await expect(field(page)).toBeFocused();
+    await expect(page).toHaveURL(`${origin}/search`);
+  });
+}
+
+test("guesses can come from one album, and start over when the album changes", async ({ page }) => {
   const service = await signIn(page);
   service.guesses = true;
   await page.goto(`${origin}/search?q=hill&album=one`);
-  await expect(status(page)).toHaveText("100 photos from 1 album", visible);
-  await expect(guesses(page)).toBeHidden();
-  await page.goto(`${origin}/search?tag=Boat`);
-  await expect(results(page).first()).toBeVisible();
-  await expect(guesses(page)).toBeHidden();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await guesses(page).getByRole("button", { name: "Show more" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(24);
+  expect(service.guessSearches).toEqual(["?q=hill&album=one", "?q=hill&album=one&cursor=12"]);
+
+  await page.getByRole("button", { name: "Remove filter Album: Trip" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  expect(service.guessSearches.slice(2)).toEqual(["?q=hill"]);
+  await page.getByRole("button", { name: "Filters" }).click();
+  const albums = page.getByRole("combobox", { name: "Album" });
+  await albums.selectOption("Garden");
+  await expect(guesses(page), "this album does not allow it").toBeHidden();
+  await albums.selectOption("Trip");
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  expect(service.guessSearches.slice(3)).toEqual(["?q=hill&album=one"]);
+});
+
+test("guesses are made only for text, only where an album allows it, and a note says which filters prevent them", async ({ page }) => {
+  const service = await signIn(page);
+  service.guesses = true;
+  const note = "This works only without filters, or with just the Album filter.";
+  for (const [address, hasNote] of [["tag=Boat", false], ["q=hill&album=two", false], ["q=hill&album=two&tag=Boat", false],
+    ["q=hill&tag=Boat", true], ["q=lake&album=one&tag=Boat", true], ["q=lake&from=2025-01-01", true]] as const) {
+    await page.goto(`${origin}/search?${address}`);
+    await expect(status(page)).toContainText(/^(\d+ photos? from|No photos)/, visible);
+    if (hasNote) await expect(guesses(page), address).toHaveText(`Photos that may match ${note}`, visible);
+    else await expect(guesses(page), address).toBeHidden();
+  }
   expect(service.guessSearches).toEqual([]);
 
-  await page.goto(`${origin}/search?q=hill`);
+  await page.goto(`${origin}/search?q=lake`);
   await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
   await page.getByRole("button", { name: "Filters" }).click();
   await page.getByLabel("Tag").selectOption("Boat");
-  await expect(guesses(page)).toBeHidden();
+  await expect(guesses(page).getByRole("status")).toHaveText(note);
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(0);
+  await expect(guesses(page).getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "See photos that may match" })).toBeHidden();
+  await page.getByRole("button", { name: "Remove filter Tag: Boat" }).click();
+  await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
+  await expect(guesses(page)).toContainText("These are guesses");
 
   service.guesses = false;
   service.guessSearches.length = 0;

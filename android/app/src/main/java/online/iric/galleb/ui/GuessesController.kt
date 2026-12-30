@@ -19,14 +19,16 @@ private const val GUESS_PAUSE = 100L
 
 /**
  * @property text what the [photos] may show, or empty when there is nothing to guess.
+ * @property albumId the only album to look in, or empty for all of them.
  * @property photos the best guess first.
  * @property waiting how many photos cannot be found yet.
  * @property understood how the gallery service reads a text that combines searches, or null for a plain text.
  * @property isComplete whether there are no more guesses.
- * @property isCurrent false while the [photos] are still those of the text before.
+ * @property isCurrent false while the [photos] are still those of the text or album before.
  */
 data class GuessesState(
     val text: String = "",
+    val albumId: String = "",
     val photos: List<Favorite> = emptyList(),
     val waiting: Int = 0,
     val understood: String? = null,
@@ -53,10 +55,14 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
     private var isOutdated = false
     private var running: Job? = null
 
-    /** @param text empty when there is nothing to guess. */
-    fun follow(text: String) {
+    /**
+     * @param text empty when there is nothing to guess.
+     * @param albumId looks only in this album, or in all of them when empty.
+     */
+    fun follow(text: String, albumId: String = "") {
+        val state = _state.value
         when {
-            text != _state.value.text -> start(text)
+            text != state.text || text.isNotEmpty() && albumId != state.albumId -> start(text, albumId)
             isOutdated -> refresh()
         }
     }
@@ -89,14 +95,14 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
         )
     }
 
-    private fun start(text: String) {
+    private fun start(text: String, albumId: String) {
         running?.cancel()
         cursor = null
         isOutdated = false
         if (text.isEmpty()) {
             _state.value = GuessesState()
         } else {
-            _state.update { GuessesState(text, it.photos, isCurrent = false) }
+            _state.update { GuessesState(text, albumId, it.photos, isCurrent = false) }
             run(null, pause = GUESS_PAUSE)
         }
     }
@@ -108,7 +114,7 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
     private fun run(from: String?, goal: Int = 0, pause: Long = 0): Job {
         running?.cancel()
         _state.update { it.copy(isRunning = true, problem = null) }
-        val text = _state.value.text
+        val (text, albumId) = _state.value
         return scope.launch {
             delay(pause)
             val problem = try {
@@ -117,7 +123,7 @@ class GuessesController(private val scope: CoroutineScope, private val api: Phot
                 var understood: String? = null
                 var next = from
                 inSteps(from) { place ->
-                    val step = api.find(text, place)
+                    val step = api.find(text, albumId, place)
                     found += step.photos
                     waiting = step.waiting
                     understood = step.understood

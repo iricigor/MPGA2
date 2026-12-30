@@ -23,6 +23,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class GuessesControllerTest {
     private val asked = mutableListOf<Pair<String, String?>>()
+    private val albums = mutableListOf<String>()
     private var problem: Problem? = null
     private var gate: CompletableDeferred<Unit>? = null
 
@@ -30,8 +31,9 @@ class GuessesControllerTest {
     private var steps = listOf(listOf("z", "b"), listOf("b", "a"), listOf("m"))
     private var waiting = 0
     private val api = object : PhotoGuesses {
-        override suspend fun find(text: String, cursor: String?): GuessStep {
+        override suspend fun find(text: String, albumId: String, cursor: String?): GuessStep {
             asked += text to cursor
+            albums += albumId
             gate?.await()
             problem?.let { throw GalleryException(it) }
             val step = cursor?.toInt() ?: 0
@@ -112,6 +114,23 @@ class GuessesControllerTest {
         advanceUntilIdle()
         assertEquals(listOf("lake-z", "lake-b"), guesses.found)
         assertTrue(guesses.state.value.isCurrent)
+    }
+
+    @Test
+    fun `starts over for another album, and stays in it`() = runTest {
+        val guesses = GuessesController(this, api)
+        guesses.follow("sea")
+        advanceUntilIdle()
+        guesses.follow("sea", "a")
+        assertFalse(guesses.state.value.isCurrent)
+        advanceUntilIdle()
+        guesses.more()
+        advanceUntilIdle()
+        guesses.follow("sea", "a")
+        guesses.refresh()
+        advanceUntilIdle()
+        assertEquals(listOf("", "a", "a", "a", "a"), albums)
+        assertEquals(listOf(null, null, "1", null, "1"), asked.map { it.second })
     }
 
     @Test

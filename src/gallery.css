@@ -820,8 +820,27 @@ progress {
   margin-top: 24px;
 }
 
-.search-guesses {
-  margin-top: 40px;
+/* As wide as the results above it. */
+.gallery-content > .search-guesses {
+  max-width: none;
+}
+
+.search-guesses p {
+  max-width: 70ch;
+}
+
+/* When only guesses were found, they start soon after the search. */
+.search-results:has(~ .search-guesses:not([hidden])) > .empty-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 0;
+  text-align: start;
+}
+
+.gallery-content > .search-results:has(> .empty-state) ~ .search-guesses {
+  margin-top: 24px;
 }
 
 .search-guesses h2 {
