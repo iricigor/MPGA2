@@ -52,11 +52,15 @@ async function signIn(page: Page, alias?: string) {
     if (service.deleted || !path.startsWith("/one")) return route.fulfill({ status: 404, json: { error: "Album not found." } });
     if (path === "/one") return route.fulfill({ json: album });
     if (path === "/one/users") return route.fulfill({ json: { items: [], cursor: null } });
+    const photos = [{ id: "first", name: "Lake.jpg" }, { id: "second", name: "Hill.jpg" }, { id: "third", name: "Sea.jpg" }];
     if (path === "/one/photos") {
       return route.fulfill({ json: url.searchParams.get("cursor")
-        ? { items: [{ id: "third", name: "Sea.jpg" }], cursor: null }
-        : { items: [{ id: "first", name: "Lake.jpg" }, { id: "second", name: "Hill.jpg" }], cursor: "more" } });
+        ? { items: photos.slice(2), cursor: null } : { items: photos.slice(0, 2), cursor: "more" } });
     }
+    const [, , , photoId, variant] = path.split("/");
+    const photo = photos.find(({ id }) => id === photoId);
+    if (!photo) return route.fulfill({ status: 404, json: { error: "Photo not found." } });
+    if (!variant) return route.fulfill({ json: photo });
     return route.fulfill({ json: { url: `https://test.blob.core.windows.net${path}`, expiresOn: new Date(Date.now() + 300_000) } });
   });
   await context.route("https://test.blob.core.windows.net/**", (route) =>
@@ -100,7 +104,7 @@ test("albums and photos open from their addresses, and the address follows the g
   await page.goForward();
   await expect(caption(page)).toContainText("Sea.jpg");
   await page.reload();
-  await expect(caption(page)).toContainText("Sea.jpg");
+  await expect(caption(page)).toHaveText("Sea.jpgPhoto 3 of 3 · Trip");
   await page.keyboard.press("ArrowRight");
   await expect(caption(page)).not.toContainText("Sea.jpg");
   await expect(page).toHaveURL(/\/albums\/one\/photos\/(first|second)$/);

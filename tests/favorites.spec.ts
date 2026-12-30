@@ -99,6 +99,7 @@ test("captions and tags are shown as text, and edited where the person may, with
   await expect(panel.locator(".tag-list li")).toHaveText(["Old town", "Water"]);
   await expect(panel.getByRole("button")).toHaveCount(0);
 
+  await expect(button(page, "Previous photo")).toBeVisible();
   await page.keyboard.press("ArrowLeft");
   await expect(panel).toContainText("<b>Bold</b> lake");
   await expect(panel.locator("b")).toHaveCount(0);

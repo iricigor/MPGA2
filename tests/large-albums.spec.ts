@@ -44,17 +44,21 @@ function samplePhotos(count: number, { sameShape = false, turned = false } = {})
   });
 }
 
-/** Opens an album that somebody else shares, or another page of the gallery with its photos. */
-async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, path = "/albums/one") {
+/** Opens an album that somebody else shares, or another page of the gallery with its photos. `held` can hold back answers. */
+async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, path = "/albums/one",
+  held: { list?: Promise<unknown>; details?: Promise<unknown> } = {}) {
   const service = {
     /** How often each thumbnail was downloaded. */
     downloads: new Map<string, number>(),
     /** What the pictures wait for before they arrive. */
     ready: Promise.resolve(),
+    /** What the short list of the photos waits for. If this fails, the service is out of order. */
+    list: Promise.resolve() as Promise<unknown>,
     /** What the details of photos wait for. */
-    details: Promise.resolve(),
+    details: Promise.resolve() as Promise<unknown>,
     /** The photos whose details were asked for, one entry for each request. */
     asked: [] as string[][],
+    ...held,
   };
   const album = { id: "one", title: "Trip", description: "", location: "", date: "", role: "Reader",
     photoCount: photos.length, coverPhotoId: null, etag: "v1", photoList: 50 };
@@ -77,8 +81,12 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
       await service.details;
       return route.fulfill({ status: 201, json: { items: photoIds.map((id) => ({ ...photos[Number(id.slice(1))], thumbnail: linkTo(id, "thumbnail") })) } });
     }
-    if (resource === "photo-list") return route.fulfill({ json: { cursor: null,
-      items: photos.map(({ id, width, height, properties }) => ({ id, width, height, captured: properties[0][1] })) } });
+    if (resource === "photo-list") {
+      const isWorking = await service.list.then(() => true, () => false);
+      return route.fulfill(isWorking ? { json: { cursor: null,
+        items: photos.map(({ id, width, height, properties }) => ({ id, width, height, captured: properties[0][1] })) } }
+        : { status: 500, json: { error: "Out of order." } });
+    }
     if (resource !== "photos") return route.fulfill({ json: { items: [], cursor: null } });
     if (!photoId) return route.fulfill({ json: { items: photos, cursor: null } });
     const photo = photos[Number(photoId.slice(1))];
@@ -226,6 +234,67 @@ test("a link to a photo far down opens it, and closing it leads to its place in 
   // Photos around it load now and turn out to be portraits.
   await settle(page);
   await expect(tile(page, "p700")).toBeInViewport({ ratio: 1 });
+});
+
+test("a link shows its photo before the album is there, and the album follows without moving it", async ({ page }) => {
+  const list = Promise.withResolvers<void>();
+  const service = await openGallery(page, samplePhotos(1000, { sameShape: true }), "/albums/one/photos/p700", { list: list.promise });
+  const image = viewer(page).locator(".viewer-image");
+  const next = viewer(page).getByRole("button", { name: "Next photo" });
+  await expect(viewer(page).locator(".viewer-caption")).toHaveText("Photo 00700.jpgTrip");
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  await expect(next).toBeHidden();
+  await expect(strip(page)).toHaveCount(0);
+  // Playing needs the other photos.
+  await expect(viewer(page).getByRole("button", { name: "Slideshow" })).toBeDisabled();
+  expect(service.asked).toEqual([]);
+  const star = viewer(page).getByRole("button", { name: "Favorite" });
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  const before = await image.boundingBox();
+
+  list.resolve();
+  await expect(viewer(page).locator(".viewer-caption")).toHaveText("Photo 00700.jpgPhoto 701 of 1000 · Trip");
+  await expect(page.locator(".viewer-strip [aria-current]")).toHaveAccessibleName("Photo 701 of 1000");
+  await expect(viewer(page).getByRole("button", { name: "Slideshow" })).toBeEnabled();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  expect(await image.boundingBox()).toEqual(before);
+  await next.click();
+  await expect(viewer(page).locator(".viewer-caption")).toHaveText("Photo 00701.jpgPhoto 702 of 1000 · Trip");
+  await page.keyboard.press("Escape");
+  await expect(tile(page, "p701")).toBeFocused();
+  await expect(tile(page, "p701")).toBeInViewport({ ratio: 1 });
+  await expect(page).toHaveURL(`${origin}/albums/one`);
+});
+
+test("a linked photo that is closed before its album is there leads to its place in the album", async ({ page }) => {
+  const list = Promise.withResolvers<void>();
+  await openGallery(page, samplePhotos(1000, { turned: true }), "/albums/one/photos/p700", { list: list.promise });
+  await expect(viewer(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer(page)).toBeHidden();
+  await expect(page.getByText("Loading gallery…")).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/albums/one`);
+  list.resolve();
+  await expect(tile(page, "p700")).toBeFocused();
+  await expect(tile(page, "p700")).toBeInViewport({ ratio: 1 });
+  await settle(page);
+  await expect(tile(page, "p700")).toBeInViewport();
+  await expect(viewer(page)).toBeHidden();
+});
+
+test("a linked photo stays open if its album can't be loaded, which can be tried again", async ({ page }) => {
+  const list = Promise.withResolvers<void>();
+  const service = await openGallery(page, samplePhotos(300), "/albums/one/photos/p200", { list: list.promise });
+  await expect(viewer(page).locator(".viewer-caption")).toContainText("Photo 00200.jpg");
+  list.reject(new Error("Out of order."));
+  await expect(page.getByText("This page could not be loaded.")).toHaveCount(1);
+  await expect(viewer(page).locator(".viewer-caption")).toHaveText("Photo 00200.jpgTrip");
+  await page.keyboard.press("Escape");
+  service.list = Promise.resolve();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(tile(page, "p0")).toBeInViewport();
+  await expect(viewer(page)).toBeHidden();
 });
 
 test("closing the viewer far from where it was opened shows the photo it went on to, with its new star", async ({ page }) => {

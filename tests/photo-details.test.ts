@@ -97,6 +97,11 @@ async function opened(t: TestContext, photos: Entry[], { photoList = 50 as numbe
     if (path.startsWith("/api/overview?")) return Response.json({ albums: [], cursor: null });
     if (path.endsWith("/thumbnail")) return Response.json({ url: `https://photos.blob.core.windows.net/asked/${path.split("/")[5]}`, expiresOn: "2126-01-01T00:00:00Z" });
     if (path.endsWith("/favorite")) return Response.json({ favorite: method === "PUT" });
+    if (path === "/api/albums/one/photos/moved") {
+      return Response.json({ error: "Moved.", code: "photo_moved", movedTo: { albumId: "two", photoId: "there" } }, { status: 404 });
+    }
+    const single = method === "GET" && state.photos.find(({ id }) => path === `/api/albums/one/photos/${id}`);
+    if (single) return Response.json({ ...single, properties: [] });
     if (method === "DELETE") {
       state.photos = state.photos.filter(({ id }) => !path.endsWith(`/${id}`));
       return Response.json({ cleanupPending: false, album: { ...album(), photoCount: state.photos.length } });
@@ -232,6 +237,28 @@ test("an album that is loaded again shows what it knew until newer details arriv
   await loading;
   assert.deepEqual(names(photos()).slice(0, 1), ["p0 newer.jpg"], "an answer from before the album was loaded again does not count");
   assert.deepEqual([photos()[0].canDelete, asked().at(-1)], [false, "p0"]);
+});
+
+test("a linked photo is there before its album, and stays complete when the album arrives", async (t) => {
+  const { store, state, requests, photos } = await opened(t, numbered(3));
+  requests.length = 0;
+  const found = await store.findPhoto("one", "p1");
+  assert.deepEqual([names([found!.photo!]), names(photos())], [["p1 1.jpg"], ["p1 1.jpg"]]);
+  assert.deepEqual(requests.map(({ path }) => path), ["/api/albums/one/photos/p1"]);
+  await store.setFavorite("one", "p1", true);
+  await store.loadAlbum("one");
+  assert.deepEqual(names(photos()), ["p0 - missing", "p1 1.jpg outdated", "p2 - missing"], "in its place, with what is known");
+  assert.equal(photos()[1].favorite, true);
+
+  await store.findPhoto("one", "p2");
+  assert.deepEqual(names(photos()), ["p0 - missing", "p1 1.jpg outdated", "p2 2.jpg"]);
+  assert.deepEqual(plain(await store.findPhoto("one", "moved")), { place: { albumId: "two", photoId: "there" } });
+  assert.equal(await store.findPhoto("one", "gone"), undefined);
+  const { photos: before } = state;
+  await store.deletePhoto("one", "p2");
+  state.photos = before;
+  await store.findPhoto("one", "p2");
+  assert.deepEqual(names(photos()), ["p0 - missing", "p1 1.jpg outdated"], "a deleted photo stays away");
 });
 
 test("the address of a thumbnail comes with the details, also when they are still on their way", async (t) => {
