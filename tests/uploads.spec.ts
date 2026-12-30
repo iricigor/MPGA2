@@ -336,7 +336,7 @@ test("a photo shows how much of it is sent, starts again after a lost connection
   const service = await signIn(page);
   await page.route("**/api/albums/one/photos?**", (route) => route.request().method() === "POST" ? route.continue() : route.fallback());
   await page.goto(`${origin}/albums/one`);
-  await page.locator('input[type="file"]').setInputFiles({ name: "Lake.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(20 << 20) });
+  await page.locator('input[type="file"]').setInputFiles({ name: "Lake.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(4 << 20) });
   await panel(page).getByRole("button", { name: "Show files" }).click();
   const row = history(page).getByRole("listitem");
   await expect.poll(() => slowUploads.length).toBe(1);
@@ -344,24 +344,67 @@ test("a photo shows how much of it is sent, starts again after a lost connection
   let received = 0;
   first.on("data", (part: Buffer) => {
     received += part.length;
-    if (received > 10 << 20) first.pause();
+    if (received > 2 << 20) first.pause();
   });
+  expect(first.headers).toMatchObject({ authorization: "Bearer token", "content-type": "application/octet-stream",
+    "content-length": `${4 << 20}` });
   await expect(row).toContainText(/Uploading… [5-9]\d%/);
-  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · 1\d\.\d of 20\.0 MB$/]);
+  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · [23]\.\d of 4\.0 MB$/]);
   await expect(bar(page)).toHaveAttribute("aria-valuenow", "0");
 
   first.destroy();
   await expect(row).toContainText(/Retrying \(1\/2\) · [1-4]?\d%/);
-  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · \d\.\d of 20\.0 MB$/]);
+  await expect(lines(page)).toHaveText([/^Uploading 0 of 1 photo · [01]\.\d of 4\.0 MB$/]);
 
   const { request, response } = slowUploads[1];
   request.resume();
   await expect(row).toContainText("Processing…");
-  await expect(lines(page)).toHaveText(["Uploading 0 of 1 photo · 20.0 of 20.0 MB · processing…"]);
+  await expect(lines(page)).toHaveText(["Uploading 0 of 1 photo · 4.0 of 4.0 MB · processing…"]);
   service.photos.push({ id: "lake", name: "Lake.jpg" });
   response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify(service.photos[0]));
   await expect(panel(page)).toContainText("1 photo uploaded");
   await expect(page.getByAltText("Lake.jpg")).toBeVisible();
+});
+
+test("photos are sent with the same results and errors as other requests", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/sent/*", (route) => {
+    const answers: Record<string, () => Promise<void>> = {
+      "/sent/new": () => route.fulfill({ status: 201, json: { id: "new" } }),
+      "/sent/empty": () => route.fulfill({ status: 204 }),
+      "/sent/busy": () => route.fulfill({ status: 503, contentType: "text/plain", body: "Busy" }),
+      "/sent/moved": () => route.fulfill({ status: 302, headers: { location: "/sent/new" } }),
+      "/sent/lost": () => route.abort("connectionreset"),
+    };
+    return answers[new URL(route.request().url()).pathname]?.();
+  });
+  await page.goto(`${origin}/albums/one`);
+  const [expected, actual] = await page.evaluate(async () => {
+    const load = (path: string) => import(path);
+    const { sendFile } = await load("/src/upload-request.ts");
+    return Promise.all([fetch, sendFile].map(async (send) => {
+      const outcome = async (path: string, signal?: AbortSignal) => {
+        try {
+          const response: Response = await send(`/sent/${path}`, { method: "POST", body: new Blob(["photo"]), redirect: "error", signal });
+          return [response.status, response.headers.get("content-type") ?? "", await response.text()];
+        } catch (error) {
+          return (error as Error).name;
+        }
+      };
+      const stop = new AbortController();
+      window.setTimeout(() => stop.abort(new DOMException("Signed out.", "AbortError")), 100);
+      return {
+        new: await outcome("new"), empty: await outcome("empty"), busy: await outcome("busy"), moved: await outcome("moved"),
+        lost: await outcome("lost"), stopped: await outcome("held", stop.signal), late: await outcome("held", AbortSignal.timeout(100)),
+        stoppedBefore: await outcome("new", AbortSignal.abort()),
+      };
+    }));
+  });
+  expect(actual).toEqual(expected);
+  expect(actual).toEqual({
+    new: [201, "application/json", '{"id":"new"}'], empty: [204, "", ""], busy: [503, "text/plain", "Busy"], moved: "TypeError",
+    lost: "TypeError", stopped: "AbortError", late: "TimeoutError", stoppedBefore: "AbortError",
+  });
 });
 
 test("a large upload shows its speed and the time remaining, and says only now and then how far it is", async ({ page }) => {
