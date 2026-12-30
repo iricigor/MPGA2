@@ -297,8 +297,9 @@
     <string name="add_photos">Add photos</string>
     <string name="choose_photos">Choose photos</string>
     <string name="upload_notice">Upload original still JPEG, PNG, WebP or HEIC photos: at most 25 MB and 50,000,000 pixels each. No conversion. Album members can see all available embedded metadata, including GPS. The provider may remove location or transform files; GPS preservation depends on permission and provider support.</string>
-    <string name="upload_gps">Request original GPS metadata (requires permission)</string>
-    <string name="upload_gps_denied">GPS permission was denied. Disable the GPS request to continue, or grant permission in Settings.</string>
+    <string name="upload_gps">Request original GPS metadata (choose photos from Files)</string>
+    <string name="upload_gps_denied">Photo location permission was denied. Choose without GPS, or allow photo location access in Settings. Device location is not needed.</string>
+    <string name="upload_without_gps">Choose without GPS</string>
     <string name="upload_totals">Uploads: selected %1$d · succeeded %2$d · failed %3$d</string>
     <string name="upload_queued">Queued</string>
     <string name="upload_reading">Reading original…</string>
