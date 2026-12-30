@@ -9,7 +9,7 @@ import { azurite } from "./azurite.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const {
-  bytesPerFingerprint, fingerprintKey, listFingerprints, messageFrom, packFingerprint, photoSearchQueue, registerPhotoSearch, saveFingerprint, scoreAt,
+  bytesPerFingerprint, fingerprintKey, fingerprintVersion, listFingerprints, messageFrom, packFingerprint, photoSearchQueue, registerPhotoSearch, saveFingerprint, scoreAt,
 } = require("./photo-search");
 
 const loaded = (name: string) => Object.keys(require.cache).some((file) => file.replaceAll("\\", "/").includes(name));
@@ -46,8 +46,8 @@ test("fingerprints are listed per album, and only those of the current version",
   await saveFingerprint(table, "a", "one", axis(2));
   await saveFingerprint(table, "a", "two", axis(3));
   await saveFingerprint(table, "ab", "other", axis(4));
-  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "old"), kind: "fingerprint", version: 0, data: Buffer.alloc(1) });
-  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "failed"), kind: "fingerprint-failed", version: 1 });
+  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "old"), kind: "fingerprint", version: fingerprintVersion - 1, data: Buffer.alloc(1) });
+  await table.createEntity({ partitionKey: "gallery", rowKey: fingerprintKey("a", "failed"), kind: "fingerprint-failed", version: fingerprintVersion });
   const found = [];
   for await (const { photoId, data } of listFingerprints(table, "a")) {
     assert.equal(data.length, bytesPerFingerprint);
@@ -82,6 +82,22 @@ test("a packed fingerprint keeps its score at any position", () => {
     Float32Array.from({ length: 768 }, (_, index) => index ? 0 : 1)) + 1) < 0.001);
 });
 
+test("the reduced tokenizer joins parts by rank and knows bytes and special words", () => {
+  const { packTokenizer, readTokenizer } = require("./photo-search-tokenizer");
+  const parts = ["<pad>", "<eos>", "<0xC3>", "<0xA9>", "a", "b", "c", "\u2581", "bc", "ab", "\u2581a", "abc"];
+  const numbersOf = readTokenizer(packTokenizer({
+    model: {
+      vocab: Object.fromEntries(parts.map((part, id) => [part, id])),
+      merges: [["b", "c"], "a b", ["\u2581", "a"], ["a", "bc"]],
+    },
+    added_tokens: [{ content: "<pad>", id: 0 }, { content: "<eos>", id: 1 }],
+  }));
+  const names = (text: string) => numbersOf(text).map((id: number) => parts[id]);
+  assert.deepEqual(names("ab"), ["ab", "<eos>"]);
+  assert.deepEqual(names("abc"), ["abc", "<eos>"]);
+  assert.deepEqual(names("c abc"), ["c", "\u2581a", "bc", "<eos>"]);
+  assert.deepEqual(names("a\u00e9<pad>b"), ["a", "<0xC3>", "<0xA9>", "<pad>", "b", "<eos>"]);
+});
 test("a model file is copied to the disk in parts, checked and used again", async (t) => {
   const { model, modelFile } = require("./photo-search-model");
   const blobs = require("@azure/storage-blob");

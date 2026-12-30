@@ -1,16 +1,23 @@
-import { describePeople, filterPeople, groupPeople, isFiltered, loadPeople, noFilter } from "./access";
-import type { AccessFilter, AlbumPeople, FailedAlbum, PersonAccess } from "./access";
+import { describePeople, filterPeople, groupPeople, isFiltered, loadPeople, noFilter, peopleText } from "./access";
+import type { Access, AccessFilter, AlbumPeople, FailedAlbum, PersonAccess } from "./access";
 import { el } from "./dom";
-import { field } from "./forms";
+import { field, segmented } from "./forms";
 import { albumsText } from "./invitations";
 import { roles } from "./store";
 import type { Album, Role, User } from "./store";
 
+type AccessMode = "person" | "album";
+
+/** Outlives the page, so going back from an album restores the same view and filters. */
+export interface AccessViewState {
+  mode: AccessMode;
+  filter: AccessFilter;
+}
+
 /** Who has access to the given albums. The caller supplies the page heading. */
 export function accessView({ albums, state, load, onAlbum }: {
   albums: readonly Pick<Album, "id" | "title">[];
-  /** Outlives the page, so that coming back from an album leads to the same people. */
-  state: { filter: AccessFilter };
+  state: AccessViewState;
   load: (albumId: string) => Promise<readonly User[]>;
   onAlbum: (id: string) => void;
 }): Node[] {
@@ -19,6 +26,10 @@ export function accessView({ albums, state, load, onAlbum }: {
   let people: readonly PersonAccess[] = [];
   let shownAlbums = "";
 
+  const views = segmented<AccessMode>("Group access", [["person", "By person", "people"], ["album", "By album", "albums"]],
+    state.mode, (mode) => { state.mode = mode; show(); });
+  views.classList.add("access-view-choice");
+  views.hidden = true;
   const change = (changes: Partial<AccessFilter>) => { state.filter = { ...state.filter, ...changes }; show(); };
   const text = el("input", { type: "search", autocomplete: "off", oninput: () => change({ text: text.value }) });
   const album = el("select", { onchange: () => change({ albumId: album.value }) });
@@ -36,20 +47,68 @@ export function accessView({ albums, state, load, onAlbum }: {
   summary.setAttribute("role", "status");
   const problem = el("div", { className: "access-problem" });
   const list = el("ul", { className: "access-list" });
+  list.setAttribute("role", "list");
   const note = el("p", { className: "muted", hidden: true },
-    "Invited people have access, but have not signed in to Galleb since being added.");
+    "Invited means the person has access but hasn't signed in to Galleb since being added.");
 
-  function personRow(person: PersonAccess): HTMLElement {
-    const all = people.find(({ email }) => email === person.email)?.albums.length ?? person.albums.length;
+  function identity(person: PersonAccess, tag: "h2" | "strong"): HTMLElement {
     const name = person.name || person.email;
-    return el("li", {},
-      el("div", { className: "user-details" },
-        el("strong", {}, person.isSelf ? `${name} (you)` : name),
-        ...(person.name ? [el("span", { className: "muted" }, person.email)] : []),
-        ...(all > person.albums.length ? [el("span", { className: "muted" }, `Showing ${person.albums.length} of ${albumsText(all)}`)] : [])),
-      el("ul", {}, ...person.albums.map((access) => el("li", {},
-        el("button", { type: "button", className: "back-link", onclick: () => onAlbum(access.albumId) }, access.albumTitle),
-        el("span", {}, access.role, ...(access.pending ? [" · ", el("span", { className: "invited" }, el("strong", {}, "Invited"))] : []))))));
+    return el("div", {},
+      el(tag, {}, person.isSelf ? `${name} (you)` : name),
+      ...(person.name ? [el("p", { className: "muted" }, person.email)] : []));
+  }
+
+  function membership(access: Access): HTMLElement {
+    return el("span", { className: "access-badges" },
+      el("span", { className: "access-badge" }, access.role),
+      ...(access.pending ? [el("strong", { className: "access-badge access-invited" }, "Invited")] : []));
+  }
+
+  function card(header: HTMLElement, rows: HTMLElement[]): HTMLElement {
+    const members = el("ul", {}, ...rows);
+    members.setAttribute("role", "list");
+    return el("li", { className: "access-card" }, header, members);
+  }
+
+  function personCard(person: PersonAccess, total: number): HTMLElement {
+    const count = person.albums.length;
+    return card(el("div", { className: "access-card-header" },
+      identity(person, "h2"),
+      el("p", { className: "muted" }, count === total ? albumsText(total) : `Showing ${count} of ${albumsText(total)}`)),
+    person.albums.map((access) => el("li", {},
+      el("button", { type: "button", className: "back-link", onclick: () => onAlbum(access.albumId) }, access.albumTitle),
+      membership(access))));
+  }
+
+  function showAlbums(shown: readonly PersonAccess[]): void {
+    const members = new Map<string, HTMLElement[]>();
+    for (const person of shown) {
+      for (const access of person.albums) {
+        const row = el("li", {}, identity(person, "strong"), membership(access));
+        const rows = members.get(access.albumId);
+        if (rows) rows.push(row);
+        else members.set(access.albumId, [row]);
+      }
+    }
+    list.replaceChildren(...loaded.flatMap(({ id, title, users }) => {
+      const rows = members.get(id);
+      if (!rows) return [];
+      const open = el("button", { type: "button", className: "back-link", onclick: () => onAlbum(id) }, "Open People");
+      open.setAttribute("aria-label", `Open People for ${title}`);
+      return [card(el("div", { className: "access-card-header" },
+        el("div", {}, el("h2", {}, title),
+          el("p", { className: "muted" }, rows.length === users.length
+            ? peopleText(users.length) : `Showing ${rows.length} of ${peopleText(users.length)}`)),
+        open), rows)];
+    }));
+    if (!loaded.length) summary.textContent = "No album access could be loaded.";
+    else if (!members.size) summary.textContent = failed.some(({ id }) => id === state.filter.albumId)
+      ? "Access for the selected album couldn't be loaded."
+      : `No albums with matching people${failed.length ? " among the albums that could be loaded" : ""}.`;
+    else {
+      const count = members.size === loaded.length ? albumsText(loaded.length) : `${members.size} of ${albumsText(loaded.length)}`;
+      summary.textContent = `Showing access for ${count}${failed.length ? " that could be loaded" : ""}.`;
+    }
   }
 
   function show(): void {
@@ -60,10 +119,14 @@ export function accessView({ albums, state, load, onAlbum }: {
     invited.checked = filter.invitedOnly;
     const shown = filterPeople(people, filter);
     const filtered = isFiltered(filter);
-    summary.textContent = loaded.length || !failed.length
-      ? describePeople(people.length, shown.length, filtered, !failed.length) : "No people could be loaded.";
+    if (state.mode === "album") showAlbums(shown);
+    else {
+      const totals = new Map(people.map(({ email, albums: used }) => [email, used.length]));
+      summary.textContent = loaded.length || !failed.length
+        ? describePeople(people.length, shown.length, filtered, !failed.length) : "No people could be loaded.";
+      list.replaceChildren(...shown.map((person) => personCard(person, totals.get(person.email) ?? person.albums.length)));
+    }
     clear.hidden = !filtered;
-    list.replaceChildren(...shown.map(personRow));
     note.hidden = !shown.some(({ albums: used }) => used.some(({ pending }) => pending));
   }
 
@@ -79,11 +142,11 @@ export function accessView({ albums, state, load, onAlbum }: {
     summary.textContent = `Loading the people of ${albumsText(waiting.length)}…`;
     const result = await loadPeople(waiting, load);
     if (!summary.isConnected) return;
-    loaded = [...loaded, ...result.albums];
+    loaded = [...loaded, ...result.albums].sort((a, b) => a.title.localeCompare(b.title));
     failed = result.failed;
     people = groupPeople(loaded);
     if (!loaded.length && !failed.length) {
-      filters.hidden = true;
+      views.hidden = filters.hidden = clear.hidden = note.hidden = true;
       summary.textContent = "You are not a Contributor or Admin of any album.";
       list.replaceChildren();
       showProblem();
@@ -96,7 +159,7 @@ export function accessView({ albums, state, load, onAlbum }: {
       shownAlbums = next;
       album.replaceChildren(el("option", { value: "" }, "All albums"), ...known.map(({ id, title }) => el("option", { value: id }, title)));
     }
-    filters.hidden = false;
+    views.hidden = filters.hidden = false;
     showProblem();
     show();
   }
@@ -114,7 +177,8 @@ export function accessView({ albums, state, load, onAlbum }: {
   queueMicrotask(() => void run(albums));
   return [
     el("p", { className: "muted" },
-      "Everybody in the albums where you are Contributor or Admin. Open an album to see its people. Its Admins change who has access there."),
+      "See who can open the albums where you're a Contributor or Admin. To change access, an album Admin can use its People page."),
+    views,
     filters,
     el("div", { className: "search-status" }, summary, clear),
     problem,

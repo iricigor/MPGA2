@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { localFolder, matches, model } = require("./photo-search-model.js");
+const { packTokenizer } = require("./photo-search-tokenizer.js");
 
 /**
  * Fetches the model for photo search into api/models, where a local API reads it. With `--upload <account>`
@@ -96,6 +97,15 @@ async function separateWeights({ text, textWeights }) {
   }
 }
 
+/** Makes the small tokenizer file of the server. */
+async function convertTokenizer({ tokenizer }) {
+  const target = join(localFolder, tokenizer.name);
+  if (await matches(tokenizer, target)) return;
+  await fetchFile(model.tokenizerSource);
+  await writeFile(target, packTokenizer(JSON.parse(await readFile(join(localFolder, model.tokenizerSource.name), "utf8"))));
+  if (!await matches(tokenizer, target)) throw new Error("The tokenizer was not converted to the expected file.");
+}
+
 await mkdir(localFolder, { recursive: true });
 let container;
 if (upload) {
@@ -105,6 +115,7 @@ if (upload) {
   container = new BlobServiceClient(`https://${upload}.blob.core.windows.net`, new AzureCliCredential()).getContainerClient("models");
 }
 await separateWeights(model.files);
+await convertTokenizer(model.files);
 for (const file of Object.values(model.files)) {
   if (file.path) await fetchFile(file);
   await container?.getBlockBlobClient(`${model.name}/${file.name}`).uploadFile(join(localFolder, file.name));

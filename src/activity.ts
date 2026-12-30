@@ -61,6 +61,8 @@ export function describeActivity(entry: ActivityEntry): string {
 type NewEntry = Omit<ActivityEntry, "id" | "at" | "actor" | "count"> & {
   /** How many photos left the album, where they can no longer be counted. */
   readonly moved?: number;
+  /** Photos that were added together share the entry of the first one. */
+  readonly upload?: string;
 };
 const together = new Set(["photos-binned", "photos-restored", "photos-moved-out", "photos-moved-in"]);
 /** An entry of the demo. It keeps all its photos, because some may be deleted later. */
@@ -76,6 +78,12 @@ export function createActivityLog(self: Uploader) {
 
   return {
     add(albumId: string, entry: NewEntry): void {
+      const first = entry.upload && of(albumId).find(({ upload }) => upload === entry.upload);
+      if (first) {
+        const photoIds = [...first.photoIds ?? [], ...entry.photoIds ?? []];
+        albums.set(albumId, of(albumId).map((known) => known === first ? { ...first, photoIds } : known));
+        return;
+      }
       const [last, ...older] = of(albumId);
       const at = new Date(Math.max(Date.now(), last ? Date.parse(last.at) + 1 : 0)).toISOString();
       if (together.has(entry.type) && last?.type === entry.type && last.album?.id === entry.album?.id && last.actor.isSelf &&
@@ -96,7 +104,7 @@ export function createActivityLog(self: Uploader) {
     read(albumId: string, photos: readonly Photo[], binned: readonly Photo[]): AlbumActivity {
       const shown = new Set(photos.map(({ id }) => id));
       const kept = new Set([...shown, ...binned.map(({ id }) => id)]);
-      const entries = of(albumId).flatMap(({ photoIds, moved, ...entry }): ActivityEntry[] => {
+      const entries = of(albumId).flatMap(({ photoIds, moved, upload, ...entry }): ActivityEntry[] => {
         if (!photoIds) return [moved ? { ...entry, count: moved } : entry];
         const remaining = photoIds.filter((id) => kept.has(id));
         return remaining.length

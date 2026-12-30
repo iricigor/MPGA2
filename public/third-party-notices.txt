@@ -81,21 +81,18 @@ fictional.
 
 5. SigLIP 2, the model for photo search
 ---------------------------------------
-vision_model_quantized.onnx, text_model_quantized.onnx and tokenizer.json of
+vision_model_q4.onnx, text_model_quantized.onnx and tokenizer.json of
 SigLIP 2 base (patch 16, 224 px) by Google, in the ONNX version of the ONNX
 Community
 https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad
 https://huggingface.co/google/siglip2-base-patch16-224
 Apache License 2.0, complete text at the end of this file
-
-6. Tokenizers.js, which prepares search texts for SigLIP 2
-----------------------------------------------------------
-https://github.com/huggingface/tokenizers.js
-Apache License 2.0, complete text at the end of this file
+Changes: the weights of the text model are in a file of their own, and
+tokenizer.json is reduced to the parts that Galleb needs
 
 
-Apache License 2.0 (for SFace, SigLIP 2 and Tokenizers.js)
-==========================================================
+Apache License 2.0 (for SFace and SigLIP 2)
+===========================================
 
                                  Apache License
                            Version 2.0, January 2004

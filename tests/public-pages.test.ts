@@ -122,7 +122,7 @@ test("public policy routes serve standalone documents without authentication", (
 });
 
 test("addresses inside the gallery open the app, and unknown addresses still do not", () => {
-  for (const address of ["/albums/*", "/map", "/calendar"]) {
+  for (const address of ["/a/*", "/albums/*", "/map", "/calendar"]) {
     const route = config.routes.find((candidate: { route: string }) => candidate.route === address);
     assert.deepEqual(route, { route: address, rewrite: "/index.html" });
   }

@@ -182,31 +182,47 @@ body.gallery-open:has(.album-imprint)::before {
 
 /* Settings */
 
+.settings-groups,
+.settings-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 16px 24px;
+  align-items: start;
+}
+
+.settings-groups {
+  margin-top: 16px;
+}
+
 .settings-group {
   padding: 20px 24px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
+  overflow-wrap: anywhere;
 }
 
-.gallery-content > .settings-group {
-  max-width: 720px;
-  margin-top: 20px;
+.settings-appearance {
+  grid-column: 1 / -1;
 }
 
-.settings-group .account-section {
-  padding-top: 18px;
+.settings-group h2 {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
-.settings-group .account-section + .account-section {
-  margin-top: 18px;
-  border-top: 1px solid var(--border);
+.settings-sections {
+  margin-top: 12px;
 }
 
 .settings-group h3 {
   margin: 0 0 10px;
   font-size: 1rem;
   font-weight: 600;
+}
+
+.settings-group .account-appearance {
+  flex-wrap: wrap;
 }
 
 .settings-group .account-appearance h3 {
@@ -217,6 +233,16 @@ body.gallery-open:has(.album-imprint)::before {
   flex-wrap: wrap;
   width: fit-content;
   max-width: 100%;
+}
+
+.settings-group .segmented label {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+}
+
+.settings-group .accent-swatch {
+  flex: none;
 }
 
 .settings-group .segmented + .muted {

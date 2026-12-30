@@ -1,0 +1,249 @@
+import { fileDigest, type Match } from "./duplicates.ts";
+import type { GalleryStore, KnownPhoto, UploadPosition } from "./store.ts";
+
+/** Where a chosen file is on its way into its album. */
+export type UploadStage =
+  | "queued"
+  /** Being read for its fingerprint. */
+  | "preparing"
+  /** To be compared with the photos of the album. */
+  | "checking"
+  /** Held back behind an identical file, because only a successful upload makes this one a duplicate. */
+  | "waiting"
+  /** Not a duplicate, and next in line for an upload. */
+  | "ready"
+  | "uploading"
+  | "uploaded"
+  /** Set aside until the user reviews it. */
+  | "duplicate"
+  /** A duplicate that was reviewed and not uploaded. */
+  | "skipped"
+  | "failed";
+
+const active: ReadonlySet<UploadStage> = new Set<UploadStage>(["queued", "preparing", "checking", "waiting", "ready", "uploading"]);
+
+/** Whether the queue still has something to do for a file in this stage. */
+export const isActive = (stage: UploadStage): boolean => active.has(stage);
+
+export interface UploadItem {
+  readonly albumId: string;
+  readonly name: string;
+  readonly position: UploadPosition;
+  /** Let go when it is no longer needed: a pasted picture exists only in memory. */
+  readonly file?: File;
+  /** Empty until the file was read, and when it cannot be read. */
+  readonly digest: string;
+  readonly stage: UploadStage;
+  /** What a duplicate is identical to. */
+  readonly match?: Match;
+  /** Why it failed, or what else there is to say about its stage. */
+  readonly note: string;
+  /** Whether an upload of it was ever started. */
+  readonly attempted: boolean;
+}
+
+/** Files that were chosen together. */
+export interface UploadSelection {
+  readonly albumId: string;
+  readonly items: readonly UploadItem[];
+}
+
+export interface UploadQueueOptions {
+  /** Larger files fail without being read. */
+  readonly sizeLimit?: number;
+  readonly simultaneous?: number;
+  readonly digest?: (file: File) => Promise<string>;
+  readonly find: GalleryStore["findPhotos"];
+  /** Stores one file, and rejects when that finally failed. */
+  readonly upload: (item: UploadItem, file: File, onNote: (note: string) => void) => Promise<unknown>;
+  readonly onChange: (item: UploadItem, previous: UploadStage) => void;
+  /** Runs each time that the queue has nothing left to do for a selection. */
+  readonly onSettled: (selection: UploadSelection) => void;
+}
+
+/** How many files may be fingerprinted before it is their turn. */
+const lookAhead = 12;
+/** Enough files for one duplicate check while others are ready for their upload. */
+const checkSize = 6;
+
+type Item = { -readonly [Key in keyof UploadItem]: UploadItem[Key] } & {
+  readonly selection: { readonly albumId: string; readonly items: readonly Item[] };
+};
+
+/** The photo ID ends with the position it was uploaded with (api/photos.js). */
+const isStored = ({ position: { batch, index } }: Item, photo: KnownPhoto) =>
+  !photo.inBin && photo.id.endsWith(`${String(index).padStart(9, "0")}-${batch}`);
+
+const isCopy = (one: Item, other: Item) =>
+  one !== other && one.digest !== "" && one.digest === other.digest && one.albumId === other.albumId;
+
+/**
+ * Uploads files in the order they were chosen. Each file is read shortly before its turn, so that even a large
+ * selection starts right away. Duplicates are set aside, and the rest carries on.
+ */
+export function createUploadQueue({
+  sizeLimit = Infinity, simultaneous = 3, digest = fileDigest, find, upload, onChange, onSettled,
+}: UploadQueueOptions) {
+  /** Every file that is not done yet. Files that are dropped leave it, and nothing more happens to them. */
+  let line = new Set<Item>();
+  const uploading = new Set<Item>();
+  let reading = false;
+  let comparing = false;
+  let scheduled = false;
+
+  const at = (stage: UploadStage) => [...line].filter((item) => item.stage === stage);
+
+  function set(item: Item, stage: UploadStage, change: Partial<Pick<Item, "match" | "note" | "attempted">> = {}): void {
+    const previous = item.stage;
+    Object.assign(item, { stage, note: "" }, change);
+    if (!isActive(stage)) line.delete(item);
+    if (stage === "uploaded" || stage === "skipped") item.file = undefined;
+    onChange(item, previous);
+    if (isActive(previous) && !item.selection.items.some((other) => isActive(other.stage))) onSettled(item.selection);
+  }
+
+  function advance(): void {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      startUploads();
+      const next = at("queued")[0];
+      const unchecked = at("checking");
+      const ready = at("ready").length;
+      if (next && !reading && unchecked.length + at("waiting").length + ready < lookAhead) void prepare(next);
+      // Checking a few files together saves requests, as long as no upload has to wait for it.
+      if (unchecked.length && !comparing && (unchecked.length >= checkSize || ready < simultaneous || !next && !reading ||
+          unchecked.some(({ attempted }) => attempted))) {
+        void check(unchecked.filter(({ albumId }) => albumId === unchecked[0].albumId));
+      }
+    });
+  }
+
+  async function prepare(item: Item): Promise<void> {
+    reading = true;
+    set(item, "preparing");
+    item.digest = await digest(item.file!);
+    reading = false;
+    // A file that cannot be read has nothing to compare; its upload tells what is wrong.
+    if (line.has(item)) set(item, item.digest ? "checking" : "ready");
+    advance();
+  }
+
+  async function check(items: readonly Item[]): Promise<void> {
+    comparing = true;
+    const underWay = [...line];
+    let known: readonly KnownPhoto[] = [];
+    try {
+      known = await find(items[0].albumId, [...new Set(items.map((item) => item.digest))]);
+    } catch {
+      // Not knowing the duplicates is no reason to keep photos from being uploaded.
+    }
+    const photos = new Map(known.map((photo) => [photo.digest, photo]));
+    for (const item of items) {
+      if (line.has(item)) decide(item, photos.get(item.digest), underWay);
+    }
+    comparing = false;
+    advance();
+  }
+
+  function decide(item: Item, photo: KnownPhoto | undefined, underWay: readonly Item[]): void {
+    // An earlier attempt stored it after all, and only the answer got lost.
+    if (photo && isStored(item, photo)) return set(item, "uploaded");
+    // The check may have been answered before one of the files under way was stored.
+    const copy = [...item.selection.items, ...underWay].find((other) => other.stage === "uploaded" && isCopy(item, other));
+    if (copy && !photo?.inBin) return set(item, "duplicate", { match: { file: copy.name } });
+    if (photo) return set(item, "duplicate", { match: { photo } });
+    const first = [...at("uploading"), ...at("ready")].some((other) => isCopy(item, other));
+    set(item, first ? "waiting" : "ready");
+  }
+
+  function startUploads(): void {
+    for (const item of at("ready")) {
+      if (uploading.size >= simultaneous) return;
+      void send(item);
+    }
+  }
+
+  async function send(item: Item): Promise<void> {
+    uploading.add(item);
+    set(item, "uploading", { attempted: true });
+    let problem: string | undefined;
+    try {
+      await upload(item, item.file!, (note) => {
+        if (line.has(item)) set(item, "uploading", { note });
+      });
+    } catch (error) {
+      problem = error instanceof Error ? error.message : "Upload failed.";
+    }
+    uploading.delete(item);
+    if (line.has(item)) {
+      const copies = at("waiting").filter((other) => isCopy(item, other));
+      if (problem === undefined) set(item, "uploaded");
+      else set(item, "failed", { note: problem });
+      for (const copy of copies) {
+        if (problem === undefined) set(copy, "duplicate", { match: { file: item.name } });
+        // Checked once more, because the server may have stored the photo and only its answer got lost.
+        else set(copy, "checking");
+      }
+    }
+    advance();
+  }
+
+  return {
+    /** Nothing changes before the caller had time to show the files. */
+    add(albumId: string, files: readonly File[]): UploadSelection {
+      const batch = crypto.randomUUID();
+      const items: Item[] = [];
+      const selection = { albumId, items };
+      files.forEach((file, index) => {
+        const tooLarge = file.size > sizeLimit;
+        const item: Item = {
+          albumId, name: file.name, position: { batch, index }, digest: "", attempted: false, selection,
+          ...(tooLarge ? { stage: "failed", note: `Photos must be at most ${sizeLimit / 1_000_000} MB.` }
+            : { stage: "queued", note: "", file }),
+        };
+        items.push(item);
+        if (!tooLarge) line.add(item);
+      });
+      if (!items.some(({ stage }) => isActive(stage))) queueMicrotask(() => onSettled(selection));
+      advance();
+      return selection;
+    },
+
+    /** Tries a failed file again, before the files that are still queued. */
+    retry(item: UploadItem): void {
+      const failed = item as Item;
+      if (failed.stage !== "failed" || !failed.file) return;
+      line = new Set([failed, ...line]);
+      // The user already decided about a duplicate that was uploaded anyway.
+      set(failed, failed.match ? "ready" : failed.digest ? "checking" : "queued");
+      advance();
+    },
+
+    /** Uploads duplicates after all. */
+    uploadAnyway(items: readonly UploadItem[]): void {
+      for (const item of items as readonly Item[]) {
+        if (item.stage !== "duplicate") continue;
+        line.add(item);
+        set(item, "ready");
+      }
+      advance();
+    },
+
+    /** Leaves duplicates out for good. It can be repeated to say what else became of them. */
+    skip(items: readonly UploadItem[], note = ""): void {
+      for (const item of items as readonly Item[]) {
+        if (item.stage === "duplicate" || item.stage === "skipped") set(item, "skipped", { note });
+      }
+    },
+
+    /** Forgets files, for instance when their album is gone. An upload that already started is not stopped. */
+    drop(unwanted: (item: UploadItem) => boolean): void {
+      for (const item of line) {
+        if (unwanted(item)) line.delete(item);
+      }
+      advance();
+    },
+  };
+}

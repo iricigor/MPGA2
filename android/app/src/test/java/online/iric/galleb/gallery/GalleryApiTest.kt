@@ -48,13 +48,22 @@ class GalleryApiTest {
     fun `reads what a member may know about an album`() = runBlocking {
         fun album(date: String, cover: String) =
             """{"id":"a","title":"Alps","role":"Contributor","description":"Hiking","location":"Chamonix",
-                "date":"$date","photoCount":3,"coverPhotoId":$cover,"etag":"1","binDays":30}"""
+                "date":"$date","photoCount":3,"coverPhotoId":$cover,"etag":"1","binDays":30,"alias":"k7m4"}"""
         reply(album(date = "2026-07-14", cover = "\"p\""))
         reply(album(date = "", cover = "null"))
 
         val details = AlbumDetails(Role.Contributor, "Hiking", "Chamonix", LocalDate.of(2026, 7, 14), 3, "p", "1", binDays = 30)
-        assertEquals(Album("a", "Alps", details), api.album("a"))
-        assertEquals(Album("a", "Alps", details.copy(date = null, coverPhotoId = null)), api.album("a"))
+        assertEquals(Album("a", "Alps", details, "k7m4"), api.album("a"))
+        assertEquals(Album("a", "Alps", details.copy(date = null, coverPhotoId = null), "k7m4"), api.album("a"))
+    }
+
+    @Test
+    fun `resolves a short link with the signed-in session`() = runBlocking {
+        reply("""{"id":"album-id"}""")
+        assertEquals("album-id", api.resolveAlbumAlias("k7m4"))
+        val request = server.takeRequest()
+        assertEquals("/api/a/k7m4", request.url.encodedPath)
+        assertEquals("Bearer cached", request.headers["Authorization"])
     }
 
     @Test

@@ -16,6 +16,64 @@ const outsider = { subject: "user_outsider", name: "Outsider", emails: ["outside
 // Generated red/blue halves, 90-degree container rotation, EXIF 6 and fictional tags.
 const heic = readFileSync(new URL("./synthetic.heic", import.meta.url));
 
+async function checkAlbumAliases(connection: string) {
+  const table = TableClient.fromConnectionString(connection, "Mpga2AliasTest", { allowInsecureConnection: true });
+  await table.createTable();
+  for (const [id, identity] of [["legacy", ada], ["other", bob]] as const) {
+    await table.submitTransaction([
+      ["create", { partitionKey, rowKey: albumKey(id), kind: "album", id, title: id, description: "", location: "",
+        date: "", photoCount: 0, coverPhotoId: "", revision: 0 }],
+      ["create", { partitionKey, rowKey: memberKey(id, identity.emails[0]), kind: "membership",
+        albumId: id, id: `member-${id}`, email: identity.emails[0], subject: identity.subject, role: "Admin" }],
+    ]);
+  }
+  function call(method: string, params = {}, aliasRandom = () => 0, identity = ada, etag?: string) {
+    return createGalleryApi({ table, authenticate: async () => identity, aliasRandom })({
+      method, params, url: "http://localhost/api/albums", text: async () => '{"title":"New title"}',
+      headers: new Headers(etag ? { "If-Match": etag } : {}),
+    }, { error: (...args: unknown[]) => assert.fail(JSON.stringify(args)) });
+  }
+  const legacy = { albumId: "legacy" };
+  const existing = await Promise.all([call("GET", legacy), call("GET", legacy, () => 1)]);
+  const alias = existing[0].jsonBody.alias;
+  assert.ok(alias === "2222" || alias === "3333");
+  assert.deepEqual(existing.map((result) => [result.status, result.jsonBody.alias]), [[200, alias], [200, alias]]);
+  const count = (await table.getEntity(partitionKey, "alias-count!4")).count;
+  assert.equal(count, "1", "concurrent backfill must not leave an extra reservation");
+
+  const lookup = { alias };
+  const denied = await call("GET", lookup, undefined, bob);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.jsonBody.id, undefined);
+  assert.equal((await call("GET", lookup, undefined, outsider)).jsonBody.code, "no_membership");
+  assert.equal((await call("GET", { alias: "k0m4" })).status, 404);
+  assert.deepEqual((await call("GET", lookup)).jsonBody, { id: "legacy" });
+
+  const renamed = await call("PATCH", legacy, undefined, ada, existing[0].jsonBody.etag);
+  assert.equal(renamed.jsonBody.title, "New title");
+  assert.equal(renamed.jsonBody.alias, alias);
+  assert.equal((await call("DELETE", legacy, undefined, ada, renamed.jsonBody.etag)).status, 204);
+  assert.equal((await call("GET", lookup, undefined, bob)).status, 404);
+  assert.equal((await table.getEntity(partitionKey, `alias!${alias}`)).albumId, "legacy");
+
+  let draws = 0;
+  const replacement = await call("POST", {}, () => draws++ < 4 ? Number(alias[0]) - 2 : 2, bob);
+  assert.equal(replacement.status, 201);
+  assert.equal(replacement.jsonBody.alias, "4444");
+  assert.equal(draws, 8, "one full code was retried after colliding with the deleted album");
+  assert.equal((await call("GET", lookup, undefined, bob)).status, 404);
+
+  for (const [length, threshold] of [[4, 9_236], [5, 286_292]]) {
+    await table.upsertEntity({ partitionKey, rowKey: `alias-count!${length}`, kind: "album-alias-count",
+      count: String(threshold - 1) }, "Replace");
+    const last = await call("POST", {}, () => 3, bob);
+    const next = await call("POST", {}, () => 4, bob);
+    assert.equal(last.jsonBody.alias, "5".repeat(length));
+    assert.equal(next.jsonBody.alias, "6".repeat(length + 1));
+  }
+  assert.deepEqual((await call("GET", { alias: "4444" }, undefined, bob)).jsonBody, { id: replacement.jsonBody.id });
+}
+
 const exifPrefix = Buffer.from("Exif\0\0", "latin1");
 
 /** Replaces the EXIF chunk of a WebP file. */
@@ -36,6 +94,7 @@ function webpWithExif(webp: Buffer, exif: Buffer) {
 
 test("Table APIs preserve access, transactions, pagination and ready-only metadata in Azurite", { timeout: 60_000 }, async (t) => {
   const connection = await azurite(t, "table");
+  await t.test("short album aliases reserve atomically, survive deletion and grow by length", () => checkAlbumAliases(connection));
   const table = TableClient.fromConnectionString(connection, "Mpga2LocalTest", {
     allowInsecureConnection: true, retryOptions: { maxRetries: 0 },
   });
@@ -54,7 +113,9 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   await bootstrap(bootstrapEnv, () => bootstrapTable);
   const initial = [];
   for await (const entity of bootstrapTable.listEntities()) initial.push(entity);
-  assert.equal(initial.length, 3);
+  assert.equal(initial.length, 5);
+  assert.equal(initial.find((entity) => entity.kind === "album-alias").rowKey,
+    `alias!${initial.find((entity) => entity.kind === "album").alias}`);
   assert.equal(initial.find((entity) => entity.kind === "membership").role, "Admin");
   assert.equal(initial.find((entity) => entity.kind === "membership").email, "first@example.com");
   await assert.rejects(bootstrap(bootstrapEnv, () => bootstrapTable), /already has an album/);
@@ -96,7 +157,7 @@ test("Table APIs preserve access, transactions, pagination and ready-only metada
   assert.deepEqual(removed, ["old/photo"]);
   const remaining = [];
   for await (const row of dev.listEntities()) remaining.push(row.kind);
-  assert.deepEqual(remaining.sort(), ["album", "bootstrap", "membership"]);
+  assert.deepEqual(remaining.sort(), ["album", "album-alias", "album-alias", "album-alias-count", "bootstrap", "membership"]);
   const load = (identity: typeof ada) => createGalleryApi({
     table: deploymentTable, authenticate: async () => identity,
   })({ method: "GET", params: {}, url: "http://localhost/api/albums" });
@@ -715,7 +776,7 @@ test("binned photos are deleted completely on request, when the bin is emptied a
 });
 
 test("duplicates are found within one album, and in its bin only for people who may restore them", { timeout: 60_000 }, async (t) => {
-  const { addAlbum, call, send, upload } = await deletionGallery(t);
+  const { table, addAlbum, call, send, upload } = await deletionGallery(t);
   const picture = async (background: string) =>
     await require("sharp")({ create: { width: 8, height: 8, channels: 3, background } }).jpeg().toBuffer();
   const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -739,8 +800,81 @@ test("duplicates are found within one album, and in its bin only for people who 
   await call(ada, "DELETE", "a", adas);
   assert.deepEqual(await found(ada), [[bobs, true], [adas, true]]);
   assert.deepEqual(await found(bob), [[bobs, true]]);
+  // The hourly cleanup may remove this one at any time, and does not change the album.
+  const expired = await table.getEntity(partitionKey, `${photoPrefix("a")}${adas.slice(0, 21)}!${adas}`);
+  await table.updateEntity({ ...expired, deletedAt: new Date(Date.now() - 31 * 86_400_000).toISOString() }, "Replace");
   const again = (await upload(ada, "a", crypto.randomUUID(), 0, "", red)).jsonBody.id;
   assert.deepEqual(await found(bob), [[again, false]], "a photo in the album is preferred over one in the bin");
+  assert.deepEqual(await found(ada), [[again, false]], "what was in the bin for too long cannot be restored");
+});
+
+test("an import checked in small groups reads the photos of the album once, and then only what changed", { timeout: 90_000 }, async (t) => {
+  const { table, media, addAlbum, call, send, upload, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"]]);
+  await addAlbum("b", [[ada, "Admin"]]);
+  const digest = (name: string) => createHash("sha256").update(name).digest("hex");
+  const batch = crypto.randomUUID();
+  const photo = (name: string, index: number) => {
+    const position = String(index).padStart(21, "0");
+    const id = `${position}-${batch}`;
+    return { partitionKey, rowKey: `${photoPrefix("a")}${position}!${id}`, albumId: "a", id, kind: "photo", state: "ready", name, digest: digest(name) };
+  };
+  /** Like an upload, this changes the album in the same transaction. */
+  const publish = async (...photos: ReturnType<typeof photo>[]) => {
+    const { etag, ...row } = await album("a");
+    await table.submitTransaction([["update", { ...row, photoCount: row.photoCount + photos.length }, "Replace", { etag }],
+      ...photos.map((added) => ["create", added])]);
+  };
+  const old = Array.from({ length: 1000 }, (_, index) => photo(`old ${index}`, index));
+  for (let start = 0; start < old.length; start += 99) await publish(...old.slice(start, start + 99));
+  // The photos were not added just now, which the service would read again to be on the safe side.
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  await publish(photo("latest", 1000));
+
+  const reads = new Map<string, number>();
+  async function* counted(rows: AsyncIterable<{ rowKey: string }>) {
+    for await (const row of rows) {
+      reads.set(row.rowKey, (reads.get(row.rowKey) ?? 0) + 1);
+      yield row;
+    }
+  }
+  const counting = new Proxy(table, { get(target, name) {
+    if (name === "listEntities") return (options: unknown) => counted(target.listEntities(options));
+    return typeof target[name] === "function" ? target[name].bind(target) : target[name];
+  } });
+  const find = async (digests: string[], albumId = "a") => (await createGalleryApi({ table: counting, media, authenticate: async () => ada })({
+    method: "POST", params: { albumId, resource: "duplicates" }, headers: new Headers(),
+    url: `http://localhost/api/albums/${albumId}/duplicates`, text: async () => JSON.stringify({ digests }),
+  })).jsonBody.items as { id: string; name: string; inBin: boolean }[];
+
+  // Every second of 1,000 selected files is in the album. The album gets a new photo after each group.
+  const selected = Array.from({ length: 1000 }, (_, index) => `${index % 2 ? "old" : "new"} ${index}`);
+  const isOld = (name: string) => name.startsWith("old");
+  const uploaded: string[] = [];
+  for (let start = 0; start < selected.length; start += 5) {
+    const group = selected.slice(start, start + 5);
+    assert.deepEqual((await find(group.map(digest))).map(({ name }) => name), group.filter(isOld));
+    uploaded.push(group.find((name) => !isOld(name))!);
+    await publish(photo(uploaded.at(-1)!, 2000 + start));
+  }
+  assert.deepEqual([...new Set(old.map(({ rowKey }) => reads.get(rowKey)))], [1], "each photo is read once for 200 groups");
+  const known = await Promise.all(Array.from({ length: 5 }, (_, part) => find(selected.slice(part * 200, part * 200 + 200).map(digest))));
+  assert.deepEqual(known.flat().map(({ name }) => name), selected.filter((name) => isOld(name) || uploaded.includes(name)));
+
+  // Whatever others do with a photo is known at the next question.
+  const { id } = (await upload(ada, "a", crypto.randomUUID())).jsonBody;
+  const own = (await call(ada, "GET", "a", id)).jsonBody.digest;
+  const copies = async (albumId?: string) => (await find([own], albumId)).map((found) => [found.id, found.inBin]);
+  assert.deepEqual([await copies(), await copies("b")], [[[id, false]], []]);
+  await call(ada, "DELETE", "a", id);
+  assert.deepEqual(await copies(), [[id, true]]);
+  await send(ada, "POST", "a", "bin", { recordId: id, variant: "restore" });
+  assert.deepEqual(await copies(), [[id, false]]);
+  const moved = (await send(ada, "POST", "a", "move", { body: { photoIds: [id], targetAlbumId: "b" } })).jsonBody.items[0].newId;
+  assert.deepEqual([await copies(), await copies("b")], [[], [[moved, false]]]);
+  await call(ada, "DELETE", "b", moved);
+  await send(ada, "DELETE", "b", "bin", { recordId: moved });
+  assert.deepEqual(await copies("b"), []);
 });
 
 test("photo dates are corrected together by editors without losing the upload date of older photos", { timeout: 60_000 }, async (t) => {

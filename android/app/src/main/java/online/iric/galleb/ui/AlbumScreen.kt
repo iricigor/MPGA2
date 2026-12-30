@@ -466,7 +466,7 @@ private fun Introduction(
     )
     MutedText(facts, Modifier.padding(bottom = 16.dp))
     if (details.description.isNotBlank()) Text(details.description, Modifier.padding(bottom = 16.dp))
-    LinkButtons(GalleryLink(page.album.id)) {
+    LinkButtons(GalleryLink(page.album.id, alias = page.album.alias)) {
         if (onSlideshow != null) LinkButton(stringResource(R.string.slideshow), onSlideshow)
         if (onSearch != null) LinkButton(stringResource(R.string.search_album), onSearch)
         if (onMap != null) LinkButton(stringResource(R.string.map), onMap)

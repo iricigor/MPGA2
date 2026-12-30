@@ -89,10 +89,10 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width, height: 700 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    const albumOf = (id: string, title: string, role: string) => ({ id, title, description: "", location: "", date: "", role,
+    const albumOf = (id: string, title: string, role: string, alias?: string) => ({ id, title, description: "", location: "", date: "", role, alias,
       photoCount: 0, coverPhotoId: null, etag: "v1" });
-    const albums = [albumOf("one", "Trip", "Admin"), albumOf("two", "Home", "Admin"), albumOf("five", "Office", "Admin"),
-      albumOf("three", "A garden with a very long name that needs more than one line", "Admin"), albumOf("four", "Only looking", "Reader")];
+    const albums = [albumOf("one", "Trip", "Admin", "k7m4"), albumOf("two", "Home", "Admin", "ab23"), albumOf("five", "Office", "Admin"),
+      albumOf("three", "A garden with a very long name that needs more than one line", "Admin", "z8x7w"), albumOf("four", "Only looking", "Reader")];
     const sent: { path: string; body: unknown }[] = [];
     let isBusy = true;
     const bob = (id: string, role: string) => ({ id: `bob-${id}`, name: "bob@example.com", email: "bob@example.com", role, isSelf: false,
@@ -197,12 +197,9 @@ for (const [width, colorScheme] of [[320, "dark"], [1280, "light"]] as const) {
       "",
       "I shared these albums with you on Galleb. Open any link below and sign in with bob@example.com.",
       "",
-      expect.stringMatching(/^- Trip: https?:\/\/\S+$/),
-      expect.stringMatching(/^- A garden with a very long name that needs more than one line: https?:\/\/\S+$/),
+      `- Trip: ${origin}a/k7m4`,
+      `- A garden with a very long name that needs more than one line: ${origin}a/z8x7w`,
     ]);
-    expect(message).toContain("/albums/one");
-    expect(message).toContain("/albums/three");
-    expect(message).not.toContain("/albums/two");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Email")).toHaveValue("");

@@ -9,8 +9,9 @@ import "./look.css";
 import "./albums.css";
 import { noFilter, seesAccess } from "./access";
 import { accessView } from "./access-view";
+import type { AccessViewState } from "./access-view";
 import { activityMark, activityView } from "./activity-view";
-import { addressOf, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
+import { addressOf, albumAliasAt, copyInvitation, copyLink, demoIsTemporary, favoritesAddress, isDemoPlace, placeAt } from "./addresses";
 import { createAlbumDownload } from "./album-download";
 import { createAlbumImprint } from "./album-imprint";
 import { albumDateLabel, createAlbumsView, loadingAlbums } from "./albums-view";
@@ -23,7 +24,8 @@ import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { createDropUpload } from "./drop-upload";
-import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
+import { duplicateFilesDialog, duplicatesView } from "./duplicates";
+import type { DuplicateChoice } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
 import { createEmptyAlbumCover } from "./empty-album-cover";
 import { createFeaturedAlbum } from "./featured-album";
@@ -67,6 +69,7 @@ import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
 import type { LoadThumbnail } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
+import type { UploadItem, UploadSelection } from "./upload-queue";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 import { parseSearch, searchAddress, searchPath, searchQuery } from "./search";
@@ -88,7 +91,8 @@ type GalleryView =
   | { name: "access" }
   | { name: "storage" };
 
-type View = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
+type ResolvedView = GalleryView | { name: "profile" | "settings"; returnTo: GalleryView };
+type View = ResolvedView | { name: "alias"; alias: string; previous?: ResolvedView };
 
 function albumIdOf(view: View): string {
   if (view.name === "album") return view.id;
@@ -96,17 +100,18 @@ function albumIdOf(view: View): string {
 }
 
 /** Albums, their photos, the favorites, searches, the map and the calendar have addresses; everything else is at the start page. */
-function addressOfView(view: View): string {
+function viewAddress(view: View, aliasOf?: (id: string) => string | undefined): string {
   if (view.name === "search") return searchAddress(view.query);
   if (view.name === "favorites") return favoritesAddress;
   if (view.name === "map") return mapAddress(view);
   if (view.name === "calendar") return calendarAddress(view);
+  if (view.name === "alias") return `/a/${view.alias}`;
   const albumId = albumIdOf(view);
-  return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }) : "/";
+  return albumId ? addressOf({ albumId, photoId: view.name === "album" || view.name === "face" ? view.photoId : undefined }, aliasOf?.(albumId)) : "/";
 }
 
 /** The view at the current address. Its history entry knows more, such as which page of the album was open. */
-function viewHere(): View {
+function viewHere(addressOfView: (view: View) => string): View {
   const known = history.state as View | null;
   if (window.location.pathname === searchPath) {
     return {
@@ -120,7 +125,9 @@ function viewHere(): View {
   if (window.location.pathname === calendarPath) {
     return { name: "calendar", ...parseCalendar(window.location.search), photoId: known?.name === "calendar" ? known.photoId : undefined };
   }
-  if (known?.name && addressOfView(known) === window.location.pathname) return known;
+  const alias = albumAliasAt(window.location.pathname);
+  if (known?.name && (addressOfView(known) === window.location.pathname || viewAddress(known) === window.location.pathname)) return known;
+  if (alias) return { name: "alias", alias, previous: known && known.name !== "alias" ? known : undefined };
   if (window.location.pathname === favoritesAddress) return { name: "favorites" };
   const place = placeAt(window.location.pathname);
   return place ? { name: "album", id: place.albumId, photoId: place.photoId } : { name: "albums" };
@@ -170,6 +177,7 @@ export function startGallery(
     throw new Error("API health indicator is missing.");
   }
   const store: GalleryStore = galleryStore ?? createDemoStore(signedInUser);
+  const addressOfView = (view: View) => viewAddress(view, (id) => store.album(id)?.alias);
   const emptyAlbumCover = createEmptyAlbumCover();
   const photoUrls = new Set<string>();
   const edits = createEditDialogs({
@@ -189,11 +197,27 @@ export function startGallery(
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
-  const uploads = createUploadHistory(store.persistent ? "Uploading" : "Adding");
+  const uploads = createUploadHistory({
+    verb: store.persistent ? "Uploading" : "Adding",
+    listed: store.persistent === true,
+    // The server refuses larger photos.
+    sizeLimit: store.persistent ? 25_000_000 : undefined,
+    simultaneous: store.persistent ? 3 : 1,
+    find: (albumId, digests) => store.findPhotos(albumId, digests),
+    upload: (item, file, onNote) => store.uploadPhoto?.(item.albumId, file, item.position, onNote) ?? addToDemo(item, file),
+    onSettled: (chosen) => { void finishUploads(chosen); },
+    onReview: () => {
+      const [next] = uploads.reviews();
+      if (next) reviewDuplicates(next);
+    },
+  });
+  /** What the demo did since it last told about it. */
+  let additions: { accepted: number; rejected: string[] } = { accepted: 0, rejected: [] };
   const acceptedPhotos = store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*";
   /** The album on screen that takes dropped and pasted photos. */
   let dropAlbumId = "";
   let openedViewer: PhotoViewer | undefined;
+  let afterViewerClose: (() => void) | undefined;
   const thumbnails = createThumbnails();
   // The sidebar outlives each page, and so do its small covers.
   const sidebarThumbnails = createThumbnails();
@@ -213,7 +237,7 @@ export function startGallery(
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
   const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
   const albumsState = { query: "" };
-  const accessState = { filter: noFilter };
+  const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
   /** Comments that were not sent yet. */
   const commentDrafts = new Map<string, string>();
@@ -285,7 +309,7 @@ export function startGallery(
     onclick: () => { if (view.name !== "settings") navigate({ name: "settings", returnTo: pageBehind() }); },
   }, icon("settings"), el("span", { className: "nav-label" }, "Settings"));
   /** Where the profile and the settings lead back to. */
-  const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view;
+  const pageBehind = (): GalleryView => "returnTo" in view ? view.returnTo : view.name === "alias" ? { name: "albums" } : view;
 
   let clearStatus = 0;
   /** Problems stay until something else happens; confirmations make way for the photos again. */
@@ -297,10 +321,18 @@ export function startGallery(
     if (message && !isError && !quiet) clearStatus = window.setTimeout(() => announce(""), 8000);
   }
 
+  /** A closed dialog still owns its history entry until the browser reports Back. */
+  function navigateAfterViewerClose(action: () => void): void {
+    if (openedViewer?.dialog.isConnected && !openedViewer.dialog.open) afterViewerClose = action;
+    else action();
+  }
+
   function navigate(next: View, period?: string): void {
-    pendingPeriod = period;
-    history.pushState(next, "", addressOfView(next));
-    void show(next);
+    navigateAfterViewerClose(() => {
+      pendingPeriod = period;
+      history.pushState(next, "", addressOfView(next));
+      void show(next);
+    });
   }
 
   /** Replaces the page and ends whatever belonged to the previous one. */
@@ -343,6 +375,14 @@ export function startGallery(
         ...(next.name === "albums" ? [loadingAlbums()] : []));
       announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
+        if (next.name === "alias" && store.resolveAlbumAlias) {
+          const id = await store.resolveAlbumAlias(next.alias);
+          if (!active || current !== navigation) return;
+          const previous = next.previous;
+          const resolved = previous && albumIdOf(previous) === id ? previous : { name: "album", id } as const;
+          history.replaceState(resolved, "", addressOfView(next));
+          view = next = resolved;
+        }
         // The settings and the version stay readable without a connection.
         if (next.name === "settings") {
           await store.load?.().catch((reason: unknown) => {
@@ -366,6 +406,12 @@ export function startGallery(
         if (!active || current !== navigation) return;
         if (reason instanceof GalleryApiError && reason.noAccess) {
           showNoAccess();
+          return;
+        }
+        if (next.name === "alias" && isMissing(reason)) {
+          announce("");
+          render();
+          content.querySelector<HTMLElement>("h1")?.focus();
           return;
         }
         if (albumIdOf(next)) forgetInaccessible(albumIdOf(next), reason);
@@ -544,7 +590,7 @@ export function startGallery(
     if (view.name === "profile") {
       setContent(...profileView(view.returnTo));
     } else if (view.name === "settings") {
-      setContent(
+      setAdminContent(
         backButton("Return to gallery", view.returnTo),
         pageHeader("Settings"),
         ...settingsView({
@@ -554,7 +600,7 @@ export function startGallery(
         }),
       );
     } else if (view.name === "access") {
-      setContent(
+      setAdminContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Who has access"),
         ...accessView({
@@ -566,7 +612,7 @@ export function startGallery(
         }),
       );
     } else if (view.name === "storage" && usage) {
-      setContent(
+      setAdminContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Storage by album"),
         ...storageView(usage, {
@@ -582,7 +628,7 @@ export function startGallery(
       showSearch(view);
     } else if (isOverview(view) && !albumIdOf(view)) {
       showOverview();
-    } else if (!album && albumIdOf(view)) {
+    } else if (!album && (albumIdOf(view) || view.name === "alias")) {
       setContent(
         backButton("All albums", { name: "albums" }),
         pageHeader("Album not found"),
@@ -730,6 +776,10 @@ export function startGallery(
       el("h1", { tabIndex: -1 }, title),
       ...actions,
     );
+  }
+
+  function setAdminContent(...nodes: Child[]): void {
+    setContent(el("div", { className: "admin-page" }, ...nodes));
   }
 
   function profileView(returnTo: GalleryView): Node[] {
@@ -1211,11 +1261,11 @@ export function startGallery(
   function activityPage(album: Album): Node[] {
     return activityView({
       album, activity: store.activity(album.id), load: thumbnails.add,
-      onOpen: (photoId) => {
+      onOpen: (photoId) => navigateAfterViewerClose(() => {
         view = { name: "album", id: album.id, photoId };
         history.pushState(view, "", addressOfView(view));
         openViewer(album.id, photoId);
-      },
+      }),
       onOlder: async () => {
         const page = view;
         const rows = () => content.querySelectorAll<HTMLElement>(".activity-list > li");
@@ -1316,7 +1366,7 @@ export function startGallery(
   }
 
   async function copyAlbumLink(albumId: string): Promise<void> {
-    const { copied, message } = await copyLink({ albumId });
+    const { copied, message } = await copyLink({ albumId }, store.album(albumId)?.alias);
     if (active) announce(message, !copied);
   }
 
@@ -1390,14 +1440,14 @@ export function startGallery(
       onchange: () => {
         const files = [...(picker.files ?? [])];
         picker.value = "";
-        void addPhotos(album.id, files);
+        addPhotos(album.id, files);
       },
     });
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "album", id: album.id, photoId };
       history.pushState(view, "", addressOfView(view));
       openViewer(album.id, photoId, slideshow);
-    };
+    });
     const dateOf = (photo: Photo) => photoDate(photo, album);
     const periods = byPeriod(album.photos, dateOf);
     const shown = periods.flatMap(({ items }) => items);
@@ -1483,11 +1533,11 @@ export function startGallery(
 
   function showFavorites(): void {
     const favorites = store.favorites();
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "favorites", photoId };
       history.pushState(view, "", addressOfView(view));
       openFavorite(photoId, slideshow);
-    };
+    });
     const albums = new Set(favorites.map(({ albumId }) => albumId)).size;
     const header = [
       pageHeader("Favorites", el("div", { className: "page-actions" },
@@ -1533,11 +1583,11 @@ export function startGallery(
     const otherNames = parts.filter(({ name }) => !samePerson(name, title)).map(({ name, albumTitle }) => `${name} in ${albumTitle}`);
     const canConnect = Boolean(album.faces?.connect) && mayEdit(album);
     const canCorrect = Boolean(album.faces?.connect) && parts.some(({ mayChange, photoCount }) => mayChange && photoCount > 0);
-    const open = (photoId: string, slideshow = false) => {
+    const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
       view = { name: "face", albumId: album.id, personId: shown.id, photoId };
       history.pushState(view, "", addressOfView(view));
       openPersonPhoto(album, shown, photoId, slideshow);
-    };
+    });
     const action = (label: string, onclick: () => void, danger = false) =>
       el("button", { type: "button", className: `button${danger ? " danger" : ""}`, onclick }, label);
     const header = [
@@ -1792,12 +1842,12 @@ export function startGallery(
         el("p", { className: "empty-state" }, "This gallery service cannot search yet. Please try again later."));
       return;
     }
-    const open = (id: string, slideshow = false, isGuess = false) => {
+    const open = (id: string, slideshow = false, isGuess = false) => navigateAfterViewerClose(() => {
       if (view.name !== "search") return;
       view = { ...view, photoId: id, isGuess };
       history.pushState(view, "", addressOfView(view));
       openFound(id, slideshow, isGuess);
-    };
+    });
     const page = createSearchView({
       store,
       state: searchState,
@@ -1847,7 +1897,7 @@ export function startGallery(
         if (replace) history.replaceState(view, "", addressOfView(view));
         else history.pushState(view, "", addressOfView(view));
       },
-      onOpen: (photoId, slideshow = false) => {
+      onOpen: (photoId, slideshow = false) => navigateAfterViewerClose(() => {
         if (view.name !== "map" && view.name !== "calendar") return;
         if (view.photoId !== photoId) {
           view = { ...view, photoId };
@@ -1862,7 +1912,7 @@ export function startGallery(
             return { ...view, photoId: id } as View;
           },
         });
-      },
+      }),
       onPeriod: (key) => shell.setPeriod(key),
       onChange: updateShell,
     });
@@ -2034,7 +2084,7 @@ export function startGallery(
         history.replaceState(view, "", addressOfView(view));
       },
       onCopyLink: async (id) => (await copyLink({ albumId: shown(id)?.albumId ?? "", photoId: id })).message,
-      onClose: () => history.back(),
+      onClose: () => { if (openedViewer === viewer) history.back(); },
     });
     showViewer(viewer, photoId, slideshow);
   }
@@ -2123,7 +2173,7 @@ export function startGallery(
         if (album) openDialog(photoDeletionDialog(album, photo, onDeleted));
       },
       // Opening added a history entry, so closing goes back over it.
-      onClose: () => history.back(),
+      onClose: () => { if (openedViewer === viewer) history.back(); },
     });
     showViewer(viewer, photoId, slideshow);
   }
@@ -2134,7 +2184,7 @@ export function startGallery(
     try {
       await store.loadAlbum?.(id);
       if (!active || navigation !== current) return;
-      const hadFocus = document.activeElement?.classList.contains("drop-area");
+      const hadFocus = document.activeElement?.matches(".drop-area, .gallery-content .button.primary");
       render();
       if (hadFocus) content.querySelector<HTMLElement>(".drop-area, .button.primary")?.focus();
     } catch (error) {
@@ -2149,99 +2199,102 @@ export function startGallery(
     }
   }
 
-  /** Checks the chosen files, and asks what to do about those the album already has. */
-  async function addPhotos(albumId: string, files: File[]): Promise<void> {
-    const title = store.album(albumId)?.title;
-    if (!files.length || title === undefined) return;
+  function addPhotos(albumId: string, files: readonly File[]): void {
+    const album = store.album(albumId);
+    if (!files.length || !album) return;
     announce("");
-    const prepared = uploads.prepare(files.length);
-    const digests: string[] = [];
-    let known: Awaited<ReturnType<typeof store.findPhotos>> = [];
-    try {
-      // One at a time, because each file is held in memory. A file that is too large is refused anyway.
-      for (const file of files) digests.push(store.persistent && file.size > 25 * 1024 * 1024 ? "" : await fileDigest(file));
-      // Without an answer, files that were chosen twice are still pointed out.
-      known = await Promise.resolve(store.findPhotos(albumId, digests.filter(Boolean))).catch(() => []);
-    } finally {
-      prepared();
-    }
+    uploads.add(album, files);
+  }
+
+  /** Shows what was added, and then asks about the duplicates. */
+  async function finishUploads({ albumId, items }: UploadSelection): Promise<void> {
     if (!active) return;
-    const matches = matchFiles(files.map(({ name }, index) => ({ name, digest: digests[index] })), known);
-    if (!matches.some(Boolean)) return uploadPhotos(albumId, files, digests);
+    if (!store.uploadPhoto) showAdditions();
+    else if (items.some(({ attempted }) => attempted)) await refreshUploads(albumId);
+    offerReview();
+  }
+
+  /** Asks on the page of the album, unless that would interrupt something. The upload panel offers it on every page. */
+  function offerReview(): void {
+    if (!active || openAlbumTitle() === undefined || selection.active || document.activeElement?.matches("input[type='search']")) return;
+    const next = uploads.reviews().find(({ albumId }) => albumId === dropAlbumId);
+    if (next) reviewDuplicates(next);
+  }
+
+  function reviewDuplicates({ albumId, items }: UploadSelection): void {
+    const duplicates = items.filter(({ stage }) => stage === "duplicate");
     openDialog(duplicateFilesDialog({
-      albumTitle: title, files, matches,
-      onChoice: async (choice) => {
-        if (choice === "upload") return uploadPhotos(albumId, files, digests);
-        const wanted = files.flatMap((file, index) => matches[index] ? [] : [{ file, digest: digests[index] }]);
-        const binned = choice === "restore"
-          ? new Map(matches.flatMap((match) => match && "photo" in match && match.photo.inBin ? [[match.photo.id, match.photo.name]] : []))
-          : new Map<string, string>();
-        const messages: string[] = [];
-        let failed = false;
-        for (const [id, name] of binned) {
-          try {
-            await store.restorePhoto(albumId, id);
-            messages.push(`"${name}" restored from the recycle bin.`);
-          } catch (reason) {
-            failed = true;
-            messages.push(`"${name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`);
-          }
-        }
-        const skipped = matches.filter((match) => match && !("photo" in match && binned.has(match.photo.id))).length;
-        if (skipped) messages.push(`${count(skipped, "duplicate")} skipped.`);
-        if (!active) return;
-        announce(messages.join(" "), failed);
-        if (wanted.length) await uploadPhotos(albumId, wanted.map(({ file }) => file), wanted.map(({ digest }) => digest), messages, failed);
-        else if (binned.size) await refreshUploads(albumId);
-      },
+      albumTitle: store.album(albumId)?.title ?? "",
+      total: items.length,
+      duplicates: duplicates.flatMap(({ name, match }) => match ? [{ name, match }] : []),
+      onChoice: (choice) => { void settleDuplicates(albumId, duplicates, choice); },
     }));
   }
 
-  async function uploadPhotos(
-    albumId: string, files: File[], digests: readonly string[], messages: string[] = [], failed = false,
-  ): Promise<void> {
-    if (store.uploadPhotos) {
-      const album = store.album(albumId);
-      if (!album) return;
-      const refresh = () => refreshUploads(albumId);
-      await store.uploadPhotos(albumId, files, uploads.add(album, files, refresh));
-      await refresh();
+  async function settleDuplicates(albumId: string, duplicates: readonly UploadItem[], choice: DuplicateChoice): Promise<void> {
+    if (choice === "upload") {
+      uploads.uploadAnyway(duplicates);
+      offerReview();
       return;
     }
-    const progress = uploads.track(files.length);
-    const accepted: Omit<Photo, "id">[] = [];
-    const rejected: string[] = [];
-    for (const [index, file] of files.entries()) {
-      const url = URL.createObjectURL(file);
-      photoUrls.add(url);
-      const usable = file.type.startsWith("image/") && (await canDisplay(url));
-      if (!active) {
-        URL.revokeObjectURL(url);
-        progress.done();
-        return;
-      }
-      if (usable) {
-        const metadata = await readMetadata(file).catch(() => []);
-        accepted.push({
-          name: file.name, url, file, digest: digests[index],
-          captured: metadata.find(([label]) => label === "Date taken")?.[1],
-          camera: metadata.find(([label]) => label === "Camera")?.[1],
-          location: coordinatesFrom(metadata.find(([label]) => label === "Location")?.[1]),
-          fileDate: new Date(file.lastModified).toISOString(),
-          uploadedAt: new Date().toISOString(),
-        });
-      } else {
-        URL.revokeObjectURL(url);
-        photoUrls.delete(url);
-        rejected.push(file.name);
-      }
-      progress.finished(index);
+    // This is decided, even if a photo then cannot be restored.
+    uploads.skip(duplicates);
+    /** By photo, because several of the files can be identical to the same one. */
+    const binned = new Map<string, { name: string; copies: UploadItem[] }>();
+    for (const item of choice === "restore" ? duplicates : []) {
+      if (!item.match || !("photo" in item.match) || !item.match.photo.inBin) continue;
+      const { id, name } = item.match.photo;
+      const known = binned.get(id);
+      if (known) known.copies.push(item);
+      else binned.set(id, { name, copies: [item] });
     }
-    progress.done();
-
-    if (!store.addPhotos) throw new Error("Missing demo photo store.");
-    store.addPhotos(albumId, accepted);
+    const messages: string[] = [];
+    let failed = false;
+    let skipped = duplicates.length;
+    for (const [id, { name, copies }] of binned) {
+      skipped -= copies.length;
+      try {
+        await store.restorePhoto(albumId, id);
+        uploads.skip(copies, "Restored from the recycle bin");
+        messages.push(`"${name}" restored from the recycle bin.`);
+      } catch (reason) {
+        failed = true;
+        messages.push(`"${name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`);
+      }
+    }
+    if (skipped) messages.push(`${count(skipped, "duplicate")} skipped.`);
     if (!active) return;
+    announce(messages.join(" "), failed);
+    if (binned.size) await refreshUploads(albumId);
+    offerReview();
+  }
+
+  /** The demo keeps photos in the browser, so it takes only what the browser can show. */
+  async function addToDemo({ albumId, position, digest }: UploadItem, file: File): Promise<void> {
+    const url = URL.createObjectURL(file);
+    photoUrls.add(url);
+    if (!file.type.startsWith("image/") || !await canDisplay(url)) {
+      URL.revokeObjectURL(url);
+      photoUrls.delete(url);
+      additions.rejected.push(file.name);
+      throw new Error("This browser cannot show it as an image.");
+    }
+    const metadata = await readMetadata(file).catch(() => []);
+    store.addPhotos!(albumId, [{
+      name: file.name, url, file, digest,
+      captured: metadata.find(([label]) => label === "Date taken")?.[1],
+      camera: metadata.find(([label]) => label === "Camera")?.[1],
+      location: coordinatesFrom(metadata.find(([label]) => label === "Location")?.[1]),
+      fileDate: new Date(file.lastModified).toISOString(),
+      uploadedAt: new Date().toISOString(),
+    }], position.batch);
+    additions.accepted++;
+  }
+
+  function showAdditions(): void {
+    const { accepted, rejected } = additions;
+    if (!accepted && !rejected.length) return;
+    additions = { accepted: 0, rejected: [] };
     // Leave the people page alone: re-rendering would discard a half-filled form.
     if (view.name !== "users") {
       const focusedAction = content.contains(document.activeElement);
@@ -2250,16 +2303,10 @@ export function startGallery(
         content.querySelector<HTMLElement>(".button.primary")?.focus();
       }
     }
-
-    if (accepted.length > 0) {
-      messages.push(`${count(accepted.length, "photo")} added.`);
-    }
-    if (rejected.length > 0) {
-      messages.push(
-        `Not added because this browser cannot show them as images: ${rejected.join(", ")}.`,
-      );
-    }
-    announce(messages.join(" "), failed || rejected.length > 0);
+    announce([
+      ...(accepted ? [`${count(accepted, "photo")} added.`] : []),
+      ...(rejected.length ? [`Not added because this browser cannot show them as images: ${rejected.join(", ")}.`] : []),
+    ].join(" "), rejected.length > 0);
   }
 
   function roleSelect(selected: Role): HTMLSelectElement {
@@ -2339,8 +2386,8 @@ export function startGallery(
       const copy = el("button", {
         type: "button", className: "button",
         onclick: async () => {
-          const title = store.album(album.id)?.title ?? album.title;
-          const { copied, message } = await copyInvitation([{ id: album.id, title }], user);
+          const current = store.album(album.id) ?? album;
+          const { copied, message } = await copyInvitation([current], user);
           if (active && list.isConnected) announce(message, !copied);
         },
       }, "Copy message");
@@ -2428,7 +2475,9 @@ export function startGallery(
   }
 
   function onPopState(): void {
-    const next = viewHere();
+    const pending = afterViewerClose;
+    afterViewerClose = undefined;
+    const next = viewHere(addressOfView);
     // The viewer opens over the photos or over the activity, unless a change has replaced that page.
     const behind = content.querySelector(".activity-list") ? "activity" : "album";
     const samePage = view.name === "album" ? next.name === behind && albumIdOf(next) === view.id
@@ -2464,6 +2513,7 @@ export function startGallery(
     openedViewer?.finishClose(thumbnailOf(closedPhotoId, wasGuess));
     openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);
+    pending?.();
   }
 
   const notice = el("p", { className: "session-notice", hidden: true },
@@ -2499,7 +2549,7 @@ export function startGallery(
     target: main,
     albumTitle: openAlbumTitle,
     onDrop: (files, hasFolder) => {
-      void addPhotos(dropAlbumId, files);
+      addPhotos(dropAlbumId, files);
       if (hasFolder) announce("Folders cannot be added. Drop the photos inside them instead.", true);
     },
   });
@@ -2507,7 +2557,7 @@ export function startGallery(
     isOpen: () => openAlbumTitle() !== undefined,
     accept: acceptedPhotos,
     onPaste: (files, hasFolder) => {
-      void addPhotos(dropAlbumId, files);
+      addPhotos(dropAlbumId, files);
       if (hasFolder) announce("Folders cannot be added. Copy the photos inside them instead.", true);
     },
     onUnsupported: () => announce("Nothing was added, because the clipboard has no photo in a supported format.", true),
@@ -2531,8 +2581,8 @@ export function startGallery(
 
   // History entries let the browser's Back button move between views instead of
   // leaving the page, which would discard the session.
-  const opened = viewHere();
-  if (albumIdOf(opened) || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || opened.name === "access" || isOverview(opened)) view = opened;
+  const opened = viewHere(addressOfView);
+  if (albumIdOf(opened) || opened.name === "alias" || opened.name === "favorites" || opened.name === "search" || opened.name === "settings" || opened.name === "access" || isOverview(opened)) view = opened;
   if (view.name === "album" && view.photoId && !history.state) {
     // A link to a photo opens it over its album, so closing the photo leads there.
     const album: View = { name: "album", id: view.id };

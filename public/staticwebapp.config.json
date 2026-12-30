@@ -27,6 +27,10 @@
       "rewrite": "/index.html"
     },
     {
+      "route": "/a/*",
+      "rewrite": "/index.html"
+    },
+    {
       "route": "/favorites",
       "rewrite": "/index.html"
     },

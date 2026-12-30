@@ -34,7 +34,7 @@ use. The standalone pages do not load Clerk or require a session:
 Vite copies `public/privacy.html`, `public/terms.html` and `public/legal.css` to
 the build output. `public/staticwebapp.config.json` maps the extensionless policy
 paths to those files and preserves the OAuth callback rewrite. It also answers
-`/albums/*` with the gallery page, for [links to albums and photos](#links-to-albums-and-photos).
+`/a/*` and `/albums/*` with the gallery page, for [links to albums and photos](#links-to-albums-and-photos).
 There is no fallback for other addresses, so an unknown file stays a 404. Vite preview
 does not emulate Azure routing; use the `.html` paths for a local static-page preview.
 
@@ -301,10 +301,13 @@ not edit your account or change any role.
   **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
   includes its bin.
 - **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
-  click the empty area of an album without photos. Folders cannot be dropped. A progress bar
-  shows how many photos are done and how many failed.
-- **Duplicates:** files that are exact copies of a photo in the album, or of another
-  chosen file, are pointed out before they are uploaded. You can skip them, upload them
+  click the empty area of an album without photos. Folders cannot be dropped. Uploading starts
+  right away, also with many photos. A progress bar shows how many photos are done and how
+  many failed.
+- **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
+  another chosen file, are not just added. The website sets them aside, uploads the others,
+  and asks about all of them at the end; if you cancel, they are left out and the uploaded
+  photos stay. The Android app asks before it uploads. You can skip them, upload them
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
@@ -332,12 +335,13 @@ not edit your account or change any role.
   with **Add to several albums…**. The gallery shows the current and the new role and asks before
   it changes anything, and **Activity** lists a changed role, not a new member. An empty name
   keeps the known one. Nobody can change their own role this way.
-- **Who has access:** this page in the sidebar lists everybody in the albums where you are
-  Contributor or Admin, each person once, with their albums and roles. People are matched by
-  email address. You can filter by name or email, album, role and unused invitations, and open
-  the **People** page of an album to change something. Albums where you are only a Reader are
-  not mentioned. If the people of an album cannot be loaded, the page says which one and
-  offers to retry.
+- **Who has access:** see access to the albums where you are a Contributor or Admin.
+  **By person** lists each person once (matched by email) with their albums and roles.
+  **By album** shows the people, roles and invitations for each album. Both views share
+  the name or email, album, role and **Invited only** filters. Open an album's **People**
+  page to see the full list or change access if you're an Admin. Albums where you are
+  only a Reader are not listed. If an album's people cannot be loaded, the page names
+  the album and offers to retry.
 
 This browser remembers the sidebar, view, sorting, thumbnail size and shape, when to
 show uploaders, the slideshow settings, whether you want the map, whether **On this day**
@@ -363,7 +367,9 @@ date** removes them. Files uploaded before file dates were kept have none.
 
 **Settings** is the last item of the sidebar, which is a menu on narrow screens. **Your profile**
 has a link to it. Choices apply at once and are saved in this browser only, not in your account.
-The page also opens while the gallery service cannot be reached.
+The page also opens while the gallery service cannot be reached. On the web, Settings shares
+its content width with **Storage overview** and **Who has access**. Settings uses side-by-side
+groups when there is room and stacks them on narrower screens.
 
 | Group | Choices |
 |---|---|
@@ -433,7 +439,7 @@ fails. These values are public; never add secrets to them.
 
 | Opens | Address |
 |---|---|
-| An album | `/albums/{albumId}` |
+| An album | `/a/{alias}`; existing `/albums/{albumId}` links still work |
 | A photo in its album | `/albums/{albumId}/photos/{photoId}` |
 | Your own favorites | `/favorites` |
 | A search | `/search?q={words}`, with `album`, `from`, `to`, `uploader`, `person`, `tag`, `camera`, `location=1` and `favorite=1` |
@@ -441,10 +447,16 @@ fails. These values are public; never add secrets to them.
 | The calendar | `/calendar`, with `album`, `month={yyyy-mm}` and `date` for the photos of a day |
 
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
-**Copy link** in an album and in the photo viewer copies the address.
+**Copy link** in an album and album invitations use the short address. Photo links retain
+the album UUID. Existing albums get an alias the first time a member opens or lists them.
 
-- **A link gives no access.** The API checks membership as always. Someone who is not a
-  member sees the title of the album and that they have no access.
+Aliases start at four random characters, using `23456789abcdefghjkmnpqrstuvwxyz`.
+Once about 1% of the aliases of a given length have been reserved (9,236 at four
+characters), new aliases are one character longer. Renaming does not change an alias.
+Reservations remain after deletion, so an old link cannot open a different album.
+
+- **A link gives no access.** Only members can resolve a short link. An old UUID link
+  still shows an admitted gallery user the album title if they aren't a member of it.
 - **Signed out:** the sign-in page says what the link needs, and the album or photo opens
   after sign-in, also after going through Google or Microsoft. Only the addresses above
   are remembered.
@@ -570,9 +582,12 @@ LGPL notices when updating or distributing the decoder; open-source licensing
 does not establish HEVC patent clearance.
 
 A bar above the page shows the progress of the current upload; photos added meanwhile
-count towards it. It disappears after a success and stays after a failure until it is
-dismissed. Upload results appear in a collapsed footer below the gallery, with live totals
-such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
+count towards it, and duplicates do not. It disappears after a success and stays after a
+failure until it is dismissed. When an upload is over, its album asks about the duplicates
+that were set aside, separately for each selection of files. Anywhere else the bar stays
+and offers **Review duplicates**, so nothing interrupts what you are doing.
+Upload results appear in a collapsed footer below the gallery, with live totals
+such as `1 failed · 4 succeeded · 2 duplicates`. Expand it for each file's album, status, error
 and Retry button. Each selected file counts once, however often it is retried.
 Totals cover all albums in the current tab and are never saved: reloading,
 signing out, switching accounts or losing access clears them.
@@ -793,6 +808,7 @@ The standalone API exposes:
 | `/api/albums` | GET paginated summaries and creation eligibility; POST create |
 | `/api/storage` | GET storage usage in bytes; optional `currency=USD`, `EUR` or `CZK` includes price estimates; omitted or `none` skips pricing (global administrator only) |
 | `/api/albums/{albumId}` | GET role-aware details; PATCH edit details; DELETE album (Admin) |
+| `/api/a/{alias}` | GET `{id}` for a live album the signed-in user is a member of |
 | `/api/albums/{albumId}/cover` | PUT `{photoId}` to choose the album cover |
 | `/api/albums/{albumId}/cover-framing` | GET an adjustment snapshot; PUT `{photoId,editVersion,focus}` with its `If-Match` to save positioning, or `focus:null` to reset |
 | `/api/albums/{albumId}/photos` | GET ordered, paginated ready metadata; POST one binary file; PATCH `{photoIds,date}` to correct dates |
@@ -838,8 +854,13 @@ The standalone API exposes:
 
 POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
-own date as an ISO timestamp; an unusable or future one is ignored. The browser queues selections, with
-three files in flight and two automatic retries for transient failures. Manual
+own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
+selections in one queue (`src/upload-queue.ts`), with three files in flight and two automatic
+retries for transient failures. It reads one file at a time for its digest, at most 12 ahead of
+the uploads, so the first photo uploads while most of a large selection is still unread.
+Files over the limit are refused unread. A copy of a file that is still uploading waits for
+it: the copy is a duplicate if that upload succeeds, and is uploaded instead if it fails.
+If `/duplicates` cannot be reached, uploads go on without it. Manual
 retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
 its uploader and a server-assigned sequence. A ready replay checks filename
 and content digest and returns the existing `{id}`. Positions sort by batch
@@ -965,7 +986,10 @@ as permanent.
 Photos return `digest`, the SHA-256 of the original, which clients use to group
 identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
-only to people who may restore it. Digests that match nothing are not stored.
+only to people who may restore it. Digests that match nothing are not stored. An upload
+asks about a few photos at a time, so the API keeps the digests of up to 10 albums in
+memory for 10 minutes, and meanwhile reads only the photos that changed
+(`api/duplicates.js`).
 
 POST `/move` takes 1 to 20 different `photoIds`; albums announce that number as
 `movePhotos`, and clients hide the action without it. The API checks both albums on every
@@ -1250,8 +1274,11 @@ behind when the setting is turned off after it was used. `api/photo-search.js` h
   (Apache 2.0). Its files are in the private `models` container of the storage account of the Functions host, not in the
   repository or the package. The API copies them to its temporary disk and checks their SHA-256 each time it loads them. The
   script moves the weights of the text model to a file of their own, `text_model.data`, so that the server does not need all
-  of them in memory. `describePhoto` takes the stored 2048 px
-  copy of a photo and `describeText` a search text; compare the two with a dot product.
+  of them in memory. The photo model is the official 4-bit version, whose results are closer to the unreduced model than those
+  of the 8-bit version. `api/photo-search-tokenizer.js` turns a search text into the numbers for the model. The
+  script makes its file, `tokenizer.bin`, from the tokenizer.json of the model.
+  `describePhoto` takes the stored 2048 px copy of a photo and `describeText` a search text; compare the two with a dot
+  product.
 - **Setting of an album:** albums return `photoSearch`, `{on}`, for members, and clients that do not receive it hide the
   setting. It is off by default. `g!!{albumId}` exists while it is on or its data is being deleted, as for face recognition;
   see `api/album-switch.js`. Turning it off deletes the fingerprints of the album, and `cleanupPending` tells that the
@@ -1309,7 +1336,7 @@ gh variable set GALLERY_PHOTO_SEARCH --env development --body true
 
 Then run the Gallery API workflow and leave its reset field blank.
 
-**Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (412 MB) into `api/models/`, which Git
+**Locally:** `node scripts/photo-search-models.mjs` downloads and prepares the model (381 MB) into `api/models/`, which Git
 ignores. Create the queue `photo-search` in Azurite, set `GALLERY_PHOTO_SEARCH` to `true` in
 `api/local.settings.json`, and copy `api/host.photo-search.json` over `api/host.json` without committing it.
 
