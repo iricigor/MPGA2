@@ -81,7 +81,8 @@ export function createRecognition({ album, changeAlbum, peopleOf, tagsOf, addTag
     },
     async pending(albumId) {
       requireOn(albumId);
-      return album(albumId).photos.filter(({ id, canDescribe }) => canDescribe && !scans.has(id)).map(({ id }) => id);
+      const own = album(albumId).photos.filter(({ canDescribe }) => canDescribe).map(({ id }) => id);
+      return { photoIds: own.filter((id) => !scans.has(id)), canScan: own.length > 0 };
     },
     async save(albumId, photoId, faces) {
       requireOn(albumId);

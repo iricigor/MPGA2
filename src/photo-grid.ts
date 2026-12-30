@@ -2,10 +2,10 @@ import { el } from "./dom";
 import { field, segmented } from "./forms";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
+import { createNearbyDetails, hasSamePlace } from "./nearby-details";
 import { periodJump, showPeriod } from "./period-jump";
 import { byPeriod, dateSources } from "./photo-dates";
 import type { BestDate, DateSource } from "./photo-dates";
-import { responsesBadge } from "./photo-responses";
 import { photoTile } from "./photo-tile";
 import type { LoadThumbnail } from "./photo-tile";
 import { createPhotoWindow } from "./photo-window";
@@ -37,13 +37,13 @@ export interface PhotoSelection {
 export interface SelectionAction {
   readonly label: string;
   readonly icon: IconName;
-  /** Receives the photos in the order shown. */
-  readonly run: (photoIds: readonly string[]) => void;
+  /** Receives the photos in the order shown. The button looks busy until this is done. */
+  readonly run: (photoIds: readonly string[]) => Promise<void> | void;
 }
 
 /** Photos by month or year, with display options and a selection. Only those near the visible area are on the page. */
 export function createPhotoGrid({
-  photos, dateOf, byYear = false, canEdit, actions = [], selection, load, prune, onOpen, onChangeDate, onPeriod,
+  photos, dateOf, byYear = false, canEdit, actions = [], selection, load, loadDetails, prune, onOpen, onChangeDate, onPeriod,
 }: {
   photos: readonly Photo[];
   dateOf: (photo: Photo) => BestDate | undefined;
@@ -55,6 +55,8 @@ export function createPhotoGrid({
   actions?: readonly SelectionAction[];
   selection: PhotoSelection;
   load: LoadThumbnail;
+  /** Loads the details of photos that come near, and shows them with `update`. */
+  loadDetails?: (photoIds: readonly string[]) => Promise<unknown>;
   /** Forgets thumbnails that have left the page. */
   prune: () => void;
   onOpen: (photoId: string) => void;
@@ -66,7 +68,7 @@ export function createPhotoGrid({
   const shape = preference("photo-shape", ["fit", "fill"], "fit");
   const unit = byYear ? "year" : "month";
   const periods = byPeriod(photos, dateOf, false, unit);
-  /** All photos in their order, as they are now: a tile that is built later shows the marks set until then. */
+  /** All photos in their order, as they are now: a tile that is built later shows what is known by then. */
   const shown = periods.flatMap(({ items }) => items);
   const order = shown.map(({ id }) => id);
   const numbers = new Map(order.map((id, number) => [id, number]));
@@ -127,6 +129,7 @@ export function createPhotoGrid({
     section.dataset.period = key;
     return { section, header, list, photos: items.length };
   });
+  const details = loadDetails && createNearbyDetails({ photos: () => shown, load: loadDetails });
   const groups = el("div", { className: "photo-groups" }, ...sections.map(({ section }) => section));
   const view = createPhotoWindow({
     root: groups,
@@ -139,6 +142,7 @@ export function createPhotoGrid({
     shapeOf: (number) => shapeOf(shown[number]),
     build: buildTile,
     prune,
+    onNear: (near) => details?.near(near.flatMap((number) => shown[number].details ? [order[number]] : [])),
     onScroll: reportPeriod,
   });
 
@@ -147,9 +151,21 @@ export function createPhotoGrid({
   const rangeHint = el("span", { className: "selection-hint muted" }, "Hold Shift for a range");
   const actionButtons = [
     ...(canEdit ? [{ label: "Change date", icon: "calendar", run: onChangeDate } as const] : []), ...actions,
-  ].map(({ label, icon: glyph, run }) => el("button", {
-    type: "button", className: "button", onclick: () => run(order.filter((id) => selection.ids.has(id))),
-  }, icon(glyph), el("span", {}, label)));
+  ].map(({ label, icon: glyph, run }) => {
+    const button = el("button", {
+      type: "button", className: "button",
+      async onclick() {
+        if (button.hasAttribute("aria-busy")) return;
+        button.setAttribute("aria-busy", "true");
+        try {
+          await run(order.filter((id) => selection.ids.has(id)));
+        } finally {
+          button.removeAttribute("aria-busy");
+        }
+      },
+    }, icon(glyph), el("span", {}, label));
+    return button;
+  });
   const bar = el("div", { className: "selection-bar" },
     el("div", { className: "selection-choice" },
       el("div", {}, total, rangeHint),
@@ -202,12 +218,12 @@ export function createPhotoGrid({
     showSelection();
   }
 
-  function select(active: boolean): void {
+  function select(active: boolean, moveFocus = !active): void {
     selection.active = active;
     anchor = undefined;
     if (!active) selection.ids.clear();
     showSelection();
-    if (!active) start.focus({ preventScroll: true });
+    if (moveFocus) start.focus({ preventScroll: true });
   }
 
   function showChoice(id: string, button: HTMLButtonElement): void {
@@ -237,6 +253,13 @@ export function createPhotoGrid({
     segmented("Photo shape", [["fit", "Whole photo"], ["fill", "Square"]], shape.value,
       (next) => { shape.value = next; view.layOut(); }),
     ...(canSelect ? [start] : []));
+
+  function change(photoId: string, next: (photo: Photo) => Photo): void {
+    const number = numbers.get(photoId);
+    if (number === undefined) return;
+    shown[number] = next(shown[number]);
+    view.tileOf(number)?.update(shown[number]);
+  }
 
   function reportPeriod(): void {
     const passed = sections.filter(({ section }) => section.getBoundingClientRect().top <= 160);
@@ -275,26 +298,28 @@ export function createPhotoGrid({
       return number === undefined ? undefined : view.buttonOf(number);
     },
     /** Follows a star that was set in the viewer above the grid. */
-    markFavorite(photoId: string, favorite: boolean): void {
-      const number = numbers.get(photoId);
-      if (number === undefined) return;
-      shown[number] = { ...shown[number], favorite };
-      const tile = view.tileOf(number);
-      if (tile) tile.star.hidden = !favorite;
-    },
+    markFavorite: (photoId: string, favorite: boolean) => change(photoId, (photo) => ({ ...photo, favorite })),
     /** Shows the counts of a photo again, without building the grid. */
-    showResponses(photo: Photo): void {
-      const number = numbers.get(photo.id);
-      if (number === undefined) return;
-      shown[number] = { ...shown[number], reactionCount: photo.reactionCount, commentCount: photo.commentCount };
-      const marks = view.tileOf(number)?.button.querySelector(".photo-marks");
-      marks?.querySelector(".photo-counts")?.remove();
-      marks?.append(...responsesBadge(photo));
+    showResponses: ({ id, reactionCount, commentCount }: Photo) => change(id, (photo) => ({ ...photo, reactionCount, commentCount })),
+    /** Shows the photos as they are now. If not all have the place they had, the grid must be built again: that gives false. */
+    update(photos: readonly Photo[]): boolean {
+      const changed = photos.filter((photo) => photo !== shown[numbers.get(photo.id) ?? -1]);
+      const isSame = photos.length === shown.length
+        && changed.every((photo) => numbers.has(photo.id) && hasSamePlace(photo, shown[numbers.get(photo.id)!]));
+      if (isSame) for (const photo of changed) change(photo.id, () => photo);
+      return isSame;
     },
-    /** The chosen photos are taken care of. */
-    endSelection: () => select(false),
+    /** The chosen photos are taken care of. The focus stays if it went to something else that is still there. */
+    endSelection(): void {
+      select(false, false);
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || !focused.getClientRects().length) start.focus({ preventScroll: true });
+    },
     /** Keeps the focus here after an action ended the selection; the grid is new by then. */
     focusStart: () => start.focus({ preventScroll: true }),
-    dispose: view.dispose,
+    dispose(): void {
+      details?.dispose();
+      view.dispose();
+    },
   };
 }

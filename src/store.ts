@@ -48,6 +48,11 @@ export interface Uploader {
 
 export interface Photo extends PhotoDates {
   readonly id: string;
+  /**
+   * Set until `loadPhotos` completed the photo. "missing": only its dates, size, place and tags are known, and the name
+   * is empty. "outdated": the rest is from before the album was loaded again.
+   */
+  readonly details?: "missing" | "outdated";
   readonly name: string;
   readonly url: string;
   readonly file?: File;
@@ -145,6 +150,9 @@ export interface MoveResult {
   readonly reason?: "forbidden" | "gone";
 }
 
+/** A photo, or the album it was moved to. The place is missing if this person may not know it. */
+export type FoundPhoto = { readonly photo: Photo; readonly place?: undefined } | { readonly photo?: undefined; readonly place?: Place };
+
 /** `thumbnail` and `preview` show the edited photo, `unedited` is a preview without the edit. */
 export type MediaLink = (variant: "thumbnail" | "preview" | "unedited" | "original", refresh?: boolean) => Promise<string>;
 /** Tells the server in every attempt that it is the same photo, so that it is never added twice. */
@@ -189,6 +197,8 @@ export interface Album extends AlbumDetails {
   readonly movePhotos?: number;
   /** Absent when photos cannot be edited. */
   readonly editPhotos?: boolean;
+  /** How many photos can be completed with one request; absent when the album comes with everything about its photos. */
+  readonly photoList?: number;
   /** Changes when the cover may look different, although it is still the same photo. */
   readonly coverVersion?: number;
   /** Absent with older services, which do not support adjusting covers. */
@@ -284,6 +294,11 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   load?(): Promise<void>;
   resolveAlbumAlias?(alias: string): Promise<string>;
   loadAlbum?(id: string): Promise<void>;
+  /**
+   * Loads the details that the given photos of an album still lack, or all of its photos, and returns these photos.
+   * Those that somebody deleted or moved meanwhile leave the album and are not returned.
+   */
+  loadPhotos(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]>;
   /** Reads only the people of an album. Without it, `album` has them. */
   loadUsers?(id: string): Promise<readonly User[]>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
@@ -333,8 +348,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   findPhotos(albumId: string, digests: readonly string[]): readonly KnownPhoto[] | Promise<readonly KnownPhoto[]>;
   /** Moves at most `album.movePhotos` photos to another album. Safe to repeat when the answer was lost. */
   movePhotos(albumId: string, photoIds: readonly string[], targetAlbumId: string): readonly MoveResult[] | Promise<readonly MoveResult[]>;
-  /** Whether a missing photo was moved, and where to, if this person may know that. */
-  findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined>;
+  /** Reads one photo, which the album then has even if the others are still loading, or where it was moved to. */
+  findPhoto(albumId: string, photoId: string): Promise<FoundPhoto | undefined>;
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
@@ -490,6 +505,12 @@ export function createStore(
     album: (id: string): Album | undefined =>
       albums.filter((album) => album.id === id).map(withDetails)[0],
 
+    /** Everything about the photos of the demo is known. */
+    async loadPhotos(albumId: string, photoIds?: readonly string[]): Promise<readonly Photo[]> {
+      const photos = new Map(albums.find(({ id }) => id === albumId)?.photos.map((photo) => [photo.id, photo]));
+      return (photoIds ?? [...photos.keys()]).flatMap((id) => photos.get(id) ?? []);
+    },
+
     /** Creates an album with the signed-in user as its first user. */
     createAlbum(details: AlbumDetails): Album {
       const album: Album = {
@@ -608,7 +629,9 @@ export function createStore(
         ? { id, status: "moved" } : { id, status: "skipped", reason: "gone" });
     },
 
-    async findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined> {
+    async findPhoto(albumId: string, photoId: string): Promise<FoundPhoto | undefined> {
+      const photo = albums.find(({ id }) => id === albumId)?.photos.find(({ id }) => id === photoId);
+      if (photo) return { photo };
       let place: Place | undefined = { albumId, photoId };
       let last: Place | undefined;
       while (place?.photoId && (place = moved.get(place.photoId))) last = place;

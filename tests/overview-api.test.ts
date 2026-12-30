@@ -141,7 +141,7 @@ test("photos are read again only after their album changed", { timeout: 60_000 }
   await all(ada, { onThisDay: "2026-01-01" });
   await all(bob);
   assert.equal(photoReads(), 2, "nothing changed");
-  assert.deepEqual(await stored(), ["l!a!photos", "l!b!photos"]);
+  assert.deepEqual(await stored(), ["l!a!list", "l!b!list"]);
 
   await table.updateEntity({ ...photoRow("a", 1), state: "binned" }, "Replace");
   await touch("a");
@@ -151,9 +151,9 @@ test("photos are read again only after their album changed", { timeout: 60_000 }
   // What was remembered before the change is gone after the hourly cleanup, also when nobody looks again.
   await touch("a");
   await sweep(table, media);
-  assert.deepEqual(await stored(), ["l!b!photos"]);
+  assert.deepEqual(await stored(), ["l!b!list"]);
   await all(ada);
-  assert.deepEqual(await stored(), ["l!a!photos", "l!b!photos"]);
+  assert.deepEqual(await stored(), ["l!a!list", "l!b!list"]);
 });
 
 test("an edited or reverted photo tells its version, also from what is remembered", { timeout: 60_000 }, async (t) => {
@@ -185,7 +185,7 @@ test("deleting a photo or an album for good removes what the overview remembered
   await table.updateEntity({ ...photoRow("a", 1), state: "binned", deletedAt: "2020-01-01T00:00:00Z" }, "Replace");
   await table.updateEntity({ partitionKey, rowKey: albumKey("b"), id: "b", kind: "deleted-album" }, "Replace");
   await sweep(table, media);
-  assert.deepEqual(await stored(), ["l!c!photos"]);
+  assert.deepEqual(await stored(), ["l!c!list"]);
 
   // The album changes while its photos are being read.
   const upsertEntity = table.upsertEntity.bind(table);
@@ -194,7 +194,7 @@ test("deleting a photo or an album for good removes what the overview remembered
     return upsertEntity(...input);
   };
   await all(ada);
-  assert.deepEqual(await stored(), ["l!c!photos"]);
+  assert.deepEqual(await stored(), ["l!c!list"]);
 });
 
 test("listed photos come complete, but only from albums the person is in", { timeout: 60_000 }, async (t) => {

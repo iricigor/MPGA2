@@ -59,6 +59,7 @@ for (const [name, route, methods] of [
   ["albumPhotoSearch", "albums/{albumId}/{resource:regex(^photo-search$)}", ["GET", "PUT"]],
   ["move", "albums/{albumId}/{resource:regex(^move$)}", ["POST"]],
   ["duplicates", "albums/{albumId}/{resource:regex(^duplicates$)}", ["POST"]],
+  ["photoList", "albums/{albumId}/{resource:regex(^photo-list$)}", ["GET", "POST"]],
   ["activity", "albums/{albumId}/{resource:regex(^activity$)}", ["GET", "PUT"]],
   ["users", "albums/{albumId}/{resource:regex(^users$)}", ["GET", "POST"]],
   ["membership", "albums/{albumId}/{resource:regex(^users$)}/{recordId}", ["PATCH", "DELETE"]],

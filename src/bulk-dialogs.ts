@@ -20,8 +20,10 @@ interface Plan {
 const skippedFor = (photos: readonly Photo[], reason: SkipReason) => photos.map(({ id }) => ({ id, reason }));
 
 /** Dialogs that delete, move or tag many photos, show the progress and offer failed photos again. */
-export function createBulkActions({ store, openDialog, announce, onFinished, deletionEffect, focusPage }: {
+export function createBulkActions({ store, load, openDialog, announce, onFinished, deletionEffect, focusPage }: {
   store: GalleryStore;
+  /** Completes the photos of an album and leaves out those that are gone. Undefined if there is nothing to ask any more. */
+  load: (albumId: string, photoIds: readonly string[]) => Promise<readonly Photo[] | undefined>;
   openDialog: (dialog: HTMLDialogElement) => void;
   announce: (message: string, isError?: boolean) => void;
   /** The album changed. Photos that are left stay selected. */
@@ -137,11 +139,12 @@ export function createBulkActions({ store, openDialog, announce, onFinished, del
   }
 
   /** The selected photos that this person may change, and the others. */
-  function choose(albumId: string, ids: readonly string[], allowed: (photo: Photo) => boolean | undefined) {
-    const album = store.album(albumId);
+  async function choose(albumId: string, ids: readonly string[], allowed: (photo: Photo) => boolean | undefined) {
     const wanted = new Set(ids);
-    const photos = album?.photos.filter(({ id }) => wanted.has(id)) ?? [];
-    return album && photos.length
+    const known = store.album(albumId)?.photos.filter(({ id }) => wanted.has(id)) ?? [];
+    const photos = await load(albumId, known.map(({ id }) => id));
+    const album = store.album(albumId);
+    return album && photos?.length
       ? { album, photos: photos.filter(allowed), others: photos.filter((photo) => !allowed(photo)) } : undefined;
   }
 
@@ -149,8 +152,8 @@ export function createBulkActions({ store, openDialog, announce, onFinished, del
     ? [el("p", { className: "muted" }, `${photosText(others.length)} will be skipped, because you can ${verb} only photos that you added.`)] : [];
 
   return {
-    delete(albumId: string, ids: readonly string[]): void {
-      const chosen = choose(albumId, ids, ({ canDelete }) => canDelete);
+    async delete(albumId: string, ids: readonly string[]): Promise<void> {
+      const chosen = await choose(albumId, ids, ({ canDelete }) => canDelete);
       if (!chosen) return;
       const { album, photos, others } = chosen;
       if (!photos.length) {
@@ -172,8 +175,8 @@ export function createBulkActions({ store, openDialog, announce, onFinished, del
       });
     },
 
-    move(albumId: string, ids: readonly string[]): void {
-      const chosen = choose(albumId, ids, ({ canDelete }) => canDelete);
+    async move(albumId: string, ids: readonly string[]): Promise<void> {
+      const chosen = await choose(albumId, ids, ({ canDelete }) => canDelete);
       if (!chosen) return;
       const { album, photos, others } = chosen;
       if (!photos.length) {
@@ -260,8 +263,8 @@ export function createBulkActions({ store, openDialog, announce, onFinished, del
       describeTarget();
     },
 
-    tag(albumId: string, ids: readonly string[]): void {
-      const chosen = choose(albumId, ids, ({ canDescribe }) => canDescribe);
+    async tag(albumId: string, ids: readonly string[]): Promise<void> {
+      const chosen = await choose(albumId, ids, ({ canDescribe }) => canDescribe);
       if (!chosen) return;
       const { album, photos, others } = chosen;
       if (!photos.length) {

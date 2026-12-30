@@ -7,6 +7,7 @@ import { coordinatesFrom, createApiOverview } from "./overview.ts";
 import { createApiSearch } from "./photo-search.ts";
 import { formatBytes } from "./photo-properties.ts";
 import type { PhotoDates } from "./photo-dates.ts";
+import { createPhotoDetails } from "./photo-details.ts";
 import { galleryOrigin } from "./api-origin.ts";
 import { createFacesApi, faceOptionsFrom } from "./faces-api.ts";
 import { albumSearchFrom, createAlbumSearch } from "./album-search.ts";
@@ -42,6 +43,9 @@ export class GalleryApiError extends Error {
 /** The service itself says so; a 404 without its explanation can also be an outage. */
 export const isMissing = (reason: unknown): boolean =>
   reason instanceof GalleryApiError && reason.status === 404 && !reason.message.startsWith("Gallery request failed");
+/** Without a JSON explanation, the service itself does not know this operation. */
+const isUnknownOperation = (reason: unknown): reason is GalleryApiError =>
+  reason instanceof GalleryApiError && [404, 405].includes(reason.status) && reason.message.startsWith("Gallery request failed");
 
 function invalid(): never { throw new Error("The gallery API returned an invalid response."); }
 function framingFrom(value: unknown): CoverFraming {
@@ -62,8 +66,7 @@ function propertyOf(value: ObjectValue, label: string): unknown {
   return Array.isArray(value.properties)
     ? value.properties.find((row: unknown) => Array.isArray(row) && row[0] === label)?.[1] : undefined;
 }
-function datesFrom(value: ObjectValue): PhotoDates {
-  const taken = propertyOf(value, "Date taken");
+function datesFrom(value: ObjectValue, taken: unknown = propertyOf(value, "Date taken")): PhotoDates {
   return {
     date: optional(value.date), fileDate: optional(value.fileDate), uploadedAt: optional(value.uploadedAt),
     captured: typeof taken === "string" && /^\d{4}-\d{2}-\d{2}/.test(taken) ? taken : undefined,
@@ -142,6 +145,15 @@ function commentFrom(value: unknown): PhotoComment {
     author: uploaderFrom(value.author), canEdit: value.canEdit === true, canDelete: value.canDelete === true,
   };
 }
+/** The address of a stored picture, and until when it works. */
+interface Link { readonly url: string; readonly expires: number }
+function linkFrom(value: unknown): Link | undefined {
+  if (!object(value) || typeof value.url !== "string" || !URL.canParse(value.url)) return undefined;
+  const url = new URL(value.url);
+  const expires = Date.parse(String(value.expiresOn));
+  return expires > Date.now() && (url.protocol === "https:" && url.hostname.endsWith(".blob.core.windows.net") ||
+    !galleryOrigin && url.origin === "http://127.0.0.1:10000") ? { url: url.href, expires } : undefined;
+}
 function mediaUsage(value: unknown): MediaUsage {
   if (!object(value)) invalid();
   return {
@@ -190,7 +202,7 @@ export function createApiStore(
   let featuredChanges = 0;
   let favorites: readonly FavoritePhoto[] = [];
   const session = new AbortController();
-  const links = new Map<string, { url: string; expires: number }>();
+  const links = new Map<string, Link>();
   // An album load already in flight must not bring a deleted photo back.
   const deletedPhotos = new Set<string>();
   const bins = new Map<string, readonly BinnedPhoto[]>();
@@ -215,7 +227,7 @@ export function createApiStore(
       signal: AbortSignal.any([session.signal, AbortSignal.timeout(timeout)]),
     }, onSent).finally(() => {
       // The start page must not go on showing what this may have changed.
-      if (method !== "GET" && !["/overview", "/featured"].includes(path)) overview.forget();
+      if (method !== "GET" && !["/overview", "/featured"].includes(path) && !path.endsWith("/photo-list")) overview.forget();
     });
     if (response.status === 204 && method !== "GET") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
@@ -264,23 +276,27 @@ export function createApiStore(
     return { items, canCreate: permission, canViewStorage: storage, favorites, search, overview, featured };
   }
 
+  const mediaPath = (albumId: string, photoId: string, variant: string, resource = "photos") =>
+    `${path(albumId)}/${resource}/${encodeURIComponent(photoId)}/${variant}`;
   /** Links are kept until they expire. A new version, after an edit, asks for new ones. */
   function media(albumId: string, photoId: string, version: string, resource: "photos" | "bin" = "photos"): MediaLink {
     return async (variant, refresh) => {
-      const address = `${path(albumId)}/${resource}/${encodeURIComponent(photoId)}/${variant}`;
+      const address = mediaPath(albumId, photoId, variant, resource);
       const key = `${address}#${version}`;
-      const cached = links.get(key);
-      if (!refresh && cached && cached.expires > Date.now() + 30_000) return cached.url;
+      const usable = () => {
+        const link = links.get(key);
+        return link && link.expires > Date.now() + 30_000 ? link.url : undefined;
+      };
+      if (!refresh) {
+        // The details of a photo bring the address of its thumbnail along.
+        if (!usable() && resource === "photos" && variant === "thumbnail") await photoDetails.arrival(albumId, photoId);
+        const url = usable();
+        if (url) return url;
+      }
       links.delete(key);
-      const response = await request(address);
-      if (!object(response)) invalid();
-      const url = new URL(string(response.url));
-      const expires = Date.parse(string(response.expiresOn));
-      if (!Number.isFinite(expires) || expires <= Date.now() ||
-          !(url.protocol === "https:" && url.hostname.endsWith(".blob.core.windows.net") ||
-            !galleryOrigin && url.origin === "http://127.0.0.1:10000")) invalid();
-      links.set(key, { url: url.href, expires });
-      return url.href;
+      const link = linkFrom(await request(address)) ?? invalid();
+      links.set(key, link);
+      return link.url;
     };
   }
 
@@ -302,6 +318,7 @@ export function createApiStore(
       faces: faceOptionsFrom(value.faces), recognition: recognitionFrom(value.recognition),
       photoSearch: albumSearchFrom(value.photoSearch),
       activityDays: pixels(value.activityDays), movePhotos: pixels(value.movePhotos), editPhotos: value.editPhotos === true,
+      photoList: pixels(value.photoList),
       newActivity: typeof value.newActivity === "boolean" ? value.newActivity : undefined,
       coverDates: value.coverPhotoId ? coverDates.get(`${id}/${value.coverPhotoId}`) : undefined,
     };
@@ -312,7 +329,7 @@ export function createApiStore(
     const id = string(value.id);
     const editVersion = tally(value.editVersion);
     return {
-      id, name: string(value.name), url: "", media: media(albumId, id, `${editVersion}`), canDelete: value.canDelete === true,
+      id, name: string(value.name), url: "", media: media(albumId, id, `${editVersion ?? 0}`), canDelete: value.canDelete === true,
       contentType: typeof value.contentType === "string" ? value.contentType : undefined,
       width: pixels(value.width), height: pixels(value.height), size: pixels(value.size), digest: optional(value.digest), ...datesFrom(value),
       location: coordinatesFrom(propertyOf(value, "Location")),
@@ -320,12 +337,43 @@ export function createApiStore(
       uploader: uploaderFrom(value.uploader), ...descriptionFrom(value),
       ...(typeof value.favorite === "boolean" && { favorite: value.favorite }),
       reactionCount: tally(value.reactionCount), commentCount: tally(value.commentCount),
-      loadProperties: async () => propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(id)}`)),
+      loadProperties: propertiesOf(albumId, id),
     };
   }
+  const propertiesOf = (albumId: string, photoId: string) => async () =>
+    propertyRows(await request(`${path(albumId)}/photos/${encodeURIComponent(photoId)}`));
+
+  /** A photo of the short list: enough to arrange it, to find it and to show its picture. */
+  function shortPhotoFrom(albumId: string, value: unknown): Photo {
+    if (!object(value)) invalid();
+    const id = string(value.id);
+    const editVersion = tally(value.editVersion) ?? 0;
+    return {
+      id, details: "missing", name: "", url: "", media: media(albumId, id, `${editVersion}`), editVersion,
+      width: pixels(value.width), height: pixels(value.height), ...datesFrom(value, value.captured),
+      shownWidth: pixels(value.shownWidth), shownHeight: pixels(value.shownHeight),
+      location: Array.isArray(value.location) ? coordinatesFrom(value.location.join(", ")) : undefined,
+      tags: Array.isArray(value.tags) ? value.tags.filter((tag: unknown) => typeof tag === "string") : [],
+      loadProperties: propertiesOf(albumId, id),
+    };
+  }
+  const photoDetails = createPhotoDetails({
+    album: (id) => albums.find((album) => album.id === id), replace,
+    async request(albumId, photoIds) {
+      const result = await request(`${path(albumId)}/photo-list`, "POST", { photoIds });
+      if (!object(result) || !Array.isArray(result.items)) invalid();
+      return result.items.map((item: unknown) => {
+        const photo = photoFrom(albumId, item);
+        const link = object(item) ? linkFrom(item.thumbnail) : undefined;
+        if (link) links.set(`${mediaPath(albumId, photo.id, "thumbnail")}#${photo.editVersion ?? 0}`, link);
+        return photo;
+      });
+    },
+  });
 
   /** Takes over what changed in a photo, wherever it is shown. */
   function changePhoto(albumId: string, photoId: string, change: Partial<Photo>): void {
+    photoDetails.changed(albumId, photoId);
     albums = albums.map((album) => album.id !== albumId ? album
       : { ...album, photos: album.photos.map((photo) => photo.id === photoId ? { ...photo, ...change } : photo) });
     favorites = favorites.map((photo) => photo.albumId === albumId && photo.id === photoId ? { ...photo, ...change } : photo);
@@ -404,7 +452,7 @@ export function createApiStore(
   /** After somebody else changed the photo. */
   async function reloadPhoto(albumId: string, photoId: string): Promise<Photo> {
     const latest = photoFrom(albumId, await request(`${path(albumId)}/photos/${encodeURIComponent(photoId)}`));
-    changePhoto(albumId, photoId, latest);
+    changePhoto(albumId, photoId, { ...latest, details: undefined });
     return latest;
   }
   /** Takes over the photo and the album returned by a change of the photo. */
@@ -413,7 +461,7 @@ export function createApiStore(
     const photo = photoFrom(albumId, value.photo);
     const album = albums.find(({ id }) => id === albumId);
     if (album) replace({ ...albumFrom(value.album), photos: album.photos, users: album.users });
-    changePhoto(albumId, photoId, photo);
+    changePhoto(albumId, photoId, { ...photo, details: undefined });
     return photo;
   }
 
@@ -426,6 +474,7 @@ export function createApiStore(
   const commentsPath = (albumId: string, photoId: string) => `${path(albumId)}/comments/${encodeURIComponent(photoId)}`;
   async function reactionRequest(albumId: string, photoId: string, method: string, input?: unknown): Promise<Reactions> {
     const reactions = reactionsFrom(await request(reactionsPath(albumId, photoId), method, input));
+    if (method !== "GET") photoDetails.changed(albumId, photoId);
     countResponses(albumId, photoId, () => ({ reactionCount: reactions.items.length }));
     return reactions;
   }
@@ -442,6 +491,7 @@ export function createApiStore(
     },
     async addComment(albumId, photoId, text, requestId) {
       const comment = commentFrom(await request(commentsPath(albumId, photoId), "POST", { text, requestId }));
+      photoDetails.changed(albumId, photoId);
       countResponses(albumId, photoId, ({ commentCount = 0 }) => ({ commentCount: commentCount + 1 }));
       return comment;
     },
@@ -449,6 +499,7 @@ export function createApiStore(
       commentFrom(await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "PATCH", { text })),
     async deleteComment(albumId, photoId, commentId) {
       await request(`${commentsPath(albumId, photoId)}/${encodeURIComponent(commentId)}`, "DELETE");
+      photoDetails.changed(albumId, photoId);
       countResponses(albumId, photoId, ({ commentCount = 1 }) => ({ commentCount: Math.max(0, commentCount - 1) }));
     },
   };
@@ -510,12 +561,27 @@ export function createApiStore(
       return string(value.id);
     },
     async loadAlbum(id) {
+      const complete = async () => (await all(`${path(id)}/photos`)).items.map((value) => photoFrom(id, value));
+      const short = async () => (await all(`${path(id)}/photo-list`)).items.map((value) => shortPhotoFrom(id, value));
+      const members = () => all(`${path(id)}/users`);
+      // The list of albums already told whether the service has short lists, so nothing has to wait for the album itself.
+      const known = albums.find((candidate) => candidate.id === id);
+      const early = known?.role && known.photoList ? { photos: short(), users: members() } : undefined;
+      // If the album cannot be opened any more, its own answer tells why.
+      early?.photos.catch(() => undefined);
+      early?.users.catch(() => undefined);
       const album = albumFrom(await request(path(id)));
       if (!album.role) { replace(album); return; }
-      const [photos, users] = await Promise.all([all(`${path(id)}/photos`), all(`${path(id)}/users`)]);
-      const loadedPhotos = photos.items.map((value) => photoFrom(id, value));
-      replace({ ...album, photos: loadedPhotos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`)), users: users.items.map(userFrom) });
+      const [photos, users] = await Promise.all([
+        album.photoList ? (early?.photos ?? short()).catch((error: unknown) => isUnknownOperation(error) ? complete() : Promise.reject(error))
+          : complete(),
+        early?.users ?? members(),
+      ]);
+      replace({ ...album, users: users.items.map(userFrom),
+        photos: photoDetails.renew(id, photos.filter((photo) => !deletedPhotos.has(`${id}/${photo.id}`))) });
     },
+    loadPhotos: async (albumId, photoIds) =>
+      (await photoDetails.load(albumId, photoIds)).filter(({ id }) => !deletedPhotos.has(`${albumId}/${id}`)),
     async loadUsers(id) {
       return (await all(`${path(id)}/users`)).items.map(userFrom);
     },
@@ -525,9 +591,9 @@ export function createApiStore(
       return album;
     },
     async updateAlbum(id, details) {
-      const previous = requireAlbum(id);
-      const album = albumFrom(await request(path(id), "PATCH", details, previous.etag));
-      replace({ ...album, photos: previous.photos, users: previous.users });
+      const album = albumFrom(await request(path(id), "PATCH", details, requireAlbum(id).etag));
+      const { photos, users } = requireAlbum(id);
+      replace({ ...album, photos, users });
     },
     async setCover(id, photoId) {
       const album = albumFrom(await request(`${path(id)}/cover`, "PUT", { photoId }));
@@ -554,8 +620,7 @@ export function createApiStore(
         try {
           result = await request(`${path(id)}/photos`, "PATCH", { photoIds: chosen, date });
         } catch (error) {
-          // Without a JSON explanation, the service itself does not know this operation.
-          if (error instanceof GalleryApiError && [404, 405].includes(error.status) && error.message.startsWith("Gallery request failed")) {
+          if (isUnknownOperation(error)) {
             throw new GalleryApiError(error.status, "This gallery service cannot save photo dates yet. Nothing was changed.");
           }
           throw error;
@@ -567,6 +632,7 @@ export function createApiStore(
         }));
         for (const [photoId, value] of dates) {
           if (coverDates.has(`${id}/${photoId}`)) coverDates.set(`${id}/${photoId}`, value);
+          photoDetails.changed(id, photoId);
           search.changePhoto(id, photoId, value);
         }
         const { photos, users } = requireAlbum(id);
@@ -725,13 +791,22 @@ export function createApiStore(
       if (target) replace({ ...albumFrom(result.target), users: target.users, photos: target.photos });
       return items;
     },
-    async findMoved(id, photoId) {
+    async findPhoto(id, photoId) {
+      const isUnchanged = photoDetails.unchangedSince(id, photoId);
+      let photo: Photo;
       try {
-        await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`);
+        photo = photoFrom(id, await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`));
       } catch (error) {
-        if (error instanceof GalleryApiError && error.code === "photo_moved") return { place: error.movedTo };
+        return error instanceof GalleryApiError && error.code === "photo_moved" ? { place: error.movedTo } : undefined;
       }
-      return undefined;
+      const album = albums.find((candidate) => candidate.id === id);
+      if (album?.role && !deletedPhotos.has(`${id}/${photoId}`)) {
+        const isListed = album.photos.some((candidate) => candidate.id === photoId);
+        // The album can be faster, and then the user may already have changed the photo.
+        const next = (candidate: Photo) => candidate.id === photoId && isUnchanged() ? photo : candidate;
+        replace({ ...album, photos: isListed ? album.photos.map(next) : [...album.photos, photo] });
+      }
+      return { photo };
     },
     async deleteAlbum(id): Promise<Deletion> {
       let result: unknown;
@@ -749,7 +824,7 @@ export function createApiStore(
       forgetLinks(path(id));
       return { cleanupPending: object(result) && result.cleanupPending === true };
     },
-    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); search.clear(); overview.forget(); favorites = []; featured = null; },
+    dispose() { session.abort(); links.clear(); coverDates.clear(); bins.clear(); activities.clear(); photoDetails.clear(); search.clear(); overview.forget(); favorites = []; featured = null; },
     activity: (id) => activities.get(id) ?? { entries: [], hasOlder: false },
     async loadActivity(id, older = false) {
       const known = older ? activities.get(id) : undefined;
@@ -784,14 +859,16 @@ export function createApiStore(
       const previous = album.users.find((user) => user.id === userId);
       if (!previous) throw new Error("Reload album users before trying again.");
       const user = userFrom(await request(`${path(id)}/users/${encodeURIComponent(userId)}`, "PATCH", { role }, previous.etag));
-      replace({ ...album, users: album.users.map((candidate) => candidate.id === userId ? user : candidate) });
+      const latest = requireAlbum(id);
+      replace({ ...latest, users: latest.users.map((candidate) => candidate.id === userId ? user : candidate) });
     },
     async removeUser(id, userId) {
       const album = requireAlbum(id);
       const previous = album.users.find((user) => user.id === userId);
       if (!previous) throw new Error("Reload album users before trying again.");
       await request(`${path(id)}/users/${encodeURIComponent(userId)}`, "DELETE", undefined, previous?.etag);
-      replace({ ...album, users: album.users.filter((user) => user.id !== userId) });
+      const latest = requireAlbum(id);
+      replace({ ...latest, users: latest.users.filter((user) => user.id !== userId) });
     },
   };
 }

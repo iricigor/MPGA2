@@ -40,7 +40,7 @@ export function turnOffDialog(album: Album, turnOff: () => Promise<void>): HTMLD
 }
 
 /** Asks who the faces show. The actions close the dialog. */
-export function reviewDialog({ faces, suggested, known, offers, nameLength, photos, load, name, reject }: {
+export function reviewDialog({ faces, suggested, known, offers, nameLength, photos, load, loadPhotos, name, reject }: {
   faces: readonly FoundFace[];
   /** Whom the faces resemble. */
   suggested?: Resembled;
@@ -51,16 +51,23 @@ export function reviewDialog({ faces, suggested, known, offers, nameLength, phot
   nameLength: number;
   photos: ReadonlyMap<string, Photo>;
   load: LoadThumbnail;
+  loadPhotos: (photoIds: readonly string[]) => Promise<readonly Photo[]>;
   name: (to: NewName, faces: readonly FoundFace[]) => Promise<void>;
   reject: (faces: readonly FoundFace[]) => Promise<void>;
 }): HTMLDialogElement {
   const chosen = new Set(faces);
   const single = faces.length === 1;
 
+  /** Only screen readers use the names of the photos, so the dialog does not wait for them. */
+  const names = loadPhotos([...new Set(faces.map(({ photoId }) => photoId))])
+    .then((complete) => new Map(complete.map(({ id, name }) => [id, name])), () => new Map<string, string>());
   const boxes = faces.map((found) => {
     const photo = photos.get(found.photoId);
     const image = faceImage(photo, found.face.area, load);
-    const text = el("span", { className: "visually-hidden" }, `Face in ${photo?.name ?? "a photo"}`);
+    const text = el("span", { className: "visually-hidden" });
+    const describe = (name = photo?.name) => { text.textContent = `Face in ${name || "a photo"}`; };
+    describe();
+    void names.then((known) => describe(known.get(found.photoId)));
     if (single) return { item: el("div", { className: "face-choice" }, image, text) };
     const box = el("input", {
       type: "checkbox", checked: true,

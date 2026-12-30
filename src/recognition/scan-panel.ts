@@ -189,7 +189,7 @@ export function createFaceScan({ openDialog, recognition, isShown, open, onStart
             `Use a current version of Chrome, Edge, Firefox or Safari. ${byHand}`, true);
           return;
         }
-        const pending = new Set(await recognition.pending(album.id));
+        const pending = new Set((await recognition.pending(album.id)).photoIds);
         if (signal.aborted) return;
         const photos = album.photos.filter(({ id }) => pending.has(id));
         if (!photos.length) {

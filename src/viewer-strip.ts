@@ -120,12 +120,14 @@ export function createViewerStrip(label: string, go: (photoId: string) => void) 
 
   return {
     element,
-    /** Shows these photos with one of them as the current one. */
-    show(shown: readonly Photo[], photoId: string): void {
+    /** Shows these photos with one of them as the current one. A single one is only shown by its space, if others will follow. */
+    show(shown: readonly Photo[], photoId: string, isPartial = false): void {
       const focused = element.contains(document.activeElement);
       photos = shown;
       current = Math.max(0, photos.findIndex(({ id }) => id === photoId));
-      element.hidden = photos.length < 2;
+      const isAlone = photos.length < 2;
+      element.hidden = isAlone && !isPartial;
+      element.classList.toggle("is-waiting", isAlone && isPartial);
       center();
       if (focused) element.querySelector<HTMLButtonElement>("[aria-current]")?.focus({ preventScroll: true });
     },

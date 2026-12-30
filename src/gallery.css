@@ -1598,6 +1598,12 @@ body:has(.viewer[open], .drawer-backdrop:not([hidden])) {
   padding: 10px 16px;
 }
 
+/* Keeps the space for photos that are still loading, with their scroll bar, so that the photo above stays as it is. */
+.viewer-strip.is-waiting {
+  overflow-x: scroll;
+  visibility: hidden;
+}
+
 .viewer-strip li {
   flex: none;
 }

@@ -2,7 +2,7 @@ import { photosText } from "./bulk";
 import { el } from "./dom";
 import { formatBytes } from "./photo-properties";
 import { createPacker, sizeOf, zipName, zipNames, zipParts, ZipWriteError } from "./photo-zip";
-import type { Photo } from "./store";
+import type { Album, Photo } from "./store";
 import { createTaskPanel } from "./task-panel";
 
 /** Not yet in the DOM types of TypeScript. */
@@ -55,7 +55,11 @@ function memoryTarget(name: string): Target {
 }
 
 /** Saves photos as ZIP files built in this browser. One download at a time, which continues on every page. */
-export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLDialogElement) => void }) {
+export function createAlbumDownload({ load, openDialog }: {
+  /** Completes photos of an album and leaves out those that are gone. */
+  load: (albumId: string, photoIds: readonly string[]) => Promise<readonly Photo[]>;
+  openDialog: (dialog: HTMLDialogElement) => void;
+}) {
   const panel = createTaskPanel({ label: "Photo download", symbol: "download" });
   let running: AbortController | undefined;
 
@@ -64,7 +68,34 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
     signal: AbortSignal, heading: string, text: string, options: readonly (readonly [T, label: string])[], cancel: string,
   ) => panel.ask(signal, heading, text, options, [cancel, stop]);
 
-  async function run(name: string, about: string, parts: readonly (readonly Photo[])[], file?: Target): Promise<void> {
+  /** Reads the names and sizes that are not known yet. Undefined if this fails or somebody cancels it. */
+  async function prepare({ id, title }: Album, photos: readonly Photo[]): Promise<readonly Photo[] | undefined> {
+    if (photos.every(({ details }) => !details)) return photos;
+    const { signal } = running = new AbortController();
+    const heading = `Preparing the download of ${title}`;
+    panel.start();
+    panel.bar.hidden = false;
+    panel.bar.removeAttribute("value");
+    panel.show(heading, "", [["Cancel", stop]]);
+    panel.announce(`${heading}.`);
+    try {
+      return await new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        load(id, photos.map((photo) => photo.id)).then(resolve, reject);
+      });
+    } catch (error) {
+      if (signal.aborted) {
+        panel.hide();
+        panel.announce("Download cancelled.");
+      } else panel.finish("Download stopped.", error instanceof Error ? error.message : "Please try again.", true);
+      return undefined;
+    } finally {
+      running = undefined;
+    }
+  }
+
+  /** Saves the photos. `gone` is the number of those that left the album before their part was known. */
+  async function run(name: string, about: string, parts: readonly (readonly Photo[])[], gone: number, file?: Target): Promise<void> {
     const { signal } = running = new AbortController();
     const photos = parts.flat();
     const names = zipNames(photos);
@@ -73,7 +104,6 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
     let savedPhotos = 0;
     let savedBytes = 0;
     let finished = 0;
-    let gone = 0;
     let missed = 0;
     let shown = 0;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -185,34 +215,46 @@ export function createAlbumDownload({ openDialog }: { openDialog: (dialog: HTMLD
   return {
     elements: panel.elements,
 
-    /** Asks where to save, where the browser can; onStarted runs once the download begins. */
-    async start(name: string, about: string, photos: readonly Photo[], onStarted?: () => void): Promise<void> {
+    /** Asks where to save, where the browser can; onStarted gets the photos of the download once it begins. */
+    async start(album: Album, about: string, photos: readonly Photo[], onStarted?: (photos: readonly Photo[]) => void): Promise<void> {
       if (running) {
         panel.point("Another download is still running. Wait for it or cancel it first.");
         return;
       }
-      const begin = (parts: readonly (readonly Photo[])[], target?: Target) => {
-        void run(name, about, parts, target);
-        onStarted?.();
-      };
+      const name = album.title;
       const pick = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+      let target: Target | undefined;
       if (pick) {
         try {
-          const target = await fileTarget(await pick.call(window, {
+          // First of all, because a browser allows it only for a moment after the click.
+          target = await fileTarget(await pick.call(window, {
             suggestedName: zipName(name, about, 1, 1), startIn: "downloads",
             types: [{ description: "ZIP file", accept: { "application/zip": [".zip"] } }],
           }));
-          if (running) await target.discard();
-          else begin([photos], target);
-          return;
+          if (running) {
+            await target.discard();
+            return;
+          }
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") return;
           // The browser does not allow it here, so save as other browsers do.
         }
       }
-      const parts = zipParts(photos, largestInMemory());
+      const known = await prepare(album, photos);
+      if (!known) {
+        await target?.discard().catch(() => {});
+        return;
+      }
+      const begin = (parts: readonly (readonly Photo[])[]) => {
+        void run(name, about, parts, photos.length - known.length, target);
+        onStarted?.(known);
+      };
+      const parts = target || !known.length ? [known] : zipParts(known, largestInMemory());
       if (parts.length === 1) begin(parts);
-      else openDialog(partsDialog(name, sizeOf(photos), parts.length, () => begin(parts)));
+      else {
+        if (known !== photos) panel.hide();
+        openDialog(partsDialog(name, sizeOf(known), parts.length, () => begin(parts)));
+      }
     },
 
     cancel(): void {

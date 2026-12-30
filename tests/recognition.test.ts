@@ -198,11 +198,11 @@ test("the demo keeps the rules of the service: off by default, one scan per phot
   await assert.rejects(recognition.read(id), /turned off/);
   await assert.rejects(recognition.save(id, a, []), /turned off/);
   await recognition.switch(id, true);
-  assert.deepEqual(await recognition.pending(id), [a, b]);
+  assert.deepEqual(await recognition.pending(id), { photoIds: [a, b], canScan: true });
   await recognition.save(id, a, [{ area: left, data: data(1) }, { area: right, data: data(2) }]);
   assert.equal((await recognition.save(id, a, [])).faces.length, 2, "the first scan stays");
   await recognition.save(id, b, [{ area: left, data: data(1) }]);
-  assert.deepEqual(await recognition.pending(id), []);
+  assert.deepEqual(await recognition.pending(id), { photoIds: [], canScan: true });
 
   await store.faces.addTag(id, a, "Nora", { x: 0.08, y: 0.18, width: 0.24, height: 0.34 }, "r1");
   assert.deepEqual(await faces(), [["Nora", "-"], ["-"]]);
@@ -213,13 +213,14 @@ test("the demo keeps the rules of the service: off by default, one scan per phot
   const other = create("Second");
   assert.equal(store.album(other)!.recognition!.on, false);
   await recognition.switch(other, true);
+  assert.deepEqual(await recognition.pending(other), { photoIds: [], canScan: false });
   assert.deepEqual(await recognition.read(other), { photos: [], people: [] });
   assert.deepEqual((await recognition.reject(other, "x", [await face(b)])).skipped.map(({ reason }) => reason), ["gone"]);
 
   await recognition.switch(id, false);
   assert.deepEqual((await store.faces.people(id)).map(({ name, photoCount }) => [name, photoCount]), [["Luka", 2], ["Nora", 1]]);
   await recognition.switch(id, true);
-  assert.deepEqual([await faces(), await recognition.pending(id)], [[], [a, b]]);
+  assert.deepEqual([await faces(), (await recognition.pending(id)).photoIds], [[], [a, b]]);
 });
 
 test("in the demo, a rejected name does not come back, and deleting removes the face data", async () => {
@@ -245,7 +246,7 @@ test("in the demo, a rejected name does not come back, and deleting removes the 
   await recognition.switch(other, true);
   await store.movePhotos(id, [b], other);
   assert.deepEqual((await recognition.read(other)).photos, []);
-  assert.equal((await recognition.pending(other)).length, 1);
+  assert.equal((await recognition.pending(other)).photoIds.length, 1);
   store.deletePhoto(id, a);
   assert.deepEqual((await recognition.read(id)).photos.map(({ photoId }) => photoId), [c]);
   store.restorePhoto(id, a);
@@ -303,7 +304,7 @@ test("faces follow an edited photo without a new scan, and return to their place
   const shown = { x: 0, y: 0.2, width: 0.6, height: 0.4 };
   const areas = () => state.facesIn(id, b).map(({ area }) => area && roundArea(area));
   assert.deepEqual(areas(), [shown, null]);
-  assert.deepEqual(await recognition.pending(id), []);
+  assert.deepEqual((await recognition.pending(id)).photoIds, []);
   assert.deepEqual([...state.suggestions()].map(([key, person]) => [key, state.person(person)?.name]), [[(await face(b)).id, "Nora"]],
     "nobody is asked about a face outside of the picture");
 
@@ -396,7 +397,7 @@ test("face data is exchanged with the service in pages and small requests, and h
     const current = { ...row, ...(known && { recognition: { version: recognitionVersion, on: true } }) };
     const photo = (photoId: string) => ({ photoId, editVersion: 0, faces: [{ id: "f", area: left, data: encodeFaceData(data(1)), personId: null, rejected: ["p"] }] });
     if (path === "/albums" || path.startsWith("/albums?")) return Response.json({ items: [current], cursor: null, canCreate: false });
-    if (path.endsWith("/pending")) return Response.json({ items: ["b"] });
+    if (path.endsWith("/pending")) return Response.json({ items: ["b"], canScan: true });
     if (path.includes("/photos/")) return Response.json(photo("b"));
     if (path.endsWith("/names")) return Response.json({ items: faces.map((face: object, index: number) => index ? { ...face, status: "named" } : { ...face, status: "skipped", reason: "taken" }), person: { id: "p", name: "Nora" }, album: current }, { status: 201 });
     if (init?.method === "PUT") return Response.json({ cleanupPending: true, album: current });
@@ -413,7 +414,7 @@ test("face data is exchanged with the service in pages and small requests, and h
   const { photos, people } = await store.recognition.read("one");
   assert.deepEqual([photos.map(({ photoId }) => photoId), people], [["a", "b"], [{ id: "p", name: "Nora" }]]);
   assert.deepEqual(photos[0].faces[0].data, data(1));
-  assert.deepEqual(await store.recognition.pending("one"), ["b"]);
+  assert.deepEqual(await store.recognition.pending("one"), { photoIds: ["b"], canScan: true });
   await store.recognition.save("one", "b", [{ area: left, data: data(1) }]);
   const result = await store.recognition.name("one", "Nora", Array.from({ length: 60 }, (_, index) => ({ photoId: "a", id: `f${index}` })));
   assert.deepEqual([result.done.length, result.skipped.length, result.person?.name], [58, 2, "Nora"]);

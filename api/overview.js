@@ -1,5 +1,5 @@
 const { deflateRawSync, inflateRawSync } = require("node:zlib");
-const { ApiError, albumKey, overviewPrefix, partitionKey, photoKey } = require("./gallery");
+const { ApiError, albumKey, overviewPrefix, partitionKey } = require("./gallery");
 const { listRows, withPrefix } = require("./photos");
 const {
   candidates, day, dayIn, factsOf, inGroups, isBefore, pace, photoDate, positionFrom, readPhotos, rowIn, short, tokenFor,
@@ -10,7 +10,10 @@ const stepRows = 20_000;
 const stepMs = 6000;
 const stepPhotos = 3000;
 
-const columns = ["RowKey", "Timestamp", "id", "state", "date", "fileDate", "uploadedAt", "properties", "editVersion"];
+const columns = [
+  "RowKey", "Timestamp", "id", "state", "date", "fileDate", "uploadedAt", "properties", "tags",
+  "width", "height", "shownWidth", "shownHeight", "editVersion",
+];
 
 /** A row holds at most 1 MB, and each of its properties 64 KB. */
 const maxBytes = 900_000;
@@ -25,19 +28,22 @@ function coordinates(text) {
 }
 
 /**
- * The facts of one photo: its ID, the date somebody assigned or its camera wrote, a timestamp to estimate the date
- * from, where it was taken, and the version of its edit, which tells its pictures apart in the caches of the clients.
- * They hold for everybody; the date also depends on the album and the time zone.
+ * The facts of one photo that hold for everybody: everything its date can come from, its size, the version of its edit,
+ * which tells its pictures apart in the caches of the clients, where it was taken, and its tags. What is empty is left out.
+ * The date itself is not among them, because it also depends on the album and the time zone.
  */
-function compact(photo) {
-  const { captured, location } = factsOf(photo);
-  const estimate = [photo.fileDate, photo.uploadedAt, photo.timestamp].find((value) => Number.isFinite(Date.parse(value || "")));
-  const place = coordinates(location);
-  return [
-    photo.id, photo.date || captured.slice(0, 10), estimate || "",
-    ...photo.editVersion ? [...place ?? [null, null], photo.editVersion] : place ?? [],
-  ];
+function shortEntry(photo) {
+  const { captured, location, tags } = factsOf(photo);
+  const { id, date, fileDate, width, height, shownWidth, shownHeight, editVersion } = photo;
+  const entry = {
+    id, date, captured, fileDate, uploadedAt: photo.uploadedAt || photo.timestamp, width, height, shownWidth, shownHeight,
+    editVersion, location: coordinates(location), tags: tags.length && tags,
+  };
+  return Object.fromEntries(Object.entries(entry).filter(([, value]) => value));
 }
+
+/** A new format of the facts needs another key, because rows of the old one stay valid until their album changes. */
+const factsKey = (albumId) => `${overviewPrefix(albumId)}list`;
 
 /**
  * Remembers the facts of a whole album, so that nobody reads all its photos again until the album changes.
@@ -46,7 +52,7 @@ function compact(photo) {
 async function remember(table, liveAlbum, album, facts) {
   const data = deflateRawSync(JSON.stringify(facts));
   if (data.length > maxBytes) return;
-  const row = { partitionKey, rowKey: `${overviewPrefix(album.id)}photos`, kind: "overview", albumId: album.id, version: album.etag };
+  const row = { partitionKey, rowKey: factsKey(album.id), kind: "overview", albumId: album.id, version: album.etag };
   for (let part = 0; part * partBytes < data.length; part++) {
     row[`part${part}`] = data.subarray(part * partBytes, (part + 1) * partBytes);
   }
@@ -59,7 +65,7 @@ async function remember(table, liveAlbum, album, facts) {
 
 async function remembered(table, album) {
   let row;
-  try { row = await table.getEntity(partitionKey, `${overviewPrefix(album.id)}photos`); }
+  try { row = await table.getEntity(partitionKey, factsKey(album.id)); }
   catch (error) { if (isMissing(error)) return undefined; throw error; }
   if (row.version !== album.etag) return undefined;
   const parts = [];
@@ -68,12 +74,25 @@ async function remembered(table, album) {
   catch { return undefined; }
 }
 
-/** Removes what is remembered of albums that were changed or deleted since. */
+/**
+ * The facts of an album's photos after the row with the given key, in the order of their upload: from what is remembered
+ * of the album, or read in bounded steps. `last` is the row to continue after when the step was used up.
+ */
+async function photoFacts(album, row, known, { table, liveAlbum, step }) {
+  // The keys of the oldest photos do not follow from their IDs, so only the rows themselves tell what comes after a given one.
+  if (known && !row) return { facts: known };
+  const facts = [];
+  const last = await readPhotos(album.id, row, { table, step, columns, visit(photo) { facts.push(shortEntry(photo)); } });
+  if (!row && !last) await remember(table, liveAlbum, album, facts);
+  return { facts, last };
+}
+
+/** Removes what is remembered of albums that were changed or deleted since, or in a format of an earlier version. */
 async function sweepOverviews(table, attempt) {
   for await (const { rowKey, albumId, version, etag } of listRows(table, withPrefix("l!"), ["RowKey", "albumId", "version"])) {
     await attempt(async () => {
       const album = await table.getEntity(partitionKey, albumKey(albumId)).catch((error) => { if (!isMissing(error)) throw error; });
-      if (album?.etag !== version) await table.deleteEntity(partitionKey, rowKey, { etag });
+      if (album?.etag !== version || rowKey !== factsKey(albumId)) await table.deleteEntity(partitionKey, rowKey, { etag });
     });
   }
 }
@@ -114,17 +133,10 @@ async function overview(request, identity, { table, liveAlbum, memberFor }) {
     for (const { album, place, member, known } of group) {
       if (!member) continue;
       if (step.spent() || count >= stepPhotos) return reply({ place, row: "" });
-      const row = rowIn(album.id, position);
-      let facts = known?.filter(([id]) => photoKey(album.id, id) > row);
-      let last;
-      if (!facts) {
-        facts = [];
-        last = await readPhotos(album.id, row, { table, step, columns, visit(photo) { facts.push(compact(photo)); } });
-        if (!row && !last) await remember(table, liveAlbum, album, facts);
-      }
-      const photos = facts.map(([id, date, uploadedAt, latitude, longitude, editVersion]) => ({
-        id, date: photoDate({ photo: { date, uploadedAt } }, album, localDay).slice(0, 10),
-        ...(Number.isFinite(latitude) && { location: [latitude, longitude] }), ...(editVersion && { editVersion }),
+      const { facts, last } = await photoFacts(album, rowIn(album.id, position), known, { table, liveAlbum, step });
+      const photos = facts.map(({ id, captured, location, editVersion, ...photo }) => ({
+        id, date: photoDate({ photo, captured }, album, localDay).slice(0, 10),
+        ...(location && { location }), ...(editVersion && { editVersion }),
       })).filter(({ date }) => isWanted(date));
       if (photos.length) found.push({ id: album.id, title: album.title, photos });
       count += photos.length;
@@ -154,4 +166,4 @@ async function listedPhotos({ photos, ...rest }, identity, { liveAlbum, memberFo
   return { items: items.flat() };
 }
 
-module.exports = { overview, listedPhotos, sweepOverviews };
+module.exports = { overview, listedPhotos, sweepOverviews, isIdentifier, photoFacts, remembered, stepMs, stepRows };

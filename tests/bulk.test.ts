@@ -105,13 +105,14 @@ test("in the demo, a moved photo keeps its details, loses reactions, comments an
   assert.equal(describeActivity(into), "You moved 1 photo here from “Sample weekend”");
   assert.equal(describeActivity({ ...into, album: null }), "You moved 1 photo here from another album");
 
-  assert.deepEqual(await store.findMoved(weekend.id, first.id), { place: { albumId: autumn.id, photoId: arrived.id } });
-  assert.equal(await store.findMoved(weekend.id, second.id), undefined);
+  assert.deepEqual(await store.findPhoto(weekend.id, first.id), { place: { albumId: autumn.id, photoId: arrived.id } });
+  assert.equal((await store.findPhoto(weekend.id, second.id))?.photo?.id, second.id);
+  assert.equal(await store.findPhoto(weekend.id, "never-existed"), undefined);
   await store.movePhotos(autumn.id, [arrived.id], weekend.id);
   const back = store.album(weekend.id)!.photos.at(-1)!;
-  assert.deepEqual(await store.findMoved(weekend.id, first.id), { place: { albumId: weekend.id, photoId: back.id } });
+  assert.deepEqual(await store.findPhoto(weekend.id, first.id), { place: { albumId: weekend.id, photoId: back.id } });
   store.deletePhoto(weekend.id, back.id);
-  assert.deepEqual(await store.findMoved(weekend.id, first.id), {});
+  assert.deepEqual(await store.findPhoto(weekend.id, first.id), {});
 });
 
 const user = { id: "user_ada", name: "Ada", email: "ada@example.com", role: "Reader" } as const;
@@ -159,8 +160,8 @@ test("a move whose answer was lost is repeated, and the album keeps only what st
   assert.deepEqual(moves, [["a", "b", "c"], ["a", "b", "c"]]);
   assert.deepEqual(store.album("one")!.photos.map(({ id }) => id), ["b", "c"]);
   assert.equal(store.album("two")!.photoCount, 1);
-  assert.deepEqual(await store.findMoved("one", "a"), { place: { albumId: "two", photoId: "new-a" } });
-  assert.deepEqual(await store.findMoved("one", "b"), { place: undefined });
+  assert.deepEqual(await store.findPhoto("one", "a"), { place: { albumId: "two", photoId: "new-a" } });
+  assert.deepEqual(await store.findPhoto("one", "b"), { place: undefined });
 });
 
 test("a move that the other album refuses ends at once and changes nothing", async (t) => {

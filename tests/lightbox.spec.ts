@@ -289,6 +289,8 @@ for (const device of ["a computer", "an iPhone"]) {
     // Now the browser returns to the old place itself.
     await page.goForward();
     await expect(photo(page)).toHaveAttribute("alt", "fourth.jpg");
+    // The photo can open before the album behind it, which then starts at its top.
+    await expect(page.locator('.tabs [aria-current="page"]')).toBeInViewport();
     await expect(thumbnail(page, "first")).not.toBeInViewport();
     await moveOnAndClose("ArrowLeft", ["third", "second", "first"]);
   });

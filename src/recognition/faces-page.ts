@@ -49,10 +49,12 @@ interface FacesPageOptions {
   openDialog: (dialog: HTMLDialogElement) => void;
   announce: (message: string, isError?: boolean) => void;
   load: LoadThumbnail;
+  /** Completes photos of the album, for example with their names. */
+  loadPhotos: (photoIds: readonly string[]) => Promise<readonly Photo[]>;
 }
 
 /** The Faces page of an album with recognition: named people, suggestions, and similar faces without a name. */
-export function createFacesPage({ album, people, showPeople, faces, recognition, state, across, askSame, isScanning, onScan, openDialog, announce, load }: FacesPageOptions) {
+export function createFacesPage({ album, people, showPeople, faces, recognition, state, across, askSame, isScanning, onScan, openDialog, announce, load, loadPhotos }: FacesPageOptions) {
   const photos: ReadonlyMap<string, Photo> = new Map(album.photos.map((photo) => [photo.id, photo]));
   /** Everybody who can open this page may name faces. Older services allow it only in their own photos. */
   const mayTag = (photoId: string) => Boolean(album.faces?.connect || photos.get(photoId)?.canDescribe);
@@ -235,7 +237,7 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
       else await Promise.all([showNames(), compareAgain()]);
     };
     const dialog = reviewDialog({
-      faces: found, suggested: person, known: known.map(({ name }) => name), nameLength: album.faces!.nameLength, photos, load,
+      faces: found, suggested: person, known: known.map(({ name }) => name), nameLength: album.faces!.nameLength, photos, load, loadPhotos,
       offers: album.faces!.connect ? faces.offers(album.id) : undefined,
       name: (to, chosen) => finish(() => give(to, keys(chosen)),
         (total) => `${total} tagged as “${to.name}”.`,
@@ -263,8 +265,10 @@ export function createFacesPage({ album, people, showPeople, faces, recognition,
 
   async function countPending(): Promise<void> {
     try {
-      const pending = (await recognition.pending(album.id)).filter((id) => photos.has(id)).length;
-      const all = album.photos.filter(({ canDescribe }) => canDescribe).length;
+      const { photoIds, canScan } = await recognition.pending(album.id);
+      const pending = photoIds.filter((id) => photos.has(id)).length;
+      // Older services load an album with the rights for each of its photos.
+      const all = album.photos.length && (canScan ?? album.photos.some(({ canDescribe }) => canDescribe));
       progress.textContent = isScanning() ? "New faces appear here when the scan is done."
         : pending ? `${photosText(pending)} ${pending === 1 ? "is" : "are"} not scanned for faces yet.`
         : all ? "All photos are scanned for faces." : "Add photos to find the faces in them.";

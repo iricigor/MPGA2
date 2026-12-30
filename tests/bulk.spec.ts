@@ -39,8 +39,10 @@ type Row = { id: string; name: string; size: number; canDelete: boolean; digest:
 async function signIn(page: Page, { role = "Contributor", size = undefined as number | undefined, modern = true } = {}) {
   const service = {
     calls: [] as string[],
-    /** What the next requests for a photo's original or its deletion answer instead. */
+    /** Photos whose original or deletion the next requests ask for in vain. "details" stands for the details of all photos. */
     failing: new Set<string>(),
+    /** What the details of photos wait for. */
+    details: Promise.resolve() as Promise<unknown>,
     /** Digests of photos in "Garden". */
     known: [] as string[],
     moved: new Map<string, { albumId: string; photoId: string } | null>(),
@@ -54,19 +56,26 @@ async function signIn(page: Page, { role = "Contributor", size = undefined as nu
   };
   type Id = keyof typeof service.albums;
   const album = (id: Id) => ({ id, title: service.albums[id].title, description: "", location: "", date: "", binDays: 30,
-    role: service.albums[id].role, photoCount: service.albums[id].photos.length, coverPhotoId: null, etag: "v1", ...(modern && { movePhotos: 20 }) });
+    role: service.albums[id].role, photoCount: service.albums[id].photos.length, coverPhotoId: null, etag: "v1", ...(modern && { movePhotos: 20, photoList: 2 }) });
   const context = page.context();
   await context.route((url) => url.origin === origin && (url.pathname === "/" || url.pathname.startsWith("/albums/")),
     (route) => route.fulfill({ contentType: "text/html", body: signedIn }));
-  await context.route("**/api/albums**", (route) => {
+  await context.route("**/api/albums**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice("/api/albums".length);
     if (!path) return route.fulfill({ json: { items: (["one", "two", "three"] as const).map(album), cursor: null, canCreate: true } });
     const [, id, resource, photoId, variant] = path.split("/") as [string, Id, string?, string?, string?];
-    if (request.method() !== "GET") service.calls.push(`${request.method()} ${path}`);
+    if (request.method() !== "GET" && resource !== "photo-list") service.calls.push(`${request.method()} ${path}`);
     if (!resource) return route.fulfill({ json: album(id) });
     if (resource === "users") return route.fulfill({ json: { items: [], cursor: null } });
     const source = service.albums[id];
+    if (resource === "photo-list" && request.method() === "GET") return route.fulfill({ json: { items: source.photos.map(({ id }) => ({ id })), cursor: null } });
+    if (resource === "photo-list") {
+      await service.details;
+      if (service.failing.has("details")) return route.fulfill({ status: 503, json: { error: "The gallery is busy." } });
+      const { photoIds } = request.postDataJSON() as { photoIds: string[] };
+      return route.fulfill({ status: 201, json: { items: photoIds.flatMap((wanted) => source.photos.find((candidate) => candidate.id === wanted) ?? []) } });
+    }
     if (resource === "duplicates") return route.fulfill({ json: { items: id === "two" ? service.known.map((digest) => ({ digest, id: "x", name: "x", inBin: false })) : [] } });
     if (resource === "move") {
       const { photoIds, targetAlbumId } = request.postDataJSON() as { photoIds: string[]; targetAlbumId: Id };
@@ -216,19 +225,23 @@ test("photos move only to albums that take them, and an old link leads to the ne
   await expect(page.getByRole("button", { name: "Open the photo" })).toHaveCount(0);
 });
 
+/** Lets the browser write files, which then stay in the page. */
+const offerFiles = (page: Page) => page.addInitScript(() => {
+  const saved: number[] = [];
+  Object.assign(window, { saved, showSaveFilePicker: async ({ suggestedName }: { suggestedName: string }) => ({
+    name: suggestedName,
+    getFile: async () => new File([], suggestedName),
+    createWritable: async () => ({
+      write: async (data: Uint8Array) => { saved.push(...data); },
+      close: async () => { document.body.dataset.saved = suggestedName; },
+      abort: async () => { document.body.dataset.saved = "aborted"; },
+    }),
+  }) });
+});
+const savedFiles = async (page: Page) => files(Buffer.from(await page.evaluate(() => (window as unknown as { saved: number[] }).saved)));
+
 test("a Reader saves originals in one ZIP file, and a photo that failed is added by a retry", async ({ page }) => {
-  await page.addInitScript(() => {
-    const saved: number[] = [];
-    Object.assign(window, { saved, showSaveFilePicker: async ({ suggestedName }: { suggestedName: string }) => ({
-      name: suggestedName,
-      getFile: async () => new File([], suggestedName),
-      createWritable: async () => ({
-        write: async (data: Uint8Array) => { saved.push(...data); },
-        close: async () => { document.body.dataset.saved = suggestedName; },
-        abort: async () => { document.body.dataset.saved = "aborted"; },
-      }),
-    }) });
-  });
+  await offerFiles(page);
   const service = await signIn(page, { role: "Reader" });
   service.failing.add("b");
   await page.goto(`${origin}/albums/one`);
@@ -241,8 +254,7 @@ test("a Reader saves originals in one ZIP file, and a photo that failed is added
   await download(page).getByRole("button", { name: "Retry 1 photo" }).click();
   await expect(download(page)).toContainText('Download complete.4 photos saved in "Trip.zip".');
   await expect(page.locator("body")).toHaveAttribute("data-saved", "Trip.zip");
-  const zip = Buffer.from(await page.evaluate(() => (window as unknown as { saved: number[] }).saved));
-  expect(files(zip)).toEqual([
+  expect(await savedFiles(page)).toEqual([
     ["Lake (2).jpg", "original of b"], ["Lake (3).jpg", "original of c"], ["Lake (4).jpg", "original of d"], ["Lake.jpg", "original of a"]]);
   expect(service.calls).toEqual([]);
 
@@ -253,12 +265,93 @@ test("a Reader saves originals in one ZIP file, and a photo that failed is added
   await expect(page.locator("body")).toHaveAttribute("data-saved", "aborted");
 });
 
+test("a download waits until the names of all photos are known, and leaves out a photo that is gone by then", async ({ page }) => {
+  await offerFiles(page);
+  const service = await signIn(page, { role: "Reader" });
+  const details = Promise.withResolvers<void>();
+  service.details = details.promise;
+  await page.goto(`${origin}/albums/one`);
+  const start = page.getByRole("button", { name: "Download album" });
+  await start.click();
+  await expect(download(page)).toContainText("Preparing the download of Trip");
+  await download(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(download(page)).toBeHidden();
+  await expect(page.locator("body")).toHaveAttribute("data-saved", "aborted");
+
+  service.failing.add("details");
+  details.resolve();
+  await start.click();
+  await expect(download(page)).toContainText("Download stopped.The gallery is busy.");
+  await download(page).getByRole("button", { name: "Close" }).click();
+
+  service.failing.clear();
+  service.albums.one.photos.splice(2, 1);
+  await start.click();
+  await expect(download(page)).toContainText('Download complete.3 photos saved in "Trip.zip". 1 photo is no longer in the album.');
+  expect(await savedFiles(page)).toEqual([["Lake (2).jpg", "original of b"], ["Lake (3).jpg", "original of d"], ["Lake.jpg", "original of a"]]);
+  await expect(page.locator("[data-photo-id]")).toHaveCount(3);
+});
+
+test("a selection ends with its download, but one that was changed meanwhile stays, and so does the focus", async ({ page }) => {
+  await offerFiles(page);
+  const service = await signIn(page, { role: "Reader" });
+  const start = page.getByRole("button", { name: "Select", exact: true });
+  const prepare = async () => {
+    const details = Promise.withResolvers<void>();
+    service.details = details.promise;
+    await page.goto(`${origin}/albums/one`);
+    await start.click();
+    await photo(page, 0).click();
+    await action(page, "Download").press("Enter");
+    await expect(download(page)).toContainText("Preparing the download of Trip");
+    return details;
+  };
+  (await prepare()).resolve();
+  await expect(download(page)).toContainText('Download complete.1 photo saved in "Trip - 1 photo.zip".');
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(start).toBeFocused();
+
+  let details = await prepare();
+  await photo(page, 1).press("Space");
+  details.resolve();
+  await expect(download(page)).toContainText('Download complete.1 photo saved in "Trip - 1 photo.zip".');
+  await expect(count(page)).toHaveText("2 selected");
+  await expect(photo(page, 1)).toBeFocused();
+
+  details = await prepare();
+  await page.getByRole("slider", { name: "Thumbnail size" }).focus();
+  details.resolve();
+  await expect(download(page)).toContainText("Download complete.");
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(page.getByRole("slider", { name: "Thumbnail size" })).toBeFocused();
+
+  // This button is only there during a selection.
+  details = await prepare();
+  await page.locator(".period-select").focus();
+  details.resolve();
+  await expect(page.locator(".selection-bar")).toBeHidden();
+  await expect(start).toBeFocused();
+
+  details = await prepare();
+  await page.locator(".tabs").getByRole("button", { name: "People" }).click();
+  await expect(photo(page, 0)).toHaveCount(0);
+  details.resolve();
+  await expect(download(page)).toContainText("Download complete.");
+  await page.locator(".tabs").getByRole("button", { name: "Photos" }).click();
+  await expect(photo(page, 0)).toBeVisible();
+  await expect(page.locator(".selection-bar")).toBeHidden();
+});
+
 test("a browser that keeps the ZIP in memory offers smaller parts before it starts", async ({ page }) => {
   await page.addInitScript(() => Object.assign(window, { showSaveFilePicker: undefined }));
   const large = 200 * 1024 * 1024;
   const service = await signIn(page, { size: large });
+  const details = Promise.withResolvers<void>();
+  service.details = details.promise;
   await page.goto(`${origin}/albums/one`);
   await page.getByRole("button", { name: "Download album" }).click();
+  await expect(download(page)).toContainText("Preparing the download of Trip");
+  details.resolve();
   await expect(dialog(page)).toContainText("Download in 2 parts?");
   await expect(dialog(page)).toContainText("This browser can save up to 500.0 MB at once");
   await dialog(page).getByRole("button", { name: "Cancel" }).click();

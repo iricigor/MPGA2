@@ -5,12 +5,14 @@ import type { FacePanel } from "./face-panel";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
 import { loadMedia, loadUrl } from "./media";
+import { createNearbyDetails } from "./nearby-details";
 import { dateSources, formatDate } from "./photo-dates";
 import type { BestDate } from "./photo-dates";
 import { createDeparture, createPhotoMotion, isLoaded } from "./photo-motion";
 import { createPreviews } from "./photo-previews";
 import { formatBytes, readMetadata } from "./photo-properties";
 import type { Property } from "./photo-properties";
+import { photoName } from "./photo-tile";
 import { preference } from "./preferences";
 import { createSlideshow } from "./slideshow";
 import type { Description, Photo } from "./store";
@@ -20,12 +22,16 @@ import { createViewerStrip } from "./viewer-strip";
 interface ViewerOptions {
   /** Read on every step, so photos added while the viewer is open are included. */
   photos: () => readonly Photo[];
+  /** Completes photos of which only the short entry is known, and calls `refresh` before it resolves. */
+  loadDetails?: (photoIds: readonly string[]) => Promise<unknown>;
   photoId: string;
   albumTitle: (photo: Photo) => string;
   /** Names the row of small photos. */
   collection?: string;
   dateOf: (photo: Photo) => BestDate | undefined;
   coverId: () => string | undefined;
+  /** Whether `photos` lacks some that are still loading. */
+  isPartial?: () => boolean;
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
   onAdjustCover?: () => void;
@@ -58,6 +64,14 @@ interface ViewerOptions {
 }
 
 const idleDelay = 2500;
+/** The photos to complete first, counted from the current one. */
+const nearSteps = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
+
+/** A button that is really disabled would lose the focus. */
+function setDisabled(button: HTMLElement, isDisabled: boolean): void {
+  if (isDisabled) button.setAttribute("aria-disabled", "true");
+  else button.removeAttribute("aria-disabled");
+}
 
 function sizeOf(photo: Photo | undefined) {
   const width = photo?.shownWidth ?? photo?.width;
@@ -67,6 +81,8 @@ function sizeOf(photo: Photo | undefined) {
 
 export interface PhotoViewer {
   dialog: HTMLDialogElement;
+  /** Shows what is new in `photos`, such as details that arrived. The image stays as it is. */
+  refresh: () => void;
   startSlideshow: () => void;
   /** Lets the open viewer grow out of a thumbnail, or fade in without one. */
   appear: (thumbnail?: HTMLImageElement) => void;
@@ -78,6 +94,12 @@ export interface PhotoViewer {
 /** Creates a dialog that fills the window with one photo at a time. The slideshow needs it to be open. */
 export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   let photoId = options.photoId;
+  /** The photo as it is shown, and the order in which it has its neighbours. */
+  let shown: Photo | undefined;
+  let order: readonly string[] = [];
+  let isPartial = false;
+  let isFullSize = false;
+  let problem = "";
   let latestRead = 0;
   const information = preference("photo-information", ["automatic", "open", "closed"], "automatic");
   const motion = createPhotoMotion();
@@ -101,9 +123,10 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   const { button: original, text: originalText } = tool("View original", "original", () => {});
   original.hidden = true;
   const { button: editButton } = tool("Edit", "edit", () => {
-    const photo = current();
+    const photo = known();
     if (photo && mayLeave()) options.onEdit?.(photo, () => showEdited(editButton));
   });
+  editButton.hidden = true;
   const { button: favoriteButton } = tool("Favorite", "star", () => void setFavorite());
   const { button: slideshowButton } = tool("Slideshow", "slideshow", () => startSlideshow());
   const { button: linkButton } = tool("Copy link", "link", () => void copyLink());
@@ -135,7 +158,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
         // The photo may have moved to another place in the order.
         if (!dialog.open) return;
         describe();
-        strip.show(options.photos(), photoId);
+        showOrder();
         editDate.focus();
       });
     },
@@ -162,25 +185,15 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   const deleteButton = el("button", {
     type: "button", className: "button danger", hidden: true,
     onclick: () => {
-      const before = options.photos();
-      const index = before.findIndex((photo) => photo.id === photoId);
-      if (!before[index]) return;
-      options.onDelete?.(before[index], () => {
+      const photo = known();
+      if (!photo) return;
+      options.onDelete?.(photo, () => {
         if (!dialog.open) return;
-        if (photoId !== before[index].id) {
+        if (photoId !== photo.id) {
           show();
           return;
         }
-        const remaining = new Set(options.photos().map((photo) => photo.id));
-        const target = [...before.slice(index + 1), ...before.slice(0, index).reverse()]
-          .find((photo) => remaining.has(photo.id));
-        if (!target) {
-          dialog.close();
-          return;
-        }
-        photoId = target.id;
-        show();
-        options.onShow(photoId);
+        leave();
         if (deleteButton.hidden) closeButton.focus();
       });
     },
@@ -223,6 +236,12 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   const strip = createViewerStrip(options.collection ?? "Photos in this album", go);
 
   const current = () => options.photos().find(({ id }) => id === photoId);
+  /** The current photo, unless it is still unknown what one may do with it. */
+  const known = () => {
+    const photo = current();
+    return photo?.details === "missing" ? undefined : photo;
+  };
+  const details = options.loadDetails && createNearbyDetails({ photos: options.photos, load: options.loadDetails });
 
   function showCover(error = ""): void {
     const isCover = photoId === options.coverId();
@@ -244,7 +263,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     try {
       await options.onSetCover(photo.id);
     } catch (reason) {
-      error = `${photo.name} was not set as the album cover. ${reason instanceof Error ? reason.message : "Please retry."}`;
+      error = `${photoName(photo)} was not set as the album cover. ${reason instanceof Error ? reason.message : "Please retry."}`;
     }
     savingCover = false;
     coverButton.removeAttribute("aria-disabled");
@@ -266,23 +285,24 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
 
   let savingFavorite = false;
   async function setFavorite(): Promise<void> {
-    const photo = current();
+    const photo = known();
     if (savingFavorite || !photo) return;
     savingFavorite = true;
-    favoriteButton.setAttribute("aria-disabled", "true");
+    showFavorite();
     try {
       await options.onFavorite(photo, !photo.favorite);
     } catch (reason) {
       showNotice(`Your favorites were not changed. ${reason instanceof Error ? reason.message : "Please retry."}`);
     }
     savingFavorite = false;
-    favoriteButton.removeAttribute("aria-disabled");
     showFavorite();
   }
 
   function showFavorite(): void {
+    const isUnknown = !known();
     const favorite = current()?.favorite;
-    favoriteButton.hidden = favorite === undefined;
+    setDisabled(favoriteButton, savingFavorite || isUnknown);
+    favoriteButton.hidden = favorite === undefined && !isUnknown;
     favoriteButton.setAttribute("aria-pressed", String(favorite === true));
     favoriteButton.title = favorite ? "Remove from your favorites" : "Add to your favorites";
   }
@@ -317,7 +337,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   function describeSlide(): void {
     const text = slideshow.active && slideshow.showsCaptions ? current()?.caption : "";
     showCaption.textContent = text ?? "";
-    slideshow.captionButton.hidden = current()?.caption === undefined;
+    if (known()) slideshow.captionButton.hidden = current()?.caption === undefined;
   }
 
   function startSlideshow(): void {
@@ -327,18 +347,21 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     exitText.textContent = "Exit slideshow";
     slideshow.start();
     if (isLoaded(image)) loadAhead();
+    loadNear();
     void enterFullScreen();
     slideshow.playButton.focus();
   }
 
-  /** Everything said about the photo, without loading the image again. */
-  function describe(problem = ""): void {
+  /** The texts about the photo, or what went wrong with its image. */
+  function describe(message = ""): void {
+    problem = message;
     const photos = options.photos();
     const index = photos.findIndex(({ id }) => id === photoId);
     const photo = photos[index];
     if (!photo) return;
-    caption.replaceChildren(el("strong", {}, photo.name),
-      el("span", {}, problem || `Photo ${index + 1} of ${photos.length} · ${options.albumTitle(photo)}`));
+    // Keeps the line for a name that arrives later.
+    caption.replaceChildren(el("strong", {}, photo.name || "\u00a0"),
+      el("span", {}, problem || (options.isPartial?.() ? "" : `Photo ${index + 1} of ${photos.length} · `) + options.albumTitle(photo)));
     stageMessage.textContent = problem;
     const best = options.dateOf(photo);
     const time = best?.value.slice(11) ?? "";
@@ -349,57 +372,154 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     describeSlide();
   }
 
+  /** The photo some steps further in the slideshow. */
+  function slide(photos: readonly Photo[], step: number): Photo | undefined {
+    const id = slideshow.neighbour(step);
+    return photos.find((photo) => photo.id === id);
+  }
+
   /** Loads the photos on both sides, once the current one no longer needs the connection. */
   function loadAhead(): void {
-    const photo = current();
     const photos = options.photos();
+    const index = photos.findIndex(({ id }) => id === photoId);
+    const photo = photos[index];
     if (!photo) return;
-    const index = photos.indexOf(photo);
     const neighbours = [1, -1].flatMap((step) => slideshow.active
-      ? photos.find(({ id }) => id === slideshow.neighbour(step)) ?? []
+      ? slide(photos, step) ?? []
       : photos[(index + step + photos.length) % photos.length] ?? []);
     previews.prepare(photo, neighbours);
+  }
+
+  /** Asks for the details of this photo and of those that are likely to be next. */
+  function loadNear(): void {
+    if (!details) return;
+    const photos = options.photos();
+    const index = photos.findIndex(({ id }) => id === photoId);
+    // In a small album, some steps lead to the same photo.
+    const near = new Set(slideshow.active
+      ? [0, 1, 2].map((step) => slide(photos, step))
+      : nearSteps.map((step) => photos[(index + step + photos.length) % photos.length]));
+    details.near([...near].flatMap((photo) => photo?.details ? [photo.id] : []));
+  }
+
+  /** Hiding what has the focus would drop it and stop the arrow keys working. */
+  function keepFocus(change: () => void): void {
+    const hasFocus = () => frame.contains(document.activeElement) && !document.activeElement!.closest("[hidden]");
+    const hadFocus = hasFocus();
+    change();
+    if (hadFocus && !hasFocus()) (immersive ? exitButton : closeButton).focus();
+  }
+
+  /** Shows everything about the photo but its image. While details are missing, buttons wait as they were before. */
+  function showDetails(photo: Photo): void {
+    shown = photo;
+    const shownImage = image;
+    image.alt = photoName(photo);
+    describe(problem);
+    edited.show(photo);
+    original.hidden = !photo.media && !photo.edit;
+    const isKnown = photo.details !== "missing";
+    for (const button of [original, editButton, deleteButton]) setDisabled(button, !isKnown);
+    original.onclick = null;
+    if (!isKnown) return;
+    editButton.hidden = !options.onEdit || !photo.canDescribe;
+    deleteButton.hidden = !photo.canDelete || !options.onDelete;
+    if (photo.contentType === "image/heic" && !photo.edit && photo.media) {
+      const link = photo.media;
+      setOriginal("Download original");
+      original.onclick = async () => {
+        try {
+          const url = await link("original");
+          if (image === shownImage && dialog.open) window.location.assign(url);
+        } catch (error) {
+          if (image === shownImage) describe(error instanceof Error ? error.message : "Photo access failed.");
+        }
+      };
+    } else {
+      setOriginal(!isFullSize ? "View original" : photo.edit ? "View edited version" : "View preview");
+      original.onclick = () => show(!isFullSize);
+    }
+  }
+
+  /** Shows where the photo is among the others. */
+  function showOrder(): void {
+    const photos = options.photos();
+    order = photos.map(({ id }) => id);
+    isPartial = options.isPartial?.() ?? false;
+    previous.hidden = next.hidden = photos.length < 2;
+    slideshowButton.hidden = previous.hidden && !isPartial;
+    setDisabled(slideshowButton, previous.hidden);
+    strip.show(photos, photoId, isPartial);
+  }
+
+  /** Goes on with the next photo after the current one left the album. */
+  function leave(): void {
+    const remaining = new Set(options.photos().map(({ id }) => id));
+    const index = order.indexOf(photoId);
+    const target = [...order.slice(index + 1), ...order.slice(0, index).reverse()].find((id) => remaining.has(id));
+    if (!target) {
+      dialog.close();
+      return;
+    }
+    photoId = target;
+    show();
+    options.onShow(photoId);
+  }
+
+  function refresh(): void {
+    if (!dialog.open) return;
+    const photo = current();
+    const photos = options.photos();
+    const isMoved = isPartial !== (options.isPartial?.() ?? false) ||
+      photos.length !== order.length || photos.some(({ id }, index) => id !== order[index]);
+    if (!isMoved && photo === shown) return;
+    // Whoever is writing keeps the text. Saving it tells what happened to the photo.
+    const isWriting = description.editing || options.faces?.editing;
+    if (!photo) {
+      if (isWriting) return;
+      leave();
+      if (dialog.open) showNotice("That photo is no longer in the album.");
+      return;
+    }
+    if (!isWriting && (photo.editVersion ?? 0) !== (shown?.editVersion ?? 0)) {
+      show();
+      return;
+    }
+    keepFocus(() => {
+      showDetails(photo);
+      description.refresh();
+      if (isMoved) showOrder();
+    });
+    if (isMoved) {
+      options.faces?.placeOver(image, previous.hidden, isFullSize && Boolean(photo.edit));
+      showCover();
+      if (isLoaded(image)) loadAhead();
+    }
+    loadNear();
   }
 
   /** Shows the current photo. With a direction, it moves in from that side. */
   function show(fullSize = false, direction = 0): void {
     const photo = current();
     if (!photo) return;
+    isFullSize = fullSize;
+    problem = "";
     const failed = (problem: string) => {
       motion.settle();
       loading.hidden = true;
       describe(problem);
     };
     const { image: nextImage, isLoading } = fullSize ? { image: el("img"), isLoading: false } : previews.take(photo, failed);
-    Object.assign(nextImage, { className: "viewer-image", alt: photo.name, draggable: false, decoding: "sync" });
+    Object.assign(nextImage, { className: "viewer-image", draggable: false, decoding: "sync" });
     motion.change(image, nextImage, slideshow.active ? 0 : direction);
     image = nextImage;
-    describe();
-    description.showText();
-    edited.show(photo);
+    keepFocus(() => {
+      showDetails(photo);
+      description.showText();
+    });
     showNotice();
-    const isEdited = Boolean(photo.edit);
-    const isHeic = photo.contentType === "image/heic";
-    original.hidden = !photo.media && !isEdited;
-    editButton.hidden = !options.onEdit || !photo.canDescribe;
-    deleteButton.hidden = !photo.canDelete || !options.onDelete;
-    if (isHeic && !isEdited && photo.media) {
-      const link = photo.media;
-      setOriginal("Download original");
-      original.onclick = async () => {
-        try {
-          const url = await link("original");
-          if (image === nextImage && dialog.open) window.location.assign(url);
-        } catch (error) {
-          if (image === nextImage) describe(error instanceof Error ? error.message : "Photo access failed.");
-        }
-      };
-    } else {
-      setOriginal(!fullSize ? "View original" : isEdited ? "View edited version" : "View preview");
-      original.onclick = () => show(!fullSize);
-    }
     // Not every browser can show a HEIC file, but there is always a preview of it.
-    const variant = !fullSize ? "preview" : isEdited && isHeic ? "unedited" : "original";
+    const variant = !fullSize ? "preview" : photo.edit && photo.contentType === "image/heic" ? "unedited" : "original";
     if (isLoading) {
       // The preview was requested while the photo before it was shown.
     } else if (photo.media) void loadMedia(image, photo.media, variant, failed);
@@ -412,11 +532,11 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
       if (dialog.open) loadAhead();
     }, { once: true });
     slideshow.photoShown(image);
-    previous.hidden = next.hidden = slideshowButton.hidden = options.photos().length < 2;
-    options.faces?.placeOver(image, previous.hidden, fullSize && isEdited);
+    keepFocus(showOrder);
+    options.faces?.placeOver(image, previous.hidden, fullSize && Boolean(photo.edit));
     showCover();
-    strip.show(options.photos(), photoId);
     void showProperties();
+    loadNear();
   }
 
   /** Shows the photo again after it got another version. */
@@ -625,6 +745,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     window.clearTimeout(noticeTimer);
     immersive = false;
     strip.dispose();
+    details?.dispose();
     previews.clear();
     options.responses?.show(undefined);
     options.faces?.show(undefined);
@@ -634,6 +755,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   showPanel(information.value === "open" || (information.value === "automatic" && window.innerWidth >= 1100));
   return {
     dialog,
+    refresh,
     startSlideshow,
     appear: (thumbnail) => motion.appear({ dialog, frame, stage, image, thumbnail, size: sizeOf(current()) }),
     beginClose,

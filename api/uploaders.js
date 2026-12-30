@@ -18,8 +18,8 @@ function uploaderFields(member, identity) {
  * `uploadedBy` finds the account behind older photos, which do not carry it themselves.
  */
 async function describeUploaders(photos, identity, { uploadedBy, listMembers, people }) {
-  const subjects = new Map();
-  for (const photo of photos) subjects.set(photo.id, photo.uploadedBy || await uploadedBy(photo));
+  const uploaders = await Promise.all(photos.map((photo) => photo.uploadedBy || uploadedBy(photo)));
+  const subjects = new Map(photos.map(({ id }, index) => [id, uploaders[index]]));
   const wanted = [...new Set(subjects.values())].filter(Boolean);
   if (!wanted.length) return () => null;
   const [members, accounts] = await Promise.all([

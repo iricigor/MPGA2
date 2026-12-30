@@ -46,6 +46,12 @@ export interface Recognized {
   readonly people: readonly PersonName[];
 }
 
+export interface PendingScans {
+  readonly photoIds: readonly string[];
+  /** Whether this person may scan any photo of the album, also one that is scanned already. Missing with older services. */
+  readonly canScan?: boolean;
+}
+
 /** What became of the chosen faces. */
 export interface NamingResult {
   readonly done: readonly FaceKey[];
@@ -60,7 +66,7 @@ export interface FaceRecognition {
   switch(albumId: string, on: boolean): Promise<Deletion>;
   read(albumId: string): Promise<Recognized>;
   /** The photos that this person may scan and nobody has scanned yet. */
-  pending(albumId: string): Promise<readonly string[]>;
+  pending(albumId: string): Promise<PendingScans>;
   /** Stores a scan, unless another device was faster. */
   save(albumId: string, photoId: string, faces: readonly ScannedFace[]): Promise<RecognizedPhoto>;
   /** Gives the faces a name. Names that someone gave before stay as they are. */

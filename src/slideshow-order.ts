@@ -16,7 +16,8 @@ export class SlideshowOrder {
   /** The photo some steps away, or nothing beyond the ends unless the slideshow repeats. */
   neighbour(ids: readonly string[], current: string, step: number, repeat: boolean): string | undefined {
     const known = new Set(this.order);
-    this.order = [...this.order.filter((id) => ids.includes(id)), ...ids.filter((id) => !known.has(id))];
+    const present = new Set(ids);
+    this.order = [...this.order.filter((id) => present.has(id)), ...ids.filter((id) => !known.has(id))];
     const target = this.order.indexOf(current) + step;
     return this.order[repeat ? (target + this.order.length) % this.order.length : target];
   }
