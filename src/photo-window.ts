@@ -43,6 +43,12 @@ interface Anchor {
   readonly photo?: number;
 }
 
+/** Where the anchor begins, from the top of a window of this height. */
+interface Place {
+  readonly top: number;
+  readonly windowHeight: number;
+}
+
 /** The first row for which something is true that is then true for all rows after it as well. */
 function firstRow(rows: readonly Row[], holds: (row: Row) => boolean): number {
   let [from, to] = [0, rows.length];
@@ -91,8 +97,11 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   let laidOut = { width: 0, wanted: 0, square: false };
   /** Whether rows changed since the tiles got their places. */
   let moved = false;
-  /** What kept its place at the last change of the width. A phone that is turned back then shows the same photos again. */
-  let remembered: Anchor | undefined;
+  /**
+   * What was in view where somebody last scrolled to, its place in the window, and the layout it had there. It keeps
+   * that place with other widths too, so that a phone that is turned back shows the same photos again.
+   */
+  let remembered: { anchor: Anchor; place: Place; layout: typeof laidOut } | undefined;
   /** Where the page was put to keep something in its place. */
   let corrected: number | undefined;
   let scrolled = false;
@@ -121,6 +130,8 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     const row = rowOf(photo);
     return { top: top + row.top, bottom: top + row.bottom };
   }
+
+  const placeOf = (anchor: Anchor): Place => ({ top: span(anchor).top, windowHeight: window.innerHeight });
 
   function isInView(anchor: Anchor): boolean {
     const { top, bottom } = span(anchor);
@@ -164,15 +175,16 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     return best?.anchor;
   }
 
-  /** Changes rows without moving the anchor in the window. */
-  function hold(anchor: Anchor | undefined, change: () => void): void {
-    const before = anchor && span(anchor).top;
+  /** Changes rows and keeps the anchor where it is in the window, or puts it back to where it was. */
+  function hold(anchor: Anchor | undefined, change: () => void, place = anchor && placeOf(anchor)): void {
     change();
     moved = true;
-    if (!anchor || before === undefined) return;
-    const by = Math.round(span(anchor).top - before);
-    if (!by) return;
-    window.scrollBy({ top: by, behavior: "instant" });
+    if (!anchor || !place) return;
+    const { top, bottom } = span(anchor);
+    // If the window is lower now, for example because a phone was turned, all of the anchor must still be in view.
+    const lowest = window.innerHeight < place.windowHeight ? Math.max(0, window.innerHeight - (bottom - top)) : Infinity;
+    const by = Math.round(top - Math.min(place.top, lowest));
+    if (by) window.scrollBy({ top: by, behavior: "instant" });
     corrected = window.scrollY;
   }
 
@@ -272,6 +284,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     if (!laidOut.width || !groupOf.length) return;
     const wanted = nearby();
     if (asked !== undefined && groupOf[asked]) wanted.add(asked);
+    if (!remembered || remembered.layout === laidOut) {
+      const anchor = anchorFor();
+      remembered = anchor && { anchor, place: placeOf(anchor), layout: laidOut };
+    }
     let removed = false;
     for (const [photo, tile] of tiles) {
       if (wanted.has(photo)) {
@@ -309,8 +325,8 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     // Whole photos leave one pixel free. With it, some rows would end at another photo than they always did.
     const width = root.clientWidth - (square ? 0 : 1);
     if (width !== laidOut.width || wanted !== laidOut.wanted || square !== laidOut.square) {
-      const anchor = remembered && isInView(remembered) ? remembered : anchorFor();
-      hold(anchor, () => {
+      // Where the anchor was, because something above the photos may already have another height with this width.
+      hold(remembered ? remembered.anchor : anchorFor(), () => {
         laidOut = { width, wanted, square };
         waiting.clear();
         for (const group of all) {
@@ -319,8 +335,7 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
           stack(group, square ? squareRows(photos.length, width, wanted, gap)
             : photoRows(group.shapes, width, wanted, gap, 0, (start) => knownRows.get(rowKey(group.first + start))));
         }
-      });
-      remembered = anchor;
+      }, remembered?.place);
     } else if (waiting.size) reshape();
     show(asked);
   }
@@ -352,12 +367,12 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   const listening = new AbortController();
   const listen = { passive: true, signal: listening.signal };
   window.addEventListener("scroll", () => {
-    if (window.scrollY === corrected) return;
-    corrected = undefined;
-    remembered = undefined;
+    if (window.scrollY !== corrected) {
+      corrected = remembered = undefined;
+      restSoon();
+    }
     scrolled = true;
     soon();
-    restSoon();
   }, listen);
   window.addEventListener("resize", soon, listen);
   for (const type of ["wheel", "keydown"] as const) window.addEventListener(type, () => { jumping = false; }, listen);
@@ -370,7 +385,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
       restSoon();
     }, listen);
   }
-  root.addEventListener("focusin", () => show(), listen);
+  root.addEventListener("focusin", () => {
+    remembered = undefined;
+    show();
+  }, listen);
   // The body, because the photos also move when something above them grows.
   const resized = new ResizeObserver(() => layOut());
   resized.observe(root);

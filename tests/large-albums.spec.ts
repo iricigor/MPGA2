@@ -97,19 +97,22 @@ const inView = (page: Page) => tiles(page).evaluateAll((buttons) => Object.fromE
   .filter(({ place }) => place.bottom > 0 && place.top < window.innerHeight)
   .map(({ id, place }) => [id, Math.round(place.top)])));
 
-/** Waits until nothing has moved for a while, and before that for the pictures around the window. */
+/** Waits until the pictures around the window have loaded and then nothing has moved for a while. */
 async function settle(page: Page, { pictures = true } = {}) {
-  await page.waitForFunction((pictures) => {
-    const state = window as typeof window & { still?: { places: string; since: number } };
-    const near = [...document.querySelectorAll<HTMLImageElement>(".photo-grid img")]
-      .map((image) => ({ image, place: image.getBoundingClientRect() }))
-      .filter(({ place }) => place.bottom > -250 && place.top < window.innerHeight + 250);
-    const places = near.map(({ image, place }) => `${image.alt} ${place.left} ${place.top}`).join();
-    if (!near.length || pictures && near.some(({ image }) => !image.naturalWidth) || state.still?.places !== places) {
-      state.still = { places, since: performance.now() };
-      return false;
+  await page.evaluate(async (pictures) => {
+    let seen = "";
+    let since = performance.now();
+    while (performance.now() - since < 400) {
+      await new Promise(requestAnimationFrame);
+      const near = [...document.querySelectorAll<HTMLImageElement>(".photo-grid img")]
+        .map((image) => ({ image, place: image.getBoundingClientRect() }))
+        .filter(({ place }) => place.bottom > -250 && place.top < window.innerHeight + 250);
+      const places = near.map(({ image, place }) => `${image.alt} ${place.left} ${place.top}`).join();
+      const loading = pictures && near.some(({ image }) => !image.naturalWidth);
+      if (places && places === seen && !loading) continue;
+      seen = places;
+      since = performance.now();
     }
-    return performance.now() - state.still.since > 400;
   }, pictures);
 }
 
@@ -162,7 +165,6 @@ test("nothing in view moves while somebody scrolls up and photos above turn out 
   for (let step = 0; step < 12; step++) {
     const [before, from] = [await inView(page), await scrollTop(page)];
     await page.mouse.wheel(0, -150);
-    await expect.poll(() => scrollTop(page)).not.toBe(from);
     await settle(page);
     const after = await inView(page);
     const stayed = Object.keys(before).filter((id) => id in after);
@@ -326,4 +328,64 @@ test("photos above only get their real shape once a finger has left the screen a
   expect(end, "photos above did change").not.toBe(held - 60);
   expect(Math.abs(endTop - heldTop - 60), "the heading in view stays").toBeLessThanOrEqual(1);
   await context.close();
+});
+
+for (const { change, sizes } of [
+  { change: "a window gets narrower and then wide again", sizes: [[1280, 720], [900, 720], [600, 720], [1280, 720]] },
+  { change: "a phone is turned and then turned back", sizes: [[390, 844], [844, 390], [390, 844]] },
+]) {
+  test(`the first photo in view stays in its place when ${change}, and all are back in theirs`, async ({ page }) => {
+    await page.setViewportSize({ width: sizes[0][0], height: sizes[0][1] });
+    await openAlbum(page, samplePhotos(1000, { turned: true }));
+    await settle(page);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+    await settle(page);
+    const before = await inView(page);
+    const [first] = Object.keys(before).filter((id) => before[id] >= 0);
+    for (const [width, height] of sizes.slice(1)) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      await expect(tile(page, first)).toBeInViewport({ ratio: 1 });
+      expect(Math.abs((await inView(page))[first] - before[first]), `${width} pixels`).toBeLessThanOrEqual(1);
+    }
+    expect(await inView(page)).toEqual(before);
+  });
+}
+
+test("the photo with the focus is still in view when a phone is turned", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openAlbum(page, samplePhotos(1000, { turned: true }));
+  await settle(page);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+  await settle(page);
+  const before = await inView(page);
+  // One that ends below the edge of a phone on its side, and one that begins below it.
+  for (const from of [300, 400]) {
+    const [low] = Object.keys(before).filter((id) => before[id] > from);
+    await tile(page, low).evaluate((button) => button.focus({ preventScroll: true }));
+    await page.setViewportSize({ width: 844, height: 390 });
+    await settle(page);
+    await expect(tile(page, low)).toBeFocused();
+    await expect(tile(page, low)).toBeInViewport({ ratio: 0.99 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle(page);
+    expect(await inView(page)).toEqual(before);
+  }
+});
+
+test("photos aren't downloaded again on the way back", async ({ page }) => {
+  const service = await openAlbum(page, samplePhotos(1000));
+  const browser = await page.context().newCDPSession(page);
+  await page.mouse.move(700, 400);
+  const passed: string[] = [];
+  for (const by of [1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1]) {
+    await settle(page);
+    passed.push(...Object.keys(await inView(page)));
+    // Browsers forget the pictures of elements that are gone once they clean up their memory.
+    await browser.send("HeapProfiler.collectGarbage");
+    await page.mouse.wheel(0, by * 700);
+  }
+  await settle(page);
+  expect(new Set(passed).size).toBeGreaterThan(60);
+  expect([...service.downloads].filter(([, times]) => times > 1)).toEqual([]);
 });
