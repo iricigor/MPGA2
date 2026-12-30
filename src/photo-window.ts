@@ -195,21 +195,26 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
     if (!ready.length) return;
     const changed = new Set(ready.map(rowOf));
     const anchor = anchorFor(changed);
-    const above = anchor?.photo === undefined ? 0 : rowOf(anchor.photo).start;
+    // In each group with a part in view, one row begins with the same photo as before: the anchor or else the first in view.
+    const fixedRows = new Map([...new Set(ready.map((photo) => groupOf[photo]))].map((group) => {
+      if (anchor?.photo !== undefined && anchor.group === group) return [group, rowOf(anchor.photo)];
+      const { top } = group.list.getBoundingClientRect();
+      return [group, rowsBetween(group, -top, window.innerHeight - top)[0]];
+    }));
     hold(anchor, () => {
       const { width, wanted } = laidOut;
       for (const photo of ready) {
         waiting.delete(photo);
         groupOf[photo].shapes[photo - groupOf[photo].first] = shapeOf(photo);
       }
-      for (const group of new Set(ready.map((photo) => groupOf[photo]))) {
+      for (const [group, fixedRow] of fixedRows) {
         const { rows, shapes } = group;
-        const fixed = group === anchor?.group ? firstRow(rows, ({ start }) => start >= above) : 0;
+        const fixed = fixedRow ? rows.indexOf(fixedRow) : 0;
         const isChanged = rows.map((row) => changed.has(row));
         const last = isChanged.slice(0, fixed).lastIndexOf(true);
         const first = isChanged.indexOf(true, fixed);
         stack(group, [
-          // The rows above the anchor must end where it begins, so they can't leave a gap like the last row of a month.
+          // The rows above that one must end where it begins, so they can't leave a gap like the last row of a month.
           ...(last < 0 ? [] : fullRows(shapes.slice(0, rows[last].end), width, wanted, gap)),
           ...rows.slice(last + 1, first < 0 ? rows.length : first),
           ...(first < 0 ? [] : photoRows(shapes, width, wanted, gap, rows[first].start)),
