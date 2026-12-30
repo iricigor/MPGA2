@@ -279,8 +279,9 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
       const photo = focus.photo ?? focus.group.first;
       for (const each of [photo - 1, photo, photo + 1]) if (groupOf[each]) photos.add(each);
     }
-    // At least as far as thumbnails.ts loads them.
-    const margin = Math.max(window.innerHeight, 300);
+    // At least as far as thumbnails.ts loads them. If somebody zooms in on an iPhone, innerHeight is only the part in
+    // view, and moving around in the rest of the window doesn't count as scrolling.
+    const margin = Math.max(window.innerHeight, document.documentElement.clientHeight, 300);
     const [from, to] = [Math.min(0, ahead) - margin, Math.max(0, ahead) + window.innerHeight + margin];
     for (const group of all) {
       const { top } = group.list.getBoundingClientRect();
