@@ -25,8 +25,11 @@
     "@clerk/clerk-js": "^6.25.13",
     "@fontsource-variable/manrope": "^6.0.0",
     "@fontsource-variable/playfair-display": "^6.0.1",
+    "@maplibre/maplibre-gl-leaflet": "^0.1.4",
+    "@maplibre/maplibre-gl-style-spec": "^27.7.0",
     "exifreader": "^4.58.0",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^6.23.1",
     "onnxruntime-web": "1.31.1"
   }
 }

@@ -2,6 +2,7 @@ import type { BuildIdentity } from "./build-identity";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { segmented } from "./forms";
+import { mapSettings } from "./map-settings";
 import { onThisDaySettings } from "./on-this-day";
 import { dateFormat, formatDate, formatMoment, localDay } from "./photo-dates";
 import { preference } from "./preferences";
@@ -119,7 +120,8 @@ export function settingsView({ appearance, hasOverview, onStorage }: {
     ...(appearance ? [el("section", { className: "account-section account-appearance" }, el("h3", {}, "Light or dark theme"), appearance)] : []),
     accentSettings(),
     backgroundSettings(),
-    albumShadowSettings());
+    albumShadowSettings(),
+    ...(hasOverview ? [mapSettings()] : []));
   appearanceGroup.classList.add("settings-appearance");
   const build: BuildIdentity = typeof __GALLEB_BUILD__ === "undefined"
     ? { version: "unknown", environment: "development", builtAt: "" } : __GALLEB_BUILD__;
