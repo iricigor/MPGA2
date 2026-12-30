@@ -75,16 +75,21 @@ interface Entry { readonly id: string; readonly [field: string]: unknown }
 /** A service with one album. Answers with details wait while they are held. */
 async function opened(t: TestContext, photos: Entry[], { photoList = 50 as number | null, knowsList = true } = {}) {
   const album = () => ({ id: "one", title: "Album", description: "", location: "", date: "", role: "Admin", photoCount: photos.length,
-    coverPhotoId: null, etag: "v1", photoList });
+    coverPhotoId: null, etag: "v1", photoList, ...state.about });
   const requests: { method: string; path: string; ids?: string[] }[] = [];
   const state = { photos, hold: undefined as Promise<void> | undefined, holdPhoto: undefined as Promise<void> | undefined,
+    holdAlbums: undefined as Promise<void> | undefined, about: {} as object, users: [] as object[],
     failure: undefined as Response | undefined, most: 0, thumbnail: {} as object };
   let running = 0;
   const brief = ({ id, date, editVersion }: Entry) => ({ id, date, editVersion });
   const respond = async (method: string, path: string, body: { photoIds?: string[]; date?: string }): Promise<Response> => {
-    if (path === "/api/albums") return Response.json({ items: [album()], cursor: null, canCreate: true, favorites: true, overview: true });
+    if (path === "/api/albums") {
+      const answer = Response.json({ items: [album()], cursor: null, canCreate: true, favorites: true, overview: true });
+      await state.holdAlbums;
+      return answer;
+    }
     if (path === "/api/albums/one") return Response.json(album());
-    if (path === "/api/albums/one/users") return Response.json({ items: [], cursor: null });
+    if (path === "/api/albums/one/users") return Response.json({ items: state.users, cursor: null });
     if (path === "/api/albums/one/photos" && method === "GET") return Response.json({ items: state.photos, cursor: null });
     if (path === "/api/albums/one/photos" && method === "PATCH") return Response.json({ items: body.photoIds!.map((id) => ({ id, date: body.date })), album: album() });
     if (path === "/api/albums/one/photo-list" && knowsList) {
@@ -191,18 +196,45 @@ test("a photo that is gone leaves the album with its details, while a failure re
 
 test("whoever asks for photos gets them all, even if the list of albums is loaded again meanwhile", async (t) => {
   const { store, photos, holdDetails } = await opened(t, numbered(120));
+  const complete = numbered(120).map(({ id, name }) => `${id} ${name}`);
   await store.loadAlbum("one");
   await store.loadPhotos("one", ["p0"]);
   const release = holdDetails();
   const loading = store.loadPhotos("one");
   await store.load();
-  assert.equal(photos().length, 0);
+  assert.deepEqual(names(photos()).slice(0, 2), ["p0 0.jpg", "p1 - missing"]);
   release();
-  assert.deepEqual(names(await loading), numbered(120).map(({ id, name }) => `${id} ${name}`));
+  assert.deepEqual(names(await loading), complete);
+  assert.deepEqual(names(photos()), complete);
 
   const older = await opened(t, numbered(3), { photoList: null });
   await older.store.loadAlbum("one");
   assert.deepEqual(names(await older.store.loadPhotos("one", ["p2", "p0"])), ["p2 2.jpg", "p0 0.jpg"], "an older service gave all details at once");
+});
+
+test("a list of albums keeps the photos and members of an album, and undoes no newer change", async (t) => {
+  const { store, state } = await opened(t, numbered(2));
+  const known = () => {
+    const { title, etag, role, photos, users } = store.album("one")!;
+    return [title, etag, role, photos.length, users.length];
+  };
+  state.users = [{ id: "user_bob", name: "Bob", email: "bob@example.com", role: "Reader", isSelf: false, etag: "u1" }];
+  let arrive!: () => void;
+  state.holdAlbums = new Promise((resolve) => { arrive = resolve; });
+  const late = store.load();
+  await store.loadAlbum("one");
+  state.about = { title: "Renamed", etag: "v2" };
+  await store.updateAlbum("one", { title: "Renamed", description: "", location: "", date: "" });
+  arrive();
+  await late;
+  assert.deepEqual(known(), ["Renamed", "v2", "Admin", 2, 1]);
+
+  state.about = { title: "Renamed again", etag: "v3" };
+  await store.load();
+  assert.deepEqual(known(), ["Renamed again", "v3", "Admin", 2, 1]);
+  state.about = { role: null };
+  await store.load();
+  assert.deepEqual(known(), ["Album", undefined, null, 0, 0], "nothing is left after access was lost");
 });
 
 test("details that arrive late do not undo what the user changed meanwhile", async (t) => {
