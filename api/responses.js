@@ -1,5 +1,6 @@
 const { ApiError, partitionKey, reactionPrefix, commentPrefix } = require("./gallery");
 const { listRows, withPrefix, retryConflict } = require("./photos");
+const { inGroups } = require("./search");
 const { uploaderFields, uploaderId } = require("./uploaders");
 
 /** What the album announces to clients. The first reaction is the like, and clients keep this order. */
@@ -130,17 +131,32 @@ async function responseRoute(request, identity, { table, get, access, readyPhoto
   throw new ApiError(405, "This method or route is not supported.");
 }
 
-/** Counts the reactions and comments of a page of photos. Their IDs are neighbours, so one range covers them all. */
+/** So many rows are read together before the rest is read for each photo on its own. */
+const rangeRows = 250;
+
+/**
+ * Counts the reactions and comments of a page of photos. If the photos are neighbours in the order of their upload, or the
+ * album has only few responses, one range covers them all. Neighbours by date can have thousands of other rows in between.
+ */
 async function countResponses(table, albumId, photos) {
   const counts = new Map(photos.map(({ id }) => [id, { reactionCount: 0, commentCount: 0 }]));
   const ids = [...counts.keys()].sort();
   if (!ids.length) return counts;
   await Promise.all([["reactionCount", reactionPrefix], ["commentCount", commentPrefix]].map(async ([field, prefix]) => {
-    const filter = `PartitionKey eq '${partitionKey}' and RowKey ge '${prefix(albumId, ids[0])}' and RowKey lt '${prefix(albumId, ids.at(-1))}~'`;
-    for await (const { photoId } of table.listEntities({ queryOptions: { filter, select: ["photoId"] } })) {
+    const rows = (after, id) => listRows(table, `RowKey gt '${after}' and RowKey lt '${prefix(albumId, id)}~'`, ["RowKey", "photoId"]);
+    const add = ({ photoId }) => {
       const count = counts.get(photoId);
       if (count) count[field]++;
-    }
+    };
+    const start = prefix(albumId, ids[0]);
+    const { value: together = [] } = await rows(start, ids.at(-1)).byPage({ maxPageSize: rangeRows }).next();
+    together.forEach(add);
+    if (!together.continuationToken) return;
+    const last = together.at(-1)?.rowKey ?? start;
+    await inGroups(ids.filter((id) => `${prefix(albumId, id)}~` > last), 25, async (id) => {
+      const own = prefix(albumId, id);
+      for await (const row of rows(own > last ? own : last, id)) add(row);
+    });
   }));
   return counts;
 }

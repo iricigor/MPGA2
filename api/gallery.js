@@ -98,6 +98,8 @@ function describeAlbum(album, member, photoSearch) {
     ...(photoSearch && { photoSearch: { on: Boolean(album.photoSearch) } }),
     // Tells clients that photos can be moved to another album, and how many at once.
     movePhotos: require("./moves").maxPhotos,
+    // Tells clients that the album has a short list of its photos, and for how many of them they can get the details at once.
+    photoList: require("./photo-list").maxPhotos,
     // Tells clients that photos can be edited, and when to load the cover again because a photo looks different now.
     editPhotos: true, coverVersion: album.editCount || 0,
     coverFraming: require("./cover-framing").framingOf(album),
@@ -325,7 +327,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     return async ({ id }) => {
       if (!orderedPhotoId.test(id)) return undefined;
       const key = batchKey(albumId, id.slice(22));
-      if (!batches.has(key)) batches.set(key, (await get(key))?.subject);
+      if (!batches.has(key)) batches.set(key, get(key).then((batch) => batch?.subject));
       return batches.get(key);
     };
   }
@@ -349,20 +351,16 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   async function photoDtos(albumId, photos, member, identity) {
     const uploadedBy = batchUploader(albumId);
     const canDelete = deletionRule(albumId, member, identity, uploadedBy);
-    const [uploader, responses, favorites] = await Promise.all([
+    const [uploader, responses, favorites, own] = await Promise.all([
       describePeople(albumId, photos, identity, uploadedBy),
       require("./responses").countResponses(table, albumId, photos),
       require("./favorites").favoritesAmong(albumId, photos, identity, table),
+      Promise.all(photos.map(canDelete)),
     ]);
-    const items = [];
-    for (const photo of photos) {
-      const own = await canDelete(photo);
-      // Who may delete a photo may also describe it. A favorite is only ever the caller's own.
-      items.push({
-        ...photoDto(photo, own), uploader: uploader(photo), canDescribe: own, favorite: favorites.has(photo.id), ...responses.get(photo.id),
-      });
-    }
-    return items;
+    // Who may delete a photo may also describe it. A favorite is only ever the caller's own.
+    return photos.map((photo, index) => ({
+      ...photoDto(photo, own[index]), uploader: uploader(photo), canDescribe: own[index], favorite: favorites.has(photo.id), ...responses.get(photo.id),
+    }));
   }
 
   async function page(request, scope, filter) {
@@ -519,6 +517,10 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
         { table, media, access, guard, findPhoto, deletionRule, batchUploader, albumDto, photoSearch });
     } else if (resource === "duplicates" && method === "POST" && !recordId) {
       return require("./duplicates").findDuplicates(albumId, await body(request), identity, { table, access, deletionRule });
+    } else if (resource === "photo-list" && !recordId) {
+      const { photoList, photoDetails } = require("./photo-list");
+      if (method === "GET") return photoList(request, albumId, identity, { table, access, liveAlbum });
+      if (method === "POST") return photoDetails(albumId, await body(request), identity, { table, media, access, findPhoto, photoDtos });
     } else if (resource === "cover-framing") {
       return require("./cover-framing").coverFramingRoute(request, identity,
         { table, access, readyPhoto, guard, body, requireMatch, albumDto });
