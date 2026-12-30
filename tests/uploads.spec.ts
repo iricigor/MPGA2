@@ -487,8 +487,8 @@ test("with 1,000 photos in the queue, one photo changes only its own row", async
   service.waiting.shift()!();
   await expect(lines(page).last()).toHaveText("3 uploading · 0 processing · 996 queued");
   await expect.poll(() => service.waiting.length).toBe(3);
-  // The one that arrived, the next one to upload, and the next one to prepare.
-  expect(await page.evaluate(() => [...(window as unknown as { changed: Set<string> }).changed])).toEqual(["1.jpg", "4.jpg", "16.jpg"]);
+  // The one that arrived, the next one to upload, and a moment later the next one to prepare.
+  await expect.poll(() => page.evaluate(() => [...(window as unknown as { changed: Set<string> }).changed])).toEqual(["1.jpg", "4.jpg", "16.jpg"]);
 });
 
 test("the number of uploads rises to five, and even then passing hundreds of photos quickly holds up nothing", async ({ page }) => {

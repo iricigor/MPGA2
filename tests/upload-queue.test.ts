@@ -380,6 +380,7 @@ test("a HEIC that will be tried again still counts as the one that uploads", asy
   const sent: string[] = [];
   let busy = true;
   const queue = createUploadQueue({
+    digest: (file) => file.text(),
     find: async () => [],
     upload: async ({ name }) => {
       sent.push(name);
