@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeMetadata } from "../src/photo-properties.ts";
+import { describeMetadata, formatBytes, formatBytesOf } from "../src/photo-properties.ts";
 
 const tags = (exif: Record<string, string>, gps = {}) =>
   ({
@@ -65,4 +65,11 @@ test("keeps coordinates and altitude of zero", () => {
       ["Altitude", "0 m"],
     ],
   );
+});
+
+test("shows sizes in a unit that fits, and a part in the unit of its total", () => {
+  assert.deepEqual([0, 1023, 1024, 1536 * 1024, 999.9 * 1024 ** 2, 1000 * 1024 ** 2].map(formatBytes),
+    ["0 B", "1023 B", "1 KB", "1.5 MB", "999.9 MB", "1.0 GB"]);
+  assert.equal(formatBytesOf(4.2 * 1024 ** 3, 10 * 1024 ** 3), "4.2 of 10.0 GB");
+  assert.equal(formatBytesOf(300 * 1024, 2 * 1024 ** 2), "0.3 of 2.0 MB");
 });

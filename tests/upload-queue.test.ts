@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { KnownPhoto } from "../src/store.ts";
-import { createUploadQueue, isActive, type UploadSelection } from "../src/upload-queue.ts";
+import { countActive, createUploadQueue, noFiles, type UploadSelection } from "../src/upload-queue.ts";
 
 /** Files with the same content are copies of each other, whatever they are called. */
 const photo = (name: string, content = name) => new File([content], name);
@@ -30,9 +30,10 @@ function gallery(stored: readonly KnownPhoto[] = []) {
         if (state.checksFail) throw new TypeError("Failed to fetch");
         return digests.flatMap((digest) => photos.get(albumId)!.find((item) => item.digest === digest) ?? []);
       },
-      upload: async ({ albumId, position: { batch, index } }, file) => {
+      upload: async ({ albumId, position: { batch, index } }, file, _onNote, onSent) => {
         state.sent.push(file.name);
         const digest = await file.text();
+        onSent(file.size);
         await turn();
         const problem = state.problems.get(file.name);
         if (problem === "refused") throw new Error("This photo is damaged.");
@@ -45,7 +46,12 @@ function gallery(stored: readonly KnownPhoto[] = []) {
       onSettled: (selection) => { state.settled.push(selection); },
     }),
     async finish(...selections: UploadSelection[]) {
-      while (selections.some(({ items }) => items.some(({ stage }) => isActive(stage)))) await turn();
+      while (selections.some(({ counts }) => countActive(counts))) await turn();
+      for (const selection of selections) {
+        const counts = { ...noFiles };
+        for (const stage of stages(selection)) counts[stage]++;
+        assert.deepEqual(selection.counts, counts);
+      }
     },
     count: (name: string) => state.photos.filter((item) => item.digest === name).length,
   };
@@ -187,6 +193,48 @@ test("reviewed duplicates are skipped, or uploaded in their own place", async ()
   assert.deepEqual(photos.slice(-2).map(({ id }) => id.slice(12)),
     [a, aToo].map(({ position: { batch, index } }) => `00000000${index}-${batch}`));
   assert.equal(settled.length, 3);
+});
+
+test("a photo tells how much of it was sent, and each attempt starts from zero", async () => {
+  const uploads: { note: (text: string) => void; send: (bytes: number) => void; finish: (problem?: Error) => void }[] = [];
+  const changes: string[] = [];
+  const queue = createUploadQueue({
+    digest: (file) => file.text(),
+    find: async () => [],
+    upload: (_item, _file, note, send) => new Promise<void>((resolve, reject) => {
+      uploads.push({ note, send, finish: (problem) => problem ? reject(problem) : resolve() });
+    }),
+    onChange({ name, stage, sent, note }, previous) {
+      if (name === "A.jpg") changes.push(`${previous} > ${stage} ${sent}${note && ` ${note}`}`);
+    },
+    onSettled() {},
+  });
+  const [first, copy] = queue.add("album", [photo("A.jpg", "1234"), photo("A copy.jpg", "1234")]).items;
+  while (copy.stage !== "waiting") await turn();
+  assert.deepEqual([first.size, first.sent, first.stage], [4, 0, "uploading"]);
+
+  changes.length = 0;
+  const [upload] = uploads;
+  upload.send(3);
+  upload.note("Retrying (1/2)");
+  upload.send(1);
+  upload.send(4);
+  await turn();
+  assert.deepEqual([copy.stage, uploads.length], ["waiting", 1], "its copy waits until the server has stored it");
+  upload.finish(new Error("Full"));
+  while (uploads.length < 2) await turn();
+  upload.send(2);
+  assert.deepEqual(changes, [
+    "uploading > uploading 3", "uploading > uploading 0 Retrying (1/2)", "uploading > uploading 1 Retrying (1/2)",
+    "uploading > processing 4", "processing > failed 0 Full",
+  ]);
+
+  uploads[1].send(3);
+  queue.drop(() => true);
+  uploads[1].send(4);
+  uploads[1].finish();
+  await turn();
+  assert.deepEqual([copy.stage, copy.sent], ["uploading", 3], "nothing is told about a photo whose album is gone");
 });
 
 test("a failed duplicate check does not stop uploads", async () => {

@@ -168,8 +168,9 @@ test("a photo keeps its place in the upload across retries, and only temporary f
   t.mock.method(globalThis, "setTimeout", (next: () => void) => queueMicrotask(next));
   const calls: string[] = [];
   let answers: number[] = [];
-  const store = createApiStore(currentUser, async () => "token", async (url, options) => {
+  const store = createApiStore(currentUser, async () => "token", async (url, options, onSent) => {
     calls.push(String(url));
+    onSent!(calls.length);
     assert.equal(options?.method, "POST");
     const headers = new Headers(options?.headers);
     assert.equal(headers.get("Authorization"), "Bearer token");
@@ -183,8 +184,10 @@ test("a photo keeps its place in the upload across retries, and only temporary f
     answers = statuses;
     calls.length = 0;
     const notes: string[] = [];
-    const result = await store.uploadPhoto!("one", file, { batch: "batch", index: 7 }, (note) => notes.push(note))
+    const sent: number[] = [];
+    const result = await store.uploadPhoto!("one", file, { batch: "batch", index: 7 }, (note) => notes.push(note), (bytes) => sent.push(bytes))
       .then(() => "stored", (error: Error) => error.message);
+    assert.deepEqual(sent, calls.map((_, attempt) => attempt + 1), "every attempt tells how much it sent");
     assert.equal(new Set(calls).size, 1, "every attempt names the same place, so the photo is never added twice");
     return [result, calls.length, notes];
   };
