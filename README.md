@@ -301,10 +301,13 @@ not edit your account or change any role.
   **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
   includes its bin.
 - **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
-  click the empty area of an album without photos. Folders cannot be dropped. A progress bar
-  shows how many photos are done and how many failed.
-- **Duplicates:** files that are exact copies of a photo in the album, or of another
-  chosen file, are pointed out before they are uploaded. You can skip them, upload them
+  click the empty area of an album without photos. Folders cannot be dropped. Uploading starts
+  right away, also with many photos. A progress bar shows how many photos are done and how
+  many failed.
+- **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
+  another chosen file, are not just added. The website sets them aside, uploads the others,
+  and asks about all of them at the end; if you cancel, they are left out and the uploaded
+  photos stay. The Android app asks before it uploads. You can skip them, upload them
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
@@ -572,9 +575,12 @@ LGPL notices when updating or distributing the decoder; open-source licensing
 does not establish HEVC patent clearance.
 
 A bar above the page shows the progress of the current upload; photos added meanwhile
-count towards it. It disappears after a success and stays after a failure until it is
-dismissed. Upload results appear in a collapsed footer below the gallery, with live totals
-such as `1 failed · 4 succeeded`. Expand it for each file's album, status, error
+count towards it, and duplicates do not. It disappears after a success and stays after a
+failure until it is dismissed. When an upload is over, its album asks about the duplicates
+that were set aside, separately for each selection of files. Anywhere else the bar stays
+and offers **Review duplicates**, so nothing interrupts what you are doing.
+Upload results appear in a collapsed footer below the gallery, with live totals
+such as `1 failed · 4 succeeded · 2 duplicates`. Expand it for each file's album, status, error
 and Retry button. Each selected file counts once, however often it is retried.
 Totals cover all albums in the current tab and are never saved: reloading,
 signing out, switching accounts or losing access clears them.
@@ -840,8 +846,13 @@ The standalone API exposes:
 
 POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
-own date as an ISO timestamp; an unusable or future one is ignored. The browser queues selections, with
-three files in flight and two automatic retries for transient failures. Manual
+own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
+selections in one queue (`src/upload-queue.ts`), with three files in flight and two automatic
+retries for transient failures. It reads one file at a time for its digest, at most 12 ahead of
+the uploads, so the first photo uploads while most of a large selection is still unread.
+Files over the limit are refused unread. A copy of a file that is still uploading waits for
+it: the copy is a duplicate if that upload succeeds, and is uploaded instead if it fails.
+If `/duplicates` cannot be reached, uploads go on without it. Manual
 retries keep the same batch and position. `b!{albumId}!{uuid}` binds the batch to
 its uploader and a server-assigned sequence. A ready replay checks filename
 and content digest and returns the existing `{id}`. Positions sort by batch
@@ -967,7 +978,10 @@ as permanent.
 Photos return `digest`, the SHA-256 of the original, which clients use to group
 identical photos. POST `/duplicates` takes 1 to 200 digests and returns
 `{items:[{digest,id,name,inBin}]}` for that album only. A photo in the bin is reported
-only to people who may restore it. Digests that match nothing are not stored.
+only to people who may restore it. Digests that match nothing are not stored. An upload
+asks about a few photos at a time, so the API keeps the digests of up to 10 albums in
+memory for 10 minutes, and meanwhile reads only the photos that changed
+(`api/duplicates.js`).
 
 POST `/move` takes 1 to 20 different `photoIds`; albums announce that number as
 `movePhotos`, and clients hide the action without it. The API checks both albums on every

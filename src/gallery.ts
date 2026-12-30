@@ -24,7 +24,8 @@ import { createDemoStore } from "./demo-store";
 import { el } from "./dom";
 import type { Child } from "./dom";
 import { createDropUpload } from "./drop-upload";
-import { duplicateFilesDialog, duplicatesView, fileDigest, matchFiles } from "./duplicates";
+import { duplicateFilesDialog, duplicatesView } from "./duplicates";
+import type { DuplicateChoice } from "./duplicates";
 import { createEditDialogs } from "./edit-dialogs";
 import { createEmptyAlbumCover } from "./empty-album-cover";
 import { createFeaturedAlbum } from "./featured-album";
@@ -68,6 +69,7 @@ import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
 import type { LoadThumbnail } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
+import type { UploadItem, UploadSelection } from "./upload-queue";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
 import { parseSearch, searchAddress, searchPath, searchQuery } from "./search";
@@ -190,7 +192,22 @@ export function startGallery(
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
-  const uploads = createUploadHistory(store.persistent ? "Uploading" : "Adding");
+  const uploads = createUploadHistory({
+    verb: store.persistent ? "Uploading" : "Adding",
+    listed: store.persistent === true,
+    // The server refuses larger photos.
+    sizeLimit: store.persistent ? 25_000_000 : undefined,
+    simultaneous: store.persistent ? 3 : 1,
+    find: (albumId, digests) => store.findPhotos(albumId, digests),
+    upload: (item, file, onNote) => store.uploadPhoto?.(item.albumId, file, item.position, onNote) ?? addToDemo(item, file),
+    onSettled: (chosen) => { void finishUploads(chosen); },
+    onReview: () => {
+      const [next] = uploads.reviews();
+      if (next) reviewDuplicates(next);
+    },
+  });
+  /** What the demo did since it last told about it. */
+  let additions: { accepted: number; rejected: string[] } = { accepted: 0, rejected: [] };
   const acceptedPhotos = store.persistent ? "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" : "image/*";
   /** The album on screen that takes dropped and pasted photos. */
   let dropAlbumId = "";
@@ -1404,7 +1421,7 @@ export function startGallery(
       onchange: () => {
         const files = [...(picker.files ?? [])];
         picker.value = "";
-        void addPhotos(album.id, files);
+        addPhotos(album.id, files);
       },
     });
     const open = (photoId: string, slideshow = false) => navigateAfterViewerClose(() => {
@@ -2148,7 +2165,7 @@ export function startGallery(
     try {
       await store.loadAlbum?.(id);
       if (!active || navigation !== current) return;
-      const hadFocus = document.activeElement?.classList.contains("drop-area");
+      const hadFocus = document.activeElement?.matches(".drop-area, .gallery-content .button.primary");
       render();
       if (hadFocus) content.querySelector<HTMLElement>(".drop-area, .button.primary")?.focus();
     } catch (error) {
@@ -2163,99 +2180,102 @@ export function startGallery(
     }
   }
 
-  /** Checks the chosen files, and asks what to do about those the album already has. */
-  async function addPhotos(albumId: string, files: File[]): Promise<void> {
-    const title = store.album(albumId)?.title;
-    if (!files.length || title === undefined) return;
+  function addPhotos(albumId: string, files: readonly File[]): void {
+    const album = store.album(albumId);
+    if (!files.length || !album) return;
     announce("");
-    const prepared = uploads.prepare(files.length);
-    const digests: string[] = [];
-    let known: Awaited<ReturnType<typeof store.findPhotos>> = [];
-    try {
-      // One at a time, because each file is held in memory. A file that is too large is refused anyway.
-      for (const file of files) digests.push(store.persistent && file.size > 25 * 1024 * 1024 ? "" : await fileDigest(file));
-      // Without an answer, files that were chosen twice are still pointed out.
-      known = await Promise.resolve(store.findPhotos(albumId, digests.filter(Boolean))).catch(() => []);
-    } finally {
-      prepared();
-    }
+    uploads.add(album, files);
+  }
+
+  /** Shows what was added, and then asks about the duplicates. */
+  async function finishUploads({ albumId, items }: UploadSelection): Promise<void> {
     if (!active) return;
-    const matches = matchFiles(files.map(({ name }, index) => ({ name, digest: digests[index] })), known);
-    if (!matches.some(Boolean)) return uploadPhotos(albumId, files, digests);
+    if (!store.uploadPhoto) showAdditions();
+    else if (items.some(({ attempted }) => attempted)) await refreshUploads(albumId);
+    offerReview();
+  }
+
+  /** Asks on the page of the album, unless that would interrupt something. The upload panel offers it on every page. */
+  function offerReview(): void {
+    if (!active || openAlbumTitle() === undefined || selection.active || document.activeElement?.matches("input[type='search']")) return;
+    const next = uploads.reviews().find(({ albumId }) => albumId === dropAlbumId);
+    if (next) reviewDuplicates(next);
+  }
+
+  function reviewDuplicates({ albumId, items }: UploadSelection): void {
+    const duplicates = items.filter(({ stage }) => stage === "duplicate");
     openDialog(duplicateFilesDialog({
-      albumTitle: title, files, matches,
-      onChoice: async (choice) => {
-        if (choice === "upload") return uploadPhotos(albumId, files, digests);
-        const wanted = files.flatMap((file, index) => matches[index] ? [] : [{ file, digest: digests[index] }]);
-        const binned = choice === "restore"
-          ? new Map(matches.flatMap((match) => match && "photo" in match && match.photo.inBin ? [[match.photo.id, match.photo.name]] : []))
-          : new Map<string, string>();
-        const messages: string[] = [];
-        let failed = false;
-        for (const [id, name] of binned) {
-          try {
-            await store.restorePhoto(albumId, id);
-            messages.push(`"${name}" restored from the recycle bin.`);
-          } catch (reason) {
-            failed = true;
-            messages.push(`"${name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`);
-          }
-        }
-        const skipped = matches.filter((match) => match && !("photo" in match && binned.has(match.photo.id))).length;
-        if (skipped) messages.push(`${count(skipped, "duplicate")} skipped.`);
-        if (!active) return;
-        announce(messages.join(" "), failed);
-        if (wanted.length) await uploadPhotos(albumId, wanted.map(({ file }) => file), wanted.map(({ digest }) => digest), messages, failed);
-        else if (binned.size) await refreshUploads(albumId);
-      },
+      albumTitle: store.album(albumId)?.title ?? "",
+      total: items.length,
+      duplicates: duplicates.flatMap(({ name, match }) => match ? [{ name, match }] : []),
+      onChoice: (choice) => { void settleDuplicates(albumId, duplicates, choice); },
     }));
   }
 
-  async function uploadPhotos(
-    albumId: string, files: File[], digests: readonly string[], messages: string[] = [], failed = false,
-  ): Promise<void> {
-    if (store.uploadPhotos) {
-      const album = store.album(albumId);
-      if (!album) return;
-      const refresh = () => refreshUploads(albumId);
-      await store.uploadPhotos(albumId, files, uploads.add(album, files, refresh));
-      await refresh();
+  async function settleDuplicates(albumId: string, duplicates: readonly UploadItem[], choice: DuplicateChoice): Promise<void> {
+    if (choice === "upload") {
+      uploads.uploadAnyway(duplicates);
+      offerReview();
       return;
     }
-    const progress = uploads.track(files.length);
-    const accepted: Omit<Photo, "id">[] = [];
-    const rejected: string[] = [];
-    for (const [index, file] of files.entries()) {
-      const url = URL.createObjectURL(file);
-      photoUrls.add(url);
-      const usable = file.type.startsWith("image/") && (await canDisplay(url));
-      if (!active) {
-        URL.revokeObjectURL(url);
-        progress.done();
-        return;
-      }
-      if (usable) {
-        const metadata = await readMetadata(file).catch(() => []);
-        accepted.push({
-          name: file.name, url, file, digest: digests[index],
-          captured: metadata.find(([label]) => label === "Date taken")?.[1],
-          camera: metadata.find(([label]) => label === "Camera")?.[1],
-          location: coordinatesFrom(metadata.find(([label]) => label === "Location")?.[1]),
-          fileDate: new Date(file.lastModified).toISOString(),
-          uploadedAt: new Date().toISOString(),
-        });
-      } else {
-        URL.revokeObjectURL(url);
-        photoUrls.delete(url);
-        rejected.push(file.name);
-      }
-      progress.finished(index);
+    // This is decided, even if a photo then cannot be restored.
+    uploads.skip(duplicates);
+    /** By photo, because several of the files can be identical to the same one. */
+    const binned = new Map<string, { name: string; copies: UploadItem[] }>();
+    for (const item of choice === "restore" ? duplicates : []) {
+      if (!item.match || !("photo" in item.match) || !item.match.photo.inBin) continue;
+      const { id, name } = item.match.photo;
+      const known = binned.get(id);
+      if (known) known.copies.push(item);
+      else binned.set(id, { name, copies: [item] });
     }
-    progress.done();
-
-    if (!store.addPhotos) throw new Error("Missing demo photo store.");
-    store.addPhotos(albumId, accepted);
+    const messages: string[] = [];
+    let failed = false;
+    let skipped = duplicates.length;
+    for (const [id, { name, copies }] of binned) {
+      skipped -= copies.length;
+      try {
+        await store.restorePhoto(albumId, id);
+        uploads.skip(copies, "Restored from the recycle bin");
+        messages.push(`"${name}" restored from the recycle bin.`);
+      } catch (reason) {
+        failed = true;
+        messages.push(`"${name}" was not restored. ${reason instanceof Error ? reason.message : "Please retry."}`);
+      }
+    }
+    if (skipped) messages.push(`${count(skipped, "duplicate")} skipped.`);
     if (!active) return;
+    announce(messages.join(" "), failed);
+    if (binned.size) await refreshUploads(albumId);
+    offerReview();
+  }
+
+  /** The demo keeps photos in the browser, so it takes only what the browser can show. */
+  async function addToDemo({ albumId, position, digest }: UploadItem, file: File): Promise<void> {
+    const url = URL.createObjectURL(file);
+    photoUrls.add(url);
+    if (!file.type.startsWith("image/") || !await canDisplay(url)) {
+      URL.revokeObjectURL(url);
+      photoUrls.delete(url);
+      additions.rejected.push(file.name);
+      throw new Error("This browser cannot show it as an image.");
+    }
+    const metadata = await readMetadata(file).catch(() => []);
+    store.addPhotos!(albumId, [{
+      name: file.name, url, file, digest,
+      captured: metadata.find(([label]) => label === "Date taken")?.[1],
+      camera: metadata.find(([label]) => label === "Camera")?.[1],
+      location: coordinatesFrom(metadata.find(([label]) => label === "Location")?.[1]),
+      fileDate: new Date(file.lastModified).toISOString(),
+      uploadedAt: new Date().toISOString(),
+    }], position.batch);
+    additions.accepted++;
+  }
+
+  function showAdditions(): void {
+    const { accepted, rejected } = additions;
+    if (!accepted && !rejected.length) return;
+    additions = { accepted: 0, rejected: [] };
     // Leave the people page alone: re-rendering would discard a half-filled form.
     if (view.name !== "users") {
       const focusedAction = content.contains(document.activeElement);
@@ -2264,16 +2284,10 @@ export function startGallery(
         content.querySelector<HTMLElement>(".button.primary")?.focus();
       }
     }
-
-    if (accepted.length > 0) {
-      messages.push(`${count(accepted.length, "photo")} added.`);
-    }
-    if (rejected.length > 0) {
-      messages.push(
-        `Not added because this browser cannot show them as images: ${rejected.join(", ")}.`,
-      );
-    }
-    announce(messages.join(" "), failed || rejected.length > 0);
+    announce([
+      ...(accepted ? [`${count(accepted, "photo")} added.`] : []),
+      ...(rejected.length ? [`Not added because this browser cannot show them as images: ${rejected.join(", ")}.`] : []),
+    ].join(" "), rejected.length > 0);
   }
 
   function roleSelect(selected: Role): HTMLSelectElement {
@@ -2516,7 +2530,7 @@ export function startGallery(
     target: main,
     albumTitle: openAlbumTitle,
     onDrop: (files, hasFolder) => {
-      void addPhotos(dropAlbumId, files);
+      addPhotos(dropAlbumId, files);
       if (hasFolder) announce("Folders cannot be added. Drop the photos inside them instead.", true);
     },
   });
@@ -2524,7 +2538,7 @@ export function startGallery(
     isOpen: () => openAlbumTitle() !== undefined,
     accept: acceptedPhotos,
     onPaste: (files, hasFolder) => {
-      void addPhotos(dropAlbumId, files);
+      addPhotos(dropAlbumId, files);
       if (hasFolder) announce("Folders cannot be added. Copy the photos inside them instead.", true);
     },
     onUnsupported: () => announce("Nothing was added, because the clipboard has no photo in a supported format.", true),

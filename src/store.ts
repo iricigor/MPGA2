@@ -147,8 +147,11 @@ export interface MoveResult {
 
 /** `thumbnail` and `preview` show the edited photo, `unedited` is a preview without the edit. */
 export type MediaLink = (variant: "thumbnail" | "preview" | "unedited" | "original", refresh?: boolean) => Promise<string>;
-export type UploadState = "active" | "succeeded" | "failed";
-export type UploadProgress = (index: number, message: string, state: UploadState, retry?: () => Promise<void>) => void;
+/** Tells the server in every attempt that it is the same photo, so that it is never added twice. */
+export interface UploadPosition {
+  readonly batch: string;
+  readonly index: number;
+}
 
 export interface AlbumDetails {
   readonly title: string;
@@ -283,7 +286,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   loadUsers?(id: string): Promise<readonly User[]>;
   createAlbum(details: AlbumDetails): Album | Promise<Album>;
   updateAlbum(id: string, details: AlbumDetails): void | Promise<void>;
-  addPhotos?(id: string, photos: readonly Omit<Photo, "id">[]): void;
+  /** Photos of the same upload share one entry in the activity. */
+  addPhotos?(id: string, photos: readonly Omit<Photo, "id">[], upload?: string): void;
   setCover(albumId: string, photoId: string): void | Promise<void>;
   loadCoverFraming?(albumId: string): Promise<CoverAdjustment>;
   saveCoverFraming?(albumId: string, basedOn: CoverAdjustment, focus: CoverFocus | null): Promise<void>;
@@ -312,7 +316,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   hasFeatured?(): boolean;
   /** Reads the dates of the cover photos of these albums, which place undated albums in time. */
   loadCoverDates?(ids: readonly string[]): Promise<void>;
-  uploadPhotos?(id: string, files: File[], progress: UploadProgress): Promise<void>;
+  /** Adds one photo, and tells when it tries again. Safe to repeat with the same position. */
+  uploadPhoto?(id: string, file: File, position: UploadPosition, onNote: (note: string) => void): Promise<void>;
   /** Moves the photo to the recycle bin of its album. */
   deletePhoto(albumId: string, photoId: string): Deletion | Promise<Deletion>;
   /** The deleted photos this person may restore, as last loaded, latest first. */
@@ -513,7 +518,7 @@ export function createStore(
       if (next.date !== previous.date) log.add(albumId, { type: "album-date", date: next.date });
     },
 
-    addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[]): void {
+    addPhotos(albumId: string, photos: readonly Omit<Photo, "id">[], upload?: string): void {
       const added = photos.map((photo) => ({
         id: createDemoId(), canDelete: true, canDescribe: true, uploader,
         caption: "", tags: [], descriptionVersion: 0, edit: null, editVersion: 0, favorite: false, ...photo,
@@ -522,7 +527,7 @@ export function createStore(
       changeAlbum(albumId, {
         photos: [...requireAlbum(albumId).photos, ...added],
       });
-      if (added.length) log.add(albumId, { type: "photos-added", photoIds: added.map(({ id }) => id) });
+      if (added.length) log.add(albumId, { type: "photos-added", upload, photoIds: added.map(({ id }) => id) });
     },
 
     deletePhoto(albumId: string, photoId: string): Deletion {

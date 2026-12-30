@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
@@ -31,11 +32,16 @@ const signedIn = `<!DOCTYPE html><html lang="en"><head>
     startGallery(document.querySelector("#gallery"), user, () => {}, createApiStore(user, async () => "token"));
   </script></body></html>`;
 
+const digestOf = (content: string) => createHash("sha256").update(content).digest("hex");
+
 /** Bob contributes to the empty album "Trip" and reads the empty album "Garden". */
 async function signIn(page: Page) {
   const service = {
     names: [] as string[],
     photos: [] as { id: string; name: string }[],
+    /** What the check for duplicates finds in "Trip" and its recycle bin. */
+    known: [] as { digest: string; id: string; name: string; inBin: boolean }[],
+    restored: [] as string[],
     /** Uploads wait here until they are released. */
     waiting: [] as (() => void)[],
     holdUploads: false,
@@ -54,7 +60,14 @@ async function signIn(page: Page) {
     if (!resource) return route.fulfill({ json: album(id) });
     if (resource === "duplicates") {
       if (service.holdCheck) await new Promise<void>((resolve) => { service.check = resolve; });
-      return route.fulfill({ status: 201, json: { items: [] } });
+      const { digests } = request.postDataJSON() as { digests: string[] };
+      return route.fulfill({ status: 201, json: { items: service.known.filter(({ digest }) => digests.includes(digest)) } });
+    }
+    if (resource === "bin" && request.method() === "POST") {
+      const photo = service.known.find((known) => known.id === photoId)!;
+      service.restored.push(photo.name);
+      service.photos.push({ id: photo.id, name: photo.name });
+      return route.fulfill({ json: { album: album(id) } });
     }
     if (resource === "photos" && request.method() === "POST") {
       const name = decodeURIComponent(request.headers()["x-photo-name"]);
@@ -96,6 +109,7 @@ const paste = (page: Page, selector: string, pasted: [name: string, type: string
   }, { pasted, text });
 
 const files = (...names: string[]) => names.map((name) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from(name) }));
+const copyOf = (original: string, name: string) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from(original) });
 const area = (page: Page) => page.locator("button.drop-area");
 const panel = (page: Page) => page.getByRole("region", { name: "Upload progress" });
 const bar = (page: Page) => page.getByRole("progressbar", { name: "Photo upload progress" });
@@ -244,6 +258,7 @@ test("the progress shows preparing, uploading, failures and success, and counts 
   await expect(panel(page)).toContainText("Preparing 4 photos…");
   await expect(bar(page)).not.toHaveAttribute("aria-valuenow");
   await expect.poll(() => service.check !== undefined).toBe(true);
+  service.holdCheck = false;
   service.check!();
   await expect(panel(page)).toContainText("Uploading 0 of 4 photos");
   await expect(bar(page)).toHaveAttribute("aria-valuenow", "0");
@@ -289,6 +304,89 @@ test("the progress goes on while other pages are open, and still counts what was
   service.holdUploads = false;
   await expect.poll(() => { service.waiting.splice(0).forEach((next) => next()); return service.photos.length; }).toBe(3);
   await expect(panel(page)).toContainText("3 photos uploaded");
+});
+
+/** Chooses two new photos and three duplicates: of a photo in the album, of one in its bin, and of a new one. */
+async function importWithDuplicates(page: Page, holdUploads = false) {
+  const service = await signIn(page);
+  service.holdUploads = holdUploads;
+  service.photos.push({ id: "lake", name: "Lake.jpg" });
+  service.known.push({ digest: digestOf("Lake.jpg"), id: "lake", name: "Lake.jpg", inBin: false },
+    { digest: digestOf("Old.jpg"), id: "old", name: "Old.jpg", inBin: true });
+  await page.goto(`${origin}/albums/one`);
+  await page.locator('input[type="file"]').setInputFiles([
+    copyOf("Lake.jpg", "Lake again.jpg"), ...files("New.jpg"), copyOf("New.jpg", "New too.jpg"), ...files("Old.jpg", "Hill.jpg")]);
+  return service;
+}
+const review = (page: Page) => page.getByRole("dialog", { name: "Skip the duplicates?" });
+const history = (page: Page) => page.locator(".upload-history");
+
+test("duplicates are set aside during the uploads, and reviewed together at the end", async ({ page }) => {
+  const service = await importWithDuplicates(page, true);
+  // One more file is held back, because it is a duplicate only once its original is uploaded.
+  await expect(panel(page)).toContainText("Uploading 0 of 3 photos2 duplicates");
+  await expect.poll(() => service.waiting.length).toBe(2);
+  service.waiting.shift()!();
+  await expect(panel(page)).toContainText("Uploading 1 of 2 photos3 duplicates");
+  await expect(review(page)).toHaveCount(0);
+  service.waiting.shift()!();
+
+  await expect(review(page)).toContainText('3 of 5 files for "Trip" are exact copies, so they were set aside.');
+  await expect(review(page).getByRole("listitem")).toHaveText(['Lake again.jpgAlready in the album as "Lake.jpg"',
+    'New too.jpgSame as "New.jpg", which you also chose', "Old.jpgIn the recycle bin"]);
+  await expect(page.getByAltText("Hill.jpg")).toBeVisible();
+  await expect(review(page).getByRole("button", { name: "Skip duplicates" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".gallery-status")).toHaveText('"Old.jpg" restored from the recycle bin. 2 duplicates skipped.');
+  await expect(page.getByAltText("Old.jpg")).toBeVisible();
+  await expect(history(page).locator("summary")).toHaveText("2 succeeded · 3 duplicates");
+  expect([service.names, service.restored]).toEqual([["New.jpg", "Hill.jpg"], ["Old.jpg"]]);
+});
+
+test("cancelling the review uploads and restores nothing, and keeps what was uploaded", async ({ page }) => {
+  const service = await importWithDuplicates(page);
+  await expect(review(page).getByRole("checkbox", { name: "Restore the photo from the recycle bin" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".gallery-status")).toHaveText("3 duplicates skipped.");
+  await expect(panel(page)).toContainText("2 photos uploaded");
+  await expect(panel(page).getByRole("button", { name: "Review duplicates" })).toBeHidden();
+  await expect(history(page).locator("summary")).toHaveText("2 succeeded · 3 duplicates");
+  await expect(page.locator("[data-photo-id]")).toHaveCount(3);
+  expect([service.names, service.restored]).toEqual([["New.jpg", "Hill.jpg"], []]);
+});
+
+test("reviewed duplicates can be uploaded anyway, and each selection has its own review", async ({ page }) => {
+  const service = await importWithDuplicates(page, true);
+  await expect(panel(page)).toContainText("Uploading 0 of 3 photos");
+  await drag(page, ".gallery-content h1", "drop", ["Lake.jpg", "Sea.jpg"]);
+  await expect(panel(page)).toContainText("Uploading 0 of 4 photos3 duplicates");
+  service.holdUploads = false;
+  service.waiting.splice(0).forEach((next) => next());
+  await expect(review(page)).toContainText("3 of 5 files");
+  await review(page).getByRole("button", { name: "Upload anyway" }).click();
+  const second = page.getByRole("dialog", { name: "Skip the duplicate?" });
+  await expect(second).toContainText("1 of 2 files");
+  await second.getByRole("button", { name: "Skip duplicate" }).click();
+  await expect(history(page).locator("summary")).toHaveText("6 succeeded · 1 duplicate");
+  expect(service.names).toEqual(["New.jpg", "Hill.jpg", "Sea.jpg", "Lake again.jpg", "New too.jpg", "Old.jpg"]);
+  expect(service.restored).toEqual([]);
+});
+
+test("away from the album nothing interrupts, and the progress offers the review", async ({ page }) => {
+  const service = await importWithDuplicates(page, true);
+  await expect.poll(() => service.waiting.length).toBe(2);
+  await page.getByRole("button", { name: "← All albums" }).click();
+  service.waiting.splice(0).forEach((next) => next());
+  await expect(panel(page)).toContainText("2 photos uploaded3 duplicates");
+  await expect(panel(page).getByRole("button", { name: "Dismiss" })).toBeHidden();
+  await expect(review(page)).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Review duplicates" }).click();
+  await review(page).getByRole("checkbox").uncheck();
+  await review(page).getByRole("button", { name: "Skip duplicates" }).click();
+  // The button that opened the review is gone, but the keyboard goes on from the next one.
+  await expect(panel(page).getByRole("button", { name: "Show files" })).toBeFocused();
+  await expect(panel(page).getByRole("button", { name: "Dismiss" })).toBeVisible();
+  expect([service.names, service.restored]).toEqual([["New.jpg", "Hill.jpg"], []]);
 });
 
 test("on a phone with reduced motion the area says to tap, nothing moves and nothing overflows", async ({ browser }) => {
