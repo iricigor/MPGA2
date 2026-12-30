@@ -268,10 +268,13 @@ for (const width of [360, 1280]) {
     await demo(page);
     await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
     await page.getByRole("radio", { name: "Grid", exact: true }).check();
-    const shadows = () => page.locator(".featured-album, .album-tile").evaluateAll((elements) =>
-      elements.map((element) => getComputedStyle(element).boxShadow));
+    // The featured album and the demo's four albums. The browser draws them a moment after the click that shows them.
+    const surfaces = page.locator(".featured-album, .album-tile");
+    const shadows = async () => {
+      await expect(surfaces).toHaveCount(5);
+      return surfaces.evaluateAll((elements) => elements.map((element) => getComputedStyle(element).boxShadow));
+    };
     const standard = await shadows();
-    expect(standard.length).toBeGreaterThan(1);
     for (const shadow of standard) expect(shadow).not.toBe("none");
     const openSettings = async () => {
       if (width === 360) await page.getByRole("button", { name: "Menu", exact: true }).click();
@@ -292,7 +295,6 @@ for (const width of [360, 1280]) {
     await page.screenshot({ path: testInfo.outputPath("stronger-shadow-setting.png"), fullPage: true });
     await back();
     const strong = await shadows();
-    expect(strong).toHaveLength(standard.length);
     for (const [index, shadow] of strong.entries()) expect(shadow).not.toBe(standard[index]);
 
     await openSettings();
@@ -308,7 +310,7 @@ for (const width of [360, 1280]) {
     await page.locator("#demo-login").click();
     // The demo's albums reset on reload; browser Appearance preferences do not.
     await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
-    await expect.poll(shadows).toEqual(darkStrong);
+    expect(await shadows()).toEqual(darkStrong);
 
     await openSettings();
     await expect(stronger).toBeChecked();
@@ -325,7 +327,7 @@ for (const width of [360, 1280]) {
     await page.reload();
     await page.locator("#demo-login").click();
     await page.getByRole("button", { name: "Feature album", exact: true }).first().click();
-    await expect.poll(shadows).toEqual(standard);
+    expect(await shadows()).toEqual(standard);
     await openSettings();
     await expect(stronger).not.toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
