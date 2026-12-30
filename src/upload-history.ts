@@ -2,8 +2,8 @@ import { el } from "./dom";
 import { matchText } from "./duplicates";
 import type { Album } from "./store";
 import { createUploadPanel } from "./upload-panel";
-import { createUploadQueue, isActive } from "./upload-queue";
-import type { UploadItem, UploadQueueOptions, UploadSelection, UploadStage } from "./upload-queue";
+import { countActive, createUploadQueue } from "./upload-queue";
+import type { UploadCounts, UploadItem, UploadQueueOptions, UploadSelection, UploadStage } from "./upload-queue";
 
 interface HistoryOptions extends Omit<UploadQueueOptions, "onChange"> {
   verb: "Uploading" | "Adding";
@@ -18,6 +18,9 @@ interface Row {
   readonly message: HTMLElement;
 }
 
+/** How often the files that are being sent show how far they are, in milliseconds. */
+const refreshDelay = 500;
+
 const stageTexts: Readonly<Record<UploadStage, string>> = {
   queued: "Queued",
   preparing: "Preparing…",
@@ -25,26 +28,28 @@ const stageTexts: Readonly<Record<UploadStage, string>> = {
   waiting: "Waiting for an identical photo to be uploaded",
   ready: "Ready to upload",
   uploading: "Uploading…",
+  processing: "Processing…",
   uploaded: "Uploaded",
   duplicate: "Duplicate",
   skipped: "Skipped",
   failed: "Upload failed.",
 };
 
-function describe({ name, stage, match, note }: UploadItem): string {
+function describe({ name, stage, match, note, size, sent }: UploadItem): string {
+  if (stage === "uploading" && sent) return `${note ? `${note} ·` : stageTexts.uploading} ${Math.floor(100 * sent / size)}%`;
   if (note) return note;
   return match && (stage === "duplicate" || stage === "skipped") ? `${stageTexts[stage]} · ${matchText(name, match)}` : stageTexts[stage];
 }
 
-function summarize(items: readonly UploadItem[]): string {
-  const count = (wanted: (stage: UploadStage) => boolean) => items.filter(({ stage }) => wanted(stage)).length;
-  const duplicates = count((stage) => stage === "duplicate" || stage === "skipped");
+function summarize(selections: readonly UploadSelection[]): string {
+  const sum = (count: (counts: UploadCounts) => number) => selections.reduce((total, { counts }) => total + count(counts), 0);
+  const duplicates = sum(({ duplicate, skipped }) => duplicate + skipped);
   return ([
-    [count((stage) => stage === "failed"), "failed"],
-    [count((stage) => stage === "uploaded"), "succeeded"],
+    [sum(({ failed }) => failed), "failed"],
+    [sum(({ uploaded }) => uploaded), "succeeded"],
     [duplicates, duplicates === 1 ? "duplicate" : "duplicates"],
-    [count(isActive), "in progress"],
-  ] as const).flatMap(([total, label]) => total ? [`${total} ${label}`] : []).join(" · ");
+    [sum(countActive), "in progress"],
+  ] as const).flatMap(([total, label]) => total ? [`${total.toLocaleString()} ${label}`] : []).join(" · ");
 }
 
 /**
@@ -54,7 +59,10 @@ function summarize(items: readonly UploadItem[]): string {
 export function createUploadHistory({ verb, listed, onReview, ...options }: HistoryOptions) {
   const selections = new Set<UploadSelection>();
   const rows = new Map<UploadItem, Row>();
+  /** Files with progress that is not shown yet. */
+  const moving = new Set<UploadItem>();
   let updating = false;
+  let refreshing = 0;
 
   const summary = el("summary");
   const list = el("ul", { className: "upload-list" });
@@ -66,12 +74,18 @@ export function createUploadHistory({ verb, listed, onReview, ...options }: Hist
   announcer.setAttribute("role", "status");
 
   /** Selections that are done, except for duplicates that wait for a decision. */
-  const reviews = () => [...selections].filter(({ items }) =>
-    items.some(({ stage }) => stage === "duplicate") && !items.some(({ stage }) => isActive(stage)));
+  const reviews = () => [...selections].filter(({ counts }) => counts.duplicate && !countActive(counts));
 
   const queue = createUploadQueue({
     ...options,
     onChange(item, previous) {
+      panel.count(item);
+      if (item.stage === "uploading" && previous === "uploading") {
+        // This is too often to show each time.
+        moving.add(item);
+        return;
+      }
+      moving.delete(item);
       showRow(item);
       if (item.stage === previous || updating) return;
       // Files often change together, for instance after a duplicate check. They are counted once.
@@ -97,11 +111,24 @@ export function createUploadHistory({ verb, listed, onReview, ...options }: Hist
   });
 
   function update(): void {
-    const text = summarize([...selections].flatMap(({ items }) => items));
-    summary.textContent = text;
+    const all = [...selections];
+    const text = summarize(all);
+    if (summary.textContent !== text) summary.textContent = text;
     if (!text) announcer.textContent = "";
     footer.hidden = !listed || !text;
     if (footer.hidden) details.open = false;
+    refresh();
+    const isMoving = all.some(({ counts }) => counts.uploading || counts.processing);
+    if (isMoving && !refreshing) refreshing = window.setInterval(refresh, refreshDelay);
+    if (isMoving) return;
+    window.clearInterval(refreshing);
+    refreshing = 0;
+  }
+
+  /** Shows how far the uploads are. The other files are left alone, so this is quick with any number of them. */
+  function refresh(): void {
+    for (const item of moving) showRow(item);
+    moving.clear();
     panel.update();
   }
 
