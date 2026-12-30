@@ -792,6 +792,7 @@ export function createApiStore(
       return items;
     },
     async findPhoto(id, photoId) {
+      const isUnchanged = photoDetails.unchangedSince(id, photoId);
       let photo: Photo;
       try {
         photo = photoFrom(id, await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`));
@@ -801,8 +802,9 @@ export function createApiStore(
       const album = albums.find((candidate) => candidate.id === id);
       if (album?.role && !deletedPhotos.has(`${id}/${photoId}`)) {
         const isListed = album.photos.some((candidate) => candidate.id === photoId);
-        replace({ ...album, photos: isListed ? album.photos.map((candidate) => candidate.id === photoId ? photo : candidate)
-          : [...album.photos, photo] });
+        // The album can be faster, and then the user may already have changed the photo.
+        const next = (candidate: Photo) => candidate.id === photoId && isUnchanged() ? photo : candidate;
+        replace({ ...album, photos: isListed ? album.photos.map(next) : [...album.photos, photo] });
       }
       return { photo };
     },

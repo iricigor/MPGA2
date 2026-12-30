@@ -77,7 +77,8 @@ async function opened(t: TestContext, photos: Entry[], { photoList = 50 as numbe
   const album = () => ({ id: "one", title: "Album", description: "", location: "", date: "", role: "Admin", photoCount: photos.length,
     coverPhotoId: null, etag: "v1", photoList });
   const requests: { method: string; path: string; ids?: string[] }[] = [];
-  const state = { photos, hold: undefined as Promise<void> | undefined, failure: undefined as Response | undefined, most: 0, thumbnail: {} as object };
+  const state = { photos, hold: undefined as Promise<void> | undefined, holdPhoto: undefined as Promise<void> | undefined,
+    failure: undefined as Response | undefined, most: 0, thumbnail: {} as object };
   let running = 0;
   const brief = ({ id, date, editVersion }: Entry) => ({ id, date, editVersion });
   const respond = async (method: string, path: string, body: { photoIds?: string[]; date?: string }): Promise<Response> => {
@@ -101,7 +102,10 @@ async function opened(t: TestContext, photos: Entry[], { photoList = 50 as numbe
       return Response.json({ error: "Moved.", code: "photo_moved", movedTo: { albumId: "two", photoId: "there" } }, { status: 404 });
     }
     const single = method === "GET" && state.photos.find(({ id }) => path === `/api/albums/one/photos/${id}`);
-    if (single) return Response.json({ ...single, properties: [] });
+    if (single) {
+      await state.holdPhoto;
+      return Response.json({ ...single, properties: [] });
+    }
     if (method === "DELETE") {
       state.photos = state.photos.filter(({ id }) => !path.endsWith(`/${id}`));
       return Response.json({ cleanupPending: false, album: { ...album(), photoCount: state.photos.length } });
@@ -259,6 +263,21 @@ test("a linked photo is there before its album, and stays complete when the albu
   state.photos = before;
   await store.findPhoto("one", "p2");
   assert.deepEqual(names(photos()), ["p0 - missing", "p1 1.jpg outdated"], "a deleted photo stays away");
+});
+
+test("the answer for a linked photo does not undo what the user changed since the album arrived", async (t) => {
+  const { store, state, photos } = await opened(t, numbered(3));
+  const late = Promise.withResolvers<void>();
+  state.holdPhoto = late.promise;
+  const linked = ["p0", "p1", "p2"].map((photoId) => store.findPhoto("one", photoId));
+  await store.loadAlbum("one");
+  await store.loadPhotos("one", ["p0"]);
+  await store.setFavorite("one", "p0", true);
+  await store.setPhotoDate("one", ["p1"], "1998");
+  late.resolve();
+  await Promise.all(linked);
+  assert.deepEqual(names(photos()), ["p0 0.jpg", "p1 - missing", "p2 2.jpg"]);
+  assert.deepEqual([photos()[0].favorite, photos()[1].date], [true, "1998"]);
 });
 
 test("the address of a thumbnail comes with the details, also when they are still on their way", async (t) => {

@@ -67,6 +67,11 @@ export function createPhotoDetails({ album, replace, request }: PhotoDetailsOpti
     changed(albumId: string, photoId: string): void {
       changes.set(key(albumId, photoId), (changes.get(key(albumId, photoId)) ?? 0) + 1);
     },
+    /** The function it returns gives true until the user changes the photo. */
+    unchangedSince(albumId: string, photoId: string): () => boolean {
+      const before = changes.get(key(albumId, photoId));
+      return () => changes.get(key(albumId, photoId)) === before;
+    },
     /** Resolves when the details that are on their way arrived or failed. */
     arrival: (albumId: string, photoId: string): Promise<unknown> | undefined =>
       running.get(albumId)?.get(photoId)?.catch(() => undefined),
