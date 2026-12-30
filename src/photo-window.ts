@@ -299,9 +299,10 @@ export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize,
   }
 
   function layOut(asked?: number): void {
-    const width = root.clientWidth;
-    if (!width) return;
+    if (!root.clientWidth) return;
     const { wanted, square } = rowSize();
+    // Whole photos leave one pixel free. With it, some rows would end at another photo than they always did.
+    const width = root.clientWidth - (square ? 0 : 1);
     if (width !== laidOut.width || wanted !== laidOut.wanted || square !== laidOut.square) {
       const anchor = remembered && isInView(remembered) ? remembered : anchorFor();
       hold(anchor, () => {

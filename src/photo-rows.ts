@@ -44,6 +44,7 @@ export function photoRows(
   }
   return rows;
 }
+
 /**
  * Rows that are all full, the last one too, and together come closest to the wanted height.
  * For photos above others that must stay where they are.
