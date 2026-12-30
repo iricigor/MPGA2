@@ -30,6 +30,8 @@ interface ViewerOptions {
   collection?: string;
   dateOf: (photo: Photo) => BestDate | undefined;
   coverId: () => string | undefined;
+  /** Whether `photos` lacks some that are still loading. */
+  isPartial?: () => boolean;
   /** Omitted when the user may not change the album cover. */
   onSetCover?: (photoId: string) => Promise<void>;
   onAdjustCover?: () => void;
@@ -95,6 +97,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   /** The photo as it is shown, and the order in which it has its neighbours. */
   let shown: Photo | undefined;
   let order: readonly string[] = [];
+  let isPartial = false;
   let isFullSize = false;
   let problem = "";
   let latestRead = 0;
@@ -358,7 +361,7 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     if (!photo) return;
     // Keeps the line for a name that arrives later.
     caption.replaceChildren(el("strong", {}, photo.name || "\u00a0"),
-      el("span", {}, problem || `Photo ${index + 1} of ${photos.length} · ${options.albumTitle(photo)}`));
+      el("span", {}, problem || (options.isPartial?.() ? "" : `Photo ${index + 1} of ${photos.length} · `) + options.albumTitle(photo)));
     stageMessage.textContent = problem;
     const best = options.dateOf(photo);
     const time = best?.value.slice(11) ?? "";
@@ -442,8 +445,11 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
   function showOrder(): void {
     const photos = options.photos();
     order = photos.map(({ id }) => id);
-    previous.hidden = next.hidden = slideshowButton.hidden = photos.length < 2;
-    strip.show(photos, photoId);
+    isPartial = options.isPartial?.() ?? false;
+    previous.hidden = next.hidden = photos.length < 2;
+    slideshowButton.hidden = previous.hidden && !isPartial;
+    setDisabled(slideshowButton, previous.hidden);
+    strip.show(photos, photoId, isPartial);
   }
 
   /** Goes on with the next photo after the current one left the album. */
@@ -464,7 +470,8 @@ export function createPhotoViewer(options: ViewerOptions): PhotoViewer {
     if (!dialog.open) return;
     const photo = current();
     const photos = options.photos();
-    const isMoved = photos.length !== order.length || photos.some(({ id }, index) => id !== order[index]);
+    const isMoved = isPartial !== (options.isPartial?.() ?? false) ||
+      photos.length !== order.length || photos.some(({ id }, index) => id !== order[index]);
     if (!isMoved && photo === shown) return;
     // Whoever is writing keeps the text. Saving it tells what happened to the photo.
     const isWriting = description.editing || options.faces?.editing;

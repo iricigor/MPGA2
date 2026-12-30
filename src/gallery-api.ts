@@ -791,13 +791,20 @@ export function createApiStore(
       if (target) replace({ ...albumFrom(result.target), users: target.users, photos: target.photos });
       return items;
     },
-    async findMoved(id, photoId) {
+    async findPhoto(id, photoId) {
+      let photo: Photo;
       try {
-        await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`);
+        photo = photoFrom(id, await request(`${path(id)}/photos/${encodeURIComponent(photoId)}`));
       } catch (error) {
-        if (error instanceof GalleryApiError && error.code === "photo_moved") return { place: error.movedTo };
+        return error instanceof GalleryApiError && error.code === "photo_moved" ? { place: error.movedTo } : undefined;
       }
-      return undefined;
+      const album = albums.find((candidate) => candidate.id === id);
+      if (album?.role && !deletedPhotos.has(`${id}/${photoId}`)) {
+        const isListed = album.photos.some((candidate) => candidate.id === photoId);
+        replace({ ...album, photos: isListed ? album.photos.map((candidate) => candidate.id === photoId ? photo : candidate)
+          : [...album.photos, photo] });
+      }
+      return { photo };
     },
     async deleteAlbum(id): Promise<Deletion> {
       let result: unknown;

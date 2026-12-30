@@ -150,6 +150,9 @@ export interface MoveResult {
   readonly reason?: "forbidden" | "gone";
 }
 
+/** A photo, or the album it was moved to. The place is missing if this person may not know it. */
+export type FoundPhoto = { readonly photo: Photo; readonly place?: undefined } | { readonly photo?: undefined; readonly place?: Place };
+
 /** `thumbnail` and `preview` show the edited photo, `unedited` is a preview without the edit. */
 export type MediaLink = (variant: "thumbnail" | "preview" | "unedited" | "original", refresh?: boolean) => Promise<string>;
 /** Tells the server in every attempt that it is the same photo, so that it is never added twice. */
@@ -345,8 +348,8 @@ export interface GalleryStore extends PhotoSearch, PhotoOverview {
   findPhotos(albumId: string, digests: readonly string[]): readonly KnownPhoto[] | Promise<readonly KnownPhoto[]>;
   /** Moves at most `album.movePhotos` photos to another album. Safe to repeat when the answer was lost. */
   movePhotos(albumId: string, photoIds: readonly string[], targetAlbumId: string): readonly MoveResult[] | Promise<readonly MoveResult[]>;
-  /** Whether a missing photo was moved, and where to, if this person may know that. */
-  findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined>;
+  /** Reads one photo, which the album then has even if the others are still loading, or where it was moved to. */
+  findPhoto(albumId: string, photoId: string): Promise<FoundPhoto | undefined>;
   /** Deletes the album as last loaded, failing if it has changed since. */
   deleteAlbum(id: string): Deletion | Promise<Deletion>;
   dispose?(): void;
@@ -626,7 +629,9 @@ export function createStore(
         ? { id, status: "moved" } : { id, status: "skipped", reason: "gone" });
     },
 
-    async findMoved(albumId: string, photoId: string): Promise<{ readonly place?: Place } | undefined> {
+    async findPhoto(albumId: string, photoId: string): Promise<FoundPhoto | undefined> {
+      const photo = albums.find(({ id }) => id === albumId)?.photos.find(({ id }) => id === photoId);
+      if (photo) return { photo };
       let place: Place | undefined = { albumId, photoId };
       let last: Place | undefined;
       while (place?.photoId && (place = moved.get(place.photoId))) last = place;
