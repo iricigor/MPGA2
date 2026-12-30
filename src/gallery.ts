@@ -194,7 +194,7 @@ export function startGallery(
       // Whoever left the editor while it was saving may be in the grid already.
       const focused = document.activeElement?.closest<HTMLElement>(".gallery-content [data-photo-id]")?.dataset.photoId;
       render();
-      if (focused) content.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      if (focused) photoButton(focused)?.focus({ preventScroll: true });
     },
     onFailure: (message) => { if (active) announce(message, true); },
   });
@@ -237,7 +237,7 @@ export function startGallery(
   let searchPage: ReturnType<typeof createSearchView> | undefined;
   /** The map or the calendar. */
   let overviewPage: Omit<OverviewPage<unknown>, "change"> & { change: (view: View) => void } | undefined;
-  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false, ratios: new Map() };
+  const searchState: SearchState = { address: "", goal: 0, filtersOpen: false };
   const albumsState = { query: "" };
   const accessState: AccessViewState = { mode: "person", filter: noFilter };
   let selection: PhotoSelection & { albumId: string } = { albumId: "", active: false, ids: new Set(), promptDismissed: false };
@@ -577,6 +577,7 @@ export function startGallery(
   }
 
   function render(): void {
+    const position = window.scrollY;
     uploads.sync(store.albums());
     profileButton.hidden = false;
     storageButton.hidden = !store.canViewStorage?.();
@@ -687,7 +688,12 @@ export function startGallery(
       showPhotos(album);
     }
     updateShell();
-    photoGrid?.reportPeriod();
+    if (photoGrid) {
+      // The page was too short for its position until the photos had their places.
+      photoGrid.layOut();
+      window.scrollTo({ top: position, behavior: "instant" });
+      photoGrid.reportPeriod();
+    }
   }
 
   const roleIn = (album: Album) => album.role ?? album.users.find((user) => user.id === store.currentUser.id)?.role;
@@ -746,8 +752,12 @@ export function startGallery(
     });
   }
 
-  /** The search page can show a photo twice: among the results and among the guesses. */
+  /**
+   * Photos far from the visible area get their button only now.
+   * The search page can show a photo twice: among the results and among the guesses.
+   */
   const photoButton = (photoId: string, isGuess = view.name === "search" && view.isGuess) =>
+    (isGuess ? undefined : (photoGrid ?? searchPage ?? overviewPage)?.buttonOf(photoId)) ??
     content.querySelector<HTMLElement>(`${isGuess ? ".search-guesses " : ""}[data-photo-id="${CSS.escape(photoId)}"]`);
   const thumbnailOf = (photoId: string, isGuess?: boolean) =>
     visibleThumbnail(photoButton(photoId, isGuess)?.querySelector("img") ?? null);
@@ -1512,6 +1522,7 @@ export function startGallery(
       actions,
       selection,
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: (photoIds) => changeDates(album.id, photoIds),
       onPeriod: (key) => shell.setPeriod(key),
@@ -1560,6 +1571,7 @@ export function startGallery(
       canEdit: false,
       selection: { active: false, ids: new Set(), promptDismissed: true },
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: () => {},
       onPeriod: (key) => shell.setPeriod(key),
@@ -1621,6 +1633,7 @@ export function startGallery(
       ] : [],
       selection: personSelection,
       load: thumbnails.add,
+      prune: thumbnails.prune,
       onOpen: open,
       onChangeDate: () => {},
       onPeriod: (key) => shell.setPeriod(key),
@@ -1835,7 +1848,7 @@ export function startGallery(
     }
     if (!active || current !== navigation || container.querySelector("dialog")) return;
     render();
-    (content.querySelector<HTMLElement>(`[data-photo-id="${photoId}"]`) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    (photoButton(photoId) ?? content.querySelector<HTMLElement>("h1"))?.focus();
   }
 
   function showSearch({ query, photoId, isGuess }: Extract<View, { name: "search" }>): void {
@@ -2509,7 +2522,7 @@ export function startGallery(
     openedViewer?.beginClose();
     closeDialogs();
     // Unless a photo is no longer one of the favorites shown there.
-    if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
+    if (next.name === "favorites" && store.favorites().length !== (photoGrid?.total ?? 0)) render();
     searchPage?.refresh();
     const button = photoButton(closedPhotoId, wasGuess);
     (button ?? content.querySelector<HTMLElement>("h1"))?.focus();

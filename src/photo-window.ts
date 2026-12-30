@@ -1,0 +1,405 @@
+import { fullRows, photoRows, squareRows } from "./photo-rows";
+import type { PhotoRow } from "./photo-rows";
+
+/** Between photos next to each other, and between rows. */
+const gap = 6;
+/** Tiles that left the page are kept with their pictures, because browsers would often have to download those again. */
+const keptTiles = 300;
+/** The page has come to rest once it hasn't moved for this many milliseconds. */
+const rest = 200;
+
+/**
+ * Rows after photos turned out to have other shapes, by their first photo, the width and the wanted height.
+ * With them a page that is built again looks the same.
+ */
+const knownRows = new Map<string, { photos: number; height: number }>();
+
+export interface WindowTile {
+  readonly item: HTMLElement;
+  readonly button: HTMLButtonElement;
+  /** Whether the picture is loaded or on its way. */
+  readonly hasImage: () => boolean;
+}
+
+/** A row in its place. Photos count from the first one of their group, and pixels from the top of its list. */
+interface Row extends PhotoRow {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+interface Group {
+  readonly header: HTMLElement;
+  readonly list: HTMLElement;
+  /** Its photos among all photos, from `first` up to but not including `end`. */
+  readonly first: number;
+  readonly end: number;
+  shapes: number[];
+  rows: Row[];
+}
+
+/** What keeps its place while others move: the row of a photo, or else the heading of a group. */
+interface Anchor {
+  readonly group: Group;
+  readonly photo?: number;
+}
+
+/** The first row for which something is true that is then true for all rows after it as well. */
+function firstRow(rows: readonly Row[], holds: (row: Row) => boolean): number {
+  let [from, to] = [0, rows.length];
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if (holds(rows[middle])) to = middle;
+    else from = middle + 1;
+  }
+  return from;
+}
+
+/**
+ * Groups of photos of which only those near the visible area are on the page. Each list is as high as all its photos,
+ * and what is in view keeps its place when photos turn out to have another shape than expected.
+ * Photos are numbered through all groups.
+ */
+export function createPhotoWindow<T extends WindowTile>({ root, groups, rowSize, keyOf, shapeOf, build, prune, onScroll }: {
+  root: HTMLElement;
+  /** What is above the photos of a group, the list they belong into, and how many there are. */
+  groups: readonly { header: HTMLElement; list: HTMLElement; photos: number }[];
+  /** The wanted height of rows, and whether all photos are cut to squares. */
+  rowSize: () => { wanted: number; square: boolean };
+  /** What names a photo on any page. */
+  keyOf: (photo: number) => string;
+  /** The width of a photo divided by its height, as far as it is known. */
+  shapeOf: (photo: number) => number;
+  build: (photo: number) => T;
+  /** Called after tiles have left the page. */
+  prune: () => void;
+  /** Called at most once per frame while somebody scrolls, but not during a jump. */
+  onScroll: () => void;
+}) {
+  const groupOf: Group[] = [];
+  const all = groups.map(({ header, list, photos }) => {
+    const first = groupOf.length;
+    const group: Group = { header, list, first, end: first + photos, shapes: [], rows: [] };
+    for (let photo = first; photo < group.end; photo++) groupOf.push(group);
+    return group;
+  });
+  /** The tiles on the page. */
+  const tiles = new Map<number, T>();
+  /** The tiles that left it, beginning with the one that has been away longest. */
+  const kept = new Map<number, T>();
+  /** Photos whose new shape has not been applied yet. */
+  const waiting = new Set<number>();
+  let laidOut = { width: 0, wanted: 0, square: false };
+  /** Whether rows changed since the tiles got their places. */
+  let moved = false;
+  /** What kept its place at the last change of the width. A phone that is turned back then shows the same photos again. */
+  let remembered: Anchor | undefined;
+  /** Where the page was put to keep something in its place. */
+  let corrected: number | undefined;
+  let scrolled = false;
+  let fingerDown = false;
+  /** From the first touch until the page has come to rest again. */
+  let touched = false;
+  let jumping = false;
+  let frame = 0;
+  let restTimer = 0;
+  let restFrame = 0;
+
+  const rowKey = (photo: number) => `${keyOf(photo)} ${laidOut.width} ${laidOut.wanted}`;
+
+  function rowOf(photo: number): Row {
+    const { first, rows } = groupOf[photo];
+    return rows[firstRow(rows, ({ end }) => end > photo - first)];
+  }
+
+  const rowsBetween = ({ rows }: Group, from: number, to: number) =>
+    rows.slice(firstRow(rows, ({ bottom }) => bottom > from), firstRow(rows, ({ top }) => top >= to));
+
+  /** Where something begins and ends, seen from the top of the window. */
+  function span({ group, photo }: Anchor): { top: number; bottom: number } {
+    if (photo === undefined) return group.header.getBoundingClientRect();
+    const { top } = group.list.getBoundingClientRect();
+    const row = rowOf(photo);
+    return { top: top + row.top, bottom: top + row.bottom };
+  }
+
+  function isInView(anchor: Anchor): boolean {
+    const { top, bottom } = span(anchor);
+    return bottom > 0 && top < window.innerHeight;
+  }
+
+  function focused(): Anchor | undefined {
+    const active = document.activeElement;
+    if (!active || !root.contains(active)) return undefined;
+    for (const [photo, { item }] of tiles) if (item.contains(active)) return { group: groupOf[photo], photo };
+    const group = all.find(({ header }) => header.contains(active));
+    return group && { group };
+  }
+
+  /**
+   * What should keep its place when these rows change, or all of them: what has the focus, or else the first of the
+   * most rows in view that stay the same. Nothing at the top of the page, where photos may only move down.
+   */
+  function anchorFor(changed?: ReadonlySet<Row>): Anchor | undefined {
+    if (window.scrollY <= 0) return undefined;
+    const focus = focused();
+    if (focus && isInView(focus)) return focus;
+    const visible = all.flatMap((group) => {
+      const { top } = group.list.getBoundingClientRect();
+      return rowsBetween(group, -top, window.innerHeight - top).map((row) =>
+        ({ row, top: top + row.top, bottom: top + row.bottom, anchor: { group, photo: group.first + row.start } }));
+    });
+    let best = visible.find(({ top }) => top >= 0) ?? visible[0];
+    let most = 0;
+    let begin = best;
+    let height = 0;
+    for (const each of changed ? visible : []) {
+      if (changed?.has(each.row)) {
+        height = 0;
+        continue;
+      }
+      if (!height) begin = each;
+      height += Math.min(each.bottom, window.innerHeight) - Math.max(each.top, 0);
+      if (height > most) [best, most] = [begin, height];
+    }
+    return best?.anchor;
+  }
+
+  /** Changes rows without moving the anchor in the window. */
+  function hold(anchor: Anchor | undefined, change: () => void): void {
+    const before = anchor && span(anchor).top;
+    change();
+    moved = true;
+    if (!anchor || before === undefined) return;
+    const by = Math.round(span(anchor).top - before);
+    if (!by) return;
+    window.scrollBy({ top: by, behavior: "instant" });
+    corrected = window.scrollY;
+  }
+
+  /** Puts rows below each other, at whole pixels so that all gaps look the same. */
+  function stack(group: Group, rows: readonly PhotoRow[]): void {
+    let next = 0;
+    group.rows = rows.map((row) => {
+      const top = next;
+      const bottom = top + Math.round(row.height);
+      next = bottom + gap;
+      return { ...row, top, bottom };
+    });
+    group.list.style.height = `${Math.max(0, next - gap)}px`;
+  }
+
+  /** Applies new shapes. Those that could move something in view wait while a finger or a jump moves the page. */
+  function reshape(): void {
+    if (jumping) return;
+    const ready = [...waiting].filter((photo) => !touched || span({ group: groupOf[photo], photo }).top >= window.innerHeight);
+    if (!ready.length) return;
+    const changed = new Set(ready.map(rowOf));
+    const anchor = anchorFor(changed);
+    const above = anchor?.photo === undefined ? 0 : rowOf(anchor.photo).start;
+    hold(anchor, () => {
+      const { width, wanted } = laidOut;
+      for (const photo of ready) {
+        waiting.delete(photo);
+        groupOf[photo].shapes[photo - groupOf[photo].first] = shapeOf(photo);
+      }
+      for (const group of new Set(ready.map((photo) => groupOf[photo]))) {
+        const { rows, shapes } = group;
+        const fixed = group === anchor?.group ? firstRow(rows, ({ start }) => start >= above) : 0;
+        const isChanged = rows.map((row) => changed.has(row));
+        const last = isChanged.slice(0, fixed).lastIndexOf(true);
+        const first = isChanged.indexOf(true, fixed);
+        stack(group, [
+          // The rows above the anchor must end where it begins, so they can't leave a gap like the last row of a month.
+          ...(last < 0 ? [] : fullRows(shapes.slice(0, rows[last].end), width, wanted, gap)),
+          ...rows.slice(last + 1, first < 0 ? rows.length : first),
+          ...(first < 0 ? [] : photoRows(shapes, width, wanted, gap, rows[first].start)),
+        ]);
+        for (const { start, end, height } of group.rows) knownRows.set(rowKey(group.first + start), { photos: end - start, height });
+      }
+    });
+  }
+
+  function place(photo: number, { item }: T): void {
+    const { first, shapes } = groupOf[photo];
+    const { start, height, top, bottom } = rowOf(photo);
+    const left = shapes.slice(start, photo - first).reduce((sum, shape) => sum + height * shape + gap, 0);
+    Object.assign(item.style, {
+      left: `${left}px`, top: `${top}px`, width: `${height * shapes[photo - first]}px`, height: `${bottom - top}px`,
+    });
+  }
+
+  function take(photo: number): T {
+    let tile = kept.get(photo);
+    kept.delete(photo);
+    if (!tile?.hasImage()) {
+      tile = build(photo);
+      // For screen readers, which only find a part of the list on the page.
+      const { first, end } = groupOf[photo];
+      tile.item.setAttribute("aria-setsize", String(end - first));
+      tile.item.setAttribute("aria-posinset", String(photo - first + 1));
+    }
+    place(photo, tile);
+    tiles.set(photo, tile);
+    return tile;
+  }
+
+  /** The photos within one screen of the window, and those the keyboard can reach next. */
+  function nearby(): Set<number> {
+    const photos = new Set([0, groupOf.length - 1]);
+    const focus = focused();
+    if (focus) {
+      const photo = focus.photo ?? focus.group.first;
+      for (const each of [photo - 1, photo, photo + 1]) if (groupOf[each]) photos.add(each);
+    }
+    // At least as far as thumbnails.ts loads them.
+    const margin = Math.max(window.innerHeight, 300);
+    for (const group of all) {
+      const { top } = group.list.getBoundingClientRect();
+      for (const { start, end } of rowsBetween(group, -top - margin, window.innerHeight - top + margin)) {
+        for (let index = start; index < end; index++) photos.add(group.first + index);
+      }
+    }
+    return photos;
+  }
+
+  /** Builds the tiles that belong on the page now, with one more if somebody asks for it, and removes the others. */
+  function show(asked?: number): void {
+    if (!laidOut.width || !groupOf.length) return;
+    const wanted = nearby();
+    if (asked !== undefined && groupOf[asked]) wanted.add(asked);
+    let removed = false;
+    for (const [photo, tile] of tiles) {
+      if (wanted.has(photo)) {
+        if (moved) place(photo, tile);
+        continue;
+      }
+      tiles.delete(photo);
+      tile.item.remove();
+      if (tile.hasImage()) kept.set(photo, tile);
+      removed = true;
+    }
+    moved = false;
+    for (const photo of kept.keys()) {
+      if (kept.size <= keptTiles) break;
+      kept.delete(photo);
+    }
+    // From the end, so that each one can be put before the next, and those on the page don't have to be touched.
+    let next: HTMLElement | null = null;
+    for (const photo of [...wanted].sort((a, b) => b - a)) {
+      const { list } = groupOf[photo];
+      if (next?.parentElement !== list) next = null;
+      let tile = tiles.get(photo);
+      if (!tile) {
+        tile = take(photo);
+        list.insertBefore(tile.item, next);
+      }
+      next = tile.item;
+    }
+    if (removed) prune();
+  }
+
+  function layOut(asked?: number): void {
+    const width = root.clientWidth;
+    if (!width) return;
+    const { wanted, square } = rowSize();
+    if (width !== laidOut.width || wanted !== laidOut.wanted || square !== laidOut.square) {
+      const anchor = remembered && isInView(remembered) ? remembered : anchorFor();
+      hold(anchor, () => {
+        laidOut = { width, wanted, square };
+        waiting.clear();
+        for (const group of all) {
+          const photos = Array.from({ length: group.end - group.first }, (_, index) => group.first + index);
+          group.shapes = photos.map((photo) => square ? 1 : shapeOf(photo));
+          stack(group, square ? squareRows(photos.length, width, wanted, gap)
+            : photoRows(group.shapes, width, wanted, gap, 0, (start) => knownRows.get(rowKey(group.first + start))));
+        }
+      });
+      remembered = anchor;
+    } else if (waiting.size) reshape();
+    show(asked);
+  }
+
+  const soon = () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      if (scrolled && !jumping) onScroll();
+      scrolled = false;
+      layOut();
+    });
+  };
+
+  /** Waits until the page has come to rest after a touch or a jump. */
+  function restSoon(): void {
+    clearTimeout(restTimer);
+    cancelAnimationFrame(restFrame);
+    if (!touched && !jumping) return;
+    restTimer = window.setTimeout(() => {
+      // On a busy page the next movement may only be overdue. It is reported before this frame then.
+      restFrame = requestAnimationFrame(() => {
+        if (fingerDown) return;
+        touched = jumping = false;
+        layOut();
+      });
+    }, rest);
+  }
+
+  const listening = new AbortController();
+  const listen = { passive: true, signal: listening.signal };
+  window.addEventListener("scroll", () => {
+    if (window.scrollY === corrected) return;
+    corrected = undefined;
+    remembered = undefined;
+    scrolled = true;
+    soon();
+    restSoon();
+  }, listen);
+  window.addEventListener("resize", soon, listen);
+  for (const type of ["wheel", "keydown"] as const) window.addEventListener(type, () => { jumping = false; }, listen);
+  // iPhones ignore a new position while a finger is on the screen, and many stop there while the page still moves on.
+  for (const type of ["touchstart", "touchend", "touchcancel"] as const) {
+    window.addEventListener(type, ({ touches }) => {
+      fingerDown = touches.length > 0;
+      touched = true;
+      jumping = false;
+      restSoon();
+    }, listen);
+  }
+  root.addEventListener("focusin", () => show(), listen);
+  // The body, because the photos also move when something above them grows.
+  const resized = new ResizeObserver(() => layOut());
+  resized.observe(root);
+  resized.observe(document.body);
+
+  return {
+    /** Gives the photos their places at once, for a page that then scrolls to one of them. */
+    layOut: () => layOut(),
+    /** Follows a photo that turned out to have another shape. */
+    changeShape(photo: number): void {
+      if (laidOut.square) return;
+      waiting.add(photo);
+      soon();
+    },
+    /** The button of any photo. One that is far away stays on the page only if it gets the focus or comes into view. */
+    buttonOf(photo: number): HTMLButtonElement | undefined {
+      layOut(photo);
+      return tiles.get(photo)?.button;
+    },
+    /** The tile of a photo, if it is on the page or kept for later. */
+    tileOf: (photo: number) => tiles.get(photo) ?? kept.get(photo),
+    /** All tiles, on the page and kept for later. */
+    tiles: () => [...tiles, ...kept],
+    /** To be called before scrolling to a group. New shapes wait, so that it is still there when the page arrives. */
+    startJump(): void {
+      layOut();
+      jumping = true;
+      restSoon();
+    },
+    dispose(): void {
+      listening.abort();
+      resized.disconnect();
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(restFrame);
+      clearTimeout(restTimer);
+    },
+  };
+}

@@ -54,6 +54,30 @@ test("rows above photos that stay in place are all full, and close to the wanted
   assert.deepEqual(fullRows([], 1136, 200, 6), []);
 });
 
+test("a page that is built again has the same rows, also where some photos are new or gone", () => {
+  const many = Array.from({ length: 200 }, (_, index) => ({ id: index, ratio: ratios[index * 7 % ratios.length] }));
+  const shapes = many.map(({ ratio }) => ratio);
+  const rows = [...fullRows(shapes.slice(0, 120), 1136, 200, 6), ...photoRows(shapes, 1136, 200, 6, 120)];
+  const known = new Map(rows.map(({ start, end, height }) => [many[start].id, { photos: end - start, height }]));
+  const again = (photos: typeof many) =>
+    photoRows(photos.map(({ ratio }) => ratio), 1136, 200, 6, 0, (start) => known.get(photos[start].id));
+  assert.notDeepEqual(photoRows(shapes, 1136, 200, 6), rows);
+  assert.deepEqual(again(many), rows);
+
+  const changed = [...many.slice(0, 50), { id: 1000, ratio: 1.5 }, ...many.slice(50, 90), ...many.slice(91), { id: 1001, ratio: 1 }];
+  const result = again(changed);
+  assertComplete(result, 0, changed.length);
+  for (const row of result.slice(0, -1)) assert.ok(Math.abs(widthOf(changed.map(({ ratio }) => ratio), row) - 1136) < 0.01);
+  const idsOf = (photos: typeof many, list: PhotoRow[]) => list.map(({ start, end }) => photos.slice(start, end).map(({ id }) => id).join());
+  const before = new Set(idsOf(many, rows));
+  const same = idsOf(changed, result).filter((ids) => before.has(ids)).length;
+  assert.ok(same > rows.length * 0.6, `${same} of ${rows.length} rows are the same`);
+
+  // A photo that has another shape by now gets another row.
+  const turned = many.map((photo) => (photo.id === 60 ? { ...photo, ratio: 1 / photo.ratio } : photo));
+  for (const row of again(turned).slice(0, -1)) assert.ok(Math.abs(widthOf(turned.map(({ ratio }) => ratio), row) - 1136) < 0.01);
+});
+
 test("squares fill the width in equal columns", () => {
   // As many columns of at least 170 as fit, then all a little wider.
   assert.deepEqual(squareRows(14, 1136, 200, 6).map(({ start, end, height }) => [start, end, Math.round(height)]),

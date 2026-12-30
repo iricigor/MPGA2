@@ -95,7 +95,11 @@ async function signIn(page: Page, { modern = true, tripSize = 120 } = {}) {
 
 const menu = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}( \\d+)?$`) });
 const title = (page: Page) => page.getByRole("main").getByRole("heading", { level: 1 });
+/** Those near the window, the first and the last one. The others aren't on the page. */
 const photos = (page: Page) => page.locator(".opened-photos [data-photo-id]");
+/** Expects so many photos of one month, whether they are on the page or not. */
+const expectTotal = (page: Page, count: number) =>
+  expect(page.locator(".opened-photos").getByRole("listitem").last()).toHaveAttribute("aria-setsize", String(count));
 const inViewer = (page: Page) => page.locator("dialog.viewer .viewer-caption");
 const memories = (page: Page) => page.getByRole("region", { name: "On this day" });
 
@@ -148,6 +152,8 @@ test("the demo map asks first, tells the map service only the area, and opens th
 
 test("the list of places does all that the map does, from the keyboard", async ({ page }) => {
   const tiles = await answerTiles(page);
+  // High enough for all photos to be on the page.
+  await page.setViewportSize({ width: 1280, height: 2500 });
   await page.goto(origin);
   await page.locator("#demo-login").click();
   await menu(page, "Map").press("Enter");
@@ -250,11 +256,12 @@ test("the service answers in steps, a stopped reading goes on, and many photos o
   await expect(page.getByText("1 photo has no location.")).toBeVisible();
 
   await page.getByRole("button", { name: /^50\.09° N/ }).click();
-  await expect(photos(page)).toHaveCount(50);
+  await expectTotal(page, 50);
   await page.getByRole("button", { name: "Show more photos" }).click();
-  await expect(photos(page)).toHaveCount(100);
-  await photos(page).nth(97).click();
-  await expect(photos(page)).toHaveCount(120);
+  await expectTotal(page, 100);
+  await photos(page).last().click();
+  await expect(inViewer(page)).toContainText("Trip 99.jpg");
+  await expectTotal(page, 120);
   expect(service.opened).toEqual([50, 50, 20]);
   await page.keyboard.press("Escape");
   await page.reload();

@@ -9,38 +9,41 @@ export interface PhotoRow {
 const filled = (width: number, gap: number, photos: number, ratio: number) => (width - gap * (photos - 1)) / ratio;
 
 /**
- * Fills rows from edge to edge with whole photos, beginning with the photo at `first`.
- * A row ends where its height comes closest to the wanted one, so that a photo which
+ * The row that begins with this photo. It ends where its height comes closest to the wanted one, so that a photo which
  * does not fit is shared between rows instead of leaving its neighbor alone and enlarged.
  */
-export function photoRows(ratios: readonly number[], width: number, wanted: number, gap: number, first = 0): PhotoRow[] {
-  const rows: PhotoRow[] = [];
-  let start = first;
+function rowFrom(start: number, ratios: readonly number[], width: number, wanted: number, gap: number): PhotoRow {
   let sum = 0;
-  const heightOf = (ratio: number, end: number) => filled(width, gap, end - start, ratio);
-  const finish = (end: number, height: number) => {
-    rows.push({ start, end, height });
-    start = end;
-    sum = 0;
-  };
-  for (let index = first; index < ratios.length; index++) {
-    if (index > start) {
-      const without = heightOf(sum, index);
-      const including = heightOf(sum + ratios[index], index + 1);
-      if (including < wanted && without / wanted <= wanted / including) finish(index, without);
-    }
-    sum += ratios[index];
-    const height = heightOf(sum, index + 1);
-    if (height <= wanted) finish(index + 1, height);
+  let without = Infinity;
+  for (let end = start + 1; end <= ratios.length; end++) {
+    sum += ratios[end - 1];
+    const height = filled(width, gap, end - start, sum);
+    if (height < wanted && without / wanted <= wanted / height) return { start, end: end - 1, height: without };
+    if (height <= wanted) return { start, end, height };
+    without = height;
   }
   // The last row keeps the wanted height unless it is almost full already.
-  if (start < ratios.length) {
-    const height = heightOf(sum, ratios.length);
-    finish(ratios.length, height <= wanted * 1.25 ? height : wanted);
+  return { start, end: ratios.length, height: without <= wanted * 1.25 ? without : wanted };
+}
+
+/**
+ * Fills rows from edge to edge with whole photos, beginning with the photo at `first`.
+ * `earlier` tells which row began with a photo before. It stays as it was if its photos have the same shapes.
+ */
+export function photoRows(
+  ratios: readonly number[], width: number, wanted: number, gap: number, first = 0,
+  earlier: (start: number) => { photos: number; height: number } | undefined = () => undefined,
+): PhotoRow[] {
+  const rows: PhotoRow[] = [];
+  for (let start = first; start < ratios.length; start = rows[rows.length - 1].end) {
+    const { photos, height } = earlier(start) ?? { photos: 0, height: 0 };
+    const end = start + photos;
+    const sum = ratios.slice(start, end).reduce((total, ratio) => total + ratio, 0);
+    const isSame = photos > 0 && end <= ratios.length && Math.abs(filled(width, gap, photos, sum) - height) < 0.01;
+    rows.push(isSame ? { start, end, height } : rowFrom(start, ratios, width, wanted, gap));
   }
   return rows;
 }
-
 /**
  * Rows that are all full, the last one too, and together come closest to the wanted height.
  * For photos above others that must stay where they are.

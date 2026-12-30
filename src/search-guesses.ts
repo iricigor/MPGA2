@@ -48,7 +48,7 @@ export function createGuesses({ store, wantedId = "", load, prune, onOpen, onWan
     type: "button", className: "button", onclick: () => { status.focus(); void run(found() ? undefined : q); },
   }, "Retry");
   const list = el("ul", { className: "photo-grid" });
-  const groups = el("div", { className: "photo-groups is-fill" }, list);
+  const groups = el("div", { className: "photo-groups" }, list);
   groups.style.setProperty("--size", `${preference("photo-size", photoSizes, "200").value}px`);
   const more = el("button", { type: "button", className: "button", onclick: () => { if (!running) void run(); } }, "Show more");
   const element = el("section", { className: "search-guesses", hidden: true }, heading,

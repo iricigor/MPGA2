@@ -119,7 +119,9 @@ const field = (page: Page) => page.getByRole("searchbox", { name: "Search photos
 const status = (page: Page) => page.locator("main > .search-status");
 /** What the status shows, without its hidden button. */
 const visible = { useInnerText: true };
+/** Those near the window, and the last one. The others aren't on the page. */
 const results = (page: Page) => page.locator(".search-results [data-photo-id]");
+const expectLastResult = (page: Page, id: string) => expect(results(page).last()).toHaveAttribute("data-photo-id", id);
 const guesses = (page: Page) => page.getByRole("region", { name: "Photos that may match" });
 const idsOf = (section: Locator) =>
   section.locator("[data-photo-id]").evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.photoId));
@@ -142,7 +144,7 @@ test("a search goes on in steps, shows that it is still searching and can be con
   await expect(field(page)).toBeFocused();
   await page.keyboard.type("lake");
   await expect(page).toHaveURL(`${origin}/search?q=lake`);
-  await expect(results(page)).toHaveCount(20);
+  await expectLastResult(page, "p39");
   await expect(status(page)).toContainText("Searching…");
   await expect(status(page)).toContainText("40 of 300 photos checked");
   await expect(field(page)).toBeFocused();
@@ -150,13 +152,13 @@ test("a search goes on in steps, shows that it is still searching and can be con
   service.fails = true;
   open();
   await expect(status(page)).toContainText("The search stopped. The gallery is busy.");
-  await expect(results(page)).toHaveCount(20);
+  await expectLastResult(page, "p39");
   service.fails = false;
   await status(page).getByRole("button", { name: "Retry" }).click();
   await expect(status(page)).toContainText("100 photos from 1 album so far");
   await page.getByRole("button", { name: "Show more results" }).click();
   await expect(status(page)).toHaveText("150 photos from 2 albums", visible);
-  await expect(results(page)).toHaveCount(150);
+  await expectLastResult(page, "p299");
   await expect(page.getByRole("button", { name: "Show more results" })).toHaveCount(0);
 });
 
@@ -200,6 +202,10 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     const service = await signIn(page);
     await page.goto(`${origin}/search?q=lake`);
     await expect(status(page)).toContainText("100 photos from 1 album so far");
+    await expect.poll(async () => {
+      await page.mouse.wheel(0, viewport.height);
+      return page.getByAltText("Lake 171.jpg").count();
+    }, { intervals: [50], timeout: 15_000 }).toBe(1);
     await page.getByAltText("Lake 171.jpg").scrollIntoViewIfNeeded();
     const topOf = (name: string) => page.locator(".search-results").getByAltText(name).evaluate((image) => image.getBoundingClientRect().top);
     await page.getByAltText("Lake 171.jpg").click();
@@ -256,7 +262,7 @@ test("photos that may show the text are a section of their own, the best first a
   await expect(guesses(page).getByRole("status")).toContainText("3 photos are still being processed and cannot be found here yet.");
   // The search itself stays as it is.
   await expect(status(page)).toContainText("100 photos from 1 album so far");
-  await expect(results(page)).toHaveCount(100);
+  await expectLastResult(page, "p199");
 
   service.waiting = 0;
   await guesses(page).getByRole("button", { name: "Show more" }).click();
@@ -295,7 +301,7 @@ test("guesses are made only for text without filters, and only where an album al
   service.guesses = false;
   service.guessSearches.length = 0;
   await page.goto(`${origin}/search?q=lake`);
-  await expect(results(page)).toHaveCount(100);
+  await expectLastResult(page, "p199");
   await expect(guesses(page)).toBeHidden();
   await expect(status(page)).toHaveText(/^100 photos from 1 album so far/, visible);
   await expect(page.locator("main")).not.toContainText("may match", visible);
@@ -308,7 +314,7 @@ test("a search by what is in the photos can fail and be retried while the other 
   service.guessFails = true;
   await page.goto(`${origin}/search?q=lake`);
   await expect(guesses(page)).toContainText("Looking at what is in the photos did not work. The gallery is busy.");
-  await expect(results(page)).toHaveCount(100);
+  await expectLastResult(page, "p199");
   await expect(status(page)).toContainText("100 photos from 1 album so far");
   service.guessFails = false;
   await guesses(page).getByRole("button", { name: "Retry" }).click();
@@ -369,7 +375,7 @@ test("the viewer keeps the order of the guesses and leads back to them", async (
   service.guesses = true;
   await page.goto(`${origin}/search?q=hill`);
   await expect(guesses(page).locator("[data-photo-id]")).toHaveCount(12);
-  await expect(results(page)).toHaveCount(100);
+  await expectLastResult(page, "p198");
   // This photo is also among the results.
   const both = guessed[1];
   await guesses(page).getByRole("button", { name: "Show more" }).click();
@@ -518,6 +524,8 @@ test("the demo searches its own albums from the keyboard, without the gallery se
   });
   // Some demo photos are from today in earlier years, so their dates move on.
   await page.clock.setFixedTime(new Date("2026-12-28T12:00:00"));
+  // High enough for all photos to be on the page.
+  await page.setViewportSize({ width: 1280, height: 2000 });
   await page.goto(origin);
   await page.locator("#demo-login").click();
   await page.locator(".page-header").getByRole("button", { name: "Search", exact: true }).press("Enter");
