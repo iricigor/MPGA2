@@ -41,7 +41,8 @@ function samplePhotos(count: number, { sameShape = false, turned = false, own = 
     const [width, height] = turned && real[0] < real[1] ? [real[1], real[0]] : real;
     const captured = new Date(Date.UTC(2016, Math.floor(index / 60), 1 + Math.floor(index % 60 / 3), 10));
     return { id: `p${index}`, name: `Photo ${String(index).padStart(5, "0")}.jpg`, width, height, real, caption: "", tags: [] as string[], descriptionVersion: 0,
-      digest: `file ${index}`, canDelete: own.includes(index), canDescribe: own.includes(index), favorite: false, properties: [["Date taken", captured.toISOString().slice(0, 16).replace("T", " ")]] };
+      digest: `file ${index}`, canDelete: own.includes(index), canDescribe: own.includes(index), favorite: false,
+      date: undefined as string | undefined, properties: [["Date taken", captured.toISOString().slice(0, 16).replace("T", " ")]] };
   });
 }
 
@@ -98,10 +99,15 @@ async function openGallery(page: Page, photos: ReturnType<typeof samplePhotos>, 
     if (resource === "photo-list") {
       const isWorking = await service.list.then(() => true, () => false);
       return route.fulfill(isWorking ? { json: { cursor: null,
-        items: left().map(({ id, width, height, tags, properties }) => ({ id, width, height, tags, captured: properties[0][1] })) } }
+        items: left().map(({ id, date, width, height, tags, properties }) => ({ id, date, width, height, tags, captured: properties[0][1] })) } }
         : { status: 500, json: { error: "Out of order." } });
     }
     if (resource !== "photos") return route.fulfill({ json: answers[photoId ? `${resource}/${photoId}` : resource] ?? { items: [], cursor: null } });
+    if (!photoId && method === "PATCH") {
+      const { photoIds, date } = route.request().postDataJSON() as { photoIds: string[]; date: string };
+      const items = photoIds.map((id) => Object.assign(photos[Number(id.slice(1))], { date }));
+      return route.fulfill({ json: { album: album(), items: items.map(({ id, date, properties }) => ({ id, date, captured: properties[0][1] })) } });
+    }
     if (!photoId) return route.fulfill({ json: { items: left(), cursor: null } });
     const photo = photos[Number(photoId.slice(1))];
     if (!action && method === "DELETE") {
@@ -253,6 +259,89 @@ test("photos are in their places in time while somebody scrolls quickly, and tho
     expect(reached.slice(3).filter((pixels) => pixels < 0)).toEqual([]);
     await expect.poll(() => tiles(page).count()).toBeLessThan(0.85 * count);
   }
+});
+
+test("an album shows its photos before their details, which then complete the same tiles", async ({ page }) => {
+  const photos = samplePhotos(1000, { sameShape: true });
+  photos[1].favorite = true;
+  const details = Promise.withResolvers<void>();
+  const service = await openGallery(page, photos, "/albums/one", { details: details.promise });
+  await expect(tile(page, "p1").getByRole("img")).toHaveAccessibleName("Photo");
+  await expect(tile(page, "p1").getByText("Favorite")).toBeHidden();
+  await expect(month(page, "December 60")).toBeVisible();
+  const before = await inView(page);
+  expect(before).toHaveProperty("p1");
+  await tiles(page).evaluateAll((buttons) => { for (const button of buttons) (button as HTMLElement).dataset.first = ""; });
+  await expect.poll(() => service.asked.length).toBe(1);
+
+  details.resolve();
+  await expect(tile(page, "p1").getByRole("img")).toHaveAccessibleName("Photo 00001.jpg");
+  await expect(tile(page, "p1").getByText("Favorite")).toBeVisible();
+  await settle(page);
+  expect(await inView(page)).toEqual(before);
+  await expect(page.locator(".photo-grid [data-photo-id]:not([data-first])")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Photo", exact: true })).toHaveCount(0);
+  expect(Math.max(...service.downloads.values()), "each picture is downloaded once").toBe(1);
+  expect(service.asked.length, "only photos near the window are asked for").toBe(1);
+
+  await page.keyboard.press("End");
+  await expect(tile(page, "p999").getByRole("img")).toHaveAccessibleName("Photo 00999.jpg");
+  await expect(tile(page, "p980").getByRole("img")).toHaveAccessibleName("Photo 00980.jpg");
+  expect(service.asked.flat().length, "each photo is asked for once").toBe(new Set(service.asked.flat()).size);
+  expect(service.asked.flat()).not.toContain("p500");
+});
+
+test("a photo that is gone when its details are loaded leaves the album and the viewer without an error", async ({ page }) => {
+  const details = Promise.withResolvers<void>();
+  const service = await openGallery(page, samplePhotos(300, { own: Array.from({ length: 300 }, (_, index) => index) }), "/albums/one",
+    { role: "Contributor", details: details.promise });
+  await expect(page.getByText("300 photos")).toBeVisible();
+  await tile(page, "p3").click();
+  const caption = viewer(page).locator(".viewer-caption");
+  await expect(caption).toContainText("Photo 4 of 300 · Trip");
+  // Nobody can tell yet what this person may do with it.
+  await expect(viewer(page).getByRole("button", { name: "Favorite" })).toBeDisabled();
+  service.gone.add("p3").add("p7");
+  details.resolve();
+  await expect(caption).toContainText("Photo 00004.jpg");
+  await expect(caption).toContainText("Photo 4 of 298 · Trip");
+  await expect(viewer(page).getByText("That photo is no longer in the album.")).toBeVisible();
+  await expect(viewer(page).getByRole("button", { name: "Favorite" })).toBeEnabled();
+  await expect(page).toHaveURL(`${origin}/albums/one/photos/p4`);
+
+  await page.keyboard.press("Escape");
+  await expect(tile(page, "p4")).toBeFocused();
+  await expect(page.getByText("298 photos")).toBeVisible();
+  await expect(month(page, "January 58")).toBeVisible();
+  await expect(tile(page, "p3")).toHaveCount(0);
+  await expect(tile(page, "p7")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("new dates for photos without details put them in the same order as opening the album again", async ({ page }) => {
+  const details = Promise.withResolvers<void>();
+  await openGallery(page, samplePhotos(300), "/albums/one", { role: "Contributor", details: details.promise });
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await tile(page, "p1").click();
+  await page.getByRole("button", { name: "Select month: February 2016" }).click();
+  await action(page, "Change date").click();
+  const dialog = page.getByRole("dialog", { name: "When were these 61 photos taken?" });
+  await dialog.getByLabel("Year").fill("2015");
+  await dialog.getByRole("button", { name: "Save date" }).click();
+  await expect(status(page)).toHaveText("Date saved for 61 photos.");
+  await expect(month(page, "Month not known 61")).toBeVisible();
+  await page.keyboard.press("Home");
+  const months = page.getByRole("navigation", { name: "Gallery" }).getByRole("button", { name: /\d$/, includeHidden: true });
+  const seen = async () => ({ months: await months.allTextContents(), photos: Object.keys(await inView(page)) });
+  await expect(tile(page, "p60")).toBeInViewport();
+  const changed = await seen();
+  expect(changed.photos.slice(0, 3)).toEqual(["p1", "p60", "p61"]);
+  details.resolve();
+  await expect(tile(page, "p61").getByRole("img")).toHaveAccessibleName("Photo 00061.jpg");
+  expect(await seen()).toEqual(changed);
+  await page.reload();
+  await expect(tile(page, "p61")).toBeInViewport();
+  expect(await seen()).toEqual(changed);
 });
 
 test("a link to a photo far down opens it, and closing it leads to its place in the album", async ({ page }) => {
