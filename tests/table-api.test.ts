@@ -715,7 +715,7 @@ test("binned photos are deleted completely on request, when the bin is emptied a
 });
 
 test("duplicates are found within one album, and in its bin only for people who may restore them", { timeout: 60_000 }, async (t) => {
-  const { addAlbum, call, send, upload } = await deletionGallery(t);
+  const { table, addAlbum, call, send, upload } = await deletionGallery(t);
   const picture = async (background: string) =>
     await require("sharp")({ create: { width: 8, height: 8, channels: 3, background } }).jpeg().toBuffer();
   const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -739,8 +739,81 @@ test("duplicates are found within one album, and in its bin only for people who 
   await call(ada, "DELETE", "a", adas);
   assert.deepEqual(await found(ada), [[bobs, true], [adas, true]]);
   assert.deepEqual(await found(bob), [[bobs, true]]);
+  // The hourly cleanup may remove this one at any time, and does not change the album.
+  const expired = await table.getEntity(partitionKey, `${photoPrefix("a")}${adas.slice(0, 21)}!${adas}`);
+  await table.updateEntity({ ...expired, deletedAt: new Date(Date.now() - 31 * 86_400_000).toISOString() }, "Replace");
   const again = (await upload(ada, "a", crypto.randomUUID(), 0, "", red)).jsonBody.id;
   assert.deepEqual(await found(bob), [[again, false]], "a photo in the album is preferred over one in the bin");
+  assert.deepEqual(await found(ada), [[again, false]], "what was in the bin for too long cannot be restored");
+});
+
+test("an import checked in small groups reads the photos of the album once, and then only what changed", { timeout: 90_000 }, async (t) => {
+  const { table, media, addAlbum, call, send, upload, album } = await deletionGallery(t);
+  await addAlbum("a", [[ada, "Admin"]]);
+  await addAlbum("b", [[ada, "Admin"]]);
+  const digest = (name: string) => createHash("sha256").update(name).digest("hex");
+  const batch = crypto.randomUUID();
+  const photo = (name: string, index: number) => {
+    const position = String(index).padStart(21, "0");
+    const id = `${position}-${batch}`;
+    return { partitionKey, rowKey: `${photoPrefix("a")}${position}!${id}`, albumId: "a", id, kind: "photo", state: "ready", name, digest: digest(name) };
+  };
+  /** Like an upload, this changes the album in the same transaction. */
+  const publish = async (...photos: ReturnType<typeof photo>[]) => {
+    const { etag, ...row } = await album("a");
+    await table.submitTransaction([["update", { ...row, photoCount: row.photoCount + photos.length }, "Replace", { etag }],
+      ...photos.map((added) => ["create", added])]);
+  };
+  const old = Array.from({ length: 1000 }, (_, index) => photo(`old ${index}`, index));
+  for (let start = 0; start < old.length; start += 99) await publish(...old.slice(start, start + 99));
+  // The photos were not added just now, which the service would read again to be on the safe side.
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  await publish(photo("latest", 1000));
+
+  const reads = new Map<string, number>();
+  async function* counted(rows: AsyncIterable<{ rowKey: string }>) {
+    for await (const row of rows) {
+      reads.set(row.rowKey, (reads.get(row.rowKey) ?? 0) + 1);
+      yield row;
+    }
+  }
+  const counting = new Proxy(table, { get(target, name) {
+    if (name === "listEntities") return (options: unknown) => counted(target.listEntities(options));
+    return typeof target[name] === "function" ? target[name].bind(target) : target[name];
+  } });
+  const find = async (digests: string[], albumId = "a") => (await createGalleryApi({ table: counting, media, authenticate: async () => ada })({
+    method: "POST", params: { albumId, resource: "duplicates" }, headers: new Headers(),
+    url: `http://localhost/api/albums/${albumId}/duplicates`, text: async () => JSON.stringify({ digests }),
+  })).jsonBody.items as { id: string; name: string; inBin: boolean }[];
+
+  // Every second of 1,000 selected files is in the album. The album gets a new photo after each group.
+  const selected = Array.from({ length: 1000 }, (_, index) => `${index % 2 ? "old" : "new"} ${index}`);
+  const isOld = (name: string) => name.startsWith("old");
+  const uploaded: string[] = [];
+  for (let start = 0; start < selected.length; start += 5) {
+    const group = selected.slice(start, start + 5);
+    assert.deepEqual((await find(group.map(digest))).map(({ name }) => name), group.filter(isOld));
+    uploaded.push(group.find((name) => !isOld(name))!);
+    await publish(photo(uploaded.at(-1)!, 2000 + start));
+  }
+  assert.deepEqual([...new Set(old.map(({ rowKey }) => reads.get(rowKey)))], [1], "each photo is read once for 200 groups");
+  const known = await Promise.all(Array.from({ length: 5 }, (_, part) => find(selected.slice(part * 200, part * 200 + 200).map(digest))));
+  assert.deepEqual(known.flat().map(({ name }) => name), selected.filter((name) => isOld(name) || uploaded.includes(name)));
+
+  // Whatever others do with a photo is known at the next question.
+  const { id } = (await upload(ada, "a", crypto.randomUUID())).jsonBody;
+  const own = (await call(ada, "GET", "a", id)).jsonBody.digest;
+  const copies = async (albumId?: string) => (await find([own], albumId)).map((found) => [found.id, found.inBin]);
+  assert.deepEqual([await copies(), await copies("b")], [[[id, false]], []]);
+  await call(ada, "DELETE", "a", id);
+  assert.deepEqual(await copies(), [[id, true]]);
+  await send(ada, "POST", "a", "bin", { recordId: id, variant: "restore" });
+  assert.deepEqual(await copies(), [[id, false]]);
+  const moved = (await send(ada, "POST", "a", "move", { body: { photoIds: [id], targetAlbumId: "b" } })).jsonBody.items[0].newId;
+  assert.deepEqual([await copies(), await copies("b")], [[], [[moved, false]]]);
+  await call(ada, "DELETE", "b", moved);
+  await send(ada, "DELETE", "b", "bin", { recordId: moved });
+  assert.deepEqual(await copies("b"), []);
 });
 
 test("photo dates are corrected together by editors without losing the upload date of older photos", { timeout: 60_000 }, async (t) => {

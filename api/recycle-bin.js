@@ -115,29 +115,6 @@ async function emptyBin(request, albumId, identity, { table, media, access, guar
   return { cleanupPending, remaining: false };
 }
 
-/** Finds photos of this album only, and binned ones only for people who may restore them. */
-async function findDuplicates(albumId, input, identity, { table, access, deletionRule }) {
-  const { member } = await access(albumId, identity, allowed);
-  const { digests, ...rest } = input;
-  if (Object.keys(rest).length || !Array.isArray(digests) || !digests.length || digests.length > 200 ||
-      digests.some((digest) => typeof digest !== "string" || !/^[\da-f]{64}$/.test(digest))) {
-    throw new ApiError(400, "Supply between 1 and 200 SHA-256 digests.");
-  }
-  const wanted = new Set(digests);
-  const mayRestore = deletionRule(albumId, member, identity);
-  const found = new Map();
-  for await (const row of listRows(table, `${withPrefix(photoPrefix(albumId))} and (state eq 'ready' or state eq 'binned')`)) {
-    if (!wanted.has(row.digest)) continue;
-    const known = found.get(row.digest);
-    const inBin = row.state === "binned";
-    // A photo in the album is a better answer than one in the bin.
-    if (known && (inBin || !known.inBin)) continue;
-    if (inBin && !await mayRestore(row)) continue;
-    found.set(row.digest, { digest: row.digest, id: row.id, name: row.name, inBin });
-  }
-  return { items: [...found.values()] };
-}
-
 async function binRoute(request, identity, tools) {
   const { table, media, access, findPhoto, deletionRule, page, photoDto, photoDtos, albumDto, photoSearch } = tools;
   const { albumId, recordId, variant } = request.params;
@@ -174,4 +151,4 @@ async function binRoute(request, identity, tools) {
   throw new ApiError(405, "This method or route is not supported.");
 }
 
-module.exports = { moveToBin, binRoute, findDuplicates };
+module.exports = { moveToBin, binRoute };

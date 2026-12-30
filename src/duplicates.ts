@@ -13,25 +13,10 @@ export async function fileDigest(file: Blob): Promise<string> {
   }
 }
 
-/** What a chosen file is identical to: a photo of the album or its bin, or an earlier file. */
+/** What a chosen file is identical to: a photo of the album or its bin, or a file that was uploaded before it. */
 export type Match = { readonly photo: KnownPhoto } | { readonly file: string };
 
-/** One entry per file; undefined for files to upload without asking. */
-export function matchFiles(files: readonly { name: string; digest: string }[], known: readonly KnownPhoto[]): (Match | undefined)[] {
-  const photos = new Map(known.map((photo) => [photo.digest, photo]));
-  const seen = new Map<string, string>();
-  return files.map(({ name, digest }) => {
-    if (!digest) return undefined;
-    const photo = photos.get(digest);
-    if (photo) return { photo };
-    const file = seen.get(digest);
-    if (file !== undefined) return { file };
-    seen.set(digest, name);
-    return undefined;
-  });
-}
-
-function matchText(name: string, match: Match): string {
+export function matchText(name: string, match: Match): string {
   if ("file" in match) return match.file === name ? "Chosen twice" : `Same as "${match.file}", which you also chose`;
   const as = match.photo.name === name ? "" : ` as "${match.photo.name}"`;
   return match.photo.inBin ? `In the recycle bin${as}` : `Already in the album${as}`;
@@ -39,29 +24,34 @@ function matchText(name: string, match: Match): string {
 
 export type DuplicateChoice = "skip" | "restore" | "upload";
 
-/** Points out identical files before they are uploaded. Closing it uploads nothing. */
-export function duplicateFilesDialog({ albumTitle, files, matches, onChoice }: {
+/** Asks about identical files that were set aside. Closing it skips them, and restores nothing. */
+export function duplicateFilesDialog({ albumTitle, total, duplicates, onChoice }: {
   albumTitle: string;
-  files: readonly { readonly name: string }[];
-  matches: readonly (Match | undefined)[];
+  /** How many files were chosen together with the duplicates. */
+  total: number;
+  duplicates: readonly { readonly name: string; readonly match: Match }[];
   onChoice: (choice: DuplicateChoice) => void;
 }): HTMLDialogElement {
-  const duplicates = files.flatMap(({ name }, index) => {
-    const match = matches[index];
-    return match ? [{ name, match }] : [];
-  });
+  let choice: DuplicateChoice = "skip";
   const binned = new Set(duplicates.flatMap(({ match }) => "photo" in match && match.photo.inBin ? [match.photo.id] : []));
   const restore = el("input", { type: "checkbox", checked: true });
   const heading = el("h2", { id: "duplicates-dialog-heading" }, duplicates.length === 1 ? "Skip the duplicate?" : "Skip the duplicates?");
-  const message = el("p", { id: "duplicates-dialog-message" }, files.length === 1
+  const message = el("p", { id: "duplicates-dialog-message" }, total === 1
     ? `This file is an exact copy of a photo you already have in "${albumTitle}".`
-    : `${duplicates.length} of ${files.length} files for "${albumTitle}" ${duplicates.length === 1 ? "is an exact copy" : "are exact copies"}.`);
-  const dialog = el("dialog", { className: "dialog", onclose: () => dialog.remove() },
+    : `${duplicates.length} of ${total} files for "${albumTitle}" ${duplicates.length === 1
+      ? "is an exact copy, so it was set aside" : "are exact copies, so they were set aside"}.`);
+  const dialog = el("dialog", {
+    className: "dialog",
+    onclose: () => {
+      dialog.remove();
+      onChoice(choice);
+    },
+  },
     el("form", {
       onsubmit: (event) => {
         event.preventDefault();
+        if (binned.size && restore.checked) choice = "restore";
         dialog.close();
-        onChoice(binned.size && restore.checked ? "restore" : "skip");
       },
     },
     heading, message,
@@ -72,7 +62,11 @@ export function duplicateFilesDialog({ albumTitle, files, matches, onChoice }: {
     el("div", { className: "form-actions" },
       el("button", { type: "button", className: "button quiet", onclick: () => dialog.close() }, "Cancel"),
       el("button", {
-        type: "button", className: "button", onclick: () => { dialog.close(); onChoice("upload"); },
+        type: "button", className: "button",
+        onclick: () => {
+          choice = "upload";
+          dialog.close();
+        },
       }, "Upload anyway"),
       el("button", { type: "submit", className: "button primary", autofocus: true },
         duplicates.length === 1 ? "Skip duplicate" : "Skip duplicates"))));
