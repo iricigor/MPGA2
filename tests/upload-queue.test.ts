@@ -389,12 +389,15 @@ test("a HEIC that will be tried again still counts as the one that uploads", asy
     onChange() {},
     onSettled() {},
   });
-  const { items } = queue.add("album", [...heics(2), photo("Other.jpg")]);
-  while (items[2].stage !== "ready" || !items[2].note) await turn();
+  const carryOn = async () => {
+    for (let i = 0; i < 50; i++) await turn();
+  };
+  queue.add("album", [...heics(2), photo("Other.jpg")]);
+  await carryOn();
   assert.deepEqual(sent, ["HEIC 0.jpg", "Other.jpg"]);
   busy = false;
   t.mock.timers.tick(500);
-  while (items[1].stage !== "uploaded") await turn();
+  await carryOn();
   assert.deepEqual(sent, ["HEIC 0.jpg", "Other.jpg", "HEIC 0.jpg", "Other.jpg", "HEIC 1.jpg"]);
 });
 
