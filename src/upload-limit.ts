@@ -14,7 +14,7 @@ export type UploadResult = "stored" | "timeout" | "unavailable" | "rejected";
 const atFirst = 3;
 /** For at least this long the speed is measured before one more upload is tried, and then with it. */
 const trial = 15_000;
-/** The same after the number went down. */
+/** The same after the number went down, or could not go any lower. */
 const rest = 60_000;
 /** Fewer photos per simultaneous upload say little, because their sizes differ. */
 const enoughPhotos = 4;
@@ -60,8 +60,8 @@ export function createUploadLimit({ most = mostUploads, now = () => performance.
 
   function change(to: number): void {
     round++;
-    if (to < allowed) lowered = { round, at: seen };
-    wait = to < allowed ? rest : trial;
+    if (to <= allowed) lowered = { round, at: seen };
+    wait = to <= allowed ? rest : trial;
     allowed = to;
     measured = undefined;
   }

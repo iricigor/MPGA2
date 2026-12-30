@@ -112,15 +112,17 @@ test("the number settles where one more makes no real difference", async (t) => 
 });
 
 test("the number falls while the server is busy, and rises again afterwards", async (t) => {
-  const outage = { from: 100, to: 200 };
+  const outage = { from: 100, to: 250 };
   const { failed, numbers } = await run(t, photos(400), {
     ...fast, problem: (at) => at > outage.from && at < outage.to ? busy : undefined,
   }, 8);
   const during = numbers.filter(({ at }) => at > outage.from && at < outage.to);
   assert.deepEqual(values(during), [5, 4, 3, 2, 1], JSON.stringify(numbers));
   assert.ok(during.every(({ at }, index) => !index || at - during[index - 1].at >= 15), "photos that fail together count once");
-  assert.deepEqual(values(numbers.slice(numbers.indexOf(during[4]))), [1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.ok(failed < 20, `${failed} photos failed`);
+  const afterwards = numbers.slice(numbers.indexOf(during[4]));
+  assert.deepEqual(values(afterwards), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(afterwards[1].at > outage.to + 50, `a second one was tried after ${afterwards[1].at} s`);
+  assert.ok(failed < 25, `${failed} photos failed`);
 });
 
 test("photos that cannot be stored don't make the number fall", async (t) => {
@@ -135,6 +137,8 @@ test("a slow connection does no worse than with three at a time", async (t) => {
   const cases: [string, number, Conditions][] = [
     ["600 kB/s", 100, { speed: () => 600 }],
     ["250 kB/s", 60, { speed: () => 250 }],
+    // Three photos of 8 MB just make it in time here. With a fourth one they would not.
+    ["150 kB/s", 60, { speed: () => 150 }],
     ["120 kB/s", 40, { speed: () => 120 }],
     ["60 kB/s", 30, { speed: () => 60 }],
     ["400 kB/s after a fast start", 200, { speed: (at) => at < 60 ? 10_000 : 400, share: 1000 }],
