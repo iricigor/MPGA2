@@ -126,6 +126,11 @@ const idsOf = (section: Locator) =>
 const labels = (page: Page) => page.getByRole("list", { name: "Filters in use" }).getByRole("listitem");
 const viewerButton = (page: Page, name: string) => page.locator("dialog.viewer").getByRole("button", { name, exact: true });
 const inViewer = (page: Page) => page.locator("dialog.viewer .viewer-caption");
+/** Whether all photos have loaded that are near enough to the window for it. */
+const nearbyHaveLoaded = (page: Page) => page.locator(".search-results img").evaluateAll((images) => images.every((image) => {
+  const { top, bottom } = image.getBoundingClientRect();
+  return bottom < -300 || top > innerHeight + 300 || (image as HTMLImageElement).naturalWidth > 0;
+}));
 
 test("a search goes on in steps, shows that it is still searching and can be continued after a failure", async ({ page }) => {
   const service = await signIn(page);
@@ -217,13 +222,13 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(page.locator("dialog.viewer")).toBeHidden();
     await expect(page.locator(".search-results").getByAltText("Lake 173.jpg")).toBeInViewport();
 
-    // Photos that are still loading move the rows.
+    // Photos that are still loading move the rows. On a busy computer this takes several seconds.
     let before = NaN;
     await expect.poll(async () => {
       const last = before;
       before = await topOf("Lake 173.jpg");
-      return before === last;
-    }, { intervals: [300] }).toBe(true);
+      return before === last && await nearbyHaveLoaded(page);
+    }, { intervals: [300], timeout: 15_000 }).toBe(true);
     const searches = service.searches.length;
     if (size === "phone") await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("navigation").getByRole("button", { name: "All albums" }).click();

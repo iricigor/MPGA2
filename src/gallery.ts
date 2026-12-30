@@ -36,7 +36,7 @@ import {
   connectDialog, correctDialog, faceImage, facesView, mergeDialog, photoTotal, removalEffect, removeFromPhotosDialog, renameDialog, separateDialog,
 } from "./faces-view";
 import { field, submitForm } from "./forms";
-import { GalleryApiError, isMissing } from "./gallery-api";
+import { GalleryApiError, isMissing, isTransient } from "./gallery-api";
 import { createGreeting, firstNameOf } from "./greetings";
 import { icon } from "./icons";
 import { loadMedia } from "./media";
@@ -69,6 +69,7 @@ import { tagsOf } from "./tags";
 import { createThumbnails } from "./thumbnails";
 import type { LoadThumbnail } from "./thumbnails";
 import { createUploadHistory } from "./upload-history";
+import { createUploadLimit, mostUploads } from "./upload-limit";
 import type { UploadItem, UploadSelection } from "./upload-queue";
 import { profileInformation } from "./user-profile";
 import type { ProfileInformation } from "./user-profile";
@@ -202,10 +203,10 @@ export function startGallery(
     listed: store.persistent === true,
     // The server refuses larger photos.
     sizeLimit: store.persistent ? 25_000_000 : undefined,
-    simultaneous: store.persistent ? 3 : 1,
+    limit: createUploadLimit({ most: store.persistent ? mostUploads : 1 }),
     find: (albumId, digests) => store.findPhotos(albumId, digests),
-    upload: (item, file, onNote, onSent) =>
-      store.uploadPhoto?.(item.albumId, file, item.position, onNote, onSent) ?? addToDemo(item, file),
+    upload: (item, file, onSent) => store.uploadPhoto?.(item.albumId, file, item.position, onSent) ?? addToDemo(item, file),
+    isTransient,
     onSettled: (chosen) => { void finishUploads(chosen); },
     onReview: () => {
       const [next] = uploads.reviews();
@@ -2510,7 +2511,15 @@ export function startGallery(
     // Unless a photo is no longer one of the favorites shown there.
     if (next.name === "favorites" && store.favorites().length !== content.querySelectorAll("[data-photo-id]").length) render();
     searchPage?.refresh();
-    (photoButton(closedPhotoId, wasGuess) ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    const button = photoButton(closedPhotoId, wasGuess);
+    (button ?? content.querySelector<HTMLElement>("h1"))?.focus();
+    const top = button?.getBoundingClientRect().top ?? 0;
+    // After this event the browser returns to where the viewer was opened, which can be far from this photo.
+    requestAnimationFrame(() => {
+      if (button && document.activeElement === button) {
+        window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
+      }
+    });
     openedViewer?.finishClose(thumbnailOf(closedPhotoId, wasGuess));
     openedViewer = undefined;
     if (next.name === "face" && facesChanged) void refreshPerson(closedPhotoId);

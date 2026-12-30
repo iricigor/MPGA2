@@ -13,6 +13,7 @@ import { albumSearchFrom, createAlbumSearch } from "./album-search.ts";
 import { createRecognitionApi, recognitionFrom } from "./recognition/recognition-api.ts";
 import type { PhotoComment, PhotoResponses, Reactions, ResponseOptions } from "./responses.ts";
 import type { CoverFraming } from "./cover-framing.ts";
+import { uploadTimeout } from "./upload-limit.ts";
 import { sendFile } from "./upload-request.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -211,7 +212,7 @@ export function createApiStore(
     const response = await fetcher(`${galleryOrigin}/api${path}`, {
       method, headers, body: file ?? JSON.stringify(input),
       cache: "no-store", credentials: "omit", redirect: "error",
-      signal: AbortSignal.any([session.signal, AbortSignal.timeout(file ? 180_000 : timeout)]),
+      signal: AbortSignal.any([session.signal, AbortSignal.timeout(timeout)]),
     }, onSent).finally(() => {
       // The start page must not go on showing what this may have changed.
       if (method !== "GET" && !["/overview", "/featured"].includes(path)) overview.forget();
@@ -645,20 +646,11 @@ export function createApiStore(
       await Promise.all(Array.from({ length: 4 }, worker));
       albums = albums.map((album) => ({ ...album, coverDates: coverDates.get(`${album.id}/${album.coverPhotoId}`) }));
     },
-    async uploadPhoto(id, file, { batch, index }, onNote, onSent) {
+    async uploadPhoto(id, file, { batch, index }, onSent) {
       const modified = file.lastModified > 0 ? `&modified=${encodeURIComponent(new Date(file.lastModified).toISOString())}` : "";
-      for (let attempt = 0; ; attempt++) {
-        if (attempt) onNote(`Retrying (${attempt}/2)`);
-        try {
-          const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file,
-            undefined, undefined, onSent);
-          if (!object(result) || !string(result.id)) invalid();
-          return;
-        } catch (error) {
-          if (!isTransient(error) || attempt === 2) throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
-      }
+      const result = await request(`${path(id)}/photos?batch=${batch}${modified}&index=${index}`, "POST", file,
+        undefined, uploadTimeout, onSent);
+      if (!object(result) || !string(result.id)) invalid();
     },
     async deletePhoto(id, photoId): Promise<Deletion> {
       const photoPath = `${path(id)}/photos/${encodeURIComponent(photoId)}`;

@@ -604,6 +604,11 @@ two minutes and are smoothed. The time covers sending and processing, but not th
 that wait for an answer. Screen readers hear when an upload starts, fails and ends, and for 10
 or more photos also a summary after each quarter.
 
+At first, three photos upload at the same time. The number then adapts to the connection, between
+one and five: it goes up while that makes the whole upload clearly faster, and down when photos
+take too long or the server is busy. HEIC photos upload one after the other, because the server
+also converts only one at a time. Other photos go past those that wait.
+
 Upload results appear in a collapsed footer below the gallery, with live totals
 such as `1 failed · 4 succeeded · 2 duplicates`. Expand it for each file's album, status, error
 and Retry button. The status says how much of a photo has been sent, and when the server is
@@ -619,6 +624,9 @@ Deleting it permanently removes its files, so all its links stop working once cl
 finishes.
 The browser reuses links in memory until 30 seconds before expiry, reauthorizes
 once on image failure, and displays failures rather than falling back to originals.
+It asks for the links of at most six thumbnails at a time (`src/thumbnails.ts`), and skips
+photos that were scrolled past before their turn. So a quick look through a large album
+does not hold up other requests, even while photos upload.
 
 The approved #29 policy is:
 - Only users with an existing Admin or Contributor membership may create albums.
@@ -874,12 +882,12 @@ The standalone API exposes:
 POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
 own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
-selections in one queue (`src/upload-queue.ts`), with three files in flight and two automatic
-retries for transient failures. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
+selections in one queue (`src/upload-queue.ts`), and tries a photo up to twice more after a
+transient failure. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
 because `fetch` does not report how much has been sent. `src/upload-progress.ts` turns the changes
 of single photos into totals, speed and time remaining without going through the whole queue.
-The queue reads one file at a time for its digest, at most 12 ahead of the uploads, so the first
-photo uploads while most of a large selection is still unread.
+The queue reads one file at a time for its digest, at most 12 HEIC and 12 other photos ahead of
+the uploads, so the first photo uploads while most of a large selection is still unread.
 Files over the limit are refused unread. A copy of a file that is still uploading waits for
 it: the copy is a duplicate if that upload succeeds, and is uploaded instead if it fails.
 If `/duplicates` cannot be reached, uploads go on without it. Manual
@@ -888,6 +896,23 @@ its uploader and a server-assigned sequence. A ready replay checks filename
 and content digest and returns the existing `{id}`. Positions sort by batch
 then selection index, so the earliest successful photo becomes the cover
 until someone chooses one.
+
+All selections and retries share the number of simultaneous uploads (`src/upload-limit.ts`):
+
+- It starts at 3. In the demo it is always 1.
+- After at least 15 seconds and 4 photos per simultaneous upload, one more is tried. It stays if
+  photos then arrive at least 10% faster, measured by their size. Otherwise the number goes back,
+  and the next try is at least a minute later.
+- A photo that is not done within 180 seconds halves the number. Any other transient failure,
+  such as a 503, takes one away. Errors of the photo itself, such as an unsupported file, do not
+  count.
+- One more is tried only if even the largest photo left would then take at most half of the
+  180 seconds. Otherwise a slow connection would send photos again and again.
+- At most one HEIC uploads at a time, within the same number. The browser recognizes it by its
+  first bytes (`src/heic.ts`), like the server.
+- The maximum is 5 (`mostUploads`). The API answers only over HTTP/1.1, and a browser opens at most
+  six connections to one server that way. With six uploads, nothing else would get an answer.
+  The tests of the rule go up to 8.
 
 Admins and Contributors choose a cover with **Set as album cover** in the photo
 viewer. PUT accepts only a ready photo of that album (404 otherwise) and returns

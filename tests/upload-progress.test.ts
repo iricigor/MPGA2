@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createUploadLimit } from "../src/upload-limit.ts";
 import { createUploadProgress, type UploadPace } from "../src/upload-progress.ts";
 import { createUploadQueue, type UploadItem } from "../src/upload-queue.ts";
 
 interface Upload {
   readonly item: UploadItem;
-  readonly note: (text: string) => void;
   readonly send: (bytes: number) => void;
   readonly finish: (problem?: Error) => void;
   sent: number;
@@ -19,20 +19,21 @@ const photos = (total: number, size: (index: number) => number = () => 1000, pre
 
 /**
  * The real queue on a clock of its own, with a connection that sends `speed` bytes per second and a server that
- * works on each photo for `work` seconds.
+ * works on each photo for `work` seconds. With at most three uploads at once, more are never tried.
  */
-function gallery({ speed = 1000, work = 1, known = [] as string[] } = {}) {
+function gallery({ speed = 1000, work = 1, known = [] as string[], most = 3 } = {}) {
   let now = 0;
   const server = { speed, work };
   const uploads = new Set<Upload>();
   const progress = createUploadProgress(() => now);
   const queue = createUploadQueue({
+    limit: createUploadLimit({ most, now: () => now }),
     digest: async (file) => file.name.split(" ")[0],
     find: async (_albumId, digests) => digests.filter((digest) => known.includes(digest))
       .map((digest) => ({ digest, id: digest, name: digest, inBin: false })),
-    upload: (item, _file, note, send) => new Promise<void>((resolve, reject) => {
+    upload: (item, _file, send) => new Promise<void>((resolve, reject) => {
       const upload = {
-        item, note, send, sent: 0, worked: 0,
+        item, send, sent: 0, worked: 0,
         finish(problem?: Error) {
           uploads.delete(upload);
           if (problem) reject(problem);
@@ -41,6 +42,7 @@ function gallery({ speed = 1000, work = 1, known = [] as string[] } = {}) {
       };
       uploads.add(upload);
     }),
+    isTransient: (reason) => reason instanceof TypeError,
     onChange: progress.count,
     onSettled() {},
   });
@@ -98,7 +100,8 @@ async function watch({ pass, progress, now }: ReturnType<typeof gallery>) {
 
 const changes = (values: readonly number[]) => values.filter((value, index) => index && value !== values[index - 1]).length;
 
-test("the size of a photo counts once, however often it is sent", async () => {
+test("the size of a photo counts once, however often it is sent", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { add, retry, upload, turn, progress } = gallery();
   const [first] = add([photo("a", 1000), photo("b", 2000), photo("c", 3000)]);
   const sizes = () => {
@@ -111,13 +114,17 @@ test("the size of a photo counts once, however often it is sent", async () => {
   upload("b").send(500);
   assert.deepEqual(sizes(), { sent: 1100, total: 6000, finished: 0, failed: 0 });
 
-  upload("b").note("Retrying (1/2)");
+  upload("b").finish(new TypeError("Busy"));
+  await turn();
+  t.mock.timers.tick(500);
+  await turn();
   assert.deepEqual(sizes(), { sent: 600, total: 6000, finished: 0, failed: 0 }, "an automatic retry starts from zero");
+  upload("a").finish(new Error("Full"));
+  await turn();
   upload("b").send(2000);
   const { uploading, processing } = progress.read();
-  assert.deepEqual({ uploading, processing }, { uploading: 2, processing: 1 }, "the server still works on a photo that is sent");
+  assert.deepEqual({ uploading, processing }, { uploading: 1, processing: 1 }, "the server still works on a photo that is sent");
 
-  upload("a").finish(new Error("Full"));
   upload("b").finish();
   await turn();
   assert.deepEqual(sizes(), { sent: 2000, total: 6000, finished: 2, failed: 1 });
@@ -232,6 +239,13 @@ test("speed and time remaining are close to the truth and do not jump around", a
     assert.ok(speeds.every((value) => Math.abs(value - real) < real / 3), `${connection}: ${real} ${speeds}`);
     assert.ok(changes(speeds) < 10, `${connection}: ${changes(speeds)} changes of the speed`);
   }
+});
+
+test("the time remaining only gets shorter while the number of simultaneous uploads grows", async () => {
+  const site = gallery({ speed: 50_000, work: 6, most: 5 });
+  site.add(photos(200));
+  const left = (await watch(site)).map(({ minutesLeft }) => minutesLeft);
+  assert.ok(left.every((minutes, index) => !index || minutes <= left[index - 1]), String(left));
 });
 
 test("the time remaining follows a connection that gets slower", async () => {
