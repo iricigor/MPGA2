@@ -763,10 +763,12 @@ export function startGallery(
     visibleThumbnail(photoButton(photoId, isGuess)?.querySelector("img") ?? null);
 
   function showViewer(viewer: PhotoViewer, photoId: string, slideshow: boolean): void {
+    // Before the dialog hides the scroll bar of the page. With more room, the photo would no longer be where it was seen.
+    const thumbnail = photoButton(photoId)?.querySelector("img") ?? null;
     openDialog(viewer.dialog);
     openedViewer = viewer;
     if (slideshow) viewer.startSlideshow();
-    else viewer.appear(thumbnailOf(photoId));
+    else viewer.appear(visibleThumbnail(thumbnail));
   }
 
   function backButton(label: string, target: View): HTMLElement {
