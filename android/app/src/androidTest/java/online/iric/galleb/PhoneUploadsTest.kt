@@ -43,7 +43,7 @@ class PhoneUploadsTest {
         val loads = countLoads()
         compose.addPhotos(listOf(photo(6), photo(7)))
         waitFor("2 photos uploaded")
-        waitFor(hasContentDescription("IMG_7.jpg"))
+        waitFor("7 photos")
         assertEquals(loads + 1, countLoads())
 
         gallery.removedPhotos += "6"
@@ -54,8 +54,7 @@ class PhoneUploadsTest {
         compose.onNodeWithText("Skip duplicates").performClick()
         waitFor("“IMG_6.jpg” restored from the recycle bin.", substring = true)
         compose.onNodeWithText("2 duplicates skipped.", substring = true).assertIsDisplayed()
-        waitFor(hasContentDescription("IMG_6.jpg"))
-        waitFor(hasContentDescription("IMG_9.jpg"))
+        waitFor("9 photos")
         assertEquals(setOf(6, 7, 8, 9), uploads.stored)
     }
 
@@ -66,7 +65,8 @@ class PhoneUploadsTest {
         waitFor("1 photo uploaded")
 
         uploads.delay = Long.MAX_VALUE
-        compose.addPhotos(listOf(photo(6), photo(7)))
+        // Photo 8 is identical to photo 6.
+        compose.addPhotos(listOf(photo(7), photo(8, copy = 6)))
         waitFor("Uploading 0 of 1 photo", substring = true)
         goBack()
         waitFor("Albums")
@@ -77,8 +77,10 @@ class PhoneUploadsTest {
 
         compose.onNodeWithText("Review duplicates").performClick()
         waitFor("Upload anyway")
+        assertEquals(setOf(6, 7), uploads.stored)
         compose.onNodeWithText("Upload anyway").performClick()
-        waitFor("2 photos uploaded")
+        compose.waitUntil(TIMEOUT) { uploads.stored == setOf(6, 7, 8) }
+        waitFor("1 photo uploaded")
         compose.onNodeWithText("Review duplicates").assertDoesNotExist()
     }
 
@@ -97,8 +99,8 @@ class PhoneUploadsTest {
         compose.onNode(hasText("Retry") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(TIMEOUT) { uploads.stored == setOf(6, 7) }
         compose.onNodeWithText("Close").performClick()
-        waitFor("2 photos uploaded")
-        waitFor(hasContentDescription("IMG_7.jpg"))
+        waitFor("1 photo uploaded")
+        waitFor("7 photos")
     }
 
     @Test

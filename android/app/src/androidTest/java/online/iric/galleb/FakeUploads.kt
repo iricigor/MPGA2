@@ -30,7 +30,7 @@ class FakeUploads(private val server: HttpUrl? = null) {
     @Volatile
     var delay = 0L
 
-    /** The names of the photos that are refused. */
+    /** The names of the photos that are refused, as if the server had too much to do. */
     @Volatile
     var refused = emptySet<String>()
 
@@ -102,7 +102,7 @@ class FakeUploads(private val server: HttpUrl? = null) {
             if (chain.call().isCanceled()) throw IOException("The app no longer waits for an answer.")
             Thread.sleep(10)
         }
-        if (name in refused) return FakeGallery.Answer(400, """{"error":"The test refuses this photo."}""")
+        if (name in refused) return FakeGallery.Answer(503, """{"error":"The test refuses this photo."}""")
         if (digest !in checked) return FakeGallery.Answer(400, """{"error":"Nobody asked whether this photo is a duplicate."}""")
         digests[digest] = number
         return FakeGallery.Answer(201, """{"id":"$number"}""")

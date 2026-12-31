@@ -58,7 +58,6 @@ class ManyUploadsTest {
     init {
         app.getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit()
         app.connect(FakeSignIn(), gallery, certificate = folder?.resolve("server.pem"))
-        uploads.delay = 100
     }
 
     @get:Rule
@@ -77,9 +76,12 @@ class ManyUploadsTest {
         val start = SystemClock.elapsedRealtime()
         MemoryWatch().use { memory ->
             val selections = numbers.map(::photo).chunked(100)
+            // No upload ends before the photos are counted that were read until then.
+            uploads.delay = Long.MAX_VALUE
             compose.addPhotos(selections.first())
             compose.waitUntil(TIMEOUT) { uploads.most > 0 }
             val openedAtFirst = countOpened() - openedBefore
+            uploads.delay = 100
             selections.drop(1).forEach(compose::addPhotos)
             compose.onNodeWithText("Show files").performScrollTo().performClick()
             compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToIndex(count - 1)
