@@ -24,6 +24,9 @@ const editKey = (albumId, photoId, id) => editPrefixOf(albumId, photoId) + id;
 const overviewPrefix = (albumId) => `l!${albumId}!`;
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 const baseFilter = `PartitionKey eq '${partitionKey}'`;
+/** Every query needs a range of keys: without one, it reads all rows of the gallery, also those of every photo. */
+const withPrefix = (prefix) => `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)}`;
+const memberships = withPrefix("m!");
 
 class ApiError extends Error {
   constructor(status, message, field, code) {
@@ -234,12 +237,9 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   async function requireAnyMembership(identity) {
     const usable = (member) => member.subject === identity.subject ||
       (!member.subject && identity.emails.includes(member.email));
-    const filters = identity.emails.map((email) => {
-      const prefix = `m!${emailKey(email)}!`;
-      return `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)}`;
-    });
+    const filters = identity.emails.map((email) => withPrefix(`m!${emailKey(email)}!`));
     // Bound identities keep access after an email change; this scan runs only without an email match.
-    filters.push(`kind eq 'membership' and subject eq ${quote(identity.subject)}`);
+    filters.push(`${memberships} and subject eq ${quote(identity.subject)}`);
     for (const filter of filters) {
       for await (const member of table.listEntities({ queryOptions: { filter: `${baseFilter} and ${filter}` } })) {
         if (usable(member) && await liveAlbum(member.albumId)) return;
@@ -271,7 +271,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     }
     // A bound identity retains its membership if its verified email later changes.
     const members = table.listEntities({ queryOptions: {
-      filter: `${baseFilter} and kind eq 'membership' and albumId eq ${quote(album.id)} and subject eq ${quote(identity.subject)}`,
+      filter: `${baseFilter} and ${memberships} and albumId eq ${quote(album.id)} and subject eq ${quote(identity.subject)}`,
     } });
     for await (const member of members) return member;
     return undefined;
@@ -292,7 +292,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return usable(photo) ? photo : undefined;
     }
     const photos = table.listEntities({ queryOptions: {
-      filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(photoId)} and state eq 'ready'`,
+      filter: `${baseFilter} and ${withPrefix(photoPrefix(albumId))} and id eq ${quote(photoId)} and state eq 'ready'`,
     } });
     for await (const photo of photos) if (usable(photo)) return photo;
     return undefined;
@@ -300,7 +300,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
 
   async function canCreate(identity) {
     const candidates = table.listEntities({ queryOptions: {
-      filter: `${baseFilter} and kind eq 'membership' and (role eq 'Admin' or role eq 'Contributor') and (` +
+      filter: `${baseFilter} and ${memberships} and (role eq 'Admin' or role eq 'Contributor') and (` +
         [`subject eq ${quote(identity.subject)}`, ...identity.emails.map((email) => `email eq ${quote(email)}`)].join(" or ") + ")",
     } });
     for await (const candidate of candidates) {
@@ -315,7 +315,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   async function findPhoto(albumId, id) {
     if (orderedPhotoId.test(id)) return get(photoKey(albumId, id));
     const photos = table.listEntities({ queryOptions: {
-      filter: `${baseFilter} and kind eq 'photo' and albumId eq ${quote(albumId)} and id eq ${quote(id)}`,
+      filter: `${baseFilter} and ${withPrefix(photoPrefix(albumId))} and id eq ${quote(id)}`,
     } });
     for await (const photo of photos) return photo;
     return undefined;
@@ -342,7 +342,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   function describePeople(albumId, rows, identity, uploadedBy = async () => undefined) {
     return describeUploaders(rows, identity, { uploadedBy, people, listMembers: async () => {
       const members = [];
-      const filter = `${baseFilter} and RowKey ge 'm!' and RowKey lt 'm!~' and albumId eq ${quote(albumId)}`;
+      const filter = `${baseFilter} and ${memberships} and albumId eq ${quote(albumId)}`;
       for await (const entry of table.listEntities({ queryOptions: { filter } })) members.push(entry);
       return members;
     } });
@@ -543,9 +543,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     } else if (resource === "photos" && method === "GET") {
       const { member } = await access(albumId, identity);
       if (!recordId) {
-        const prefix = photoPrefix(albumId);
-        const result = await page(request, `photos:${albumId}`,
-          `RowKey ge ${quote(prefix)} and RowKey lt ${quote(`${prefix}~`)} and state eq 'ready'`);
+        const result = await page(request, `photos:${albumId}`, `${withPrefix(photoPrefix(albumId))} and state eq 'ready'`);
         return { items: await photoDtos(albumId, result.items, member, identity), cursor: result.cursor };
       }
       const { variant } = request.params;
@@ -558,7 +556,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       const { album, member: admin } = await access(albumId, identity, method === "GET" ? roles : ["Admin"]);
       const { forgetSeen, memberFields } = activity();
       if (method === "GET" && !recordId) {
-        const result = await page(request, `users:${albumId}`, `kind eq 'membership' and albumId eq ${quote(albumId)}`);
+        const result = await page(request, `users:${albumId}`, `${memberships} and albumId eq ${quote(albumId)}`);
         return { items: result.items.map((member) => memberDto(member, identity)), cursor: result.cursor };
       }
       if (method === "POST" && !recordId) {
@@ -597,7 +595,7 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       }
       if (recordId && ["PATCH", "DELETE"].includes(method)) {
         const members = table.listEntities({ queryOptions: {
-          filter: `${baseFilter} and kind eq 'membership' and albumId eq ${quote(albumId)} and id eq ${quote(recordId)}`,
+          filter: `${baseFilter} and ${memberships} and albumId eq ${quote(albumId)} and id eq ${quote(recordId)}`,
         } });
         let target;
         for await (const member of members) { target = member; break; }
