@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
@@ -177,6 +179,9 @@ class UploadQueue(
         block()
     }
 
+    /** A problem can still arrive when it does not matter any more, because of [clear]. */
+    private suspend fun ensureActive() = currentCoroutineContext().ensureActive()
+
     fun enqueue(album: Album, sources: List<UploadSource>) {
         if (album.details?.role?.canEdit != true) throw GalleryException(Problem.Failed(403, "You do not have upload permission."))
         if (sources.isEmpty()) return
@@ -229,6 +234,7 @@ class UploadQueue(
                 for (entry in copies) set(entry, entry.item.copy(isRestored = true))
                 restored += photo.name
             } catch (error: GalleryException) {
+                ensureActive()
                 if (error.problem.endsAccess) return stop()
                 problems += photo.name to error.problem
             }
@@ -245,7 +251,10 @@ class UploadQueue(
     /** Stops everything and forgets all photos. */
     fun clear() {
         jobs.coroutineContext.cancelChildren()
-        for (entry in uploading) entry.attempt?.upload?.end(UploadResult.Rejected, largest = 0)
+        for (entry in uploading) {
+            entry.attempt?.upload?.end(UploadResult.Rejected, largest = 0)
+            entry.attempt = null
+        }
         entries.clear()
         line.clear()
         uploading.clear()
@@ -395,8 +404,10 @@ class UploadQueue(
                 keep(entry, file)
             }
         } catch (error: GalleryException) {
+            ensureActive()
             fail(entry, error.problem)
         } catch (_: OutOfMemoryError) {
+            ensureActive()
             if (memory.used > entry.reserved) {
                 entry.needsAll = true
                 set(entry, entry.item.copy(stage = UploadStage.Queued))
@@ -439,6 +450,7 @@ class UploadQueue(
         val known = try {
             api.findPhotos(chosen.first().item.albumId, chosen.mapTo(LinkedHashSet(), Entry::digest))
         } catch (error: GalleryException) {
+            ensureActive()
             if (error.problem.endsAccess) return stop()
             // Duplicates can also be found later, on the page of the album. So this is no reason to stop an import.
             emptyList()
@@ -494,6 +506,7 @@ class UploadQueue(
             }
             null
         } catch (error: GalleryException) {
+            ensureActive()
             error
         }
         val problem = error?.problem

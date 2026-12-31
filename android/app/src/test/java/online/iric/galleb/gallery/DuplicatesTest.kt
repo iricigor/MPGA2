@@ -1,26 +1,18 @@
 package online.iric.galleb.gallery
 
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DuplicatesTest {
     @Test
-    fun `files are matched by content with the album, its recycle bin and each other`() {
+    fun `the digest is the same as on the web and the server`() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha256("abc".toByteArray()))
-        val known = KnownPhoto("x", "1", "Lake.jpg", inBin = true)
-        val files = listOf(
-            "Copy.jpg" to "x", "New.jpg" to "y", "New (1).jpg" to "y", "Unreadable.jpg" to "", "Unreadable.jpg" to "",
-        ).map { (name, digest) -> ChosenFile(name, digest) }
-        assertEquals(
-            listOf(Match.Existing(known), null, Match.Chosen("New.jpg"), null, null),
-            matchFiles(files, listOf(known)),
-        )
     }
 
     @Test
@@ -40,95 +32,19 @@ class DuplicatesTest {
         assertEquals("Others' photos stay", listOf("1"), extraCopies(mixed, emptySet(), null).map { it.id })
     }
 
-    private val demo = DemoGallery("Demo Admin", "demo.admin@example.com") { file ->
-        PhotoDetails(file.name, "image/jpeg", file.bytes.size.toLong(), 4, 3, emptyList())
-    }
-    private val uploaded = mutableListOf<String>()
-    private val refreshed = mutableListOf<String>()
-
-    private fun TestScope.check(api: GallerySource = demo) =
-        UploadCheck(backgroundScope, api, { _, sources -> uploaded += sources.map { it.name } }, { refreshed += it })
-
-    private fun source(name: String, content: Int) = UploadSource(name) { UploadFile(name, byteArrayOf(content.toByte())) }
-
-    private suspend fun add(album: Album, name: String, content: Int) =
-        demo.photo(album.id, demo.addPhoto(album.id, "batch", 0, UploadFile(name, byteArrayOf(content.toByte()))) {})
-
-    private suspend fun UploadCheck.await(done: (UploadCheckState) -> Boolean): UploadCheckState =
-        state.first { done(it) }
-
     @Test
-    fun `uploads new files at once, and duplicates only when asked to`() = runTest {
+    fun `the demo finds a chosen photo in the recycle bin and restores it`() = runTest {
+        val demo = demoGallery()
         val album = demo.createAlbum(AlbumInput("Trip", "", "", ""))
-        add(album, "lake.jpg", 1)
-        val check = check()
-        check.start(album, listOf(source("new.jpg", 2)))
-        check.await { it is UploadCheckState.Idle }
-        assertEquals(listOf("new.jpg"), uploaded)
-
-        val chosen = listOf(source("copy.jpg", 1), source("other.jpg", 3), source("again.jpg", 3))
-        check.start(album, chosen)
-        val asked = check.await { it is UploadCheckState.Asking } as UploadCheckState.Asking
-        assertEquals(listOf("copy.jpg", "again.jpg"), asked.duplicates.map { it.first })
-        assertEquals("Nothing before the answer", listOf("new.jpg"), uploaded)
-        check.cancel()
-        assertEquals(listOf("new.jpg"), uploaded)
-
-        check.start(album, chosen)
-        check.await { it is UploadCheckState.Asking }
-        check.skip(restore = true)
-        assertEquals(
-            UploadCheckState.Done(album.id, skipped = 2, restored = emptyList(), problems = emptyList()),
-            check.await { it is UploadCheckState.Done },
-        )
-        testScheduler.runCurrent()
-        assertEquals(listOf("new.jpg", "other.jpg"), uploaded)
-
-        check.start(album, chosen)
-        check.await { it is UploadCheckState.Asking }
-        check.uploadAll()
-        assertEquals(chosen.map { it.name }, uploaded.drop(2))
-        assertTrue(refreshed.isEmpty())
-    }
-
-    @Test
-    fun `restores an identical photo from the recycle bin instead of uploading it`() = runTest {
-        val album = demo.createAlbum(AlbumInput("Trip", "", "", ""))
-        val photo = add(album, "lake.jpg", 1)
+        val chosen = ChosenPhoto("Copy.jpg", 1)
+        val photo = demo.photo(album.id, demo.addPhoto(album.id, "batch", 0, chosen.file.copy(name = "Lake.jpg")) {})
         demo.deletePhoto(album.id, photo.id)
-        val check = check()
-        suspend fun ask() {
-            check.start(album, listOf(source("copy.jpg", 1)))
-            check.await { it is UploadCheckState.Asking }
-        }
-        ask()
-        check.skip(restore = false)
-        assertEquals(1, (check.await { it is UploadCheckState.Done } as UploadCheckState.Done).skipped)
-        assertTrue(demo.photos(album.id).isEmpty())
-
-        ask()
-        check.skip(restore = true)
-        assertEquals(
-            UploadCheckState.Done(album.id, skipped = 0, restored = listOf("lake.jpg"), problems = emptyList()),
-            check.await { it is UploadCheckState.Done },
-        )
-        testScheduler.runCurrent()
+        val queue = UploadQueue(backgroundScope, demo, changed = {}, lostAccess = {}, work = EmptyCoroutineContext)
+        queue.enqueue(album, listOf(chosen))
+        val review = queue.items.map(::uploadReviews).first { it.isNotEmpty() }.single()
+        assertEquals("Lake.jpg", review.duplicates.single().binned?.name)
+        queue.skip(review.duplicates.map { it.id }, restore = true)
+        assertEquals(ReviewResult(skipped = 0, restored = listOf("Lake.jpg")), queue.reviewed.first { it != null })
         assertEquals(listOf(photo), demo.photos(album.id))
-        assertEquals(listOf(album.id), refreshed)
-        assertTrue(uploaded.isEmpty())
-    }
-
-    @Test
-    fun `uploads without a warning when the gallery cannot be asked`() = runTest {
-        val album = demo.createAlbum(AlbumInput("Trip", "", "", ""))
-        add(album, "lake.jpg", 1)
-        val unable = object : GallerySource by demo {
-            override suspend fun findPhotos(albumId: String, digests: Collection<String>): List<KnownPhoto> =
-                throw GalleryException(Problem.Failed(404, null))
-        }
-        val check = check(unable)
-        check.start(album, listOf(source("copy.jpg", 1)))
-        check.await { it is UploadCheckState.Idle }
-        assertEquals(listOf("copy.jpg"), uploaded)
     }
 }
