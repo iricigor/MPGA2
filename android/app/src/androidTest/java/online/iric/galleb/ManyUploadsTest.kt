@@ -76,16 +76,16 @@ class ManyUploadsTest {
         val start = SystemClock.elapsedRealtime()
         MemoryWatch().use { memory ->
             val selections = numbers.map(::photo).chunked(100)
-            // No upload ends before the photos are counted that were read until then.
+            // For now no upload ends. So it is known how many photos were read before, and no question covers the list of files.
             uploads.delay = Long.MAX_VALUE
             compose.addPhotos(selections.first())
             compose.waitUntil(TIMEOUT) { uploads.most > 0 }
             val openedAtFirst = countOpened() - openedBefore
-            uploads.delay = 100
             selections.drop(1).forEach(compose::addPhotos)
             compose.onNodeWithText("Show files").performScrollTo().performClick()
             compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToIndex(count - 1)
             compose.onNodeWithText("Close").performClick()
+            uploads.delay = 100
 
             // Asking less often than usual, so that the test takes little of the app's memory.
             compose.waitUntil(if (folder == null) 60_000 else 5_400_000) {
