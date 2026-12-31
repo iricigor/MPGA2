@@ -43,6 +43,18 @@ export async function visit(browser, person, options = {}) {
 
 export const launch = () => chromium.launch({ headless: !process.env.LOAD_TEST_WINDOW });
 
+/** Counts the answers of the API by their protocol, such as h2, from now on. */
+export async function protocolsOf(page) {
+  const session = await page.context().newCDPSession(page);
+  const { origin } = setup();
+  const counts = {};
+  session.on("Network.responseReceived", ({ response: { url, protocol } }) => {
+    if (url.startsWith(origin)) counts[protocol] = (counts[protocol] ?? 0) + 1;
+  });
+  await session.send("Network.enable");
+  return counts;
+}
+
 /** A slower line for one page. Speeds are in Mbit/s, the delay in milliseconds. */
 export async function slowDown(page, { up = 0, down = 0, delay = 0 }) {
   const session = await page.context().newCDPSession(page);

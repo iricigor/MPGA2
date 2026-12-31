@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { ask, folder, median, photoRows, serverReport, site } from "./common.mjs";
-import { launch, serve, slowDown, visit } from "./site.mjs";
+import { launch, protocolsOf, serve, slowDown, visit } from "./site.mjs";
 
 const text = (value) => ({ type: "string", default: value });
 const { values: options } = parseArgs({ options: {
@@ -64,6 +64,7 @@ const browser = await launch();
 const page = await visit(browser, "admin");
 const problems = [];
 page.on("pageerror", (error) => problems.push({ at: Date.now(), message: String(error.stack ?? error) }));
+const protocols = await protocolsOf(page);
 await page.goto(site);
 await page.locator(".gallery-content [data-album-id]").first().waitFor({ timeout: 90_000 });
 if (up || down || delay) await slowDown(page, { up, down, delay });
@@ -85,7 +86,11 @@ tell("All photos are chosen.");
 const calls = [];
 const states = [];
 const steps = [];
-const panel = page.getByRole("region", { name: "Upload progress" });
+// The panel hides itself a few seconds after everything went well.
+const panel = () => page.evaluate(() => {
+  const element = document.querySelector(".upload-panel:not([hidden])");
+  return { text: element?.innerText.replaceAll(/\s+/g, " ") ?? "", isBusy: Boolean(element && !element.classList.contains("is-finished")) };
+});
 const isPhoto = ({ method, path }) => method === "POST" && /^\/api\/albums\/[^/]+\/photos\?/.test(path);
 const isStored = (call) => isPhoto(call) && call.status >= 200 && call.status < 300;
 
@@ -93,8 +98,8 @@ async function look() {
   const { calls: ended, ...state } = await page.evaluate(() => window.loadTest.take());
   calls.push(...ended);
   const stored = calls.filter(isStored).length;
-  states.push({ ...state, stored, again: calls.filter((call) => isPhoto(call) && !isStored(call)).length,
-    panel: (await panel.innerText().catch(() => "")).replaceAll(/\s+/g, " ") });
+  const { text: shownText, isBusy } = await panel();
+  states.push({ ...state, stored, refused: calls.filter((call) => isPhoto(call) && !isStored(call)).length, isBusy, panel: shownText });
   return states.at(-1);
 }
 
@@ -184,10 +189,10 @@ for (let quietSince = 0; ;) {
   writeFileSync(file, JSON.stringify({ options, started, begun, albums, states, steps, problems, calls }));
   if (Date.now() - told > 60_000) {
     told = Date.now();
-    tell(`${state.stored} of ${total} stored, ${state.uploading} at once, ${(state.sent / 1e6).toFixed(0)} MB sent, ${state.again} again | ${state.panel}`);
+    tell(`${state.stored} of ${total} stored, ${state.uploading} at once, ${(state.sent / 1e6).toFixed(0)} MB sent, ${state.refused} refused | ${state.panel}`);
   }
-  const isBusy = state.uploading || await panel.evaluate((element) => !element.hidden && !element.classList.contains("is-finished")).catch(() => true);
-  if (isBusy) quietSince = 0;
+  const isStarting = !calls.some(isPhoto) && Date.now() - begun < 120_000;
+  if (state.uploading || state.isBusy || isStarting) quietSince = 0;
   else quietSince ||= Date.now();
   if (quietSince && Date.now() - quietSince > 8000) break;
   await wait(10_000);
@@ -250,9 +255,9 @@ const summary = {
   photosPerMinute: +(uploads.filter(isStored).length * 60 / seconds).toFixed(1),
   gigabytesStored: +(storedBytes / 1e9).toFixed(2), gigabytesSent: +(sentBytes / 1e9).toFixed(2),
   secondsForOne: median(uploads.filter(isStored).map(({ ms }) => ms / 1000)),
-  sentAgain: Object.fromEntries([...Map.groupBy(uploads.filter((call) => !isStored(call)), ({ status, answer }) => `${status} ${answer}`)]
+  refused: Object.fromEntries([...Map.groupBy(uploads.filter((call) => !isStored(call)), ({ status, answer }) => `${status} ${answer}`)]
     .map(([reason, items]) => [reason, items.length])),
-  atOnce: Object.fromEntries(Object.entries(shares).map(([count, ms]) => [count, `${Math.round(100 * ms / busy)}%`])),
+  protocols, atOnce: Object.fromEntries(Object.entries(shares).map(([count, ms]) => [count, `${Math.round(100 * ms / busy)}%`])),
   otherProblems: Object.fromEntries([...Map.groupBy(calls.filter((call) => !isPhoto(call) && (!call.status || call.status >= 400)),
     ({ method, path, status, answer }) => `${method} ${path.split("?")[0].replaceAll(/[0-9a-f-]{36}/g, "ID")} ${status} ${answer}`)]
     .map(([reason, items]) => [reason, items.length])),
