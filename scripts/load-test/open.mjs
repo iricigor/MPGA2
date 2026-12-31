@@ -39,8 +39,12 @@ const quiet = async (page) => {
   return seen;
 };
 
+/** For a person who was here before: the files of the website are in the browser's cache. */
+const cachedLink = "short link, files cached";
+
 async function open(size, way, connection) {
-  const page = await visit(browser, "admin", { ...size, signIn: connection.down ? 740 : 620 });
+  const isCached = way === cachedLink;
+  const page = await visit(browser, "admin", { ...size, signIn: isCached ? 270 : connection.down ? 740 : 620 });
   const session = await slowDown(page, connection);
   // Pictures come from the storage, not from the API.
   const pictures = [];
@@ -51,19 +55,17 @@ async function open(size, way, connection) {
   });
   const isPhoto = way === "link to a photo";
   let calls;
-  if (way === "click") {
+  const card = page.locator(`.gallery-content [data-album-id="${albumId}"]`).first();
+  if (way === "click" || isCached) {
     await page.goto(site);
-    const card = page.locator(`.gallery-content [data-album-id="${albumId}"]`).first();
     await card.waitFor({ timeout: 90_000 });
     await quiet(page);
-    pictures.length = 0;
-    if (options.idle !== "0") await wait(60_000 * options.idle);
-    await quiet(page);
-    await card.click();
-  } else {
-    if (options.idle !== "0") await wait(60_000 * options.idle);
-    await page.goto(site + (way === "short link" ? `/a/${album.alias}` : `/albums/${albumId}${isPhoto ? `/photos/${last}` : ""}`));
   }
+  if (options.idle !== "0") await wait(60_000 * options.idle);
+  if (way === "click") await quiet(page);
+  pictures.length = 0;
+  if (way === "click") await card.click();
+  else await page.goto(site + (way === "short link" || isCached ? `/a/${album.alias}` : `/albums/${albumId}${isPhoto ? `/photos/${last}` : ""}`));
   const measured = await page.evaluate((wanted) => window.loadTest.shown(wanted), { title: album.title, opened: isPhoto, limit: 90_000 });
   const inTime = pictures.length;
   calls = await quiet(page);
@@ -166,7 +168,7 @@ if (options.scroll) {
     .map((key) => [key, median(rows.map((row) => row[key]))]))])));
 } else {
   const ways = ["click", "short link", "long link", "link to a photo"];
-  const cases = options.idle === "0" ? [desktop, phone].flatMap((size) => [line, {}].flatMap((connection) => ways.map((way) => [size, way, connection])))
+  const cases = options.idle === "0" ? [desktop, phone].flatMap((size) => [line, {}].flatMap((connection) => [...ways, cachedLink].map((way) => [size, way, connection])))
     : ways.map((way) => [desktop, way, line]);
   for (let run = 0; run < runs; run++) {
     for (const [size, way, connection] of cases) {
