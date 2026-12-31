@@ -322,11 +322,16 @@ test("an album shows its photos before their details, which then complete the sa
   expect(Math.max(...service.downloads.values()), "each picture is downloaded once").toBe(1);
   expect(service.asked.length, "only photos near the window are asked for").toBe(1);
 
+  // Answers that come at once would leave time for any number of requests on the way.
+  const answers = Promise.withResolvers<void>();
+  service.details = answers.promise;
   await page.keyboard.press("End");
+  await expect(tile(page, "p999")).toBeInViewport();
+  answers.resolve();
   await expect(tile(page, "p999").getByRole("img")).toHaveAccessibleName("Photo 00999.jpg");
   await expect(tile(page, "p980").getByRole("img")).toHaveAccessibleName("Photo 00980.jpg");
   expect(service.asked.flat().length, "each photo is asked for once").toBe(new Set(service.asked.flat()).size);
-  expect(service.asked.flat()).not.toContain("p500");
+  expect(service.asked.length, "one request at the start, two on the way and two at the end").toBeLessThanOrEqual(5);
 });
 
 for (const moment of ["before", "after"] as const) {
