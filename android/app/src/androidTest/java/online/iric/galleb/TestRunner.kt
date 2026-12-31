@@ -8,7 +8,13 @@ import android.os.Bundle
 import android.os.Parcel
 import androidx.test.runner.AndroidJUnitRunner
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,23 +59,42 @@ class TestApplication : GallebApplication() {
      *
      * @param onThisDay "On this day" moves the albums of the demo down, on a small screen even out of sight.
      * @param faces finds the faces in photos.
+     * @param certificate is the one of the only server that is trusted then.
      */
-    fun connect(signIn: FakeSignIn, gallery: FakeGallery, onThisDay: Boolean = false, faces: FaceReading = FakeFaceReading()) {
+    fun connect(
+        signIn: FakeSignIn,
+        gallery: FakeGallery,
+        onThisDay: Boolean = false,
+        faces: FaceReading = FakeFaceReading(),
+        certificate: File? = null,
+    ) {
         getSharedPreferences(ViewSettings.PREFERENCES, Context.MODE_PRIVATE).edit()
             .putString("on-this-day", "$onThisDay").commit()
         mapRequests.clear()
-        services = fakeServices(signIn, gallery, faces)
+        services = fakeServices(signIn, gallery, faces, certificate)
     }
 
-    private fun fakeServices(signIn: FakeSignIn, gallery: FakeGallery, faces: FaceReading = FakeFaceReading()) = Services(
+    private fun fakeServices(
+        signIn: FakeSignIn, gallery: FakeGallery, faces: FaceReading = FakeFaceReading(), certificate: File? = null,
+    ) = Services(
         authentication = signIn,
         origin = "https://gallery.example".toHttpUrl(),
-        http = galleryHttpClient().newBuilder().addInterceptor(gallery).build(),
+        http = galleryHttpClient().newBuilder().addInterceptor(gallery).apply { if (certificate != null) trust(certificate) }.build(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         mapImages = lazy { MapTiles(fakeMapService()).imageLoader(this) },
         faces = faces,
         films = ::film,
     )
+
+    private fun OkHttpClient.Builder.trust(file: File) {
+        val certificates = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("server", file.inputStream().use(CertificateFactory.getInstance("X.509")::generateCertificate))
+        }
+        val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(certificates) }.trustManagers
+        val context = SSLContext.getInstance("TLS").apply { init(null, managers, null) }
+        sslSocketFactory(context.socketFactory, managers.single() as X509TrustManager)
+    }
 
     /** Answers every request for a tile with the same picture. */
     private fun fakeMapService(): OkHttpClient {
