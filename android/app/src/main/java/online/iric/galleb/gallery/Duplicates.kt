@@ -14,28 +14,10 @@ sealed interface Match {
     data class Chosen(val name: String) : Match
 }
 
-/** @property digest empty when the file cannot be compared. */
-data class ChosenFile(val name: String, val digest: String)
 
 /** The digest that the gallery stores with each photo. */
 fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toByteString().hex()
 
-/** Returns one entry per file, which is null for a file to upload without asking. */
-fun matchFiles(files: List<ChosenFile>, known: List<KnownPhoto>): List<Match?> {
-    val photos = known.associateBy(KnownPhoto::digest)
-    val seen = mutableMapOf<String, String>()
-    return files.map { (name, digest) ->
-        when {
-            digest.isEmpty() -> null
-            digest in photos -> Match.Existing(photos.getValue(digest))
-            digest in seen -> Match.Chosen(seen.getValue(digest))
-            else -> {
-                seen[digest] = name
-                null
-            }
-        }
-    }
-}
 
 /** The photos of one album that have identical files, in the order of the album. */
 fun duplicateGroups(photos: List<Photo>): List<List<Photo>> =
