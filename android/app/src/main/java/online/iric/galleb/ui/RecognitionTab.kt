@@ -123,9 +123,10 @@ private fun ScanBar(
                 isPrimary = true,
             )
         }
-        recognition.pending != null -> Bar(
-            stringResource(if (photos.any { it.description?.canEdit == true }) R.string.scan_up_to_date else R.string.scan_no_photos),
-        )
+        recognition.pending != null -> {
+            val canScan = recognition.canScan ?: photos.any { it.description?.canEdit == true }
+            Bar(stringResource(if (canScan) R.string.scan_up_to_date else R.string.scan_no_photos))
+        }
         problem == null -> Bar(stringResource(R.string.scan_looking))
     }
     if (problem != null) ProblemMessage(problem, onRetry = recognition::refresh, onSignOut)

@@ -12,6 +12,10 @@ class PhotoLinks(
 ) {
     private val links = ConcurrentHashMap<PhotoImage, PhotoLink>()
 
+    fun keep(image: PhotoImage, link: PhotoLink) {
+        links[image] = link
+    }
+
     /** @param fresh asks for a new link even though the known one should still work. */
     suspend fun url(image: PhotoImage, fresh: Boolean = false): HttpUrl {
         val known = links[image]?.takeIf { !fresh && it.expires > now() + SPARE_TIME }

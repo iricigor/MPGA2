@@ -5,7 +5,12 @@ import org.junit.Test
 
 class DescriptionsTest {
     private val known = tagsOf(
-        listOf(tagged("Lake", "Boat trip"), tagged("lake", "Evening light"), tagged("LAKE", "Island"), Photo("old", "old.jpg")),
+        listOf(
+            tagged("Lake", "Boat trip"),
+            tagged("lake", "Evening light"),
+            Photo("listed", "", details = DetailsState.Missing, listedTags = listOf("LAKE", "Island")),
+            Photo("old", "old.jpg"),
+        ),
     )
 
     @Test

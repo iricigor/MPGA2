@@ -53,6 +53,13 @@ data class NamingResult(
 /** @property cleanupPending whether the service still has to delete some of the face data. */
 data class SwitchResult(val album: Album, val cleanupPending: Boolean = false)
 
+/**
+ * @property photoIds the photos that this user may scan and nobody has scanned yet.
+ * @property canScan whether the user may scan any photo of the album, also one that is scanned already. Null when the
+ * service does not tell it yet.
+ */
+data class PendingScans(val photoIds: List<String>, val canScan: Boolean? = null)
+
 /** The code of the service's answer once an Admin turned recognition off. */
 const val RECOGNITION_OFF = "recognition_off"
 
@@ -63,8 +70,7 @@ interface FaceRecognition {
 
     suspend fun read(albumId: String): Recognized
 
-    /** The photos that this user may scan and nobody has scanned yet. */
-    suspend fun pending(albumId: String): List<String>
+    suspend fun pending(albumId: String): PendingScans
 
     /** Stores a scan, unless another device was faster. */
     suspend fun save(albumId: String, photoId: String, faces: List<ScannedFace>)

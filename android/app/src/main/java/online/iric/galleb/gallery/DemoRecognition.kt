@@ -4,6 +4,7 @@ import online.iric.galleb.recognition.FaceData
 import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.recognition.FaceRecognition
 import online.iric.galleb.recognition.NamingResult
+import online.iric.galleb.recognition.PendingScans
 import online.iric.galleb.recognition.RECOGNITION_OFF
 import online.iric.galleb.recognition.Recognized
 import online.iric.galleb.recognition.RecognizedFace
@@ -50,9 +51,10 @@ class DemoRecognition(
         return Recognized(photos(albumId).filter { it.id in scans }.map(::describe), names.namesIn(albumId))
     }
 
-    override suspend fun pending(albumId: String): List<String> {
+    override suspend fun pending(albumId: String): PendingScans {
         requireOn(albumId)
-        return photos(albumId).filter { it.description?.canEdit == true && it.id !in scans }.map(Photo::id)
+        val allowed = photos(albumId).filter { it.description?.canEdit == true }.map(Photo::id)
+        return PendingScans(allowed.filter { it !in scans }, canScan = allowed.isNotEmpty())
     }
 
     override suspend fun save(albumId: String, photoId: String, faces: List<ScannedFace>) {

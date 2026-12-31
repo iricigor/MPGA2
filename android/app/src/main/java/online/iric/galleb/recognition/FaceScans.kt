@@ -90,7 +90,7 @@ class FaceScans(
         current.value = FaceScan(source, album, ScanStep.Looking)
         launch(run) {
             if (!faces.isPossible()) throw ScanException(ScanProblem.NoRuntime)
-            val pending = source.recognition.pending(album.id).toSet()
+            val pending = source.recognition.pending(album.id).photoIds.toSet()
             run.photos = photos.filter { it.id in pending }
             val download = faces.missingBytes()
             when {

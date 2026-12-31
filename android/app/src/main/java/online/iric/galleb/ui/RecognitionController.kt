@@ -51,6 +51,10 @@ class RecognitionController(
     /** The IDs of photos that this user may scan and nobody has scanned, or null while that is not known. */
     var pending by mutableStateOf<Set<String>?>(null)
         private set
+
+    /** Whether the user may scan any photo, also one that is scanned already. Null if only the details of the photos tell it. */
+    var canScan by mutableStateOf<Boolean?>(null)
+        private set
     private var countingProblem by mutableStateOf<Problem?>(null)
 
     /** Why the faces or the [pending] photos could not be loaded. */
@@ -76,7 +80,9 @@ class RecognitionController(
         countingProblem = null
         counting = scope.launch {
             try {
-                pending = api.pending(albumId).toSet()
+                val scans = api.pending(albumId)
+                canScan = scans.canScan
+                pending = scans.photoIds.toSet()
             } catch (e: GalleryException) {
                 pending = null
                 countingProblem = e.problem

@@ -26,6 +26,7 @@ import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.recognition.FaceModels
 import online.iric.galleb.recognition.FaceRecognition
 import online.iric.galleb.recognition.NamingResult
+import online.iric.galleb.recognition.PendingScans
 import online.iric.galleb.recognition.Recognized
 import online.iric.galleb.recognition.RecognizedFace
 import online.iric.galleb.recognition.RecognizedPhoto
@@ -216,6 +217,20 @@ class GalleryApi(
         list(url("albums", albumId, "photos")) { json.decodeFromString<Page<PhotoJson>>(it).map(PhotoJson::toPhoto) }
             .distinctBy(Photo::id)
 
+    override suspend fun photoList(albumId: String): List<Photo> = try {
+        list(url("albums", albumId, "photo-list")) { json.decodeFromString<Page<ListedPhotoJson>>(it).map(ListedPhotoJson::toPhoto) }
+            .distinctBy(Photo::id)
+    } catch (e: GalleryException) {
+        // While the gallery service is being updated, an older one may still answer.
+        if (e.unknownOperation == null) throw e
+        photos(albumId)
+    }
+
+    override suspend fun detailedPhotos(albumId: String, photoIds: List<String>): List<DetailedPhoto> =
+        change(url("albums", albumId, "photo-list"), "POST", jsonBody(PhotosInput(photoIds))) { body ->
+            json.decodeFromString<Page<PhotoJson>>(body).items.map { DetailedPhoto(it.toPhoto(), it.thumbnail?.toLink()) }
+        }
+
     override suspend fun photo(albumId: String, photoId: String): Photo =
         get(url("albums", albumId, "photos", photoId)) { json.decodeFromString<PhotoJson>(it).toPhoto() }
 
@@ -224,10 +239,8 @@ class GalleryApi(
             change(url("albums", albumId, "photos"), "PATCH", jsonBody(DateInput(ids, date))) { }
         }
     } catch (e: GalleryException) {
-        val problem = e.problem as? Problem.Failed
-        // A gallery service from before photo dates does not know this address, and answers without a reason.
-        if (problem?.status !in listOf(404, 405) || problem?.message != null) throw e
-        throw GalleryException(Problem.Failed(problem!!.status, DATES_NOT_SUPPORTED), e)
+        val status = e.unknownOperation ?: throw e
+        throw GalleryException(Problem.Failed(status, DATES_NOT_SUPPORTED), e)
     }
 
     override suspend fun describePhoto(albumId: String, photoId: String, description: Description): Photo {
@@ -526,8 +539,9 @@ class GalleryApi(
             }
         }
 
-        override suspend fun pending(albumId: String): List<String> =
-            get(url("albums", albumId, "recognition", "pending")) { json.decodeFromString<Page<String>>(it) }.items
+        override suspend fun pending(albumId: String): PendingScans =
+            get(url("albums", albumId, "recognition", "pending")) { json.decodeFromString<PendingJson>(it) }
+                .run { PendingScans(items, canScan) }
 
         override suspend fun save(albumId: String, photoId: String, faces: List<ScannedFace>) {
             val input = ScanInput(FaceModels.VERSION, faces.map { ScannedJson(it.area.rounded(), it.data.encode()) })
@@ -612,6 +626,7 @@ private class AlbumJson(
     val movePhotos: Int = 0,
     val editPhotos: Boolean = false,
     val coverVersion: Int = 0,
+    val photoList: Int = 0,
     val recognition: RecognitionRules? = null,
     val photoSearch: PhotoSearchRules? = null,
     val alias: String? = null,
@@ -637,6 +652,7 @@ private class AlbumJson(
         movePhotos = movePhotos,
         editPhotos = editPhotos,
         coverVersion = coverVersion,
+        photoList = photoList,
     )
 }
 
@@ -666,6 +682,7 @@ private class PhotoJson(
     val editVersion: Int? = null,
     val shownWidth: Int = 0,
     val shownHeight: Int = 0,
+    val thumbnail: PhotoLinkJson? = null,
 ) {
     fun toPhoto() = Photo(
         id, name, canDelete, contentType, date,
@@ -683,6 +700,33 @@ private class PhotoJson(
         shownHeight = shownHeight,
     )
 }
+
+/** A photo in the short list of an album, which leaves out what is empty. */
+@Serializable
+private class ListedPhotoJson(
+    val id: String,
+    val date: String = "",
+    val captured: String = "",
+    val fileDate: String = "",
+    val uploadedAt: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val shownWidth: Int = 0,
+    val shownHeight: Int = 0,
+    val editVersion: Int = 0,
+    val location: List<Double>? = null,
+    val tags: List<String> = emptyList(),
+) {
+    fun toPhoto() = Photo(
+        id, name = "", date = date, captured = captured.asCaptured(), fileDate = fileDate, uploadedAt = uploadedAt,
+        width = width, height = height, location = coordinatesOf(location), editVersion = editVersion,
+        shownWidth = shownWidth, shownHeight = shownHeight, details = DetailsState.Missing, listedTags = tags,
+    )
+}
+
+/** @param location the latitude and the longitude. */
+private fun coordinatesOf(location: List<Double>?): Coordinates? =
+    location?.takeIf { it.size == 2 }?.let { (latitude, longitude) -> Coordinates.of(latitude, longitude) }
 
 /** Steps that a newer gallery service invented count as an edit that continues with none. */
 private fun readEdit(steps: JsonElement): PhotoEdit = try {
@@ -704,10 +748,7 @@ private class OverviewJson(val albums: List<OverviewAlbumJson>, val cursor: Stri
 
 @Serializable
 private class OverviewAlbumJson(val id: String, val title: String, val photos: List<OverviewPhotoJson>) {
-    fun toPhotos() = photos.map { photo ->
-        val place = photo.location?.takeIf { it.size == 2 }?.let { (latitude, longitude) -> Coordinates.of(latitude, longitude) }
-        OverviewPhoto(photo.id, id, title, photo.date, place, photo.editVersion)
-    }
+    fun toPhotos() = photos.map { OverviewPhoto(it.id, id, title, it.date, coordinatesOf(it.location), it.editVersion) }
 }
 
 @Serializable
@@ -790,6 +831,9 @@ private class PhotoLinkJson(val url: String, val expiresOn: String) {
 
 @Serializable
 private class ErrorJson(val error: String? = null, val code: String? = null, val movedTo: PhotoPlace? = null)
+
+@Serializable
+private class PhotosInput(val photoIds: List<String>)
 
 @Serializable
 private class MoveInput(val photoIds: List<String>, val targetAlbumId: String)
@@ -879,6 +923,9 @@ private class RecognizedFaceJson(
 }
 
 @Serializable
+private class PendingJson(val items: List<String>, val canScan: Boolean? = null)
+
+@Serializable
 private class ScanInput(val version: String, val faces: List<ScannedJson>)
 
 @Serializable
@@ -906,6 +953,10 @@ private class DecisionJson(val photoId: String, val id: String, val status: Stri
 }
 
 private val JSON = "application/json".toMediaType()
+
+/** The status of the answer when an older gallery service does not know an address. It gives no reason then. */
+private val GalleryException.unknownOperation: Int?
+    get() = (problem as? Problem.Failed)?.takeIf { it.status in listOf(404, 405) && it.message == null }?.status
 
 /** The gallery service changes at most this many photos at once. */
 private const val MAX_DATED_PHOTOS = 50

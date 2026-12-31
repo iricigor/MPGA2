@@ -9,6 +9,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.Headers.Companion.headersOf
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +81,50 @@ class GalleryApiTest {
             "2026-09-01T00:00:00.000Z", 4032, 3024, Uploader("u1", "Ana", "https://img.example.com/ana", isSelf = true), "abc",
         )
         assertEquals(listOf(photo, Photo("q", "q.jpg"), Photo("r", "r.jpg")), api.photos("a"))
+    }
+
+    @Test
+    fun `reads the short list of an album, and the details of some of its photos`() = runBlocking {
+        val album = """"id":"a","title":"Alps","role":"Reader","description":"","location":"","date":"","photoCount":2"""
+        reply("""{$album,"photoList":50}""")
+        reply("""{$album}""")
+        assertEquals(listOf(50, 0), List(2) { api.album("a").details!!.photoList })
+        repeat(2) { server.takeRequest() }
+
+        reply(
+            """{"items":[{"id":"p","date":"1987-07","captured":"2026-07-01 18:30","fileDate":"2026-07-02T00:00:00.000Z",
+                "uploadedAt":"2026-09-01T00:00:00.000Z","width":400,"height":300,"shownWidth":300,"shownHeight":200,"editVersion":2,
+                "location":[45.5,13.25],"tags":["Sea"]}],"cursor":"next"}""",
+        )
+        reply("""{"items":[{"id":"q"}],"cursor":null}""")
+        val listed = Photo(
+            "p", "", date = "1987-07", captured = "2026-07-01 18:30", fileDate = "2026-07-02T00:00:00.000Z",
+            uploadedAt = "2026-09-01T00:00:00.000Z", width = 400, height = 300, location = Coordinates(45.5, 13.25), editVersion = 2,
+            shownWidth = 300, shownHeight = 200, details = DetailsState.Missing, listedTags = listOf("Sea"),
+        )
+        assertEquals(listOf(listed, Photo("q", "", editVersion = 0, details = DetailsState.Missing)), api.photoList("a"))
+        val pages = List(2) { server.takeRequest() }
+        assertEquals(listOf("GET /api/albums/a/photo-list"), pages.map { "${it.method} ${it.url.encodedPath}" }.distinct())
+        assertEquals(listOf(null, "next"), pages.map { it.url.queryParameter("cursor") })
+
+        val link = """{"url":"https://galleb.blob.core.windows.net/photos/q?sig=1","expiresOn":"2026-07-14T10:05:00.000Z"}"""
+        reply("""{"items":[{"id":"q","name":"q.jpg","thumbnail":$link},{"id":"p","name":"p.jpg"}]}""", status = 201)
+        val (q, p) = api.detailedPhotos("a", listOf("q", "gone", "p"))
+        assertEquals(listOf(Photo("q", "q.jpg"), Photo("p", "p.jpg")), listOf(q.photo, p.photo))
+        assertEquals("/photos/q", q.thumbnail!!.url.encodedPath)
+        assertNull("Its link has to be asked for", p.thumbnail)
+        val request = server.takeRequest()
+        assertEquals("POST /api/albums/a/photo-list", "${request.method} ${request.url.encodedPath}")
+        assertEquals("""{"photoIds":["q","gone","p"]}""", request.body!!.utf8())
+    }
+
+    @Test
+    fun `reads all photos when an older gallery service answers instead of the one with the short list`() = runBlocking {
+        reply("", status = 404)
+        reply("""{"items":[{"id":"p","name":"p.jpg"}],"cursor":null}""")
+        assertEquals(listOf(Photo("p", "p.jpg")), api.photoList("a"))
+        reply("""{"error":"Album not found."}""", status = 404)
+        assertEquals(Problem.Failed(404, "Album not found."), problem { api.photoList("a") })
     }
 
     @Test

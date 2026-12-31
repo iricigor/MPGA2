@@ -183,7 +183,7 @@ class RecognitionControllerTest {
         assertEquals(emptyList<OpenFace>(), recognition.known.openIn(b, 1))
         recognition.known.visit(b, 1)
         advanceUntilIdle()
-        assertEquals(emptyList<String>(), album.recognition.pending(album.id))
+        assertEquals(emptyList<String>(), album.recognition.pending(album.id).photoIds)
         val shown = recognition.known.openIn(b, 1).single()
         assertEquals("Nora" to LEFT_IN_QUARTER, shown.person?.name to shown.area)
         assertEquals(1, recognition.bundles(album).suggested.size)

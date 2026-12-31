@@ -54,6 +54,17 @@ interface GallerySource {
 
     suspend fun photos(albumId: String): List<Photo>
 
+    /** The short list of all photos, which is much faster. Only for albums with [AlbumDetails.photoList]. */
+    suspend fun photoList(albumId: String): List<Photo> = photos(albumId)
+
+    /**
+     * These photos with their details, without those that are no longer in the album.
+     *
+     * @param photoIds at most as many as [AlbumDetails.photoList].
+     */
+    suspend fun detailedPhotos(albumId: String, photoIds: List<String>): List<DetailedPhoto> =
+        photos(albumId).filter { it.id in photoIds }.map { DetailedPhoto(it) }
+
     suspend fun photo(albumId: String, photoId: String): Photo
 
     suspend fun photoDetails(albumId: String, photoId: String): PhotoDetails
@@ -131,6 +142,12 @@ interface GallerySource {
     fun photoReader(): PhotoReader
 }
 
+/** @property thumbnail the link to the thumbnail, when the gallery service added it. */
+class DetailedPhoto(val photo: Photo, val thumbnail: PhotoLink? = null)
+
 fun interface PhotoReader {
     suspend fun read(image: PhotoImage): BufferedSource
+
+    /** Takes over a link that arrived with something else, so that nobody has to ask for it. */
+    fun keep(image: PhotoImage, link: PhotoLink) = Unit
 }
