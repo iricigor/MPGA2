@@ -391,7 +391,12 @@ export function startGallery(
       announce(measuring ? "Measuring storage…" : "Loading…", false, true);
       try {
         if (next.name === "alias" && store.resolveAlbumAlias) {
-          const id = await store.resolveAlbumAlias(next.alias);
+          const { alias } = next;
+          const listed = () => store.albums().find((album) => album.alias === alias)?.id;
+          // The page needs the list of albums anyway, and it has the short address of every album this person can open.
+          if (!listed()) await store.load?.();
+          if (!active || current !== navigation) return;
+          const id = listed() ?? await store.resolveAlbumAlias(alias);
           if (!active || current !== navigation) return;
           const previous = next.previous;
           const resolved = previous && albumIdOf(previous) === id ? previous : { name: "album", id } as const;

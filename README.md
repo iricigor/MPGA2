@@ -459,6 +459,8 @@ fails. These values are public; never add secrets to them.
 The address bar follows what is open, so Back, Forward, Refresh and a new tab work.
 **Copy link** in an album and album invitations use the short address. Photo links retain
 the album UUID. Existing albums get an alias the first time a member opens or lists them.
+The page finds the alias in the list of albums, which it loads anyway. It asks
+`/api/a/{alias}` only about an alias that isn't there.
 
 Aliases start at four random characters, using `23456789abcdefghjkmnpqrstuvwxyz`.
 Once about 1% of the aliases of a given length have been reserved (9,236 at four
