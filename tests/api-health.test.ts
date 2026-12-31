@@ -85,6 +85,30 @@ test("startup stops at exactly 30 seconds even with a pending request", async (t
   assert.equal(fetchMock.mock.callCount(), calls);
 });
 
+test("startup takes the late answer of an earlier check and then stops the others", { timeout: 5_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const answers: ((response: Response) => void)[] = [];
+  const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>
+    new Promise<Response>((resolve, reject) => {
+      answers.push(resolve);
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    }),
+  );
+  const result = waitForApi(new AbortController().signal);
+  t.mock.timers.tick(5_999);
+  await setImmediate();
+  assert.equal(answers.length, 1);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(answers.length, 2);
+  t.mock.timers.tick(1_000);
+  answers[0](healthy());
+  assert.deepEqual(await result, { alive: true, message: "API is alive" });
+  assert.equal(fetchMock.mock.calls[1].arguments[1].signal.aborted, true);
+  t.mock.timers.tick(30_000);
+  assert.equal(answers.length, 2);
+});
+
 test("cancelling startup aborts the request and never retries", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>

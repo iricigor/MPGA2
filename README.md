@@ -1638,6 +1638,9 @@ before requesting gallery data, showing orange **Starting the service...**.
 If a check from the last ten seconds succeeded, no other is needed. So a person who
 is already signed in usually waits only for the check on page entry. If that has no
 answer yet, the app starts another one and opens after the first success.
+After a few minutes without requests no server runs, and Azure can need more than 5 seconds
+to start one. So these checks wait for up to 30 seconds. Another one starts after 6
+seconds without an answer, or 1 second after a failure, but the earlier ones still count.
 If startup times out, **Try again** retries without ending the session; **Log out**
 remains available. This is best-effort HTTP-host pre-warming, not Always Ready,
 storage readiness, or photo-search model initialization.

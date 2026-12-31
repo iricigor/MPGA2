@@ -5,9 +5,9 @@ export interface HealthResult {
   message: string;
 }
 
-export async function checkApiHealth(signal?: AbortSignal, keepalive = false): Promise<HealthResult> {
+export async function checkApiHealth(signal?: AbortSignal, keepalive = false, limit = 5_000): Promise<HealthResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5_000);
+  const timeout = setTimeout(() => controller.abort(), limit);
   try {
     const response = await fetch(`${galleryOrigin}/api/health`, {
       cache: "no-store",
@@ -40,38 +40,42 @@ export async function checkApiHealth(signal?: AbortSignal, keepalive = false): P
 /**
  * Gives a cold HTTP host up to 30 seconds, without retrying authenticated requests.
  * If a `recent` check has succeeded, no other is needed. If it has no answer yet, the first success counts.
+ *
+ * After quiet minutes, Azure starts a server for the check and needs about 5 to 8 seconds. So a check isn't given up when
+ * the next one starts: that one may get another new server and then has to wait just as long again.
  */
 export async function waitForApi(signal: AbortSignal, recent?: Promise<HealthResult>): Promise<HealthResult> {
   const deadline = new AbortController();
   const timeout = setTimeout(() => deadline.abort(), 30_000);
   const combined = AbortSignal.any([signal, deadline.signal]);
+  const pause = (ms: number) => new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      combined.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    combined.addEventListener("abort", finish, { once: true });
+    if (combined.aborted) finish();
+  });
   try {
     // Doesn't wait: without an answer yet, this is undefined.
     const known = recent && await Promise.race([recent, undefined]);
     if (known?.alive && !combined.aborted) return known;
-    const late = new Promise<HealthResult>((resolve) => {
-      void recent?.then((result) => { if (result.alive) resolve(result); });
-    });
+    let succeed = (_result: HealthResult): void => {};
+    const success = new Promise<HealthResult>((resolve) => { succeed = resolve; });
+    const note = (result: HealthResult) => { if (result.alive) succeed(result); };
+    void recent?.then(note);
     while (!combined.aborted) {
-      const result = await Promise.race([late, checkApiHealth(combined)]);
-      signal.throwIfAborted();
-      if (deadline.signal.aborted) break;
-      if (result.alive) return result;
-      await new Promise<void>((resolve) => {
-        const finish = () => {
-          clearTimeout(retry);
-          combined.removeEventListener("abort", finish);
-          resolve();
-        };
-        const retry = setTimeout(finish, 1_000);
-        combined.addEventListener("abort", finish, { once: true });
-        if (combined.aborted) finish();
-      });
+      const failed = checkApiHealth(combined, false, 30_000).then(note).then(() => pause(1_000));
+      const result = await Promise.race([success, failed, pause(6_000)]);
+      if (result && !combined.aborted) return result;
     }
     signal.throwIfAborted();
     return { alive: false, message: "The service did not start within 30 seconds. Please try again." };
   } finally {
     clearTimeout(timeout);
+    deadline.abort();
   }
 }
 
