@@ -309,15 +309,15 @@ not edit your account or change any role.
   in its place with its details. **Delete permanently** needs a confirmation, as does
   **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
   includes its bin.
-- **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
-  click the empty area of an album without photos. Folders cannot be dropped. Uploading starts
-  right away, also with many photos. A progress bar shows how many photos are done, how much
-  of their size has been sent, and how many failed. With more than 20 photos it also shows the
-  speed, the photos per minute and about how long the rest will take.
+- **Adding photos:** use **Add photos**. On the website you can also drop files anywhere on
+  the album, or click the empty area of an album without photos. Folders cannot be dropped.
+  Uploading starts right away, also with many photos. A progress bar shows how many photos are
+  done, how much of their size has been sent, and how many failed. With more than 20 photos it
+  also shows the speed, the photos per minute and about how long the rest will take.
 - **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
-  another chosen file, are not just added. The website sets them aside, uploads the others,
-  and asks about all of them at the end; if you cancel, they are left out and the uploaded
-  photos stay. The Android app asks before it uploads. You can skip them, upload them
+  another chosen file, are not just added. They are set aside while the others are uploaded,
+  and you are asked about all of them at the end; if you cancel, they are left out and the
+  uploaded photos stay. You can skip them, upload them
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
@@ -1735,8 +1735,8 @@ delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery. **Details** has the
-same recycle bin and **Find duplicates** as the website, and chosen files are checked
-for exact copies before they are uploaded. **Activity** and pending invitations work as
+same recycle bin and **Find duplicates** as the website, and exact copies among the chosen
+files are set aside while the others are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
 one person can be added to several albums at once there too, and inviting somebody again changes
 their role after a question. **Who has access** is in the menu.
