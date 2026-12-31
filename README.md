@@ -1635,8 +1635,9 @@ Clicking either provider sign-in button also sends a small best-effort health
 request with `keepalive`, without delaying or blocking authentication. After
 sign-in or session restoration, the app waits up to 30 seconds for valid health
 before requesting gallery data, showing orange **Starting the service...**.
-A check from the last ten seconds is enough, such as the one on page entry, so a
-person who is already signed in waits for one check only.
+If a check from the last ten seconds succeeded, no other is needed. So a person who
+is already signed in usually waits only for the check on page entry. If that has no
+answer yet, the app starts another one and opens after the first success.
 If startup times out, **Try again** retries without ending the session; **Log out**
 remains available. This is best-effort HTTP-host pre-warming, not Always Ready,
 storage readiness, or photo-search model initialization.

@@ -40,7 +40,7 @@ test.beforeAll(async () => {
               for (const listener of this.listeners) listener({user: this.user});
             };
           }
-          async load() {}
+          async load() { await window.testClerkLoading; }
           addListener(listener) {
             this.listeners.add(listener);
             return () => this.listeners.delete(listener);
@@ -173,6 +173,10 @@ test("restored sign-in shows orange startup and gates gallery requests until hea
 
 test("the gallery opens after the first check, and checks again only if that was long ago", async ({ page }) => {
   await signIn(page);
+  // On the live site, the first check has its answer before Clerk is loaded.
+  await page.addInitScript(() => {
+    Object.assign(window, { testClerkLoading: new Promise((resolve) => { Object.assign(window, { testClerkLoaded: resolve }); }) });
+  });
   let healthChecks = 0;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -184,6 +188,8 @@ test("the gallery opens after the first check, and checks again only if that was
     return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
   });
   await page.goto(origin);
+  await expect(page.locator("#api-health")).toHaveAttribute("data-state", "alive");
+  await page.evaluate(() => Reflect.get(window, "testClerkLoaded")());
   await expect(page.locator("#gallery")).toBeVisible();
   expect(healthChecks).toBe(1);
   await page.clock.runFor(12_000);
