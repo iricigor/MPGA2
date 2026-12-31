@@ -145,6 +145,7 @@ private suspend fun readBytes(file: AssetFileDescriptor, size: Long?): ByteArray
     }
     return if (count == bytes.size) bytes else if (size == null) bytes.copyOf(count) else null
 }
+
 private fun verifyPhotoGps(bytes: ByteArray) {
     val coordinates = try {
         ExifInterface(bytes.inputStream()).latLong
