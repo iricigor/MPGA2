@@ -27,10 +27,11 @@ async function getToken() {
 
 const element = (selector) => document.querySelector(selector);
 let isPolling = false;
-showApiHealth(element("#api-health"), { shouldPoll: () => isPolling });
+let check;
+showApiHealth(element("#api-health"), { shouldPoll: () => isPolling, onCheck: (running) => { check = running; } });
 // Clerk needs this long to load, and then has the first token.
 await Promise.all([getToken(), new Promise((resolve) => setTimeout(resolve, signIn - performance.now()))]);
-const health = await waitForApi(new AbortController().signal);
+const health = await waitForApi(new AbortController().signal, check);
 renderApiHealth(element("#api-health"), health);
 isPolling = true;
 element("#welcome").hidden = true;

@@ -35,6 +35,20 @@ test("startup retries until health succeeds and cleans up its deadline", async (
   assert.equal(fetchMock.mock.callCount(), 2);
 });
 
+test("startup waits for a recent check that is still running, and checks again only if it fails", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => healthy());
+  for (const alive of [true, false]) {
+    let answer = (_result: HealthResult): void => {};
+    const recent = new Promise<HealthResult>((resolve) => { answer = resolve; });
+    const result = waitForApi(new AbortController().signal, recent);
+    await setImmediate();
+    assert.equal(fetchMock.mock.callCount(), 0);
+    answer({ alive, message: "Recent check" });
+    assert.deepEqual(await result, { alive: true, message: alive ? "Recent check" : "API is alive" });
+    assert.equal(fetchMock.mock.callCount(), alive ? 0 : 1);
+  }
+});
+
 test("startup stops at exactly 30 seconds even with a pending request", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const fetchMock = t.mock.method(globalThis, "fetch", (_url, options) =>
