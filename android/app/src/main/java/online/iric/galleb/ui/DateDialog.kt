@@ -34,10 +34,10 @@ import online.iric.galleb.gallery.partialDate
 import online.iric.galleb.gallery.photoDate
 import online.iric.galleb.ui.theme.palette
 
-/** The date that all [photos] share, unless it would only be a guess. */
+/** The date that all [photos] share, without the time, unless it would only be a guess. */
 fun sharedDate(photos: List<Photo>, album: AlbumDetails): String? {
     val dates = photos.map { photoDate(it, album) }
-    return if (dates.any { it.isUncertain }) null else dates.map { it?.value }.distinct().singleOrNull()
+    return if (dates.any { it.isUncertain }) null else dates.map { it?.value?.take(10) }.distinct().singleOrNull()
 }
 
 /** Asks when [photos] were taken. A year alone is enough; the month and the day are optional. */

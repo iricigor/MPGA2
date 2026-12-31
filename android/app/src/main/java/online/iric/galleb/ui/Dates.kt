@@ -33,11 +33,11 @@ enum class DateStyle {
 /** The choice of the user, which [ViewSettings] keeps. Dates are written in many places that cannot reach those. */
 internal var dateStyle by mutableStateOf(DateStyle.European)
 
-/** @param value yyyy, yyyy-mm or yyyy-mm-dd, which is written as precisely as that. */
+/** @param value yyyy, yyyy-mm or yyyy-mm-dd, which is written as precisely as that. A time after the day is left out. */
 fun Resources.formatDate(value: String): String = when (value.length) {
     4 -> value
     7 -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(YearMonth.parse(value))
-    else -> dateStyle.format(LocalDate.parse(value), locale)
+    else -> dateStyle.format(LocalDate.parse(value.take(10)), locale)
 }
 
 /** @return the date and time of an ISO instant where the phone is, or null when there is none. */

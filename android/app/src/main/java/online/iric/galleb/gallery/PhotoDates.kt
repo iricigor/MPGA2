@@ -20,7 +20,7 @@ enum class DateSource {
     val isEstimate: Boolean get() = this >= File
 }
 
-/** @property value yyyy, yyyy-mm or yyyy-mm-dd. */
+/** @property value yyyy, yyyy-mm, yyyy-mm-dd or yyyy-mm-dd hh:mm. These sort correctly as text. */
 data class BestDate(val value: String, val source: DateSource)
 
 /** Whether nobody knows when this was taken: there is no date, or only an estimate. */
@@ -32,7 +32,7 @@ val BestDate?.isUncertain: Boolean get() = this == null || source.isEstimate
  */
 fun photoDate(photo: Photo?, album: AlbumDetails, zone: ZoneId = ZoneId.systemDefault()): BestDate? {
     if (!photo?.date.isNullOrEmpty()) return BestDate(photo.date, DateSource.Assigned)
-    if (!photo?.captured.isNullOrEmpty()) return BestDate(photo.captured.take(10), DateSource.Captured)
+    if (!photo?.captured.isNullOrEmpty()) return BestDate(photo.captured, DateSource.Captured)
     album.date?.let { return BestDate(it.toString(), DateSource.Album) }
     localDay(photo?.fileDate, zone)?.let { return BestDate(it, DateSource.File) }
     localDay(photo?.uploadedAt, zone)?.let { return BestDate(it, DateSource.Uploaded) }
