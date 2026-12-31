@@ -1718,6 +1718,45 @@ test("verifies real signed JWTs, expected issuer/origin and verified Clerk ident
   for (const verify of [auth, native]) await assert.rejects(verify(request(token())), (error: { status?: number }) => error.status === 403);
 });
 
+test("a photo may arrive minutes after its token has expired, as long as the person is signed in", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = {
+    CLERK_JWT_KEY: publicKey.export({ format: "pem", type: "spki" }).toString(), CLERK_ISSUER: "https://clerk.example.com",
+  };
+  let status = "active";
+  let banned = false;
+  const asked: string[] = [];
+  const auth = createAuthentication(env, ["http://localhost:3000"], {
+    users: { getUser: async () => ({ banned, emailAddresses: [{ emailAddress: "ada@example.com", verification: { status: "verified" } }] }) },
+    sessions: { getSession: async (id: string) => { asked.push(id); return { status }; } },
+  });
+  /** What the check says to a request that arrives some seconds after its token has expired. */
+  const send = async (seconds: number, method = "POST", params: object = { albumId: "a", resource: "photos" }) => {
+    const exp = Math.floor(Date.now() / 1000) - seconds;
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const text = `${part({ alg: "RS256", typ: "JWT", kid: "test" })}.${part({
+      iss: env.CLERK_ISSUER, azp: "http://localhost:3000", sub: "user_ada", sid: "sess_test", iat: exp - 60, nbf: exp - 70, exp,
+    })}`;
+    const jwt = `${text}.${sign("RSA-SHA256", Buffer.from(text), privateKey).toString("base64url")}`;
+    return auth({ method, params, headers: new Headers({ Authorization: `Bearer ${jwt}` }) })
+      .then(({ subject }: { subject: string }) => subject, (error: { status?: number }) => error.status);
+  };
+  assert.equal(await send(-30), "user_ada");
+  assert.deepEqual(asked, []);
+  assert.equal(await send(170), "user_ada");
+  assert.deepEqual(asked, ["sess_test"]);
+  assert.equal(await send(190), 401);
+  for (const [method, params] of [
+    ["GET", { albumId: "a", resource: "photos" }], ["PATCH", { albumId: "a", resource: "photos" }],
+    ["DELETE", { albumId: "a", resource: "photos", recordId: "p" }], ["POST", { albumId: "a", resource: "bulk" }], ["POST", {}],
+  ] as const) assert.equal(await send(30, method, params), 401, JSON.stringify([method, params]));
+  banned = true;
+  assert.equal(await send(30), 403);
+  banned = false;
+  status = "ended";
+  assert.equal(await send(30), 401);
+});
+
 test("authentication outages and missing sessions fail explicitly without exposing secrets", async () => {
   const logs: unknown[] = [];
   const context = { error: (...args: unknown[]) => logs.push(args) };

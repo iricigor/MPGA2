@@ -1552,6 +1552,12 @@ email, and one through all memberships only when no email matches. Membership ch
 effect on the next API request; Clerk sessions themselves are not revoked.
 Do not cache these private responses.
 
+Session JWTs are valid for 60 seconds, but Azure starts the API only when a request has arrived
+completely, and a photo can take longer on a slow connection. So `POST /api/albums/{albumId}/photos`
+also accepts a JWT that expired at most 3 minutes ago, if Clerk says that its session is still
+active. The website and the Android app stop an upload after 3 minutes. No other request accepts
+an expired JWT.
+
 All rows are in one partition, so every query needs a range of row keys (`withPrefix` in
 `api/gallery.js` and `api/photos.js`). Without one it reads every photo of the gallery, and gets
 slower with each import. The memberships alone start with `m!`.

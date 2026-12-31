@@ -29,6 +29,7 @@ require.cache[require.resolve("@clerk/backend")].exports = {
       getUser: (id) => wait(170, person(id)),
       getUserList: ({ userId }) => wait(170, { data: userId.map(person) }),
     },
+    sessions: { getSession: (id) => wait(170, { id, status: "active" }) },
   }),
 };
 
