@@ -207,7 +207,6 @@ private fun Gallery(
         LaunchedEffect(albums.problem) {
             if (albums.problem == Problem.NoAccess || albums.problem is Problem.SignedOut) {
                 gallery.uploads.clear()
-                gallery.uploadCheck.cancel()
                 downloads.clear()
                 scans.clear()
             }
@@ -216,7 +215,7 @@ private fun Gallery(
             NoAccessScreen(gallery, account, onSignOut, onDemo)
         } else {
             Pages(gallery, account, provider, link?.takeIf { it.isDemo == gallery.isDemo }, onLinkDone, onSignOut)
-            DuplicateDialog(gallery.uploadCheck)
+            UploadAnnouncements(gallery)
             DownloadDialog(gallery)
             ScanDialogs(gallery)
         }

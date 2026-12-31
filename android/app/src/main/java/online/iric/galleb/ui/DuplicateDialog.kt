@@ -2,13 +2,12 @@ package online.iric.galleb.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -17,7 +16,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,70 +30,91 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import online.iric.galleb.R
 import online.iric.galleb.gallery.Match
-import online.iric.galleb.gallery.UploadCheck
-import online.iric.galleb.gallery.UploadCheckState
-import online.iric.galleb.ui.theme.palette
+import online.iric.galleb.gallery.UploadItem
+import online.iric.galleb.gallery.UploadReview
+import online.iric.galleb.gallery.uploadReviews
+import online.iric.galleb.R
 
-/** Asks what to do with chosen files that are identical to a photo or to each other. */
+
+/**
+ * Asks what to do with chosen files that are exact copies: when somebody asks for it, and by itself on the page of their
+ * album as soon as nothing else is uploaded to it.
+ *
+ * @param albumId the album of this page, or null on a page of all albums.
+ */
 @Composable
-fun DuplicateDialog(check: UploadCheck) {
-    val state by check.state.collectAsStateWithLifecycle()
-    val asked = state as? UploadCheckState.Asking ?: return
-    val duplicates = asked.duplicates
-    val binned = asked.binned.size
+fun UploadReviews(gallery: GalleryViewModel, albumId: String?) {
+    val items by gallery.uploads.items.collectAsStateWithLifecycle()
+    val reviews = remember(items) { uploadReviews(items) }
+    val review = reviews.find { it.albumId == gallery.reviewing } ?: reviews.find { it.albumId == albumId && it.isAlbumDone }
+    if (review != null) key(review.albumId) {
+        val isOnlyFile = review.duplicates.size == 1 && items.count { it.batch == review.duplicates.first().batch } == 1
+        DuplicateDialog(review, isOnlyFile, gallery)
+    }
+    DisposableEffect(gallery) {
+        onDispose { gallery.uploads.forgetReview() }
+    }
+}
+
+@Composable
+private fun DuplicateDialog(review: UploadReview, isOnlyFile: Boolean, gallery: GalleryViewModel) {
+    val ids = review.duplicates.map(UploadItem::id)
+    val count = ids.size
+    val inBin = review.duplicates.count { it.binned != null }
     var isRestoring by rememberSaveable { mutableStateOf(true) }
+    val skip = { restore: Boolean ->
+        gallery.reviewing = null
+        gallery.uploads.skip(ids, restore)
+    }
     AlertDialog(
-        onDismissRequest = check::cancel,
-        // A touch beside the dialog would lose the choice of the photos.
+        onDismissRequest = { skip(false) },
+        // A touch beside the dialog should not decide anything.
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(pluralStringResource(R.plurals.duplicates_question, duplicates.size)) },
+        title = { Text(pluralStringResource(R.plurals.duplicates_question, count)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    if (asked.files.size == 1) {
-                        stringResource(R.string.duplicates_only_file, asked.album.title)
-                    } else {
-                        pluralStringResource(
-                            R.plurals.duplicates_among_files,
-                            duplicates.size, duplicates.size, asked.files.size, asked.album.title,
-                        )
-                    },
-                )
-                duplicates.forEach { (name, match) ->
-                    Column {
-                        Text(name, fontWeight = FontWeight.SemiBold)
-                        MutedText(match.text(name))
-                    }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    Text(
+                        if (isOnlyFile) stringResource(R.string.duplicates_only_file, review.albumTitle)
+                        else pluralStringResource(R.plurals.duplicates_among_files, count, count, review.albumTitle),
+                    )
                 }
-                if (binned > 0) {
+                if (inBin > 0) item {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .toggleable(isRestoring, role = Role.Checkbox) { isRestoring = it },
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(isRestoring, role = Role.Checkbox) { isRestoring = it },
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(isRestoring, onCheckedChange = null)
-                        Text(pluralStringResource(R.plurals.duplicates_restore, binned, binned))
+                        Text(pluralStringResource(R.plurals.duplicates_restore, inBin, inBin))
+                    }
+                }
+                items(review.duplicates, key = UploadItem::id) { item ->
+                    val name = item.name ?: stringResource(R.string.upload_unnamed, item.index + 1)
+                    Column {
+                        Text(name, fontWeight = FontWeight.SemiBold)
+                        item.match?.let { MutedText(it.text(name)) }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { check.skip(restore = isRestoring) }) {
-                Text(pluralStringResource(R.plurals.duplicates_skip, duplicates.size))
-            }
+            Button(onClick = { skip(inBin > 0 && isRestoring) }) { Text(pluralStringResource(R.plurals.duplicates_skip, count)) }
         },
         dismissButton = {
-            TextButton(onClick = check::cancel) { Text(stringResource(R.string.cancel)) }
-            TextButton(onClick = check::uploadAll) { Text(stringResource(R.string.duplicates_upload)) }
+            TextButton(onClick = { skip(false) }) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = {
+                gallery.reviewing = null
+                gallery.uploads.uploadAnyway(ids)
+            }) { Text(stringResource(R.string.duplicates_upload)) }
         },
     )
 }
 
+/** @param file the name of the chosen file. */
 @Composable
-private fun Match.text(file: String): String = when (this) {
+internal fun Match.text(file: String): String = when (this) {
     is Match.Chosen ->
         if (name == file) stringResource(R.string.duplicate_chosen_twice) else stringResource(R.string.duplicate_chosen, name)
     is Match.Existing -> when {
@@ -100,26 +122,5 @@ private fun Match.text(file: String): String = when (this) {
         photo.inBin -> stringResource(R.string.duplicate_in_bin_as, photo.name)
         photo.name == file -> stringResource(R.string.duplicate_in_album)
         else -> stringResource(R.string.duplicate_in_album_as, photo.name)
-    }
-}
-
-/** Tells the album that its chosen files are being compared, or what became of the duplicates. */
-@Composable
-fun UploadCheckMessage(check: UploadCheck, albumId: String) {
-    val state by check.state.collectAsStateWithLifecycle()
-    DisposableEffect(check) { onDispose { check.dismiss() } }
-    val margin = Modifier.padding(vertical = 8.dp).announced()
-    when (val current = state) {
-        is UploadCheckState.Checking ->
-            if (current.albumId == albumId) MutedText(stringResource(R.string.duplicates_checking), margin)
-        is UploadCheckState.Done -> if (current.albumId == albumId) {
-            val messages = current.restored.map { stringResource(R.string.duplicate_restored, it) } +
-                current.problems.map { (name, problem) -> stringResource(R.string.photo_not_restored, name, problem.text()) } +
-                listOfNotNull(
-                    current.skipped.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.duplicates_skipped, it, it) },
-                )
-            MessageBox(messages.joinToString(" "), if (current.problems.isEmpty()) palette.warning else palette.error, margin)
-        }
-        else -> Unit
     }
 }
