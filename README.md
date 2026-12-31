@@ -313,7 +313,9 @@ not edit your account or change any role.
   the album, or click the empty area of an album without photos. Folders cannot be dropped.
   Uploading starts right away, also with many photos. A progress bar shows how many photos are
   done, how much of their size has been sent, and how many failed. With more than 20 photos it
-  also shows the speed, the photos per minute and about how long the rest will take.
+  also shows the speed, the photos per minute and about how long the rest will take. In the
+  Android app, uploads wait while the screen is off or another app is open, and go on when you
+  return.
 - **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
   another chosen file, are not just added. They are set aside while the others are uploaded,
   and you are asked about all of them at the end; if you cancel, they are left out and the
@@ -1945,6 +1947,10 @@ picker gives only a limited number at a time, usually 100. All selections share 
   only on the page of that album; everywhere else **Review duplicates** opens it.
 - **Afterwards:** the open album and the list of albums are loaded again once for each selection,
   not after every photo.
+- **App not on the screen:** a few seconds after another app is opened or the screen turns off,
+  Android 15 and later cut the app's connections. The uploads then wait and go on by themselves when
+  the app is back. No photo fails because of it, and it doesn't use up a retry. The system file
+  picker has the same effect, but the photo picker doesn't.
 
 Every photo keeps its batch and file index, so a retry never adds it twice. Corrupt, unsupported and
 permission-denied files are not retried automatically. Signing out, switching accounts or losing
