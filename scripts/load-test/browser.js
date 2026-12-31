@@ -55,7 +55,7 @@
 
   const bases = new Map();
   window.loadTest = {
-    person: window.loadTestPerson,
+    ...window.loadTestStart,
 
     /** The requests that ended since the last time, and what is under way. */
     take: () => ({

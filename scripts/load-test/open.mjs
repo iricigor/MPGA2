@@ -40,7 +40,7 @@ const quiet = async (page) => {
 };
 
 async function open(size, way, connection) {
-  const page = await visit(browser, "admin", size);
+  const page = await visit(browser, "admin", { ...size, signIn: connection.down ? 740 : 620 });
   const session = await slowDown(page, connection);
   // Pictures come from the storage, not from the API.
   const pictures = [];
@@ -62,7 +62,7 @@ async function open(size, way, connection) {
     await card.click();
   } else {
     if (options.idle !== "0") await wait(60_000 * options.idle);
-    await page.goto(`${site}/albums/${albumId}${isPhoto ? `/photos/${last}` : ""}`);
+    await page.goto(site + (way === "short link" ? `/a/${album.alias}` : `/albums/${albumId}${isPhoto ? `/photos/${last}` : ""}`));
   }
   const measured = await page.evaluate((wanted) => window.loadTest.shown(wanted), { title: album.title, opened: isPhoto, limit: 90_000 });
   const inTime = pictures.length;
@@ -165,7 +165,7 @@ if (options.scroll) {
   console.table(Object.fromEntries([...groups].map(([name, rows]) => [name, Object.fromEntries(["median", "most", "longest", "over50", "work", "untilAllPhotos"]
     .map((key) => [key, median(rows.map((row) => row[key]))]))])));
 } else {
-  const ways = ["click", "link to the album", "link to a photo"];
+  const ways = ["click", "short link", "long link", "link to a photo"];
   const cases = options.idle === "0" ? [desktop, phone].flatMap((size) => [line, {}].flatMap((connection) => ways.map((way) => [size, way, connection])))
     : ways.map((way) => [desktop, way, line]);
   for (let run = 0; run < runs; run++) {

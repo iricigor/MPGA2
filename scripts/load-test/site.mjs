@@ -34,10 +34,13 @@ export async function serve({ most } = {}) {
 }
 
 const script = readFileSync(join(checkout, "scripts", "load-test", "browser.js"), "utf8");
-/** Opens a browser for one of the made-up people. Routes of Playwright would turn off its cache, so there must be none. */
-export async function visit(browser, person, options = {}) {
+/**
+ * Opens a browser for one of the made-up people. Routes of Playwright would turn off its cache, so there must be none.
+ * The gallery opens after `signIn` milliseconds: with an empty cache, the live site needed 740 until Clerk had loaded.
+ */
+export async function visit(browser, person, { signIn = 740, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true, ...options });
-  await context.addInitScript({ content: `window.loadTestPerson = ${JSON.stringify(person)};\n${script}` });
+  await context.addInitScript({ content: `window.loadTestStart = ${JSON.stringify({ person, signIn })};\n${script}` });
   return context.newPage();
 }
 

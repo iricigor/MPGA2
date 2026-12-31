@@ -4,7 +4,7 @@ import { startGallery } from "../../src/gallery";
 import { createApiStore } from "../../src/gallery-api";
 import "../../src/api-health.css";
 
-const { person } = window.loadTest;
+const { person, signIn } = window.loadTest;
 const name = `${person[0].toUpperCase()}${person.slice(1)} Test`;
 const email = `${person}@load-test.invalid`;
 
@@ -20,17 +20,21 @@ function renew() {
   });
   return next;
 }
-async function getToken({ skipCache = false } = {}) {
-  if (skipCache || !current || current.end - Date.now() <= 5_000) current = renew();
+async function getToken() {
+  if (!current || current.end - Date.now() <= 5_000) current = renew();
   return current.token;
 }
 
 const element = (selector) => document.querySelector(selector);
+let isPolling = false;
+showApiHealth(element("#api-health"), { shouldPoll: () => isPolling });
+// Clerk needs this long to load, and then has the first token.
+await Promise.all([getToken(), new Promise((resolve) => setTimeout(resolve, signIn - performance.now()))]);
 const health = await waitForApi(new AbortController().signal);
 renderApiHealth(element("#api-health"), health);
+isPolling = true;
 element("#welcome").hidden = true;
 element("#gallery").hidden = false;
 document.body.classList.add("gallery-open");
 startGallery(element("#gallery"), { name, email, role: "Reader" }, () => {},
   createApiStore({ id: `user_${person}`, name, email, role: "Reader" }, getToken));
-showApiHealth(element("#api-health"));
