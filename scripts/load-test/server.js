@@ -69,6 +69,7 @@ async function saveNow() {
 setInterval(saveNow, 5000).unref();
 
 let active = 0;
+let arriving = 0;
 // Reads the memory of the container every 20 ms and passes on the highest values of each second, in MB.
 const worker = new Worker(`
   const { readFileSync } = require("node:fs");
@@ -93,7 +94,7 @@ const worker = new Worker(`
   }, 20);
 `, { eval: true });
 worker.on("message", (row) => {
-  note("memory", { ...row, active });
+  note("memory", { ...row, active, arriving });
   // A server that runs out of memory has no time left to save its last seconds.
   if (row.withoutIdleFiles > 2500) void saveNow();
 });
@@ -117,9 +118,16 @@ function measured(name, handler) {
       const read = input.arrayBuffer.bind(input);
       input.arrayBuffer = async () => {
         const waiting = Date.now();
-        const data = await read();
-        Object.assign(row, { bytes: data.byteLength, reading: Date.now() - waiting });
-        return data;
+        try {
+          const data = await read();
+          row.bytes = data.byteLength;
+          return data;
+        } catch (error) {
+          row.broken = `${error} ${error?.cause ?? ""}`;
+          throw error;
+        } finally {
+          row.reading = Date.now() - waiting;
+        }
       };
     }
     const report = context.error.bind(context);
@@ -146,7 +154,34 @@ for (const kind of ["http", "storageQueue", "timer"]) {
   app[kind] = (name, options) => register(name, { ...options, handler: measured(name, options.handler) });
 }
 
+// Azure announces a call first and forwards its request afterwards. Notes the calls that waited long for it or never got it.
+let isGuarded = false;
+app.hook.appStart(() => setImmediate(() => {
+  const model = require("@azure/functions-core").getProgrammingModel();
+  isGuarded = Object.hasOwn(model, "getInvocationModel");
+  const create = model.getInvocationModel.bind(model);
+  model.getInvocationModel = async (call) => {
+    const invocation = await create(call);
+    const getArguments = invocation.getArguments.bind(invocation);
+    invocation.getArguments = async () => {
+      const at = Date.now();
+      let error;
+      arriving++;
+      try {
+        return await getArguments();
+      } catch (reason) {
+        error = String(reason);
+        throw reason;
+      } finally {
+        arriving--;
+        if (error || Date.now() - at > 1000) note("arrival", { at, name: call.metadata.name, ms: Date.now() - at, error });
+      }
+    };
+    return invocation;
+  };
+}));
+
 app.http("loadTest", {
   route: "load-test", methods: ["GET"], authLevel: "anonymous",
-  handler: () => ({ headers: { "Cache-Control": "no-store" }, jsonBody: { version, server, instance, started, active } }),
+  handler: () => ({ headers: { "Cache-Control": "no-store" }, jsonBody: { version, server, instance, started, active, arriving, isGuarded } }),
 });

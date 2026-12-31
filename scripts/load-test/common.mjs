@@ -51,24 +51,25 @@ export async function ask(person, path, { method = "GET", body, headers = {}, ti
   });
   const text = await response.text();
   const ms = Math.round(performance.now() - start);
-  return { status: response.status, ms, bytes: Buffer.byteLength(text), value: text ? JSON.parse(text) : undefined };
+  const isJson = response.headers.get("content-type")?.includes("json");
+  return { status: response.status, ms, bytes: Buffer.byteLength(text), value: isJson ? JSON.parse(text) : text || undefined };
 }
 
 const require = createRequire(join(checkout, "api", "package.json"));
-/** The packages of the API, signed in as the person at this computer. */
+/** The packages of the API, signed in as the person at this computer or as the computer itself. */
 export function storage() {
-  const { AzureCliCredential } = require("@azure/identity");
+  const { AzureCliCredential, ChainedTokenCredential, ManagedIdentityCredential } = require("@azure/identity");
   const { BlobServiceClient } = require("@azure/storage-blob");
   const { TableClient } = require("@azure/data-tables");
   const { dataAccount, hostAccount } = setup();
-  const credential = new AzureCliCredential();
+  const credential = new ChainedTokenCredential(new AzureCliCredential(), new ManagedIdentityCredential());
   return {
     table: new TableClient(`https://${dataAccount}.table.core.windows.net`, "Mpga2Development", credential),
     measured: new BlobServiceClient(`https://${hostAccount}.blob.core.windows.net`, credential).getContainerClient("models"),
   };
 }
 
-/** What server.js has written on every server since a time: its start, its memory for each second, and all calls. */
+/** What server.js has written on every server since a time: its start, its memory for each second, all calls, and late requests. */
 export async function serverLog(since = 0) {
   const { measured } = storage();
   const processes = [];
@@ -80,6 +81,7 @@ export async function serverLog(since = 0) {
       ...start,
       memory: rows.filter(({ kind, at }) => kind === "memory" && at >= since),
       calls: rows.filter(({ kind, at }) => kind === "call" && at >= since),
+      arrivals: rows.filter(({ kind, at }) => kind === "arrival" && at >= since),
     });
   }
   return processes.sort((a, b) => a.at - b.at);
