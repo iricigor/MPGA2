@@ -148,10 +148,13 @@ export function createUploadQueue({
   }
 
   function progress(item: Item, bytes: number): void {
-    if (item.stage !== "uploading" || !line.has(item)) return;
-    if (bytes >= item.size) return set(item, "processing");
+    if (item.stage !== "uploading" && item.stage !== "processing" || !line.has(item)) return;
+    const stage = bytes < item.size ? "uploading" : "processing";
+    // An attempt may have to send the file twice, and then goes back to uploading.
+    if (item.stage !== stage) set(item, stage);
+    if (stage === "processing") return;
     item.sent = bytes;
-    onChange(item, "uploading");
+    onChange(item, stage);
   }
 
   function advance(): void {
