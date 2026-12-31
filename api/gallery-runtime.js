@@ -37,16 +37,24 @@ function configuration(env) {
   return clerkConfiguration(env);
 }
 
+/**
+ * How long a photo may be on its way after its token has expired. Tokens are valid for a minute, but Azure passes a
+ * photo on only when all of it has arrived, and the website and the app allow three minutes for that.
+ */
+const uploadTime = 180_000;
+
 function createAuthentication(env, parties, clerk, verify = verifyToken) {
   return async (request) => {
     const authorization = request.headers.get("authorization");
     if (!authorization?.startsWith("Bearer ")) throw new ApiError(401, "Sign in to access the gallery.");
+    const expired = () => new ApiError(401, "Your session is invalid or expired. Sign in again.");
+    const isUpload = request.method === "POST" && request.params?.resource === "photos" && !request.params.recordId;
     let claims;
     try {
       const verification = env.CLERK_JWT_KEY ? { jwtKey: env.CLERK_JWT_KEY } : { secretKey: env.CLERK_SECRET_KEY };
-      claims = await verify(authorization.slice(7), { ...verification, authorizedParties: parties });
+      claims = await verify(authorization.slice(7), { ...verification, authorizedParties: parties, ...(isUpload && { clockSkewInMs: uploadTime }) });
     } catch {
-      throw new ApiError(401, "Your session is invalid or expired. Sign in again.");
+      throw expired();
     }
     // Clerk copies azp from the browser's Origin header, so a mobile app's token has none.
     const native = env.CLERK_ALLOW_NATIVE === "true" && claims.azp === undefined;
@@ -54,7 +62,11 @@ function createAuthentication(env, parties, clerk, verify = verifyToken) {
         typeof claims.sub !== "string" || !claims.sub.startsWith("user_") || !claims.sid) {
       throw new ApiError(401, "Your session does not belong to this application.");
     }
-    const user = await clerk.users.getUser(claims.sub);
+    // An expired token doesn't show whether the person has signed out since.
+    const [user, session] = await Promise.all([
+      clerk.users.getUser(claims.sub), isUpload && claims.exp * 1000 <= Date.now() ? clerk.sessions.getSession(claims.sid) : undefined,
+    ]);
+    if (session && session.status !== "active") throw expired();
     if (user.banned || user.locked) throw new ApiError(403, "Your account cannot access the gallery.");
     const verified = user.emailAddresses.filter((email) => email.verification?.status === "verified");
     verified.sort((a, b) => Number(b.id === user.primaryEmailAddressId) - Number(a.id === user.primaryEmailAddressId));

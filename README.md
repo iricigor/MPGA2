@@ -1552,6 +1552,12 @@ email, plus a partition scan only when no email matches. Membership changes take
 effect on the next API request; Clerk sessions themselves are not revoked.
 Do not cache these private responses.
 
+Session JWTs are valid for 60 seconds, but Azure starts the API only when a request has arrived
+completely, and a photo can take longer on a slow connection. So `POST /api/albums/{albumId}/photos`
+also accepts a JWT that expired at most 3 minutes ago, if Clerk says that its session is still
+active. The website and the Android app stop an upload after 3 minutes. No other request accepts
+an expired JWT.
+
 For local storage, run `npm ci --prefix api` and then
 `npx --prefix api azurite --inMemoryPersistence --skipApiVersionCheck`
 in a separate terminal. Create table `Mpga2Local` and private blob container
