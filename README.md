@@ -921,7 +921,9 @@ POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
 own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
 selections in one queue (`src/upload-queue.ts`), and tries a photo up to twice more after a
-transient failure. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
+transient failure. Sign-in tokens are valid for 60 seconds, and Azure starts the API only when a
+whole photo has arrived. So if a photo is refused with 401, the browser gets a fresh token and
+sends it once more. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
 because `fetch` does not report how much has been sent. `src/upload-progress.ts` turns the changes
 of single photos into totals, speed and time remaining without going through the whole queue.
 The queue reads one file at a time for its digest, at most 12 HEIC and 12 other photos ahead of
@@ -1547,10 +1549,14 @@ browser's `Origin` header, so those tokens get 401 unless `CLERK_ALLOW_NATIVE` i
 identity/role, demo token or SWA identity header is trusted. Before any routing, every
 gallery request requires a membership bound to the Clerk user, or an unassigned
 one matching a verified email; otherwise it returns 403 with
-`code: "no_membership"` and no album data. This adds one indexed query per verified
-email, plus a partition scan only when no email matches. Membership changes take
+`code: "no_membership"` and no album data. This adds one query per verified
+email, and one through all memberships only when no email matches. Membership changes take
 effect on the next API request; Clerk sessions themselves are not revoked.
 Do not cache these private responses.
+
+All rows are in one partition, so every query needs a range of row keys (`withPrefix` in
+`api/gallery.js` and `api/photos.js`). Without one it reads every photo of the gallery, and gets
+slower with each import. The memberships alone start with `m!`.
 
 For local storage, run `npm ci --prefix api` and then
 `npx --prefix api azurite --inMemoryPersistence --skipApiVersionCheck`
@@ -1664,6 +1670,39 @@ The **Pull request tests** workflow runs `npm test`, `npm run test:access` and
 `npm run test:welcome` on every pull request targeting `main`, regardless of
 which files changed. It uses Chromium for the browser suites and needs no
 Azure sign-in or deployment secrets. It does not build or test the Android app.
+
+### Load test with 3 × 1,000 photos
+
+`scripts/load-test/` imports three albums of 1,000 generated photos, about 30 GB, from one browser
+into a temporary copy of the API in Azure, and browses and searches meanwhile. It measures the
+speed, failures, the memory and number of servers, how albums open and scroll, and the cost. It
+starts only by hand, never in a workflow. It uses the website and API of this checkout, but
+neither real photos nor Clerk: `page.js` and `server.js` replace the sign-in with made-up people,
+whose tokens are valid for 60 seconds like Clerk's.
+
+You need Node.js 24, Python with `numpy`, `pillow` and `pillow-heif`, and the Azure CLI, signed in as
+an owner of the subscription. `LOAD_TEST_FOLDER` names a private folder outside the repository
+for the key, the photos and the results.
+
+```sh
+npm ci && npm ci --prefix api && npx playwright install chromium
+node scripts/load-test/azure.mjs create       # resource group MPGA2-load-test, with memory and scaling like production
+python scripts/load-test/photos.py "$LOAD_TEST_FOLDER/photos"  # 40 photos, which the page copies with other dates
+node scripts/load-test/import.mjs --albums 1 --photos 50       # few photos first
+node scripts/load-test/azure.mjs usage        # what the last hour has cost
+node scripts/load-test/import.mjs --search    # all 3,000 photos, with photo search in their albums
+node scripts/load-test/open.mjs ALBUM_ID      # opens an album; --scroll scrolls, --idle 15 opens it after quiet minutes
+node scripts/load-test/memory.mjs             # keeps all servers busy with the largest photos for 25 minutes
+node scripts/load-test/azure.mjs publish      # after a change in api/
+node scripts/load-test/azure.mjs delete       # at the end: the resource group with everything in it
+```
+
+The first lines of each script name its other options, such as `--up 5` for a line of 5 Mbit/s.
+The import checks by their fingerprints that every photo is stored once, was set aside as a copy, or
+failed with a reason. Each script saves its result in `results` of the private folder.
+Memory is that of a server without the file cache, which the system can free at any time.
+
+Nothing of the test may be in `api/`, because the deployment packs every file from there.
 
 ### Android app
 
