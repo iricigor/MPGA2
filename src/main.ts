@@ -4,6 +4,7 @@ import { validateClerkPublishableKey } from "./clerk-config";
 import { startGallery } from "./gallery";
 import { createApiStore } from "./gallery-api";
 import { checkApiHealth, renderApiHealth, showApiHealth, waitForApi } from "./api-health";
+import type { HealthOptions, HealthResult } from "./api-health";
 import { albumAliasAt, demoIsTemporary, favoritesAddress, isDemoPlace, keepDestination, placeAt, searchPath, takeDestination } from "./addresses";
 import { signInProvider } from "./user-profile";
 import "./api-health.css";
@@ -271,7 +272,9 @@ async function openSignedInGallery(): Promise<void> {
     setStatusMessage("#login-error", "Your session ended. Please sign in again.", true);
   }, { skipInitialEmit: true });
 
-  const result = await waitForApi(controller.signal).catch((error: unknown) => {
+  // The check at the start of the page is enough, unless the person took longer to sign in.
+  const recent = lastCheck && Date.now() - lastCheck.startedAt < 10_000 ? lastCheck.result : undefined;
+  const result = await waitForApi(controller.signal, recent).catch((error: unknown) => {
     if (!controller.signal.aborted) throw error;
     return undefined;
   });
@@ -318,6 +321,7 @@ async function openSignedInGallery(): Promise<void> {
 let stopWatchingAccount = (): void => {};
 let apiStartup: AbortController | undefined;
 let apiPolling = false;
+let lastCheck: { result: Promise<HealthResult>; startedAt: number } | undefined;
 
 function cancelApiStartup(): void {
   apiStartup?.abort();
@@ -388,7 +392,10 @@ demoLogin.addEventListener("click", () => {
 
 window.addEventListener("popstate", noteLink);
 
-const healthOptions = { shouldPoll: () => apiPolling };
+const healthOptions: HealthOptions = {
+  shouldPoll: () => apiPolling,
+  onCheck: (result) => { lastCheck = { result, startedAt: Date.now() }; },
+};
 let stopApiHealth = showApiHealth(getElement<HTMLElement>("#api-health"), healthOptions);
 window.addEventListener("pagehide", () => {
   stopApiHealth();

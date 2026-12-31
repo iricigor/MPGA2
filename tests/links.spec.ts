@@ -77,7 +77,7 @@ test("short album links open and copy without replacing UUID photo links", async
   await page.goto(`${origin}/a/k7m4`);
   await expect(heading(page, "Trip")).toBeVisible();
   await expect(page).toHaveURL(`${origin}/a/k7m4`);
-  expect(service.reads).toContain("/api/a/k7m4");
+  expect(service.reads, "the list of albums has the short address already").not.toContain("/api/a/k7m4");
   expect(service.reads).toContain("/one/photos");
   await page.getByRole("button", { name: "Copy link" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/a/k7m4`);
@@ -88,6 +88,42 @@ test("short album links open and copy without replacing UUID photo links", async
   await expect(caption(page)).toContainText("Sea.jpg");
   await page.goto(`${origin}/a/xxxx`);
   await expect(heading(page, "Album not found")).toBeVisible();
+});
+
+test("a short link to an album that isn't in the list says why, and never replaces a page opened meanwhile", async ({ page }) => {
+  const service = await signIn(page, "k7m4");
+  const denied = "Your album role does not permit this action.";
+  await page.context().route("**/api/a/hjkm", (route) => route.fulfill({ status: 403, json: { error: denied } }));
+  await page.goto(`${origin}/a/hjkm`);
+  await expect(page.locator(".gallery-status")).toHaveText(denied);
+  await expect(page.locator(".gallery-content")).toContainText("This page could not be loaded. Nothing was changed.");
+
+  service.deleted = true;
+  await page.goto(`${origin}/a/k7m4`);
+  await expect(heading(page, "Album not found")).toBeFocused();
+  await expect(page).toHaveURL(`${origin}/a/k7m4`);
+  service.deleted = false;
+
+  // The list for the link is slow, and the person opens the settings.
+  let answer!: () => void;
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  await page.context().route("**/api/albums", async (route) => { await slow; await route.fallback(); }, { times: 1 });
+  await page.goto(`${origin}/a/k7m4`);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(heading(page, "Settings")).toBeFocused();
+  service.reads.length = 0;
+  answer();
+  await expect.poll(() => service.reads).toContain("");
+  await page.waitForTimeout(200);
+  await expect(heading(page, "Settings")).toBeFocused();
+  expect(service.reads, "the album isn't loaded any more").not.toContain("/one");
+  await page.goBack();
+  await expect(heading(page, "Trip")).toBeVisible();
+
+  await page.context().route("**/api/{a,albums}{,/**}", (route) =>
+    route.fulfill({ status: 403, json: { error: "Denied.", code: "no_membership" } }));
+  await page.goto(`${origin}/a/k7m4`);
+  await expect(heading(page, "You don't have access")).toBeVisible();
 });
 
 test("albums and photos open from their addresses, and the address follows the gallery", async ({ page }) => {

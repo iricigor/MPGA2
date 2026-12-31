@@ -84,11 +84,13 @@ export async function gallery(t: TestContext) {
     assert.equal(status, 201, JSON.stringify(jsonBody));
     return jsonBody.items;
   };
-  /** The filters of the queries for photos that the given action needs. */
-  const photoQueries = async (action: () => Promise<unknown>) => {
+  /** The filters of the queries that the given action needs. */
+  const queries = async (action: () => Promise<unknown>) => {
     filters.length = 0;
     await action();
-    return filters.filter((filter) => /'p!|kind eq 'photo'/.test(filter));
+    return [...filters];
   };
-  return { table, row, addPhoto, send, answer, list, details, photoQueries };
+  const photoQueries = async (action: () => Promise<unknown>) =>
+    (await queries(action)).filter((filter) => /'p!|kind eq 'photo'/.test(filter));
+  return { table, row, addPhoto, send, answer, list, details, queries, photoQueries };
 }

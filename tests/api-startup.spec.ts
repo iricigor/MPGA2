@@ -40,7 +40,7 @@ test.beforeAll(async () => {
               for (const listener of this.listeners) listener({user: this.user});
             };
           }
-          async load() {}
+          async load() { await window.testClerkLoading; }
           addListener(listener) {
             this.listeners.add(listener);
             return () => this.listeners.delete(listener);
@@ -169,6 +169,34 @@ test("restored sign-in shows orange startup and gates gallery requests until hea
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => healthChecks).toBe(beforeHiding + 1);
+});
+
+test("the gallery opens after the first check, and checks again only if that was long ago", async ({ page }) => {
+  await signIn(page);
+  // On the live site, the first check has its answer before Clerk is loaded.
+  await page.addInitScript(() => {
+    Object.assign(window, { testClerkLoading: new Promise((resolve) => { Object.assign(window, { testClerkLoaded: resolve }); }) });
+  });
+  let healthChecks = 0;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith(".mjs")) return route.continue();
+    if (path === "/api/health") {
+      healthChecks++;
+      return route.fulfill({ json: { status: "ok" } });
+    }
+    return route.fulfill({ json: { items: [], cursor: null, canCreate: false } });
+  });
+  await page.goto(origin);
+  await expect(page.locator("#api-health")).toHaveAttribute("data-state", "alive");
+  await page.evaluate(() => Reflect.get(window, "testClerkLoaded")());
+  await expect(page.locator("#gallery")).toBeVisible();
+  expect(healthChecks).toBe(1);
+  await page.clock.runFor(12_000);
+  expect(healthChecks).toBe(1);
+  await page.evaluate(() => Reflect.get(window, "testSwitchAccount")());
+  await expect(page.getByRole("button", { name: /Open your profile/ })).toHaveAccessibleName(/Grace/);
+  expect(healthChecks).toBe(2);
 });
 
 test("startup times out after 30 seconds and can retry without authenticating again", async ({ page }) => {

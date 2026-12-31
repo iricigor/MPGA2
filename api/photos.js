@@ -260,7 +260,7 @@ async function cleanAlbum(table, media, marker, deadline = Infinity) {
   if (!await require("./recognition").forgetAlbum(table, marker.id, deadline)) complete = false;
   await each(require("./connections").differentFilter("album", marker.id), remove);
   for (const filter of require("./activity").albumFilters(marker.id)) await each(filter, remove);
-  await each(`kind eq 'membership' and albumId eq '${marker.id}'`, remove);
+  await each(`${withPrefix("m!")} and albumId eq '${marker.id}'`, remove);
   if (failure) throw failure;
   if (complete) await remove(marker).catch((error) => { if (!isStatus(error, 404)) throw error; });
   return complete;

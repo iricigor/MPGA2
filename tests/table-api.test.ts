@@ -1145,6 +1145,26 @@ test("a featured album is private, single, needs current access and leaves with 
   assert.equal((await stored()).length, 1);
 });
 
+test("the list of albums has 50 per page in a fixed order, and a first sign-in joins all of them", { timeout: 60_000 }, async (t) => {
+  const { table, media } = await deletionGallery(t);
+  const ids = Array.from({ length: 51 }, (_, index) => `album${String(index).padStart(2, "0")}`);
+  await Promise.all(ids.map((id) => table.submitTransaction([
+    ["create", { partitionKey, rowKey: albumKey(id), kind: "album", id, title: id, description: "", location: "", date: "", photoCount: 0, coverPhotoId: "", revision: 0 }],
+    ["create", { partitionKey, rowKey: memberKey(id, bob.emails[0]), kind: "membership", albumId: id, id: `member-${id}`, email: bob.emails[0], role: "Reader" }],
+  ])));
+  const list = async (query = "") => (await createGalleryApi({ table, media, authenticate: async () => bob })({
+    method: "GET", params: {}, headers: new Headers(), url: `http://localhost/api/albums${query}`,
+  })).jsonBody as { items: { id: string; role: string; alias: string }[]; cursor: string | null };
+
+  const first = await list();
+  assert.deepEqual(first.items.map(({ id, role }) => [id, role]), ids.slice(0, 50).map((id) => [id, "Reader"]));
+  const rest = await list(`?cursor=${first.cursor}`);
+  assert.deepEqual([rest.items.map(({ id }) => id), rest.cursor], [["album50"], null]);
+  assert.equal(new Set([...first.items, ...rest.items].map(({ alias }) => alias)).size, 51, "each album has a short address of its own");
+  const members = await Promise.all(ids.map((id) => table.getEntity(partitionKey, memberKey(id, bob.emails[0]))));
+  assert.ok(members.every(({ subject }) => subject === bob.subject));
+});
+
 test("photos name their uploader to members only, also after that person left the album", { timeout: 60_000 }, async (t) => {
   const { table, media, addAlbum, upload, call, send, rows } = await deletionGallery(t);
   await addAlbum("a", [[ada, "Admin"], [bob, "Contributor"], [carol, "Reader"]]);

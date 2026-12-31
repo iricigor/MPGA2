@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { ada, bob, carol, eve, gallery, id, linkTo, person, uploadedAt } from "./small-gallery.ts";
+import { ada, bob, carol, eve, gallery, id, linkTo, person, uploadedAt, type Entry } from "./small-gallery.ts";
 
 const require = createRequire(new URL("../api/index.js", import.meta.url));
 const { partitionKey, albumKey, commentPrefix, memberKey, photoKey, reactionPrefix } = require("./gallery");
@@ -138,6 +138,26 @@ test("photos with old IDs are found without reading the photos of other albums",
   });
   assert.equal(queries.length, 1);
   assert.match(queries[0], /RowKey ge 'p!a!' and RowKey lt 'p!a!~'/);
+});
+
+test("members and photos with old IDs are found without reading all rows of the gallery", { timeout: 60_000 }, async (t) => {
+  const { addPhoto, send, queries } = await gallery(t);
+  await addPhoto("beach");
+  const albums = { albumId: "", resource: "" };
+  // Whoever has a new email address since joining is found by the account.
+  const moved = { ...bob, emails: ["bob@new.example.com"] };
+  const filters = await queries(async () => {
+    for (const identity of [ada, moved, eve]) {
+      const { status, jsonBody } = await send(identity, "GET", albums);
+      assert.deepEqual([status, jsonBody.canCreate, jsonBody.items.filter(({ role }: { role?: string }) => role).length], [200, true, 1], identity.name);
+    }
+    assert.equal((await send(moved, "GET", { resource: "photos", recordId: "beach" })).status, 200);
+    assert.equal((await send(moved, "PUT", { resource: "photos", recordId: "beach", variant: "favorite" })).status, 200);
+    assert.deepEqual((await send(moved, "GET", { resource: "users" })).jsonBody.items.map(({ id }: Entry) => id).sort(), ["Ada", "Bob", "Carol"]);
+    assert.equal((await send(ada, "DELETE", { resource: "users", recordId: "Carol" })).status, 428, "she was found, but the ETag is missing");
+    assert.equal((await send(ada, "DELETE", { resource: "users", recordId: "Eve" })).status, 404, "she is in another album");
+  });
+  assert.deepEqual(filters.filter((filter) => !/RowKey (ge|eq|gt) '/.test(filter)), []);
 });
 
 test("reactions and comments are counted for photos far apart, also with many others in between", { timeout: 120_000 }, async (t) => {

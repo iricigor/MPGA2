@@ -37,14 +37,23 @@ export async function checkApiHealth(signal?: AbortSignal, keepalive = false): P
   }
 }
 
-/** Gives a cold HTTP host up to 30 seconds, without retrying authenticated requests. */
-export async function waitForApi(signal: AbortSignal): Promise<HealthResult> {
+/**
+ * Gives a cold HTTP host up to 30 seconds, without retrying authenticated requests.
+ * If a `recent` check has succeeded, no other is needed. If it has no answer yet, the first success counts.
+ */
+export async function waitForApi(signal: AbortSignal, recent?: Promise<HealthResult>): Promise<HealthResult> {
   const deadline = new AbortController();
   const timeout = setTimeout(() => deadline.abort(), 30_000);
   const combined = AbortSignal.any([signal, deadline.signal]);
   try {
+    // Doesn't wait: without an answer yet, this is undefined.
+    const known = recent && await Promise.race([recent, undefined]);
+    if (known?.alive && !combined.aborted) return known;
+    const late = new Promise<HealthResult>((resolve) => {
+      void recent?.then((result) => { if (result.alive) resolve(result); });
+    });
     while (!combined.aborted) {
-      const result = await checkApiHealth(combined);
+      const result = await Promise.race([late, checkApiHealth(combined)]);
       signal.throwIfAborted();
       if (deadline.signal.aborted) break;
       if (result.alive) return result;
@@ -68,12 +77,14 @@ export async function waitForApi(signal: AbortSignal): Promise<HealthResult> {
 
 export interface HealthOptions {
   shouldPoll?: () => boolean;
+  /** Gets every check as soon as it starts. */
+  onCheck?: (check: Promise<HealthResult>) => void;
 }
 
 /** Checks once on entry; recurring checks are only needed for a visible API-backed gallery. */
 export function monitorApiHealth(
   onResult: (result: HealthResult) => void,
-  { shouldPoll = () => true }: HealthOptions = {},
+  { shouldPoll = () => true, onCheck }: HealthOptions = {},
 ): () => void {
   let stopped = false;
   let pending: AbortController | undefined;
@@ -84,7 +95,9 @@ export function monitorApiHealth(
     const controller = new AbortController();
     pending = controller;
     try {
-      const result = await checkApiHealth(controller.signal);
+      const running = checkApiHealth(controller.signal);
+      onCheck?.(running);
+      const result = await running;
       if (!stopped && !controller.signal.aborted) onResult(result);
     } finally {
       pending = undefined;
