@@ -163,9 +163,9 @@ async function body(request, limit = 16_384) {
   return value;
 }
 
-function pageOptions(request, scope) {
+function pageOptions(request, scope, defaultSize = 25) {
   const url = new URL(request.url);
-  const size = Number(url.searchParams.get("limit") ?? 25);
+  const size = Number(url.searchParams.get("limit") ?? defaultSize);
   if (!Number.isInteger(size) || size < 1 || size > 50) throw new ApiError(400, "Page limit must be between 1 and 50.");
   let continuation;
   const token = url.searchParams.get("cursor");
@@ -363,8 +363,8 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
     }));
   }
 
-  async function page(request, scope, filter) {
-    const { size, continuation } = pageOptions(request, scope);
+  async function page(request, scope, filter, defaultSize) {
+    const { size, continuation } = pageOptions(request, scope, defaultSize);
     const iterator = table.listEntities({ queryOptions: { filter: `${baseFilter} and ${filter}` } })
       .byPage({ maxPageSize: size, continuationToken: continuation });
     const { value } = await iterator.next();
@@ -416,12 +416,16 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
       return require("./connections").peopleRoute(request, identity, { table, access, guard, liveAlbum, memberFor });
     } else if (!albumId) {
       if (method === "GET") {
-        const result = await page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'");
-        const items = [];
         const { lastSeen, withNews } = activity();
-        const seen = await lastSeen(table, identity);
-        for (const album of result.items) {
-          const member = await memberFor(album, identity);
+        // Nothing appears before this list is there, so it comes in as few steps as possible.
+        const [result, seen] = await Promise.all([
+          page(request, "albums", "RowKey ge 'a!' and RowKey lt 'a!~' and kind eq 'album'", 50), lastSeen(table, identity),
+        ]);
+        const members = await Promise.all(result.items.map((album) => memberFor(album, identity)));
+        const items = [];
+        // New aliases share a counter, so they can't be made at the same time.
+        for (const [index, album] of result.items.entries()) {
+          const member = members[index];
           const current = member ? await ensureAlias(album) : album;
           if (current) items.push(withNews(albumDto(current, member), current, member, identity, seen));
         }

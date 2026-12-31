@@ -1535,7 +1535,8 @@ Batch deletes are protected by the conditional album guard because the SDK
 does not support conditional deletes within its batch action API. Operator and
 future ingestion tools must also honor the album guard when editing memberships.
 List endpoints return `{items,cursor}` (`GET /api/albums` also returns
-`canCreate` and `canViewStorage`), accept `limit=1..50`, and use query-scoped continuation cursors.
+`canCreate` and `canViewStorage`), accept `limit=1..50` (without it, 50 albums or 25 other items),
+and use query-scoped continuation cursors.
 Clients must follow non-null cursors even when a page is empty. Pagination is
 not a snapshot across concurrent writes.
 
