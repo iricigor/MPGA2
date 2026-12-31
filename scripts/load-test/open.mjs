@@ -172,7 +172,7 @@ if (options.scroll) {
   const groups = Map.groupBy(found, ({ size, way, line: speed }) => `${size}, ${way}, ${speed}`);
   console.table(Object.fromEntries([...groups].map(([name, rows]) => {
     const of = (key) => median(rows.map((row) => row[key] ?? NaN));
-    const wanted = (row) => row.opened ?? row.first;
+    const wanted = (row) => row.sharp ?? row.first;
     return [name, { times: rows.length, wanted: median(rows.map(wanted)), longest: Math.max(...rows.map(wanted)), overTwoSeconds: rows.filter((row) => wanted(row) > 2000).length,
       places: of("places"), first: of("first"), all: of("all"), requests: of("requests"), slowest: of("slowest"), pictures: of("pictures"), pictureKilobytes: of("pictureKilobytes") }];
   })));

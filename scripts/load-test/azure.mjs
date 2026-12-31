@@ -134,9 +134,7 @@ function usage(since = new Date(Date.now() - 3_600_000).toISOString(), until = n
   const units = metric("OnDemandFunctionExecutionUnits", "Total");
   const columns = {
     "GB-seconds": units.map(([time, value]) => [time, value / 1_024_000]),
-    servers: metric("InstanceCount", "Maximum"),
     "memory MB": metric("MemoryWorkingSet", "Maximum").map(([time, value]) => [time, value / 1_048_576]),
-    "processor %": metric("CpuPercentage", "Maximum"),
   };
   const rows = {};
   for (const [name, points] of Object.entries(columns)) {

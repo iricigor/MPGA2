@@ -1,13 +1,14 @@
-// Brings the largest photos together on one server, with photo searches in between, and shows its memory.
-//   node scripts/load-test/memory.mjs [--minutes 25] [--atOnce 4] [--name TEXT]
+// Forces the worst case for the memory of a server: the largest photos and photo searches, for a long time, and
+// so many at once that every server always works on as many as it accepts. Needs a fast line (about 1 Gbit/s).
+//   node scripts/load-test/memory.mjs [--minutes 25] [--atOnce 12] [--name TEXT]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { app, ask, az, folder, group, serverLog, serverReport } from "./common.mjs";
+import { ask, folder, serverLog, serverReport } from "./common.mjs";
 
 const { values: options } = parseArgs({ options: {
-  minutes: { type: "string", default: "25" }, atOnce: { type: "string", default: "4" }, name: { type: "string", default: "memory" },
+  minutes: { type: "string", default: "25" }, atOnce: { type: "string", default: "12" }, name: { type: "string", default: "memory" },
 } });
 const bases = JSON.parse(readFileSync(join(folder, "photos", "photos.json"), "utf8"));
 const jpegs = bases.filter(({ name, bytes }) => name.endsWith(".jpg") && bytes > 18e6);
@@ -21,10 +22,15 @@ function copy({ name, date }) {
   return data;
 }
 
-const scale = (servers) => az("functionapp", "scale", "config", "set", "--resource-group", group, "--name", app, "--maximum-instance-count", String(servers));
-const { value: album } = await ask("admin", "/albums", { method: "POST", body: { title: `Memory ${time().replaceAll(":", "")}` } });
-await ask("admin", `/albums/${album.id}/photo-search`, { method: "PUT", body: { enabled: true } });
+const create = async (title) => (await ask("admin", "/albums", { method: "POST", body: { title: `${title} ${time().replaceAll(":", "")}` } })).value;
 const batch = crypto.randomUUID();
+const send = (albumId, kind, base) => ask("admin", `/albums/${albumId}/photos?batch=${batch}&modified=${Date.now()}&index=${count}`,
+  { method: "POST", body: copy(base), headers: { "X-Photo-Name": `${kind}${count}.${kind === "heic" ? "heic" : "jpg"}` } });
+const album = await create("Memory");
+// One photo is enough for the searches. Describing all the others would only cost money, on servers of its own.
+const searched = await create("Memory search");
+await ask("admin", `/albums/${searched.id}/photo-search`, { method: "PUT", body: { enabled: true } });
+await send(searched.id, "jpeg", jpegs[0]);
 const answers = [];
 const words = ["mountains and a lake", "a green forest", "blue sky without clouds", "sunset at the sea", "people at a table"];
 async function run(kind) {
@@ -32,10 +38,7 @@ async function run(kind) {
   let answer;
   try {
     answer = kind === "search" ? await ask("admin", `/photo-search?q=${encodeURIComponent(words[count % words.length])}`)
-      : await ask("admin", `/albums/${album.id}/photos?batch=${batch}&modified=${Date.now()}&index=${count}`, {
-        method: "POST", body: copy(kind === "heic" ? heics[count % heics.length] : jpegs[count % jpegs.length]),
-        headers: { "X-Photo-Name": encodeURIComponent(`${kind} ${count}.${kind === "heic" ? "heic" : "jpg"}`) },
-      });
+      : await send(album.id, kind, kind === "heic" ? heics[count % heics.length] : jpegs[count % jpegs.length]);
   } catch (error) {
     answer = { status: 0, value: { error: `${error.name}: ${error.message}` } };
   }
@@ -43,22 +46,18 @@ async function run(kind) {
 }
 
 const started = Date.now();
-try {
-  console.log(time(), "At most one server from now on:", JSON.stringify(scale(1)));
-  await wait(30_000);
-  const until = Date.now() + 60_000 * options.minutes;
-  // Each wave arrives together, so that the server also works on its photos together.
-  const waves = [["jpeg", "jpeg", "jpeg"], ["heic", "jpeg", "jpeg"], ["heic", "heic", "heic"], ["search", "jpeg", "heic"], ["search", "jpeg", "jpeg"]];
-  for (let wave = 0; Date.now() < until; wave++) {
-    const kinds = waves[wave % waves.length];
-    await Promise.all([...kinds, ...Array.from({ length: options.atOnce - kinds.length }, () => "search")].map(run));
-    if (wave % 10) continue;
-    const failed = answers.filter(({ error }) => error);
-    console.log(time(), `${answers.length} requests, ${failed.length} failed`, failed.at(-1)?.error ?? "");
-  }
-} finally {
-  console.log(time(), "40 servers again:", JSON.stringify(scale(40)));
-}
+const until = started + 60_000 * options.minutes;
+// A HEIC photo takes about four times as long as a JPEG photo, so about half of what a server works on is HEIC.
+const kinds = ["jpeg", "heic", "jpeg", "jpeg", "search", "jpeg"];
+let next = 0;
+const progress = setInterval(() => {
+  const failed = answers.filter(({ error }) => error);
+  console.log(time(), `${answers.length} requests, ${failed.length} failed`, failed.at(-1)?.error ?? "");
+}, 60_000);
+await Promise.all(Array.from({ length: Number(options.atOnce) }, async () => {
+  while (Date.now() < until) await run(kinds[next++ % kinds.length]);
+}));
+clearInterval(progress);
 await wait(10_000);
 const { perSecond, ...report } = await serverReport(started);
 const processes = await serverLog(started);
@@ -68,10 +67,11 @@ writeFileSync(file, JSON.stringify({ options, started, album: album.title, answe
 console.log(report);
 console.table(Object.fromEntries([...Map.groupBy(answers, ({ kind, status, error }) => `${kind} ${status} ${error ?? ""}`)].map(([name, rows]) =>
   [name, { times: rows.length, median: rows.map(({ ms }) => ms).sort((a, b) => a - b)[rows.length >> 1] }])));
-// The highest memory of each minute on each server that answered requests.
+const highest = (rows) => Math.max(...rows.map(({ withoutIdleFiles }) => withoutIdleFiles));
 for (const { server, memory, calls } of processes.filter((process) => process.calls.some(({ method }) => method))) {
-  const minutes = Map.groupBy(memory, ({ at }) => Math.floor((at - started) / 60_000));
-  console.log(server, `${calls.length} calls, MB in each minute:`, [...minutes].map(([, rows]) => Math.max(...rows.map(({ withoutIdleFiles }) => withoutIdleFiles))).join(" "));
+  const most = Math.max(...memory.map(({ active }) => active));
+  console.log(server.slice(-12), `${calls.length} requests, ${most} at once in ${Math.round(100 * memory.filter(({ active }) => active === most).length / memory.length)}% of the time, highest MB in each minute:`,
+    [...Map.groupBy(memory, ({ at }) => Math.floor((at - started) / 60_000)).values()].map(highest).join(" "));
 }
 console.log(`Saved in ${file}.`);
 process.exit(0);
