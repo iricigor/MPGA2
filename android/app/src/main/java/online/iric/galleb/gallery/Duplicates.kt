@@ -14,10 +14,8 @@ sealed interface Match {
     data class Chosen(val name: String) : Match
 }
 
-
 /** The digest that the gallery stores with each photo. */
 fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toByteString().hex()
-
 
 /** The photos of one album that have identical files, in the order of the album. */
 fun duplicateGroups(photos: List<Photo>): List<List<Photo>> =

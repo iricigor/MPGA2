@@ -1722,6 +1722,32 @@ delay like at home, and `delete` removes it too. Deallocate it whenever no run n
 
 Nothing of the test may be in `api/`, because the deployment packs every file from there.
 
+### Load test of the Android app
+
+`scripts/load-test/phone.mjs` lets the Android app on an emulator upload 1,000 of the same photos,
+about 10 GB, to see whether it manages with little memory. The app reads them from another app, as
+from the phone's photo picker, and sends them through its own queue. Instead of the gallery API, a
+small server on this computer takes them, so the test needs neither Azure nor Clerk. The server
+needs one to two seconds for each photo, like the real one, and refuses a photo that is damaged, that
+it already has, or that the app didn't compare with the album first.
+
+You need an emulator image without Google Play, because only there `adb root` works.
+
+```sh
+npm ci
+python scripts/load-test/photos.py "$LOAD_TEST_FOLDER/photos"  # as above, unless the photos are already there
+(cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb root
+adb shell "setprop dalvik.vm.heapgrowthlimit 96m; stop; start"  # little memory for each app, until the emulator restarts
+node scripts/load-test/phone.mjs emulator-5554                 # --photos 100 for fewer
+```
+
+The script prints how much memory the app had and used, how long the uploads took and how many ran at
+once. The same test, `ManyUploadsTest`, always runs with the other UI tests, but with 120 small photos
+and without the server.
+
 ### Android app
 
 `android/` holds a native Kotlin and Jetpack Compose app that resembles the

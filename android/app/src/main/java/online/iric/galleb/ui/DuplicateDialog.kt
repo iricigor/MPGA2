@@ -36,7 +36,6 @@ import online.iric.galleb.gallery.UploadReview
 import online.iric.galleb.gallery.uploadReviews
 import online.iric.galleb.R
 
-
 /**
  * Asks what to do with chosen files that are exact copies: when somebody asks for it, and by itself on the page of their
  * album as soon as nothing else is uploaded to it.
