@@ -69,7 +69,8 @@ const server = createServer({ key: pem, cert: pem }, async (request, response) =
 await new Promise((ready) => server.listen(port, "127.0.0.1", ready));
 
 const adb = process.env.ANDROID_HOME ? join(process.env.ANDROID_HOME, "platform-tools", "adb") : "adb";
-const run = (...args) => execFileSync(adb, ["-s", emulator, ...args], { stdio: ["ignore", "ignore", "inherit"] });
+// Shows what adb writes only if it fails.
+const run = (...args) => execFileSync(adb, ["-s", emulator, ...args], { stdio: "pipe" });
 // Without the key, which is in the same file.
 const certificate = join(folder, "certificate", "server.pem");
 writeFileSync(certificate, new X509Certificate(pem).toString());

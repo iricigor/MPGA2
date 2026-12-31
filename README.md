@@ -1897,13 +1897,32 @@ transformed by the provider. This is not a promise that the picker preserves GPS
 or HEIC on every phone. No broad photo-library permission or persisted URI grant
 is requested.
 
-Selections are queued across albums in the current account and uploaded one at
-a time, preserving batch/file-index order. Network progress distinguishes sent
-bytes from server processing. Transient failures retry twice with backoff;
-manual **Retry** keeps the same batch/index (and never adds another history row).
-Corrupt, unsupported and permission-denied files are not retried automatically.
-Signing out, switching accounts or losing application access clears the queue.
-Restarting the process loses pending selections; select those files again.
+The photos upload right after they are chosen, by the same rules as on the website: they apply to
+duplicates, retries and the number of simultaneous uploads (`UploadLimit.kt`), with one photo at a
+time in the demo. **Add photos** stays usable meanwhile, also in other albums, because the photo
+picker gives only a limited number at a time, usually 100. All selections share one queue
+(`UploadQueue.kt`):
+
+- **Memory:** each photo is held in memory from being read until it is uploaded. All of them
+  together get 40% of the memory that Android gives the app (`UploadMemory.kt`). The maximum number
+  of uploads follows from this share: one for every 10 MB, but at most five. With 96 MB for the app
+  that makes four. A photo larger than the share uploads alone.
+- **Reading:** a photo is read once, for both its fingerprint and the upload. It is read again only
+  after **Retry** or **Upload anyway**, if an identical photo before it could not be uploaded, if the
+  other app told a wrong size, or if there was too little memory for it.
+- **Progress:** the list of albums and the page of every album show it. The total size appears only
+  if the size of every photo is known. HEIC photos upload one after another and are often left over
+  at the end, so the time remaining is estimated for them separately. **Show files** lists every
+  photo, failed ones first, and **Retry** sends one or all of them again.
+- **Duplicates:** there is one question for all finished selections of an album. It opens by itself
+  only on the page of that album; everywhere else **Review duplicates** opens it.
+- **Afterwards:** the open album and the list of albums are loaded again once for each selection,
+  not after every photo.
+
+Every photo keeps its batch and file index, so a retry never adds it twice. Corrupt, unsupported and
+permission-denied files are not retried automatically. Signing out, switching accounts or losing
+application access clears the queue. Restarting the process loses pending selections; select those
+files again.
 
 **Outstanding device/development gates:** real-phone Google/Microsoft sign-in
 and session restore, picker GPS preservation, and an original HEIC upload compared
