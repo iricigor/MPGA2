@@ -3,6 +3,9 @@ const { health } = require("./health");
 const { gallery, cleanupPhotos } = require("./gallery-runtime");
 const { providerBadgeWebhook } = require("./provider-badges");
 const { registerPhotoSearch } = require("./photo-search");
+const { streamRequests } = require("./request-streams");
+
+streamRequests(app);
 
 app.http("providerBadges", {
   methods: ["POST"],

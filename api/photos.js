@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const sharp = require("sharp");
 const ExifReader = require("exifreader");
-const { ApiError, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId } = require("./gallery");
+const { ApiError, received, binDays, partitionKey, photoKey, photoPrefix, batchKey, reactionPrefix, commentPrefix, faceTagPrefix, overviewPrefix, orderedPhotoId } = require("./gallery");
 const { derivatives, editedDerivatives } = require("./pictures");
 const { uploaderFields } = require("./uploaders");
 
@@ -359,7 +359,7 @@ async function upload(request, identity, { table, media, get, access, guard, pho
   catch { throw new ApiError(400, "Invalid filename encoding."); }
   if (!filename.trim() || filename.length > 255 || /[\\/\x00-\x1f]/.test(filename)) throw new ApiError(400, "Invalid filename.");
   if (Number(request.headers.get("content-length")) > maxBytes) throw new ApiError(413, "Photos must be at most 25 MB.");
-  const data = Buffer.from(await request.arrayBuffer());
+  const data = Buffer.from(await received(request.arrayBuffer()));
   if (data.length > maxBytes) throw new ApiError(413, "Photos must be at most 25 MB.");
   const digest = createHash("sha256").update(data).digest("hex");
   const batchRow = batchKey(albumId, batch);

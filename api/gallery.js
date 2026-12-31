@@ -151,8 +151,17 @@ function requireMatch(request, entity) {
   if (etag !== entity.etag) throw new ApiError(412, "This record changed. Reload it before trying again.");
 }
 
+/** The body of a request. Its function starts before all of it is there, so the browser can still go away. */
+async function received(reading) {
+  try {
+    return await reading;
+  } catch {
+    throw new ApiError(408, "The request didn't arrive completely. Please retry.");
+  }
+}
+
 async function body(request, limit = 16_384) {
-  const raw = await request.text();
+  const raw = await received(request.text());
   if (Buffer.byteLength(raw) > limit) throw new ApiError(413, "The request body is too large.");
   let value;
   try { value = JSON.parse(raw); } catch { throw new ApiError(400, "Supply a JSON object."); }
@@ -648,4 +657,4 @@ function createGalleryApi({ table, authenticate, media, globalAdminEmail, people
   };
 }
 
-module.exports = { createGalleryApi, ApiError, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, overviewPrefix, editPrefixOf, editKey, orderedPhotoId };
+module.exports = { createGalleryApi, ApiError, received, activityDays, binDays, partitionKey, albumKey, memberKey, photoPrefix, photoKey, batchKey, reactionPrefix, commentPrefix, personPrefix, faceTagPrefix, overviewPrefix, editPrefixOf, editKey, orderedPhotoId };
