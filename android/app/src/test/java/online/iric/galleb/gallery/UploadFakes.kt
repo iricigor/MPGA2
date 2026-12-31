@@ -50,6 +50,7 @@ internal class FakeGallery(private val time: Long? = null) : GallerySource by de
         val albumId: String, val batch: String, val index: Int, private val file: UploadFile, val sent: (Long) -> Unit,
     ) {
         val name = file.name
+        val size = file.bytes.size
         val answer = CompletableDeferred<Unit>()
         var isCancelled = false
 
