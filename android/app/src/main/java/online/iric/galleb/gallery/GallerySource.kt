@@ -150,4 +150,7 @@ fun interface PhotoReader {
 
     /** Takes over a link that arrived with something else, so that nobody has to ask for it. */
     fun keep(image: PhotoImage, link: PhotoLink) = Unit
+
+    /** Whether a link to the image is known that still works. */
+    fun knows(image: PhotoImage): Boolean = false
 }

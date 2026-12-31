@@ -59,4 +59,20 @@ class LoaderTest {
         fresh.join()
         assertEquals(Load("read 2", attempt = 2), loader.state.value)
     }
+
+    @Test
+    fun `only an update starts a running request again`() = runTest {
+        val loader = Loader(this, "known") { delay(1.seconds); "read" }
+        val request = loader.refresh()
+        runCurrent()
+        loader.amend { "$it better" }
+        assertEquals(Load("known better", attempt = 1), loader.state.value)
+        assertEquals(true, request.isActive)
+
+        loader.update { "$it still" }
+        assertEquals(Load("known better still", attempt = 2), loader.state.value)
+        assertEquals(true, request.isCancelled)
+        loader.refresh().join()
+        assertEquals(Load("read", attempt = 2), loader.state.value)
+    }
 }

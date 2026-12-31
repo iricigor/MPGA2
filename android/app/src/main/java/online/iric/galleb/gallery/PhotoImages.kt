@@ -48,6 +48,8 @@ class PhotoDownloads(private val links: PhotoLinks, private val http: OkHttpClie
 
     override fun keep(image: PhotoImage, link: PhotoLink) = links.keep(image, link)
 
+    override fun knows(image: PhotoImage) = links.knows(image)
+
     /** Returns null when the photo storage refuses the link, for example because it has expired. */
     private suspend fun download(url: HttpUrl): Buffer? =
         http.newCall(Request.Builder().url(url).build()).await { response ->

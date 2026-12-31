@@ -49,7 +49,8 @@ class GalleryViewModel(
     val scans: FaceScans,
 ) : ViewModel() {
     val isDemo = api is DemoGallery
-    val images = photoImageLoader(context, api.photoReader())
+    val pictures = PatientReader(api.photoReader())
+    val images = photoImageLoader(context, pictures)
     val saver = PhotoSaver(viewModelScope, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val access = AccessController(viewModelScope, api::members)
@@ -147,9 +148,6 @@ class GalleryViewModel(
     }
 }
 
-/** @property photos null until they are loaded, and always for a user who is not a member of the album. */
-data class AlbumPage(val album: Album, val photos: List<Photo>?)
-
 /**
  * The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags.
  *
@@ -168,6 +166,7 @@ class PersonPage(val person: Person, val others: Map<String, AlbumPage>)
 
 /**
  * @param known what the list of albums already told about this album.
+ * @param pictures shows the thumbnails of the album.
  * @param otherAlbums the people of all albums, to compare those of this one with.
  * @param onChanged called after every change of the album, its photos or its people.
  */
@@ -175,18 +174,12 @@ class AlbumViewModel(
     private val api: GallerySource,
     private val albumId: String,
     known: Album?,
+    pictures: PatientReader,
     private val otherAlbums: OtherAlbums,
     onChanged: () -> Unit = {},
 ) : ViewModel() {
-    val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
-        val album = api.album(albumId)
-        if (album.details == null) {
-            AlbumPage(album, null)
-        } else {
-            show(AlbumPage(album, page.state.value.data?.photos))
-            AlbumPage(album, api.photos(albumId))
-        }
-    }
+    val photos = AlbumPhotos(viewModelScope, api, albumId, known, pictures)
+    val page: Loader<AlbumPage> = photos.page
 
     private val details = mutableMapOf<String, Loader<PhotoDetails>>()
     private val responses = mutableMapOf<String, ResponsesController>()
@@ -381,13 +374,17 @@ class AlbumViewModel(
     /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */
     suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
 
-    suspend fun describe(photoId: String, description: Description) = api.describePhoto(albumId, photoId, description)
+    suspend fun describe(photoId: String, description: Description): Photo =
+        api.describePhoto(albumId, photoId, description).also(::show)
 
     /** Changes how members see a photo, or goes back to the original when [edit] is null. */
-    suspend fun edit(photoId: String, edit: PhotoEdit?, version: Int) = api.editPhoto(albumId, photoId, edit, version)
+    suspend fun edit(photoId: String, edit: PhotoEdit?, version: Int): Photo =
+        api.editPhoto(albumId, photoId, edit, version).also(::show)
+
+    private fun show(changed: Photo) = photos.change(changed.id) { changed }
 
     /** Shows a favorite that the gallery service already keeps. */
-    fun showFavorite(photoId: String, isFavorite: Boolean) = changePhoto(photoId) { it.copy(isFavorite = isFavorite) }
+    fun showFavorite(photoId: String, isFavorite: Boolean) = photos.change(photoId) { it.copy(isFavorite = isFavorite) }
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }
@@ -395,15 +392,13 @@ class AlbumViewModel(
     fun responses(photoId: String): ResponsesController = responses.getOrPut(photoId) {
         ResponsesController(
             ReactionsController(viewModelScope, api.responses, albumId, photoId) { count ->
-                changePhoto(photoId) { it.copy(reactionCount = count) }
+                photos.change(photoId) { it.copy(reactionCount = count) }
             },
             CommentsController(viewModelScope, api.responses, albumId, photoId) { change ->
-                changePhoto(photoId) { it.copy(commentCount = change(it.commentCount)) }
+                photos.change(photoId) { it.copy(commentCount = change(it.commentCount)) }
             },
         )
     }
 
-    private fun changePhoto(photoId: String, change: (Photo) -> Photo) = page.update { page ->
-        page.copy(photos = page.photos?.map { if (it.id == photoId) change(it) else it })
-    }
+    override fun onCleared() = photos.close()
 }
