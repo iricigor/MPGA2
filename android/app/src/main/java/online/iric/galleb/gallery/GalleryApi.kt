@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -51,6 +52,16 @@ class GalleryApi(
     /** The first search after a break waits until the service has loaded what it needs. */
     private val guessHttp = http.newBuilder().callTimeout(Duration.ofSeconds(60))
         .readTimeout(Duration.ofSeconds(60)).build()
+
+    /**
+     * Uploads have a dispatcher of their own: it runs only a few requests to one server at a time, and long uploads
+     * would hold up all others.
+     */
+    private val uploadHttp = http.newBuilder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = MOST_UPLOADS })
+        .callTimeout(Duration.ofMillis(UPLOAD_TIMEOUT)).readTimeout(Duration.ofMillis(UPLOAD_TIMEOUT))
+        // Several uploads share a slow line, so the default of 10 seconds is too short for some of them.
+        .writeTimeout(Duration.ofSeconds(60)).build()
     private val json = Json { ignoreUnknownKeys = true }
     override var canCreateAlbums: Boolean = false
         private set
@@ -175,8 +186,8 @@ class GalleryApi(
         }
 
     override suspend fun addPhoto(
-        albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
-    ): String = upload(albumId, batch, index, file.name, file.body(progress), file.modified)
+        albumId: String, batch: String, index: Int, file: UploadFile, sent: (Long) -> Unit,
+    ): String = upload(albumId, batch, index, file.name, file.body(sent), file.modified)
 
     override fun photoReader(): PhotoReader = PhotoDownloads(PhotoLinks(::photoLink), photoHttp)
 
@@ -187,7 +198,7 @@ class GalleryApi(
             .addQueryParameter("batch", batch).addQueryParameter("index", index.toString())
         if (modified.isNotEmpty()) target.addQueryParameter("modified", modified)
         val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        return change(target.build(), "POST", body, photoName = encodedName, upload = true) {
+        return change(target.build(), "POST", body, photoName = encodedName, client = uploadHttp) {
             json.decodeFromString<UploadedJson>(it).id
         }
     }
@@ -317,16 +328,14 @@ class GalleryApi(
 
     private suspend fun <T> change(
         url: HttpUrl, method: String, body: RequestBody? = null, etag: String? = null,
-        photoName: String? = null, upload: Boolean = false, client: OkHttpClient = http, read: (String) -> T,
+        photoName: String? = null, client: OkHttpClient = http, read: (String) -> T,
     ): T {
         val request = Request.Builder().url(url).method(method, body)
         etag?.let { request.header("If-Match", it) }
         photoName?.let { request.header("X-Photo-Name", it) }
-        val requestClient = if (upload) client.newBuilder().callTimeout(Duration.ofSeconds(180))
-            .readTimeout(Duration.ofSeconds(180)).build() else client
-        var reply = send(request, fresh = false, requestClient)
+        var reply = send(request, fresh = false, client)
         // The token may have expired on the way, or a new one may reflect a change to the session.
-        if (reply.status == 401) reply = send(request, fresh = true, requestClient)
+        if (reply.status == 401) reply = send(request, fresh = true, client)
         if (reply.status !in 200..299) throw GalleryException(problem(reply))
         return try {
             read(reply.body)

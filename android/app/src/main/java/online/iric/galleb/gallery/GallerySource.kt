@@ -97,10 +97,10 @@ interface GallerySource {
      * Adds a photo.
      *
      * @param batch identifies the photo together with [index], so that trying again does not add it twice.
-     * @param progress receives the percentage sent.
+     * @param sent receives the number of bytes sent so far, on any thread. It starts again when they have to be sent again.
      * @return the id of the new photo.
      */
-    suspend fun addPhoto(albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit): String
+    suspend fun addPhoto(albumId: String, batch: String, index: Int, file: UploadFile, sent: (Long) -> Unit): String
 
     /** Moves the photo to the recycle bin of the album. */
     suspend fun deletePhoto(albumId: String, photoId: String): Deletion
