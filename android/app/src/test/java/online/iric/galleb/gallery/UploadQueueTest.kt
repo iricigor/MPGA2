@@ -319,11 +319,45 @@ class UploadQueueTest {
         queue.setShown(false)
         advanceTimeBy(60_000)
         assertEquals(1, gallery.questions.size)
-        gallery.questionProblem = null
         queue.setShown(true)
-        advanceTimeBy(2000)
+        advanceTimeBy(10_000)
+        assertEquals("There is still no connection", listOf(Checking), queue.stages)
+        gallery.questionProblem = null
+        advanceTimeBy(3000)
         assertEquals(listOf(Duplicate), queue.stages)
         assertEquals("It is not read again", 1, lake.reads)
+    }
+
+    @Test
+    fun `a break goes on until there is a connection, but not for long`() = runTest {
+        val queue = queue()
+        fun retries() = queue.items.value.map(UploadItem::retries)
+        fun comeBackOffline() {
+            queue.setShown(false)
+            gallery.uploads.takeLast(3).forEach { it.fail(Problem.Offline) }
+            gallery.onUpload = { throw GalleryException(Problem.Offline) }
+            queue.setShown(true)
+        }
+        queue.enqueue(alps, List(6) { ChosenPhoto("$it", it) })
+        runCurrent()
+        comeBackOffline()
+        advanceTimeBy(5000)
+        gallery.onUpload = {}
+        advanceTimeBy(1000)
+        assertEquals(listOf(Uploading, Uploading, Uploading, Ready, Ready, Ready), queue.stages)
+        assertEquals(List(6) { 0 }, retries())
+        val (first, second) = gallery.uploads.takeLast(3)
+        first.succeed()
+        second.fail(Problem.Offline)
+        runCurrent()
+        assertEquals("The first answer ends the break", listOf(0, 1, 0, 0, 0, 0), retries())
+        advanceTimeBy(1000)
+
+        comeBackOffline()
+        advanceTimeBy(14_900)
+        assertEquals(listOf(0, 1, 0, 0, 0, 0), retries())
+        advanceTimeBy(10_000)
+        assertEquals(listOf(Succeeded) + List(5) { Failed }, queue.stages)
     }
 
     @Test
@@ -351,6 +385,7 @@ class UploadQueueTest {
         assertEquals(3, queue.progress.value.uploading)
         assertTimeLeft()
     }
+
     @Test
     fun `a photo that was stored although every answer got lost is not sent again`() = runTest {
         val queue = queue()

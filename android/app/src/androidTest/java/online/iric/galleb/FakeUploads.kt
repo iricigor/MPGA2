@@ -30,6 +30,10 @@ class FakeUploads(private val server: HttpUrl? = null) {
     @Volatile
     var delay = 0L
 
+    /** Whether every request about these photos fails for lack of a connection, which also ends those that wait already. */
+    @Volatile
+    var isOffline = false
+
     /** The names of the photos that are refused, as if the server had too much to do. */
     @Volatile
     var refused = emptySet<String>()
@@ -66,7 +70,12 @@ class FakeUploads(private val server: HttpUrl? = null) {
         return chain.proceed(chain.request().newBuilder().url(url).build()).use { FakeGallery.Answer(it.code, it.body.string()) }
     }
 
+    private fun ensureOnline() {
+        if (isOffline) throw IOException("The phone has no connection.")
+    }
+
     private fun find(request: Request, binned: Set<String>): FakeGallery.Answer {
+        ensureOnline()
         val question = Json.parseToJsonElement(Buffer().also(request.body!!::writeTo).readUtf8()).jsonObject
         val asked = question.getValue("digests").jsonArray.map { it.jsonPrimitive.content }
         checked += asked
@@ -98,9 +107,11 @@ class FakeUploads(private val server: HttpUrl? = null) {
         hash.buffer().use(chain.request().body!!::writeTo)
         val digest = hash.hash.hex()
         val start = SystemClock.elapsedRealtime()
+        ensureOnline()
         while (SystemClock.elapsedRealtime() - start < delay) {
             if (chain.call().isCanceled()) throw IOException("The app no longer waits for an answer.")
             Thread.sleep(10)
+            ensureOnline()
         }
         if (name in refused) return FakeGallery.Answer(503, """{"error":"The test refuses this photo."}""")
         if (digest !in checked) return FakeGallery.Answer(400, """{"error":"Nobody asked whether this photo is a duplicate."}""")

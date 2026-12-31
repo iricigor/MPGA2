@@ -22,6 +22,8 @@ import kotlinx.coroutines.yield
 /** How often an upload is tried again by itself. */
 const val MOST_RETRIES = 2
 private const val RETRY_DELAY = 500L
+/** For so many milliseconds after the app is back on the screen, its connection may still be missing. */
+private const val LONGEST_RETURN = 15_000L
 /** At most this many photos are ready before it is their turn. */
 private const val LOOK_AHEAD = 12
 /** How many photos are looked up in the gallery together. */
@@ -160,6 +162,8 @@ class UploadQueue(
     private val isShown = MutableStateFlow(true)
     /** Goes up when the app leaves the screen, and when it is back. */
     private var turn = 0
+    /** Whether the connection can be gone only because the app is not on the screen, or has just come back. */
+    private var isBreak = false
 
     private val _items = MutableStateFlow<List<UploadItem>>(emptyList())
     /** All photos that were chosen since the gallery was opened. */
@@ -189,21 +193,29 @@ class UploadQueue(
     /**
      * Tells whether the app is on the screen. Android 15 and later cut its connections a few seconds after it left.
      * Whatever fails for lack of a connection during such a break is repeated when the app is back, as if it had never
-     * been tried.
+     * been tried. A phone that slept can need some seconds until it has a connection again, so they belong to the break.
      */
     fun setShown(isShown: Boolean) {
         if (this.isShown.value == isShown) return
-        turn++
         this.isShown.value = isShown
+        val current = ++turn
+        isBreak = true
+        if (isShown) launch {
+            delay(LONGEST_RETURN)
+            if (turn == current) isBreak = false
+        }
+    }
+
+    /** Has to run after every answer, because it shows that there is a connection. */
+    private fun endBreak() {
+        if (isShown.value) isBreak = false
     }
 
     /** @param startedIn the [turn] in which the request began. */
-    private fun isInterrupted(problem: Problem?, startedIn: Int) =
-        problem == Problem.Offline && (startedIn != turn || !isShown.value)
+    private fun isInterrupted(problem: Problem?, startedIn: Int) = problem == Problem.Offline && (isBreak || startedIn != turn)
 
     private suspend fun waitForReturn() {
         isShown.first { it }
-        // The network can be back a little later than the app.
         delay(RETRY_DELAY)
     }
 
@@ -291,6 +303,7 @@ class UploadQueue(
         meter.clear()
         isReading = false
         isChecking = false
+        isBreak = !isShown.value
         ticker = null
         hasChanged = true
         forgetReview()
@@ -489,6 +502,7 @@ class UploadQueue(
             // Duplicates can also be found later, on the page of the album. So this is no reason to stop an import.
             emptyList()
         }.associateBy(KnownPhoto::digest)
+        endBreak()
         isChecking = false
         for (entry in chosen) if (entry.stage == UploadStage.Checking) decide(entry, known[entry.digest], underWay)
         advance()
@@ -549,6 +563,7 @@ class UploadQueue(
         val problem = error?.problem
         if (problem?.endsAccess == true) return stop()
         val isInterrupted = isInterrupted(problem, attempt.turn)
+        if (!isInterrupted) endBreak()
         val again = isInterrupted || problem?.isTemporary == true && entry.item.retries < MOST_RETRIES
         val retries = entry.item.retries + if (isInterrupted) 0 else 1
         val result = when {

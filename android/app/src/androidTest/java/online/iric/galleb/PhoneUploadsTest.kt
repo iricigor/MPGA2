@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import online.iric.galleb.ui.ViewSettings
@@ -101,6 +102,25 @@ class PhoneUploadsTest {
         compose.onNodeWithText("Close").performClick()
         waitFor("1 photo uploaded")
         waitFor("7 photos")
+    }
+
+    @Test
+    fun uploadsGoOnWhenTheAppIsBackOnTheScreen() {
+        openAlbum()
+        uploads.delay = Long.MAX_VALUE
+        compose.addPhotos(listOf(photo(6), photo(7)))
+        compose.waitUntil(TIMEOUT) { uploads.countUnderWay() == 2 }
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        // Android does this to an app that is not on the screen.
+        uploads.isOffline = true
+        // Long enough for all attempts that a photo has.
+        Thread.sleep(3000)
+        uploads.isOffline = false
+        uploads.delay = 0
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("2 photos uploaded")
+        assertEquals(setOf(6, 7), uploads.stored)
     }
 
     @Test
