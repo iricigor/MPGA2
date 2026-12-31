@@ -306,7 +306,7 @@ async function openSignedInGallery(): Promise<void> {
       name: displayName(user),
       email: user.primaryEmailAddress?.emailAddress ?? "",
       role: "Reader",
-    }, (options) => clerk.session?.getToken(options) ?? Promise.resolve(null)),
+    }, () => clerk.session?.getToken() ?? Promise.resolve(null)),
     {
       onDemo: async () => {
         if (await signOut()) demoLogin.click();

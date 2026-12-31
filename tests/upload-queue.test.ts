@@ -231,16 +231,12 @@ test("a photo tells how much of it was sent, and each attempt starts from zero",
   uploads[1].send(4);
   await turn();
   assert.deepEqual([copy.stage, uploads.length], ["waiting", 2], "its copy waits until the server has stored it");
-  // The same attempt sends the file once more.
-  uploads[1].send(2);
-  uploads[1].send(4);
   uploads[1].finish(new Error("Full"));
   while (uploads.length < 3) await turn();
   uploads[1].send(2);
   assert.deepEqual(changes, [
     "uploading > uploading 3", "uploading > ready 0 Retrying (1/2)", "ready > uploading 0 Retrying (1/2)",
-    "uploading > uploading 1 Retrying (1/2)", "uploading > processing 4",
-    "processing > uploading 0", "uploading > uploading 2", "uploading > processing 4", "processing > failed 0 Full",
+    "uploading > uploading 1 Retrying (1/2)", "uploading > processing 4", "processing > failed 0 Full",
   ]);
 
   uploads[2].send(3);

@@ -921,9 +921,7 @@ POST uses `application/octet-stream`, a percent-encoded `X-Photo-Name`, and
 `?batch={uuid}&index={zero-based-index}`. An optional `modified` gives the file's
 own date as an ISO timestamp; an unusable or future one is ignored. The browser puts all
 selections in one queue (`src/upload-queue.ts`), and tries a photo up to twice more after a
-transient failure. Sign-in tokens are valid for 60 seconds, and Azure starts the API only when a
-whole photo has arrived. So if a photo is refused with 401, the browser gets a fresh token and
-sends it once more. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
+transient failure. Photos are sent with `XMLHttpRequest` (`src/upload-request.ts`),
 because `fetch` does not report how much has been sent. `src/upload-progress.ts` turns the changes
 of single photos into totals, speed and time remaining without going through the whole queue.
 The queue reads one file at a time for its digest, at most 12 HEIC and 12 other photos ahead of

@@ -190,30 +190,6 @@ test("a photo names its place in the upload each time, and tells whether another
   assert.deepEqual(calls, Array(5).fill("/api/albums/one/photos?batch=batch&modified=2024-01-02T00%3A00%3A00.000Z&index=7"));
 });
 
-test("a photo whose token expired on the way is sent once more with a fresh one, but no other request is", async () => {
-  const sent: { token: string | null; body: unknown }[] = [];
-  let answers: number[] = [];
-  const store = createApiStore(currentUser, async (options) => options?.skipCache ? "fresh" : "remembered", async (_url, options) => {
-    sent.push({ token: new Headers(options?.headers).get("Authorization"), body: options?.body });
-    const status = answers.shift()!;
-    return Response.json(status === 201 ? { id: "stored" } : { error: "Expired." }, { status });
-  });
-  const isExpired = (error: unknown) => error instanceof GalleryApiError && error.status === 401;
-  const body = new File(["bytes"], "a.jpg");
-  const upload = () => store.uploadPhoto!("one", body, { batch: "batch", index: 0 }, () => {});
-  const both = [{ token: "Bearer remembered", body }, { token: "Bearer fresh", body }];
-
-  answers = [401, 201];
-  await upload();
-  assert.deepEqual(sent.splice(0), both);
-  answers = [401, 401];
-  await assert.rejects(upload(), isExpired);
-  assert.deepEqual(sent.splice(0), both);
-  answers = [401];
-  await assert.rejects(store.findPhotos("one", ["digest"]), isExpired);
-  assert.equal(sent.length, 1);
-});
-
 test("media links are reused until near expiry, then reauthorized without stale fallback", async (t) => {
   const now = Date.now();
   let requests = 0;

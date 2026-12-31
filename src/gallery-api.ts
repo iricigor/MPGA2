@@ -187,7 +187,7 @@ type Fetcher = (url: string, init: RequestInit, onSent?: (bytes: number) => void
 /** Cache only confirmed server responses; never persist tokens or use demo data as fallback. */
 export function createApiStore(
   currentUser: User,
-  getToken: (options?: { readonly skipCache?: boolean }) => Promise<string | null>,
+  getToken: () => Promise<string | null>,
   fetcher: Fetcher = (url, init, onSent) => onSent ? sendFile(url, init, onSent) : fetch(url, init),
 ): GalleryStore {
   let albums: Album[] = [];
@@ -212,27 +212,23 @@ export function createApiStore(
   async function request(
     path: string, method = "GET", input?: unknown, etag?: string, timeout = 15_000, onSent?: (bytes: number) => void,
   ): Promise<unknown> {
+    const token = await getToken();
+    if (!token) throw new GalleryApiError(401, "Your session ended. Sign in again.");
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     const file = input instanceof File ? input : undefined;
-    const send = (token: string | null): Promise<Response> => {
-      if (!token) throw new GalleryApiError(401, "Your session ended. Sign in again.");
-      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-      if (file) {
-        headers["Content-Type"] = "application/octet-stream";
-        headers["X-Photo-Name"] = encodeURIComponent(file.name);
-      } else if (input !== undefined) headers["Content-Type"] = "application/json";
-      if (etag) headers["If-Match"] = etag;
-      return fetcher(`${galleryOrigin}/api${path}`, {
-        method, headers, body: file ?? JSON.stringify(input),
-        cache: "no-store", credentials: "omit", redirect: "error",
-        signal: AbortSignal.any([session.signal, AbortSignal.timeout(timeout)]),
-      }, onSent).finally(() => {
-        // The start page must not go on showing what this may have changed.
-        if (method !== "GET" && !["/overview", "/featured"].includes(path) && !path.endsWith("/photo-list")) overview.forget();
-      });
-    };
-    let response = await send(await getToken());
-    // The token is valid for only a minute, and may have expired on the way.
-    if (file && response.status === 401) response = await send(await getToken({ skipCache: true }));
+    if (file) {
+      headers["Content-Type"] = "application/octet-stream";
+      headers["X-Photo-Name"] = encodeURIComponent(file.name);
+    } else if (input !== undefined) headers["Content-Type"] = "application/json";
+    if (etag) headers["If-Match"] = etag;
+    const response = await fetcher(`${galleryOrigin}/api${path}`, {
+      method, headers, body: file ?? JSON.stringify(input),
+      cache: "no-store", credentials: "omit", redirect: "error",
+      signal: AbortSignal.any([session.signal, AbortSignal.timeout(timeout)]),
+    }, onSent).finally(() => {
+      // The start page must not go on showing what this may have changed.
+      if (method !== "GET" && !["/overview", "/featured"].includes(path) && !path.endsWith("/photo-list")) overview.forget();
+    });
     if (response.status === 204 && method !== "GET") return undefined;
     if (!response.headers.get("content-type")?.includes("application/json")) {
       if (!response.ok) throw new GalleryApiError(response.status, `Gallery request failed (${response.status}).`);
