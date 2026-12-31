@@ -6,8 +6,11 @@ const val MOST_UPLOADS = 5
 /** How many milliseconds sending and processing one photo may take. */
 const val UPLOAD_TIMEOUT = 180_000L
 
-/** How an upload ended. [Unavailable] stands for every other reason that may be gone soon, like a busy server. */
-enum class UploadResult { Stored, TimedOut, Unavailable, Rejected }
+/**
+ * How an upload ended. [Unavailable] stands for every other reason that may be gone soon, like a busy server.
+ * [Interrupted] is no reason at all, because the app was not on the screen.
+ */
+enum class UploadResult { Stored, TimedOut, Unavailable, Interrupted, Rejected }
 
 private const val AT_FIRST = 3
 /** For at least this long the speed is measured before one more upload is tried, and then with it. */
@@ -120,6 +123,8 @@ class UploadLimit(private val most: Int = MOST_UPLOADS, private val now: () -> L
                         measure()
                     }
                 }
+                // The break would make the measured speed too low.
+                UploadResult.Interrupted -> measured = null
                 UploadResult.Rejected -> Unit
             }
         }

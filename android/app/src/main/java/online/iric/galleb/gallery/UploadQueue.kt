@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,7 +139,7 @@ class UploadQueue(
         val stage get() = item.stage
     }
 
-    private class Attempt(val upload: UploadLimit.Upload) {
+    private class Attempt(val upload: UploadLimit.Upload, val turn: Int) {
         /** Written by the HTTP client. */
         @Volatile var sent = 0L
     }
@@ -156,6 +157,9 @@ class UploadQueue(
     private var isChecking = false
     private var hasChanged = false
     private var ticker: Job? = null
+    private val isShown = MutableStateFlow(true)
+    /** Goes up when the app leaves the screen, and when it is back. */
+    private var turn = 0
 
     private val _items = MutableStateFlow<List<UploadItem>>(emptyList())
     /** All photos that were chosen since the gallery was opened. */
@@ -181,6 +185,30 @@ class UploadQueue(
 
     /** A problem can still arrive when it does not matter any more, because of [clear]. */
     private suspend fun ensureActive() = currentCoroutineContext().ensureActive()
+
+    /**
+     * Tells whether the app is on the screen. Android 15 and later cut its connections a few seconds after it left.
+     * Whatever fails for lack of a connection during such a break is repeated when the app is back, as if it had never
+     * been tried.
+     */
+    fun setShown(isShown: Boolean) {
+        if (this.isShown.value == isShown) return
+        turn++
+        this.isShown.value = isShown
+    }
+
+    /** @param startedIn the [turn] in which the request began. */
+    private fun isInterrupted(problem: Problem?, startedIn: Int) =
+        problem == Problem.Offline && (startedIn != turn || !isShown.value)
+
+    private suspend fun waitForReturn() {
+        isShown.first { it }
+        // The network can be back a little later than the app.
+        delay(RETRY_DELAY)
+    }
+
+    /** False while all photos wait for the app to be back. That time says nothing about how long they take. */
+    private val isGoingOn get() = line.isNotEmpty() && (isShown.value || uploading.any { it.attempt != null })
 
     fun enqueue(album: Album, sources: List<UploadSource>) {
         if (album.details?.role?.canEdit != true) throw GalleryException(Problem.Failed(403, "You do not have upload permission."))
@@ -339,8 +367,8 @@ class UploadQueue(
         val now = meter.read()
         _progress.value = now
         reporter.news(now)?.let { _news.value = it }
-        if (line.isNotEmpty() && ticker == null) ticker = launch {
-            while (line.isNotEmpty()) {
+        if (isGoingOn && ticker == null) ticker = launch {
+            while (isGoingOn) {
                 delay(REFRESH)
                 for (entry in uploading) meter.count(entry.item, entry.attempt?.sent ?: 0)
                 publish()
@@ -447,11 +475,17 @@ class UploadQueue(
         line.count { it.stage == UploadStage.Ready && it !in uploading && it.item.isHeic == entry.item.isHeic }
 
     private suspend fun check(chosen: List<Entry>, underWay: List<Entry>) {
+        val startedIn = turn
         val known = try {
             api.findPhotos(chosen.first().item.albumId, chosen.mapTo(LinkedHashSet(), Entry::digest))
         } catch (error: GalleryException) {
             ensureActive()
             if (error.problem.endsAccess) return stop()
+            if (isInterrupted(error.problem, startedIn)) {
+                waitForReturn()
+                isChecking = false
+                return advance()
+            }
             // Duplicates can also be found later, on the page of the album. So this is no reason to stop an import.
             emptyList()
         }.associateBy(KnownPhoto::digest)
@@ -492,7 +526,7 @@ class UploadQueue(
             // The server needs a lot of memory for each of them.
             if (entry.item.isHeic && uploading.any { it.item.isHeic }) continue
             uploading += entry
-            val attempt = Attempt(limit.start(file.bytes.size.toLong()))
+            val attempt = Attempt(limit.start(file.bytes.size.toLong()), turn)
             entry.attempt = attempt
             entry.wasSent = true
             entry.selection.wasSent = true
@@ -514,20 +548,23 @@ class UploadQueue(
         }
         val problem = error?.problem
         if (problem?.endsAccess == true) return stop()
-        val again = problem?.isTemporary == true && entry.item.retries < MOST_RETRIES
+        val isInterrupted = isInterrupted(problem, attempt.turn)
+        val again = isInterrupted || problem?.isTemporary == true && entry.item.retries < MOST_RETRIES
+        val retries = entry.item.retries + if (isInterrupted) 0 else 1
         val result = when {
             problem == null -> UploadResult.Stored
+            isInterrupted -> UploadResult.Interrupted
             error.cause is InterruptedIOException -> UploadResult.TimedOut
             problem.isTemporary && entry.item.retries == 0 -> UploadResult.Unavailable
             else -> UploadResult.Rejected
         }
         entry.attempt = null
-        if (again) set(entry, entry.item.copy(stage = UploadStage.Ready, retries = entry.item.retries + 1)) else finish(entry, problem)
+        if (again) set(entry, entry.item.copy(stage = UploadStage.Ready, retries = retries)) else finish(entry, problem)
         attempt.upload.end(result, largest = line.maxOfOrNull { it.item.size ?: MAX_PHOTO_BYTES.toLong() } ?: 0)
         if (again) {
             // It keeps its place among the simultaneous uploads, because the server needs the break.
             publish()
-            delay(RETRY_DELAY * entry.item.retries)
+            if (isInterrupted) waitForReturn() else delay(RETRY_DELAY * retries)
         }
         uploading -= entry
         advance()

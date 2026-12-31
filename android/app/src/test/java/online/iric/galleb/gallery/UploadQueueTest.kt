@@ -269,6 +269,89 @@ class UploadQueueTest {
     }
 
     @Test
+    fun `a break costs no photo an attempt`() = runTest {
+        val queue = queue()
+        queue.enqueue(alps, List(5) { ChosenPhoto("$it", it) })
+        runCurrent()
+        queue.setShown(false)
+        gallery.uploads[0].fail(Problem.Offline, InterruptedIOException("timeout"))
+        gallery.uploads[1].fail(Problem.Offline)
+        gallery.uploads[2].fail(Problem.Offline)
+        advanceTimeBy(3_600_000)
+        assertEquals("No other photo is tried meanwhile", 3, gallery.uploads.size)
+        queue.setShown(true)
+        advanceTimeBy(1000)
+        assertEquals("All go on together", listOf(0, 1, 2, 0, 1, 2), gallery.uploads.map { it.index })
+        assertEquals(List(5) { 0 }, queue.items.value.map(UploadItem::retries))
+
+        queue.setShown(false)
+        gallery.uploads[5].succeed()
+        runCurrent()
+        assertEquals("With a connection the uploads go on", 3, gallery.uploads.last().index)
+        queue.setShown(true)
+        // It can take until now to notice that the connection is gone.
+        gallery.uploads[3].fail(Problem.Offline)
+        gallery.uploads[4].fail(busy)
+        gallery.uploads[6].fail(Problem.Offline)
+        runCurrent()
+        assertEquals("Only an answer counts", listOf(0, 1, 0, 0, 0), queue.items.value.map(UploadItem::retries))
+        advanceTimeBy(1000)
+        assertEquals(listOf(Uploading, Uploading, Succeeded, Ready, Ready), queue.stages)
+
+        queue.setShown(false)
+        gallery.uploads.takeLast(2).forEach { it.fail(Problem.Offline) }
+        runCurrent()
+        queue.clear()
+        queue.setShown(true)
+        advanceTimeBy(10_000)
+        assertEquals("Signing out ends a break too", 9, gallery.uploads.size)
+    }
+
+    @Test
+    fun `duplicates are found after a break that came in between`() = runTest {
+        val lake = ChosenPhoto("Lake.jpg", 1)
+        gallery.know("a", lake)
+        gallery.questionProblem = Problem.Offline
+        gallery.questionTime = 1000
+        val queue = queue()
+        queue.enqueue(alps, listOf(lake))
+        runCurrent()
+        queue.setShown(false)
+        advanceTimeBy(60_000)
+        assertEquals(1, gallery.questions.size)
+        gallery.questionProblem = null
+        queue.setShown(true)
+        advanceTimeBy(2000)
+        assertEquals(listOf(Duplicate), queue.stages)
+        assertEquals("It is not read again", 1, lake.reads)
+    }
+
+    @Test
+    fun `the time left is about the same after a break, however long it was`() = runTest {
+        gallery = FakeGallery(time = 30_000)
+        val queue = queue()
+        fun assertTimeLeft() {
+            val progress = queue.progress.value
+            // Three photos upload at once.
+            val minutes = progress.active * 10 / 60.0
+            assertEquals("$progress", minutes, progress.pace!!.minutesLeft.toDouble(), 0.2 * minutes)
+        }
+        queue.enqueue(alps, List(200) { ChosenPhoto("$it", it) })
+        advanceTimeBy(600_000)
+        assertTimeLeft()
+        queue.setShown(false)
+        // Older versions of Android let the uploads go on, for example while the screen is off.
+        advanceTimeBy(600_000)
+        assertTimeLeft()
+        gallery.uploads.takeLast(3).forEach { it.fail(Problem.Offline) }
+        advanceTimeBy(3_600_000)
+        assertEquals("Nothing goes on meanwhile", 0, queue.progress.value.uploading)
+        queue.setShown(true)
+        advanceTimeBy(5000)
+        assertEquals(3, queue.progress.value.uploading)
+        assertTimeLeft()
+    }
+    @Test
     fun `a photo that was stored although every answer got lost is not sent again`() = runTest {
         val queue = queue()
         queue.enqueue(alps, listOf(ChosenPhoto("Lake.jpg", 1)))

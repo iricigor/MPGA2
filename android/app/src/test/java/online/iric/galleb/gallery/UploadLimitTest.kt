@@ -21,6 +21,8 @@ class UploadLimitTest {
         val work: Double = 2.0,
         /** What the server answers in the end, if it didn't store the photo. */
         val problem: (at: Double, photo: Int) -> Problem? = { _, _ -> null },
+        /** Whether the app is not on the screen, so that Android cuts its connections. */
+        val away: (at: Double) -> Boolean = { false },
         /** Kilobytes per second that the connection sends in total, after so many seconds. */
         val speed: (at: Double) -> Double,
     )
@@ -67,6 +69,13 @@ class UploadLimitTest {
                 val start = testScheduler.currentTime
                 assertTrue(limit.allowed in 1..MOST_UPLOADS)
                 if (limit.allowed != numbers.last().second) numbers += start / 1000.0 to limit.allowed
+                val isAway = conditions.away(start / 1000.0)
+                queue.setShown(!isAway)
+                if (isAway) {
+                    sending.forEach { it.upload.fail(Problem.Offline) }
+                    sending.clear()
+                    runCurrent()
+                }
                 val rate = minOf(conditions.share, conditions.speed(start / 1000.0) / sending.count { it.left > 0 }) / 1000
                 val step = ceil(sending.minOfOrNull {
                     minOf(if (it.left > 0) it.left / rate else it.work, (it.since + UPLOAD_TIMEOUT - start).toDouble())
@@ -140,6 +149,13 @@ class UploadLimitTest {
         val import = import(photos(300), fast { _, photo -> Problem.Failed(415, "The photo is corrupt.").takeIf { photo % 2 == 1 } })
         assertEquals(150, import.failed)
         assertEquals("$import", listOf(3, 4, 5), import.allowed)
+    }
+
+    @Test
+    fun `breaks don't make the number fall`() {
+        val import = import(photos(400), Conditions(share = 1000.0, away = { at -> at % 40 in 30.0..33.0 }) { 100_000.0 })
+        assertEquals("$import", listOf(3, 4, 5), import.allowed)
+        assertEquals(0, import.failed)
     }
 
     @Test

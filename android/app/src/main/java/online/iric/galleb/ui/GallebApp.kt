@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -210,6 +211,10 @@ private fun Gallery(
                 downloads.clear()
                 scans.clear()
             }
+        }
+        LifecycleStartEffect(gallery) {
+            gallery.uploads.setShown(true)
+            onStopOrDispose { gallery.uploads.setShown(false) }
         }
         if (albums.problem == Problem.NoAccess) {
             NoAccessScreen(gallery, account, onSignOut, onDemo)
