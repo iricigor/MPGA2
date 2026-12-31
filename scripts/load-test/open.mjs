@@ -28,6 +28,7 @@ const server = await serve();
 const browser = await launch();
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
+const note = (line) => console.log(new Date().toISOString().slice(11, 19), line);
 const quiet = async (page) => {
   const seen = [];
   for (let since = Date.now(); Date.now() - since < 1200; await wait(200)) {
@@ -110,14 +111,21 @@ async function scroll(size, slower) {
       median: Math.round(frames[frames.length >> 1]), most: Math.round(frames[Math.floor(frames.length * 0.95)]), longest: Math.round(frames.at(-1)),
       over50: frames.filter((ms) => ms > 50).length, work: Math.round(busy), untilAllPhotos: all,
     };
+    note(`${size === phone ? "phone" : "PC"}, ${name}: ${JSON.stringify(measured[name])}`);
     await wait(500);
   };
   const top = async () => { await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" })); await wait(1500); };
   const wheel = (distance, speed) => session.send("Input.synthesizeScrollGesture",
-    { x: 200, y: 450, yDistance: -distance, speed, gestureSourceType: "mouse", preventFling: true });
+    { x: size.viewport.width * 0.6, y: 450, yDistance: -distance, speed, gestureSourceType: "mouse", preventFling: true });
+  // On a PC the months are in the sidebar, below their years.
+  const lastYear = page.locator(".nav-timeline details").last();
+  if (size === desktop && !await lastYear.evaluate((year) => year.open)) await lastYear.locator("summary").click();
   await measure("jump to the last month", async () => {
-    const months = page.getByLabel("Jump to date", { exact: true });
-    await months.selectOption(await months.locator("option").last().getAttribute("value"));
+    if (size === desktop) await lastYear.getByRole("button").last().click();
+    else {
+      const months = page.getByLabel("Jump to date", { exact: true });
+      await months.selectOption(await months.locator("option").last().getAttribute("value"));
+    }
     await wait(2500);
   });
   await top();
@@ -165,7 +173,7 @@ if (options.scroll) {
       const row = await open(size, way, connection);
       found.push(row);
       const { calls, protocols, ...shown } = row;
-      console.log(new Date().toISOString().slice(11, 19), JSON.stringify(shown));
+      note(JSON.stringify(shown));
       save();
     }
   }

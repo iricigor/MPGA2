@@ -86,7 +86,7 @@
         if (isSharp || shows(".viewer-ghost")) measured.opened ??= now;
         if (isSharp) measured.sharp ??= now;
         const isEmpty = Boolean(isHere && document.querySelector(".gallery-content .drop-area"));
-        if (now > limit || isEmpty || (opened ? isSharp : measured.all)) {
+        if (now > limit || isEmpty || (opened ? isSharp : measured.all !== undefined)) {
           const { opened: visible, sharp } = measured;
           resolve({ ...(opened ? { opened: visible, sharp, missing: Number(!isSharp) } : { ...measured, photos: tiles.length, missing }), isEmpty });
         }
