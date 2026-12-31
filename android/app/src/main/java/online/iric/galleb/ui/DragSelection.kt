@@ -37,10 +37,11 @@ fun PhotoLine.Row.photoAt(x: Float, gap: Float): Photo {
  * @param before the chosen photos when the finger came down.
  */
 class DragRange(private val order: List<String>, private val start: String, private val before: Set<String>) {
+    private val places = order.withIndex().associate { (place, id) -> id to place }
+
     fun chosen(current: String): Set<String> {
-        val from = order.indexOf(start)
-        val to = order.indexOf(current)
-        if (from < 0 || to < 0) return before
+        val from = places[start] ?: return before
+        val to = places[current] ?: return before
         val range = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet()
         return if (start in before) before - range else before + range
     }

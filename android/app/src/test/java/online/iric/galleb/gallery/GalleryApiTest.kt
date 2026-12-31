@@ -3,6 +3,7 @@ package online.iric.galleb.gallery
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -116,6 +117,31 @@ class GalleryApiTest {
         val request = server.takeRequest()
         assertEquals("POST /api/albums/a/photo-list", "${request.method} ${request.url.encodedPath}")
         assertEquals("""{"photoIds":["q","gone","p"]}""", request.body!!.utf8())
+    }
+
+    @Test
+    fun `arranges the photos of the short list like those with all details`() = runBlocking {
+        val detailed = """{"items":[{"id":"evening","name":"1.jpg","properties":[["Date taken","2026-07-01 18:30"]]},
+            {"id":"twin","name":"2.jpg","properties":[["Date taken","2026-07-01 18:30"]]},
+            {"id":"morning","name":"3.jpg","properties":[["Date taken","2026-07-01 08:05"]]},
+            {"id":"file","name":"4.jpg","fileDate":"2026-07-01T12:00:00.000Z","uploadedAt":"2026-07-20T12:00:00.000Z"},
+            {"id":"assigned","name":"5.jpg","date":"2026-07-01","properties":[["Date taken","1999-01-01 10:00"]]},
+            {"id":"month","name":"6.jpg","date":"2026-07"},{"id":"year","name":"7.jpg","date":"1987"},
+            {"id":"uploaded","name":"8.jpg","uploadedAt":"2026-06-30T12:00:00.000Z"},{"id":"created","name":"9.jpg"}]}"""
+        reply(detailed)
+        reply(
+            detailed.replace(Regex(""""name":"\d\.jpg",?"""), "")
+                .replace(Regex(""""properties":\[\["Date taken",("[^"]+")]]"""), "\"captured\":$1").replace(",}", "}"),
+        )
+        val album = AlbumDetails(Role.Reader, "", "", null, 9, null, createdAt = "2026-08-01T10:00:00Z")
+        // The website arranges the same photos like this: byPeriod and photoDate in src/photo-dates.ts.
+        val expected = listOf(
+            "1987" to "year", "2026-06" to "uploaded", "2026-07" to "month file assigned morning evening twin", "2026-08" to "created",
+        )
+        for (photos in listOf(api.photos("a"), api.photoList("a"))) {
+            val periods = byPeriod(photos) { photoDate(it, album, ZoneOffset.UTC)?.value }
+            assertEquals(expected, periods.map { (key, items) -> key to items.joinToString(" ") { it.id } })
+        }
     }
 
     @Test

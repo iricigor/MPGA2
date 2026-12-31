@@ -12,9 +12,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 /** The items of a page before the photos. */
 private const val TOP_ITEMS = 1
+
+/** At least so many lines around the screen get their details early, also when only the top of the page is on it. */
+private const val LINES_AHEAD = 6
 
 /** Where the user is in an album. The place stays the same when the photos get arranged in other rows. */
 class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
@@ -23,9 +30,15 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     private var goal by mutableStateOf<Goal?>(null)
 
     private var lines = emptyList<PhotoLine>()
+        set(value) {
+            if (value === field) return
+            field = value
+            photoIds = value.photosAt(value.indices)
+        }
 
     /** All photos in the order in which they are shown. */
-    val photoIds: List<String> get() = lines.filterIsInstance<PhotoLine.Row>().flatMap { it.photos }.map { it.id }
+    var photoIds = emptyList<String>()
+        private set
 
     /** The position in the grid that follows the photos. */
     val end: Int get() = lines.size + TOP_ITEMS
@@ -38,8 +51,8 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     /** The month at the top of the screen. */
     val shownMonth: ShownMonth?
         get() = grid.shownMonth(askedMonth) { item ->
-            val above = lines.take(maxOf(0, item - TOP_ITEMS + 1))
-            above.filterIsInstance<PhotoLine.Month>().lastOrNull()?.let { ShownMonth(it.period.key) }
+            val line = minOf(item - TOP_ITEMS, lines.lastIndex)
+            (line downTo 0).firstNotNullOfOrNull { lines[it] as? PhotoLine.Month }?.let { ShownMonth(it.period.key) }
         }
 
     fun showMonth(key: String?) {
@@ -79,6 +92,24 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
         }
     }
 
+    /** Loads the details of the photos on the screen first, and then of those around them. Has to be called after [Follow]. */
+    @Composable
+    fun LoadDetails(lines: List<PhotoLine>, nearby: NearbyDetails) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lines, nearby, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { grid.layoutInfo.visibleItemsInfo.run { firstOrNull()?.index to lastOrNull()?.index } }
+                    .collect { (first, last) ->
+                        val shown = if (first == null || last == null) IntRange.EMPTY else first - TOP_ITEMS..last - TOP_ITEMS
+                        nearby.near(photosNear(lines, shown), photoIds)
+                    }
+            }
+        }
+        LifecycleStartEffect(nearby) {
+            onStopOrDispose { nearby.near(emptyList(), emptyList()) }
+        }
+    }
+
     private fun go(lines: List<PhotoLine>, target: Goal) {
         val item = lines.indexOfFirst(target.matches) + TOP_ITEMS
         val isVisible = grid.layoutInfo.visibleItemsInfo.any { it.index == item }
@@ -92,6 +123,22 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
         if (line >= 0) grid.requestScrollToItem(line + TOP_ITEMS)
     }
 }
+
+/**
+ * The photos of the lines on the screen, then of as many lines below them and above them.
+ *
+ * @param shown may begin before the first line and end after the last one, where the page shows something else.
+ */
+fun photosNear(lines: List<PhotoLine>, shown: IntRange): List<String> {
+    if (shown.isEmpty()) return emptyList()
+    val more = maxOf(shown.count(), LINES_AHEAD)
+    return lines.photosAt(shown) +
+        lines.photosAt(shown.last + 1..shown.last + more) +
+        lines.photosAt(shown.first - more..<shown.first)
+}
+
+private fun List<PhotoLine>.photosAt(places: IntRange): List<String> = (maxOf(places.first, 0)..minOf(places.last, lastIndex))
+    .flatMap { place -> (this[place] as? PhotoLine.Row)?.photos.orEmpty().map { it.id } }
 
 private val PhotoLine.firstPhoto: String
     get() = when (this) {

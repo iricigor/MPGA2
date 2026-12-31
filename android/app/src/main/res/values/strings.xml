@@ -531,6 +531,8 @@
     <string name="edit_date">Edit date</string>
     <string name="photo_privacy">Album members can see the original and its GPS details.</string>
     <string name="photo_problem">%1$s · %2$s</string>
+    <!-- Until the name of the photo is known. -->
+    <string name="photo">Photo</string>
     <string name="album_cover">Album cover</string>
     <string name="view_original">View original</string>
     <string name="view_preview">View preview</string>
