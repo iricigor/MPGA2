@@ -1708,8 +1708,13 @@ node scripts/load-test/azure.mjs delete       # at the end: the resource group w
 
 The first lines of each script name its other options, such as `--up 5` for a line of 5 Mbit/s.
 The import checks by their fingerprints that every photo is stored once, was set aside as a copy, or
-failed with a reason. Each script saves its result in `results` of the private folder.
-Memory is that of a server without the file cache, which the system can free at any time.
+failed with a reason. It then compares ten downloaded originals of each album, and with `--search`
+waits until photo search knows all photos. Each script saves its result in `results` of the private
+folder. Memory is that of a server without the file cache, which the system can free at any time.
+
+All 3,000 photos need almost an hour with 100 Mbit/s. A temporary Linux computer in the same resource
+group can import them instead, so that your own line stays free: `tc` limits its line to a speed and
+delay like at home, and `delete` removes it too. Deallocate it whenever no run needs it.
 
 Nothing of the test may be in `api/`, because the deployment packs every file from there.
 
