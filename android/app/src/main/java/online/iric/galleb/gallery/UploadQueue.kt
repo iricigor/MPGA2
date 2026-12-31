@@ -470,8 +470,11 @@ class UploadQueue(
     /** @param underWay what was not done yet when the gallery was asked, so its answer may not contain it. */
     private fun decide(entry: Entry, photo: KnownPhoto?, underWay: List<Entry>) {
         val item = entry.item
-        // An earlier attempt has stored it, only its answer was lost.
-        if (photo != null && isStored(photo, item)) return finish(entry, null)
+        // An earlier attempt has stored it, only its answer was lost. The open album may not show it yet.
+        if (photo != null && isStored(photo, item)) {
+            entry.selection.wasSent = true
+            return finish(entry, null)
+        }
         val copy = (entry.selection.entries.asSequence() + underWay).find { it.stage == UploadStage.Succeeded && isCopy(it, entry) }
         set(entry, when {
             copy != null && photo?.inBin != true -> item.copy(stage = UploadStage.Duplicate, match = Match.Chosen(copy.item.name.orEmpty()))

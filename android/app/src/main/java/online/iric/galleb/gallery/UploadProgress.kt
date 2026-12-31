@@ -75,7 +75,8 @@ private fun steadyMinutes(shown: Int?, minutes: Double): Int {
  * @param now a time in milliseconds.
  */
 class UploadMeter(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    private class Counted(val item: UploadItem, sending: Long) {
+    /** @property since the second in which its stage began. */
+    private class Counted(val item: UploadItem, sending: Long, val since: Double = 0.0) {
         val sent: Long = when (item.stage) {
             UploadStage.Uploading -> sending
             UploadStage.Processing, UploadStage.Succeeded -> item.size ?: 0
@@ -95,6 +96,8 @@ class UploadMeter(private val now: () -> Long = { System.nanoTime() / 1_000_000 
         /** Seconds of each photo, so three photos that are sent for one second make three. */
         val sending: Double = 0.0,
         val processing: Double = 0.0,
+        /** Without the time of the photos that are still being processed. */
+        val processed: Double = 0.0,
     )
 
     /** The pace before it is rounded, with the seconds in total until everything is done. */
@@ -204,7 +207,8 @@ class UploadMeter(private val now: () -> Long = { System.nanoTime() / 1_000_000 
         val before = counted[item.id] ?: return
         passTime()
         val unsentBefore = unsent
-        val photo = Counted(item, sending)
+        val isSameStage = item.stage == before.item.stage
+        val photo = Counted(item, sending, since = if (isSameStage) before.since else totals.seconds)
         counted[item.id] = photo
         weigh(before, -1)
         weigh(photo, 1)
@@ -214,11 +218,13 @@ class UploadMeter(private val now: () -> Long = { System.nanoTime() / 1_000_000 
         followHeic(item)
         if (!before.item.stage.isUnderWay) return
         val isDone = !item.stage.isActive
+        val wasProcessed = before.item.stage == UploadStage.Processing && !isSameStage
         totals = totals.copy(
             photos = totals.photos + if (isDone) 1 else 0,
             sent = totals.sent + max(0, photo.sent - before.sent),
             // Negative for a new attempt, which has to send everything again.
             settled = totals.settled + unsentBefore - unsent,
+            processed = totals.processed + if (wasProcessed) totals.seconds - before.since else 0.0,
         )
         if (!isDone) return
         marks += totals
@@ -255,9 +261,12 @@ class UploadMeter(private val now: () -> Long = { System.nanoTime() / 1_000_000 
         val processing = totals.processing - from.processing
         val known = counted.size - count(UploadStage.Duplicate) - count(UploadStage.Skipped) - unknown
         val guessed = unknown * bytes.toDouble() / max(1, known)
-        // Sending takes its time for each byte, and processing for each photo.
+        // Sending takes its time for each byte, and processing for each photo. Some are partly processed already.
+        val sendingLeft = sending * (unsent + guessed) / max(1, totals.settled - from.settled)
+        val processingLeft =
+            (totals.processed - from.processed) * active / photos - (totals.processing - totals.processed)
         val left = seconds / (if (sending + processing > 0) sending + processing else 1.0) *
-            (sending * (unsent + guessed) / max(1, totals.settled - from.settled) + processing * active / photos)
+            (sendingLeft + max(0.0, processingLeft))
         var next = Smooth(
             totals.seconds,
             speed = (totals.sent - from.sent) / seconds,

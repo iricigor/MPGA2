@@ -14,6 +14,7 @@ import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
@@ -101,19 +102,20 @@ private class PhonePhoto(
             // A MediaStore original may genuinely have no GPS. Other providers cannot guarantee unredacted bytes.
             if (originalLocation && Build.VERSION.SDK_INT >= 29 && original == null) verifyPhotoGps(bytes)
             UploadFile(facts.name, bytes, modified(resolver, uri))
-        } catch (e: SecurityException) {
-            val message = if (originalLocation && !hasMediaLocation(app)) GPS_DENIED
-                else "Photo access was denied. Select the photo again."
-            throw GalleryException(Problem.Failed(400, message), e)
-        } catch (e: UnsupportedOperationException) {
-            val message = when {
-                !originalLocation -> "This provider cannot open the photo. Choose another source."
-                !hasMediaLocation(app) -> GPS_DENIED
-                else -> GPS_UNSUPPORTED
+        } catch (e: Exception) {
+            val message = when (e) {
+                is CancellationException, is GalleryException -> throw e
+                is SecurityException -> if (originalLocation && !hasMediaLocation(app)) GPS_DENIED
+                    else "Photo access was denied. Select the photo again."
+                is UnsupportedOperationException -> when {
+                    !originalLocation -> "This provider cannot open the photo. Choose another source."
+                    !hasMediaLocation(app) -> GPS_DENIED
+                    else -> GPS_UNSUPPORTED
+                }
+                // Android passes on many other exceptions of the app that provides the photo.
+                else -> "The selected photo could not be read. Select it again."
             }
             throw GalleryException(Problem.Failed(400, message), e)
-        } catch (e: IOException) {
-            throw GalleryException(Problem.Failed(400, "The selected photo could not be read. Select it again."), e)
         }
     }
 }

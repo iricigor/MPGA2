@@ -280,10 +280,12 @@ class UploadQueueTest {
             runCurrent()
         }
         assertEquals(listOf(Failed), queue.stages)
+        changed.clear()
         queue.retry(queue.ids)
         runCurrent()
         assertEquals("It is no duplicate of itself", listOf(Succeeded), queue.stages)
         assertEquals(3, gallery.uploads.size)
+        assertEquals("The album may not show it yet", listOf("a"), changed)
     }
 
     @Test
