@@ -140,6 +140,9 @@ class CommentsController(
 
     /** The new texts of the comments that the user is changing, by comment ID. */
     val edits: Map<String, String> = _edits
+
+    /** Whether the user has written something that isn't saved. */
+    val isWriting get() = draft.isNotBlank() || edits.isNotEmpty()
     var isSaving by mutableStateOf(false)
         private set
     var refusal by mutableStateOf<Refusal?>(null)

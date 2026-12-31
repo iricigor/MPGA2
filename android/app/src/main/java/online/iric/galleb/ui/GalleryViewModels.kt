@@ -208,6 +208,12 @@ class AlbumViewModel(
 
     /** Set while the viewer shows the photos of one person. */
     var personPhotos by mutableStateOf<PersonPhotos?>(null)
+
+    /** What the viewer showed last, in case the open photo leaves the album. */
+    var lastView: LastView? = null
+
+    /** Whether the user is changing the open photo or writing about it. It then stays on the screen even without the album. */
+    var isWriting by mutableStateOf(false)
     private var openPerson: Pair<String, Loader<PersonPage>>? = null
     val faceTags = FaceTagsController(
         viewModelScope, api.faces, albumId,

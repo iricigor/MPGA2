@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -100,7 +101,8 @@ fun AlbumScreen(
     val arranged = rememberArranged(page?.photos.orEmpty())
     val details = page?.album?.details
     val periods = remember(arranged, details) { details?.periods(arranged).orEmpty() }
-    val photos = remember(periods, page) { periods.flatMap { it.items }.map { page?.photo(it.id) ?: it } }
+    val ordered = remember(periods) { periods.flatMap { it.items } }
+    val photos = remember(ordered, page) { ordered.map { page?.photo(it.id) ?: it } }
     val isLoaded = page?.photos != null
     DisposableEffect(menu, albumId, periods, isLoaded) {
         if (albumId != null && isLoaded) menu.album = OpenAlbum(albumId, periods.counts())
@@ -128,11 +130,37 @@ fun AlbumScreen(
         place.showMonth(jump.key)
     }
     val personPhotos = album.personPhotos
-    val viewed = remember(photos, personPhotos) {
-        if (personPhotos == null) photos else photos.filter { it.id in personPhotos.ids }
+    val viewed = remember(ordered, personPhotos) {
+        if (personPhotos == null) ordered else ordered.filter { it.id in personPhotos.ids }
     }
-    val index = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
-    LaunchedEffect(index < 0) { if (index < 0) album.faceTags.close() }
+    val found = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    if (page != null && found >= 0) SideEffect { album.lastView = LastView(viewed, page) }
+    // Set when the open photo has left the album. Somebody else may have deleted it.
+    val lost = album.lastView?.takeIf { isLoaded && found < 0 && viewedId != null && it.placeOf(viewedId) >= 0 }
+    // Whoever is writing keeps the photo and the text. Saving it tells what happened to the photo.
+    val kept = lost?.takeIf { album.isWriting }
+    val shown = kept?.photos ?: viewed
+    val index = when {
+        kept != null -> kept.placeOf(viewedId)
+        lost != null -> viewed.indexOf(photoAfter(viewedId, lost.photos, viewed))
+        else -> found
+    }
+    // The photo that took the place of a lost one.
+    var substituteId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(lost, kept, viewedId) {
+        if (lost != null && kept == null) {
+            substituteId = viewed.getOrNull(index)?.id
+            viewedId = substituteId
+        } else if (viewedId != substituteId) {
+            substituteId = null
+        }
+    }
+    LaunchedEffect(index < 0) {
+        if (index < 0) {
+            album.faceTags.close()
+            album.isWriting = false
+        }
+    }
     // Gone when Android stopped the app meanwhile. The page of the person then shows instead.
     val elsewhere = personPhotos?.elsewhere
     val foundPhotos = remember(elsewhere) { elsewhere?.photos.orEmpty().map { it.photo } }
@@ -215,14 +243,17 @@ fun AlbumScreen(
         )
     } else {
         AlbumPhoto(
-            album, gallery, page.album, viewed, index, startsSlideshow,
+            album, gallery, page.album, shown, index,
+            current = { page.photo(it.id) ?: kept?.page?.photo(it.id) ?: it },
+            isSubstitute = viewedId != null && viewedId == substituteId,
+            startsSlideshow,
             onShow = {
                 viewedId = it.id
                 linkedId = null
             },
             onClose = {
-                if (personPhotos != null) personPlace.showPhoto(viewed[index].id)
-                else if (tab == AlbumTab.Photos) place.showPhoto(viewed[index].id)
+                if (personPhotos != null) personPlace.showPhoto(shown[index].id)
+                else if (tab == AlbumTab.Photos) place.showPhoto(shown[index].id)
                 viewedId = null
                 linkedId = null
                 album.personPhotos = null

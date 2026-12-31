@@ -27,8 +27,12 @@ data class FavoritesState(
     fun isFavorite(photo: Photo): Boolean? = photo.isFavorite?.let { chosen[photo.id] ?: it }
 }
 
-/** The star of one photo. */
-class FavoriteMark(val isOn: Boolean, val onChange: (Boolean) -> Unit)
+/**
+ * The star of one photo.
+ *
+ * @property onChange is null until it is known whether the user marked the photo.
+ */
+class FavoriteMark(val isOn: Boolean, val onChange: ((Boolean) -> Unit)?)
 
 /** The private favorites of the user, in all albums. */
 class FavoritesController(private val scope: CoroutineScope, private val api: GallerySource) {
