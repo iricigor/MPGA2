@@ -97,7 +97,7 @@ class PhoneUploadPickerTest {
                     LocalContext provides context,
                     LocalActivityResultRegistryOwner provides owner,
                 ) {
-                    PhoneUploadPicker(isDemo = true, enabled = true) { uris, gps -> selections += uris to gps }
+                    PhoneUploadPicker(isDemo = true) { uris, gps -> selections += uris to gps }
                 }
             }
         }

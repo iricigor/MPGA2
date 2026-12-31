@@ -376,7 +376,7 @@ class DemoGallery(
     )
 
     override suspend fun addPhoto(
-        albumId: String, batch: String, index: Int, file: UploadFile, progress: (Int) -> Unit,
+        albumId: String, batch: String, index: Int, file: UploadFile, sent: (Long) -> Unit,
     ): String {
         find(albumId)
         val used = albums.flatMap { album -> album.photos + album.bin.map { it.stored } }
@@ -400,7 +400,7 @@ class DemoGallery(
         val stored = StoredPhoto(photo, ++addedPhotos, details.properties, lazyOf(StoredFile(details, file.bytes)))
         change(albumId) { it.copy(photos = it.photos + stored) }
         log.addUpload(albumId, batch, photo.id)
-        progress(100)
+        sent(file.bytes.size.toLong())
         return photo.id
     }
 

@@ -347,11 +347,8 @@ private fun AlbumPage(
                     onDownload = { downloadAlbum(true) }.takeIf { photos.isNotEmpty() },
                 )
             }
-            if (album != null && canEdit) {
-                PhoneUploadButton(album, gallery)
-                UploadCheckMessage(gallery.uploadCheck, album.id)
-                UploadHistory(gallery)
-            }
+            if (album != null && canEdit) PhoneUploadButton(album, gallery)
+            UploadStatus(gallery)
             MutationMessage(model.mutations)
             load.problem?.let { ProblemMessage(it, onRetry = { model.page.refresh() }, header.onSignOut) }
             when {
@@ -420,6 +417,7 @@ private fun AlbumPage(
         AnswerMessage(recognition)
     }
     if (canCompare) SamePersonMessage(model.across)
+    UploadReviews(gallery, album?.id)
     if (album != null) {
         BulkDialogs(
             model, gallery, album, photos, selected, action,

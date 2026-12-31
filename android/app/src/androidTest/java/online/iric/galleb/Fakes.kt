@@ -15,6 +15,7 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import online.iric.galleb.auth.Account
@@ -69,6 +70,7 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
  * @param faces is null for one that does not know the people in photos yet.
  * @param edits is null for one that cannot edit photos yet.
  * @param guesses is null for one that cannot find photos by what they show.
+ * @param uploads is null for one that takes no new photos.
  */
 class FakeGallery(
     private val photoCount: Int = 5,
@@ -77,6 +79,7 @@ class FakeGallery(
     private val faces: FakeFaces? = null,
     private val edits: FakeEdits? = null,
     private val guesses: FakeGuesses? = null,
+    private val uploads: FakeUploads? = null,
 ) : Interceptor {
     class Answer(val status: Int, val body: String)
 
@@ -110,7 +113,9 @@ class FakeGallery(
     private val links = ConcurrentHashMap<List<String>, Int>()
 
     val requests = CopyOnWriteArrayList<okhttp3.Request>()
-    private val removedPhotos = ConcurrentHashMap.newKeySet<String>()
+
+    /** The IDs of the photos in the recycle bin. */
+    val removedPhotos: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The photos of the album "split" that are identical, by ID. */
     @Volatile
@@ -147,9 +152,12 @@ class FakeGallery(
             val (photoId, variant) = url.pathSegments
             return response.code(200).body(image(photoId.toInt(), variant).toResponseBody("image/jpeg".toMediaType())).build()
         }
-        requests += chain.request()
         val path = url.pathSegments.drop(1)
+        val isUpload = chain.request().method == "POST" && path.getOrNull(2) == "photos"
+        // Otherwise every photo would stay in memory.
+        requests += if (isUpload) chain.request().newBuilder().post(ByteArray(0).toRequestBody()).build() else chain.request()
         val answer = onlyAnswer
+            ?: uploads?.answer(path, chain, removedPhotos)
             ?: responses?.answer(path, chain.request())
             ?: faces?.answer(path, chain.request(), path.getOrNull(1)?.let(albums::get))
             ?: edits?.answer(path, chain.request(), path.getOrNull(1)?.let(albums::get)) { photo(it.toInt()) }
@@ -199,7 +207,8 @@ class FakeGallery(
         return if (body == null) Answer(404, """{"error":"Album not found."}""") else Answer(200, body)
     }
 
-    private fun currentPhotos() = (1..photoCount).filter { it.toString() !in removedPhotos }
+    private fun currentPhotos() =
+        ((1..photoCount) + uploads?.stored.orEmpty().sorted()).filter { it.toString() !in removedPhotos }
 
     private fun photo(number: Int) =
         """"id":"$number","name":"IMG_$number.jpg","canDelete":${role == "Admin" || role == "Contributor" && number == 1},

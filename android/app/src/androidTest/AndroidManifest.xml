@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <!-- The photos that the tests choose. The app reads them like those of any other app. -->
+        <provider
+            android:name="online.iric.galleb.TestPhotos"
+            android:authorities="online.iric.galleb.test.photos"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+    </application>
+
+</manifest>

@@ -34,7 +34,8 @@ import online.iric.galleb.gallery.PhotoEdit
 import online.iric.galleb.gallery.canEdit
 import online.iric.galleb.gallery.photoImageLoader
 import online.iric.galleb.gallery.tidyName
-import online.iric.galleb.gallery.UploadCheck
+import online.iric.galleb.gallery.UploadLimit
+import online.iric.galleb.gallery.UploadMemory
 import online.iric.galleb.gallery.UploadQueue
 import online.iric.galleb.gallery.withVisibleAccess
 import online.iric.galleb.recognition.FaceScans
@@ -87,13 +88,20 @@ class GalleryViewModel(
         albums.reload().join()
     }
     private val albumRefreshers = mutableMapOf<String, suspend () -> Unit>()
+
+    // The demo keeps the added photos in memory, and adds one at a time.
+    private val uploadMemory = if (isDemo) UploadMemory(Runtime.getRuntime().maxMemory() / 4) else UploadMemory()
     val uploads = UploadQueue(
         viewModelScope,
-        send = { item, file, progress -> api.addPhoto(item.albumId, item.batch, item.index, file, progress) },
-        changed = ::onPhotosChanged,
+        api,
+        changed = { albumId -> viewModelScope.launch { onPhotosChanged(albumId) } },
         lostAccess = { albums.reload() },
+        memory = uploadMemory,
+        limit = UploadLimit(if (isDemo) 1 else uploadMemory.mostUploads),
     )
-    val uploadCheck = UploadCheck(viewModelScope, api, uploads::enqueue, restored = ::onPhotosChanged)
+
+    /** The album whose duplicates the user asked to review. */
+    var reviewing by mutableStateOf<String?>(null)
 
     init {
         viewModelScope.launch { albums.state.collect { load -> load.data?.let(covers::find) } }

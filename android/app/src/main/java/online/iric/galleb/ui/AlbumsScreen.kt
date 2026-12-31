@@ -114,7 +114,7 @@ fun AlbumsScreen(
                 }
             }
             MutationMessage(gallery.mutations)
-            UploadHistory(gallery)
+            UploadStatus(gallery)
             albums.problem?.let { ProblemMessage(it, onRetry = { gallery.albums.refresh() }, header.onSignOut) }
             OnThisDay(gallery, onDay)
             when {
@@ -176,6 +176,7 @@ fun AlbumsScreen(
             }
         }
     }
+    UploadReviews(gallery, albumId = null)
     if (creating) AlbumEditor(null, gallery.mutations, onClose = { creating = false }) { input, close ->
         var created: Album? = null
         gallery.mutations.run(onSuccess = { close(); created?.let(onOpen) }) {

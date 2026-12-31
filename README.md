@@ -309,15 +309,17 @@ not edit your account or change any role.
   in its place with its details. **Delete permanently** needs a confirmation, as does
   **Empty recycle bin**, which is for Admins. Deleting an album is still permanent and
   includes its bin.
-- **Adding photos on the website:** use **Add photos**, drop files anywhere on the album, or
-  click the empty area of an album without photos. Folders cannot be dropped. Uploading starts
-  right away, also with many photos. A progress bar shows how many photos are done, how much
-  of their size has been sent, and how many failed. With more than 20 photos it also shows the
-  speed, the photos per minute and about how long the rest will take.
+- **Adding photos:** use **Add photos**. On the website you can also drop files anywhere on
+  the album, or click the empty area of an album without photos. Folders cannot be dropped.
+  Uploading starts right away, also with many photos. A progress bar shows how many photos are
+  done, how much of their size has been sent, and how many failed. With more than 20 photos it
+  also shows the speed, the photos per minute and about how long the rest will take. In the
+  Android app, uploads can pause while the screen is off or another app is open. They go on
+  when you return.
 - **Duplicates:** files that are exact copies of a photo in the album or its bin, or of
-  another chosen file, are not just added. The website sets them aside, uploads the others,
-  and asks about all of them at the end; if you cancel, they are left out and the uploaded
-  photos stay. The Android app asks before it uploads. You can skip them, upload them
+  another chosen file, are not just added. They are set aside while the others are uploaded,
+  and you are asked about all of them at the end; if you cancel, they are left out and the
+  uploaded photos stay. You can skip them, upload them
   anyway, or restore the copy from the bin if you may. **Find duplicates** in **Details**
   groups identical photos and moves extra copies to the bin when you ask it to. Similar
   photos are not found, and photos from before fingerprints were stored cannot be compared.
@@ -1722,6 +1724,33 @@ delay like at home, and `delete` removes it too. Deallocate it whenever no run n
 
 Nothing of the test may be in `api/`, because the deployment packs every file from there.
 
+### Load test of the Android app
+
+`scripts/load-test/phone.mjs` lets the Android app on an emulator upload 1,000 of the same photos,
+about 10 GB, to see whether it manages with little memory. The app reads them from another app, as
+from the phone's photo picker, and sends them through its own queue. Instead of the gallery API, a
+small server on this computer takes them, so the test needs neither Azure nor Clerk. The server
+needs one to two seconds for each photo, like the real one, and refuses a photo that is damaged, that
+it already has, or that the app didn't compare with the album first.
+
+You need an emulator image without Google Play, because only there `adb root` works.
+
+```sh
+npm ci
+python scripts/load-test/photos.py "$LOAD_TEST_FOLDER/photos"  # as above, unless the photos are already there
+(cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb root
+adb shell "setprop dalvik.vm.heapgrowthlimit 96m; stop; start"  # little memory for each app, until the emulator restarts
+node scripts/load-test/phone.mjs emulator-5554                 # --photos 100 for fewer
+```
+
+The script prints how much memory the app had and used, how long the uploads took and how many ran at
+once. On 31 December 2026, with Android 15 and 96 MB for the app, the 1,000 photos took 14 minutes, up
+to four of them at once, and the app never ran out of memory. The same test, `ManyUploadsTest`, always
+runs with the other UI tests, but with 120 small photos and without the server.
+
 ### Android app
 
 `android/` holds a native Kotlin and Jetpack Compose app that resembles the
@@ -1735,8 +1764,8 @@ delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
 reported rather than overwritten. Deletion requires confirmation and reports
 pending file cleanup separately from removal from the gallery. **Details** has the
-same recycle bin and **Find duplicates** as the website, and chosen files are checked
-for exact copies before they are uploaded. **Activity** and pending invitations work as
+same recycle bin and **Find duplicates** as the website, and exact copies among the chosen
+files are set aside while the others are uploaded. **Activity** and pending invitations work as
 on the website; the invitation message can also be sent with Android's share sheet. Names are optional and
 one person can be added to several albums at once there too, and inviting somebody again changes
 their role after a question. **Who has access** is in the menu.
@@ -1897,13 +1926,37 @@ transformed by the provider. This is not a promise that the picker preserves GPS
 or HEIC on every phone. No broad photo-library permission or persisted URI grant
 is requested.
 
-Selections are queued across albums in the current account and uploaded one at
-a time, preserving batch/file-index order. Network progress distinguishes sent
-bytes from server processing. Transient failures retry twice with backoff;
-manual **Retry** keeps the same batch/index (and never adds another history row).
-Corrupt, unsupported and permission-denied files are not retried automatically.
-Signing out, switching accounts or losing application access clears the queue.
-Restarting the process loses pending selections; select those files again.
+The photos upload right after they are chosen, by the same rules as on the website: they apply to
+duplicates, retries and the number of simultaneous uploads (`UploadLimit.kt`), with one photo at a
+time in the demo. **Add photos** stays usable meanwhile, also in other albums, because the photo
+picker gives only a limited number at a time, usually 100. All selections share one queue
+(`UploadQueue.kt`):
+
+- **Memory:** each photo is held in memory from being read until it is uploaded. All of them
+  together get 40% of the memory that Android gives the app (`UploadMemory.kt`). The maximum number
+  of uploads follows from this share: one for every 10 MB, but at most five. With 96 MB for the app
+  that makes four. A photo larger than the share uploads alone.
+- **Reading:** a photo is read once, for both its fingerprint and the upload. It is read again only
+  after **Retry** or **Upload anyway**, if an identical photo before it could not be uploaded, if the
+  other app told a wrong size, or if there was too little memory for it.
+- **Progress:** the list of albums and the page of every album show it. The total size appears only
+  if the size of every photo is known. HEIC photos upload one after another and are often left over
+  at the end, so the time remaining is estimated for them separately. **Show files** lists every
+  photo, failed ones first, and **Retry** sends one or all of them again.
+- **Duplicates:** there is one question for all finished selections of an album. It opens by itself
+  only on the page of that album; everywhere else **Review duplicates** opens it.
+- **Afterwards:** the open album and the list of albums are loaded again once for each selection,
+  not after every photo.
+- **App not on the screen:** a few seconds after another app is opened or the screen turns off,
+  Android 15 and later cut the app's connections. Older versions do so later, for example when the
+  phone saves power because nobody uses it. The uploads then wait and go on by themselves when
+  the app is back. No photo fails because of it, and it doesn't use up a retry. The system file
+  picker has the same effect, but the photo picker doesn't.
+
+Every photo keeps its batch and file index, so a retry never adds it twice. Corrupt, unsupported and
+permission-denied files are not retried automatically. Signing out, switching accounts or losing
+application access clears the queue. Restarting the process loses pending selections; select those
+files again.
 
 **Outstanding device/development gates:** real-phone Google/Microsoft sign-in
 and session restore, picker GPS preservation, and an original HEIC upload compared

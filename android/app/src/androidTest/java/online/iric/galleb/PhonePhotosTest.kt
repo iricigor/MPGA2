@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
+import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -19,18 +21,26 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.MAX_PHOTO_BYTES
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.UploadFacts
+import online.iric.galleb.gallery.UploadSource
 import online.iric.galleb.gallery.phonePhoto
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+
+private val PHOTO = Uri.parse("content://galleb.test.photos/photo")
 
 @RunWith(AndroidJUnit4::class)
 class PhonePhotosTest {
@@ -134,37 +144,67 @@ class PhonePhotosTest {
         withPhoto(jpeg) { file ->
             var refuses = true
             var opens = 0
-            val provider = object : ContentProvider() {
-                override fun onCreate() = true
-                override fun getType(uri: Uri) = "image/jpeg"
-                override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?) =
-                    MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-                        addRow(arrayOf<Any>("photo.jpg", jpeg.size))
-                    }
-                override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-                    opens++
-                    if (refuses) throw UnsupportedOperationException("No originals")
-                    return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                }
-                override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Not used")
-                override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = error("Not used")
-                override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = error("Not used")
+            val fake = providing(size = file.length()) {
+                opens++
+                if (refuses) throw UnsupportedOperationException("No originals")
+                open(file)
             }
-            provider.attachInfo(context, ProviderInfo().apply { authority = "galleb.test.photos" })
-            val fake = object : ContextWrapper(context) {
-                override fun getApplicationContext() = this
-                override fun getContentResolver() = ContentResolver.wrap(provider)
-                override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_GRANTED
-            }
-            val uri = Uri.parse("content://galleb.test.photos/photo")
-            val problem = failure { phonePhoto(fake, uri, true).read() } as Problem.Failed
+            val problem = failure { phonePhoto(fake, PHOTO, true).read() } as Problem.Failed
             assertTrue(problem.message.orEmpty().contains("provider cannot supply"))
             assertEquals(1, opens)
             refuses = false
-            assertArrayEquals(jpeg, phonePhoto(fake, uri, false).read().bytes)
+            assertArrayEquals(jpeg, phonePhoto(fake, PHOTO, false).read().bytes)
             assertEquals(2, opens)
-            val absent = failure { phonePhoto(fake, uri, true).read() } as Problem.Failed
+            val absent = failure { phonePhoto(fake, PHOTO, true).read() } as Problem.Failed
             assertTrue(absent.message.orEmpty().contains("No readable GPS"))
+        }
+    }
+
+    @Test
+    fun knowsNameSizeAndTypeWithoutReadingThePhoto() = runBlocking {
+        suspend fun facts(name: String?, size: Long?, type: String?) =
+            phonePhoto(providing(name, size, type) { error("Not to be read yet") }, PHOTO, false).facts()
+        assertEquals(UploadFacts("summer.jpg", 1_000, isHeic = false), facts("summer.jpg", 1_000, "image/jpeg"))
+        assertEquals(UploadFacts("summer.jpg", null, isHeic = false), facts("summer.jpg", null, "image/jpeg"))
+        assertEquals("a provider that doesn't know it", UploadFacts("summer.jpg", null, isHeic = false), facts("summer.jpg", 0, "image/jpeg"))
+        assertEquals(UploadFacts("photo", 1_000, isHeic = true), facts(null, 1_000, "image/heic"))
+        assertEquals(UploadFacts("summer.HEIC", 1_000, isHeic = true), facts("summer.HEIC", 1_000, null))
+    }
+
+    @Test
+    fun readsTheWholePhotoWhateverItsProviderTellsAboutTheSize() = runBlocking {
+        val bytes = ByteArray(300_000) { (it % 251).toByte() }
+        withPhoto(bytes) { file ->
+            val right = file.length()
+            for (told in listOf(right, null, right - 1, right + 1)) for (isStream in listOf(false, true)) {
+                val case = "told $told, stream $isStream"
+                val source = phonePhoto(
+                    providing(size = told) { if (isStream) stream { it.write(bytes) } else open(file) }, PHOTO, false,
+                )
+                val facts = source.facts()
+                val first = source.read(facts)
+                assertEquals(case, told == null || told == right, first != null)
+                assertArrayEquals(case, bytes, (first ?: source.read(facts.copy(size = null)))?.bytes)
+            }
+        }
+    }
+
+    @Test
+    fun enforcesByteLimitOfAStreamWithoutASize() = runBlocking {
+        val block = ByteArray(1_000_000)
+        val source = phonePhoto(providing { stream { output -> repeat(26) { output.write(block) } } }, PHOTO, false)
+        assertEquals(Problem.Failed(400, "Photos must be at most 25 MB."), failure { source.read() })
+    }
+
+    @Test
+    fun anyErrorOfTheProviderOnlyFailsItsPhoto() = runBlocking {
+        val errors = listOf(
+            IllegalStateException("Closed"), IllegalArgumentException("Unknown photo"), SQLiteException("Locked"),
+            NullPointerException(), FileNotFoundException("Deleted"),
+        )
+        for (error in errors) {
+            val source = phonePhoto(providing(onQuery = { if (error is RuntimeException) throw error }) { throw error }, PHOTO, false)
+            assertEquals(Problem.Failed(400, "The selected photo could not be read. Select it again."), failure { source.read() })
         }
     }
 
@@ -199,6 +239,52 @@ class PhonePhotosTest {
         withPhoto(png) { file ->
             assertArrayEquals(png, phonePhoto(context, Uri.fromFile(file), false).read().bytes)
         }
+    }
+
+    private suspend fun UploadSource.read() = checkNotNull(read(facts()))
+
+    /** The app with a provider of [PHOTO], for example a cloud service. */
+    private fun providing(
+        name: String? = "photo.jpg",
+        size: Long? = null,
+        type: String? = "image/jpeg",
+        onQuery: () -> Unit = {},
+        onOpen: () -> ParcelFileDescriptor,
+    ): Context {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri) = type
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): MatrixCursor {
+                onQuery()
+                return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(name, size)) }
+            }
+            override fun openFile(uri: Uri, mode: String) = onOpen()
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Not used")
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = error("Not used")
+            override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = error("Not used")
+        }
+        provider.attachInfo(context, ProviderInfo().apply { authority = PHOTO.authority })
+        return object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getContentResolver() = ContentResolver.wrap(provider)
+            override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun open(file: File) = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+
+    /** Nobody knows the size of what is sent this way before its end. */
+    private fun stream(write: (OutputStream) -> Unit): ParcelFileDescriptor {
+        val (reading, writing) = ParcelFileDescriptor.createPipe()
+        thread {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(writing).use(write)
+            } catch (_: IOException) {
+                // The app has read enough.
+            }
+        }
+        return reading
     }
 
     private suspend fun withPhoto(bytes: ByteArray, test: suspend (File) -> Unit) {
