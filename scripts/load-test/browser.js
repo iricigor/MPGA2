@@ -66,7 +66,10 @@
       calls: finished.splice(0),
     }),
 
-    /** Waits until all photos on the screen are visible, or the opened photo is. `title` is the heading of the page. */
+    /**
+     * Waits until all photos on the screen are visible, or the opened photo is sharp. `title` is the heading of the page.
+     * An opened photo is its enlarged thumbnail at first.
+     */
     shown: ({ title = "", opened = false, fromNow = false, limit = 60_000 } = {}) => new Promise((resolve) => {
       const measured = {};
       if (fromNow) clicked = performance.now();
@@ -75,14 +78,18 @@
         const isHere = document.querySelector(".gallery-content h1")?.textContent.includes(title);
         const tiles = isHere ? [...document.querySelectorAll(".gallery-content .photo-grid [data-photo-id]")].filter(isInWindow) : [];
         const missing = tiles.filter((tile) => !tile.querySelector("img")?.naturalWidth).length;
-        const isOpen = [...document.querySelectorAll("dialog.viewer[open] img")]
-          .some((image) => image.naturalWidth && !image.closest(".viewer-strip") && isInWindow(image));
+        const shows = (kind) => [...document.querySelectorAll(`dialog.viewer[open] ${kind}`)].some((image) => image.naturalWidth && isInWindow(image));
+        const isSharp = shows(".viewer-image:not(.is-waiting)");
         if (tiles.length) measured.places ??= now;
         if (missing < tiles.length) measured.first ??= now;
         if (tiles.length && !missing) measured.all ??= now;
-        if (isOpen) measured.opened ??= now;
+        if (isSharp || shows(".viewer-ghost")) measured.opened ??= now;
+        if (isSharp) measured.sharp ??= now;
         const isEmpty = Boolean(isHere && document.querySelector(".gallery-content .drop-area"));
-        if (now > limit || isEmpty || (opened ? isOpen : measured.all)) resolve({ ...measured, photos: tiles.length, missing, isEmpty });
+        if (now > limit || isEmpty || (opened ? isSharp : measured.all)) {
+          const { opened: visible, sharp } = measured;
+          resolve({ ...(opened ? { opened: visible, sharp, missing: Number(!isSharp) } : { ...measured, photos: tiles.length, missing }), isEmpty });
+        }
         else requestAnimationFrame(look);
       };
       look();

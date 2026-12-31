@@ -1,6 +1,6 @@
 // Imports albums of generated photos in one browser, browses meanwhile like a person, and checks that every photo is accounted for.
 //   node scripts/load-test/import.mjs [--albums 3] [--photos 1000] [--duplicates 10] [--search] [--quiet]
-//     [--most 5] [--megabytes 25] [--up MBIT] [--down MBIT] [--delay MS] [--name TEXT]
+//     [--http1] [--most 5] [--megabytes 25] [--up MBIT] [--down MBIT] [--delay MS] [--name TEXT]
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { launch, protocolsOf, serve, slowDown, visit } from "./site.mjs";
 
 const text = (value) => ({ type: "string", default: value });
 const { values: options } = parseArgs({ options: {
-  albums: text("3"), photos: text("1000"), duplicates: text("10"), search: { type: "boolean" }, quiet: { type: "boolean" },
+  albums: text("3"), photos: text("1000"), duplicates: text("10"), search: { type: "boolean" }, quiet: { type: "boolean" }, http1: { type: "boolean" },
   most: text(""), megabytes: text("25"), up: text("0"), down: text("0"), delay: text("0"), name: text("import"),
 } });
 const [albumCount, photoCount, duplicateCount, most, up, down, delay] =
@@ -60,7 +60,7 @@ const bytes = albums.reduce((sum, { photos }) => sum + photos.reduce((all, photo
 tell(`${total} photos, ${(bytes / 1e9).toFixed(1)} GB, for ${albums.map(({ title }) => title).join(", ")}`);
 
 const server = await serve({ most });
-const browser = await launch();
+const browser = await launch(options);
 const page = await visit(browser, "admin");
 const problems = [];
 page.on("pageerror", (error) => problems.push({ at: Date.now(), message: String(error.stack ?? error) }));
@@ -111,7 +111,7 @@ async function step(name, action) {
   const at = Date.now();
   try {
     const measured = await action();
-    steps.push({ at, name, ms: measured?.opened ?? measured?.all ?? Date.now() - at, ...measured });
+    steps.push({ at, name, ms: measured?.sharp ?? measured?.all ?? Date.now() - at, ...measured });
     if (measured?.isEmpty || measured?.missing) throw new Error(`${name}: ${JSON.stringify(measured)}`);
   } catch (error) {
     problems.push({ at, message: `${name}: ${error.message.slice(0, 600)}` });

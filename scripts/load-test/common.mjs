@@ -69,7 +69,7 @@ export function storage() {
   };
 }
 
-/** What server.js has written on every server since a time: its start, its memory for each second, all calls, and late requests. */
+/** What server.js has written on every server since a time: its start, its memory for each second, and all calls. */
 export async function serverLog(since = 0) {
   const { measured } = storage();
   const processes = [];
@@ -81,7 +81,6 @@ export async function serverLog(since = 0) {
       ...start,
       memory: rows.filter(({ kind, at }) => kind === "memory" && at >= since),
       calls: rows.filter(({ kind, at }) => kind === "call" && at >= since),
-      arrivals: rows.filter(({ kind, at }) => kind === "arrival" && at >= since),
     });
   }
   return processes.sort((a, b) => a.at - b.at);

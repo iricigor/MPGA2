@@ -41,7 +41,9 @@ export async function visit(browser, person, options = {}) {
   return context.newPage();
 }
 
-export const launch = () => chromium.launch({ headless: !process.env.LOAD_TEST_WINDOW });
+/** With `http1`, the browser behaves like on a network that passes only HTTP/1.1. */
+export const launch = ({ http1 } = {}) =>
+  chromium.launch({ headless: !process.env.LOAD_TEST_WINDOW, args: http1 ? ["--disable-http2"] : [] });
 
 /** Counts the answers of the API by their protocol, such as h2, from now on. */
 export async function protocolsOf(page) {
