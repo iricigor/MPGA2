@@ -216,10 +216,11 @@ await server.close();
 
 // Every photo must be stored once, be set aside as a copy, or have failed with a reason.
 const contents = new Map(bases.map(({ name }) => [name, readFileSync(join(folder, "photos", name))]));
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const digestOf = ({ base, at, date }) => {
   const data = contents.get(base);
   data.write(date, at, "latin1");
-  return createHash("sha256").update(data).digest("hex");
+  return sha256(data);
 };
 const accounts = [];
 for (const album of albums) {
@@ -228,6 +229,12 @@ for (const album of albums) {
   const files = listed.filter(({ album: title }) => title === album.title);
   const wanted = album.photos.filter(({ isCopy }) => !isCopy);
   const missing = wanted.filter((photo) => byDigest.get(digestOf(photo))?.length !== 1);
+  // Some originals, as a member downloads them.
+  const originals = await Promise.all(shuffle(wanted.filter((photo) => !missing.includes(photo))).slice(0, 10).map(async (photo) => {
+    const digest = digestOf(photo);
+    const { value } = await ask("admin", `/albums/${album.id}/photos/${byDigest.get(digest)[0].id}/original`);
+    return sha256(Buffer.from(await (await fetch(value.url)).arrayBuffer())) === digest;
+  }));
   const reasons = Map.groupBy(files.filter(({ failed }) => failed), ({ message }) => message);
   accounts.push({
     album: album.title, chosen: album.photos.length, stored: rows.filter(({ state }) => state === "ready").length,
@@ -235,8 +242,22 @@ for (const album of albums) {
     failed: Object.fromEntries([...reasons].map(([message, items]) => [message, items.length])),
     unexplained: missing.filter(({ name }) => !files.some((item) => item.failed && item.name === name)).map(({ name }) => name),
     inTable: Number((await ask("admin", `/albums/${album.id}`)).value.photoCount),
+    goodOriginals: `${originals.filter(Boolean).length} of ${originals.length}`,
   });
 }
+if (options.search) {
+  tell("Photo search looks at the last photos.");
+  for (let isWaiting = true; isWaiting;) {
+    isWaiting = false;
+    for (const [index, { id }] of albums.entries()) {
+      const { total, done, failed } = (await ask("admin", `/albums/${id}/photo-search`)).value;
+      isWaiting ||= done + failed < total && Date.now() - ended < 30 * 60_000;
+      Object.assign(accounts[index], { searchable: done, notSearchable: total - done });
+    }
+    if (isWaiting) await wait(5000);
+  }
+}
+const searchable = Date.now();
 
 const uploads = calls.filter(isPhoto);
 // For each moment, how many photos were on their way.
@@ -257,6 +278,7 @@ const summary = {
   secondsForOne: median(uploads.filter(isStored).map(({ ms }) => ms / 1000)),
   refused: Object.fromEntries([...Map.groupBy(uploads.filter((call) => !isStored(call)), ({ status, answer }) => `${status} ${answer}`)]
     .map(([reason, items]) => [reason, items.length])),
+  ...(options.search && { minutesUntilSearchable: +((searchable - ended) / 60_000).toFixed(1) }),
   protocols, atOnce: Object.fromEntries(Object.entries(shares).map(([count, ms]) => [count, `${Math.round(100 * ms / busy)}%`])),
   otherProblems: Object.fromEntries([...Map.groupBy(calls.filter((call) => !isPhoto(call) && (!call.status || call.status >= 400)),
     ({ method, path, status, answer }) => `${method} ${path.split("?")[0].replaceAll(/[0-9a-f-]{36}/g, "ID")} ${status} ${answer}`)]
