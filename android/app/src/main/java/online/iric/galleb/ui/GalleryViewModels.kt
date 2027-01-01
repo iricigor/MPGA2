@@ -368,11 +368,11 @@ class AlbumViewModel(
 
     fun responses(photoId: String): ResponsesController = responses.getOrPut(photoId) {
         ResponsesController(
-            ReactionsController(viewModelScope, api.responses, albumId, photoId) { count ->
-                photos.change(photoId) { it.copy(reactionCount = count) }
+            ReactionsController(viewModelScope, api.responses, albumId, photoId) { count, isByUser ->
+                photos.change(photoId, isByUser) { it.copy(reactionCount = count) }
             },
-            CommentsController(viewModelScope, api.responses, albumId, photoId) { change ->
-                photos.change(photoId) { it.copy(commentCount = change(it.commentCount)) }
+            CommentsController(viewModelScope, api.responses, albumId, photoId) { change, isByUser ->
+                photos.change(photoId, isByUser) { it.copy(commentCount = change(it.commentCount)) }
             },
         )
     }

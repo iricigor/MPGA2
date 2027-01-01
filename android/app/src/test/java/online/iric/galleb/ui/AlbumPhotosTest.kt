@@ -192,6 +192,25 @@ class AlbumPhotosTest {
     }
 
     @Test
+    fun `asks again for details on their way after a change by the user, but not after one that was only read`() = runTest {
+        fun statesAfter(isByUser: Boolean): String? {
+            asked.clear()
+            holds["details"] = CompletableDeferred()
+            val photos = open()
+            photos.nearby.near(listOf("p1"), stored.keys.toList())
+            runCurrent()
+            photos.change("p1", isByUser) { it.copy(commentCount = 1) }
+            holds.getValue("details").complete(Unit)
+            runCurrent()
+            return photos.states()
+        }
+        assertEquals("p0 Complete, p1 Complete, p2 Complete", statesAfter(isByUser = false))
+        assertEquals(1, asked.count { it == "details" })
+        assertEquals("p0 Complete, p1 Complete, p2 Complete", statesAfter(isByUser = true))
+        assertEquals(2, asked.count { it == "details" })
+    }
+
+    @Test
     fun `shows details and changes on while the album is loaded again`() = runTest {
         val photos = open()
         photos.complete()

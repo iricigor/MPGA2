@@ -66,10 +66,14 @@ class AlbumPhotos(
     /** Completes these photos, or all of the album. See [DetailsLoader.load]. */
     suspend fun complete(photoIds: List<String>? = null): List<Photo> = details.load(photoIds)
 
-    /** Shows a change of a photo that the gallery service already keeps. */
-    fun change(photoId: String, change: (Photo) -> Photo) {
-        person?.change(photoId, change)
-        details.changed(photoId)
+    /**
+     * Shows a change of a photo that the gallery service already keeps.
+     *
+     * @param isByUser whether it was made just now, so that details on their way may be from before it.
+     */
+    fun change(photoId: String, isByUser: Boolean = true, change: (Photo) -> Photo) {
+        person?.change(photoId, isByUser, change)
+        if (isByUser) details.changed(photoId)
         val changeOne = { photo: Photo -> if (photo.id == photoId) change(photo) else photo }
         val changePage = { page: AlbumPage -> page.copy(photos = page.photos?.map(changeOne), linked = page.linked?.let(changeOne)) }
         // The short list would not undo it, so there is no need to ask for the list again.

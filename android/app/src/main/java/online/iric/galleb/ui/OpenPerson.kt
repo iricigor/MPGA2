@@ -70,10 +70,10 @@ class OpenPerson(
         }
     }
 
-    /** Shows a change of a photo in another album that the gallery service already keeps. */
-    fun change(photoId: String, change: (Photo) -> Photo) {
+    /** Shows a change of a photo in another album. See [AlbumPhotos.change]. */
+    fun change(photoId: String, isByUser: Boolean, change: (Photo) -> Photo) {
         val albumId = others.entries.find { it.value.photo(photoId) != null }?.key ?: return
-        detailsOf(albumId).changed(photoId)
+        if (isByUser) detailsOf(albumId).changed(photoId)
         amend(albumId) { album -> album.copy(photos = album.photos?.map { if (it.id == photoId) change(it) else it }) }
     }
 

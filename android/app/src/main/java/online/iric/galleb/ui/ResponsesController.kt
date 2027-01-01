@@ -24,13 +24,13 @@ class ResponsesController(val reactions: ReactionsController, val comments: Comm
     }
 }
 
-/** @param onCount learns how many reactions there are. */
+/** @param onCount learns how many reactions there are, and whether the user has just changed that. */
 class ReactionsController(
     private val scope: CoroutineScope,
     private val api: PhotoResponses,
     private val albumId: String,
     private val photoId: String,
-    private val onCount: (Int) -> Unit,
+    private val onCount: (count: Int, isByUser: Boolean) -> Unit,
 ) {
     var reactions by mutableStateOf<Reactions?>(null)
         private set
@@ -49,7 +49,7 @@ class ReactionsController(
         loading?.cancel()
         loading = scope.launch {
             try {
-                show(api.reactions(albumId, photoId))
+                show(api.reactions(albumId, photoId), isByUser = false)
             } catch (e: GalleryException) {
                 fail(e.problem, isRefused = false)
             }
@@ -68,7 +68,7 @@ class ReactionsController(
         reactions = Reactions(mine, others + listOfNotNull(mine).map { Reaction(it, Uploader("", "", isSelf = true)) })
         scope.launch {
             try {
-                show(api.react(albumId, photoId, mine))
+                show(api.react(albumId, photoId, mine), isByUser = true)
             } catch (e: GalleryException) {
                 reactions = before
                 fail(e.problem, isRefused = true)
@@ -78,9 +78,9 @@ class ReactionsController(
         }
     }
 
-    private fun show(loaded: Reactions) {
+    private fun show(loaded: Reactions, isByUser: Boolean) {
         reactions = loaded
-        onCount(loaded.items.size)
+        onCount(loaded.items.size, isByUser)
     }
 
     private fun fail(problem: Problem, isRefused: Boolean) {
@@ -110,13 +110,13 @@ sealed interface CommentNotice {
     data object Deleted : CommentNotice
 }
 
-/** @param onCount learns how the number of comments changes. */
+/** @param onCount learns how the number of comments changes, and whether the user has just changed it. */
 class CommentsController(
     private val scope: CoroutineScope,
     private val api: PhotoResponses,
     private val albumId: String,
     private val photoId: String,
-    private val onCount: (change: (Int) -> Int) -> Unit,
+    private val onCount: (change: (Int) -> Int, isByUser: Boolean) -> Unit,
 ) {
     private class Attempt(val text: String, val requestId: String)
 
@@ -201,7 +201,7 @@ class CommentsController(
             if (draft.trim() == text) draft = ""
             if (find(comment.id) == null) {
                 if (items == null || hasMore) added += comment else items = items.orEmpty() + comment
-                onCount { it + 1 }
+                onCount({ it + 1 }, true)
             }
         }
     }
@@ -223,7 +223,7 @@ class CommentsController(
             _edits -= commentId
             if (find(commentId) != null) {
                 replace(commentId, null)
-                onCount { (it - 1).coerceAtLeast(0) }
+                onCount({ (it - 1).coerceAtLeast(0) }, true)
             }
             onDeleted()
         }
@@ -242,7 +242,7 @@ class CommentsController(
                 hasMore = next != null
                 items = (if (hasMore) known else known + added).distinctBy { it.id }.sortedBy { it.id }
                 added = if (hasMore) added.filter { new -> known.none { it.id == new.id } } else emptyList()
-                if (cursor == null && !hasMore) items?.size?.let { size -> onCount { size } }
+                if (cursor == null && !hasMore) items?.size?.let { size -> onCount({ size }, false) }
                 isLoading = false
             } catch (e: GalleryException) {
                 problem = e.problem
