@@ -175,8 +175,7 @@ fun AlbumScreen(
     }
     // Gone when Android stopped the app meanwhile. The page of the person then shows instead.
     val elsewhere = personPhotos?.elsewhere
-    val foundPhotos = remember(elsewhere) { elsewhere?.photos.orEmpty().map { it.photo } }
-    val foundIndex = foundPhotos.indexOfFirst { it.id == viewedId }
+    val foundId = viewedId?.takeIf { id -> elsewhere?.photos.orEmpty().any { it.photo.id == id } }
     val shownPerson = personId.takeIf { page?.album?.details?.faces != null }
     fun showPerson(id: String) {
         viewedId = null
@@ -191,18 +190,16 @@ fun AlbumScreen(
         MissingAlbum(header, gallery.isDemo, album.page::refresh, onBack)
     } else if (page != null && openTool != null) {
         AlbumToolPage(openTool, album, gallery, page, header, onBack = { tool = null })
-    } else if (page != null && elsewhere != null && foundIndex >= 0) {
-        PhotoAcrossAlbums(
-            gallery, elsewhere.photos, foundPhotos, foundIndex, elsewhere.places, startsSlideshow,
+    } else if (page != null && elsewhere != null && foundId != null) {
+        PersonPhoto(
+            album, gallery, page, elsewhere, personPhotos.name, foundId, startsSlideshow,
             onShow = { viewedId = it.id },
             onClose = {
-                personPlace.showPhoto(foundPhotos[foundIndex].id)
+                personPlace.showPhoto(it)
                 viewedId = null
                 album.personPhotos = null
             },
             onAlbum,
-            onMarked = { photo, isFavorite -> album.showFavorite(photo.id, isFavorite) },
-            collectionName = personPhotos.name,
         )
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
         MissingPhoto(

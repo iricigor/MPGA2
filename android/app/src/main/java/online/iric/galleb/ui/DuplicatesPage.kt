@@ -39,8 +39,8 @@ import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.DetailsState
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Photo
-import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
+import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.copyToKeep
 import online.iric.galleb.gallery.duplicateGroups
 import online.iric.galleb.gallery.extraCopies
@@ -54,18 +54,12 @@ fun DuplicatesPage(model: AlbumViewModel, gallery: GalleryViewModel, page: Album
     val load by model.page.state.collectAsStateWithLifecycle()
     val mutation by model.mutations.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
-    val everything by model.everything.state.collectAsStateWithLifecycle()
-    val isIncomplete = page.photos?.any { it.details != DetailsState.Complete } == true
-    LaunchedEffect(Unit) { model.everything.refresh() }
-    // The album may have been loaded again meanwhile. This does nothing while requests are running.
-    LaunchedEffect(page.photos, everything.data) {
-        if (isIncomplete && everything.problem == null) model.everything.refresh()
-    }
+    val detailsProblem = loadAllDetails(model, page.photos)
     // Only the details of all photos tell which of them are the same.
     val compared = remember(page.photos) { page.photos?.takeIf { photos -> photos.all { it.hasDetails } } }
     val groups = remember(compared) { duplicateGroups(compared.orEmpty()) }
     val unknown = remember(compared) { compared.orEmpty().count { it.digest.isEmpty() } }
-    val problem = load.problem ?: everything.problem.takeIf { isIncomplete }
+    val problem = load.problem ?: detailsProblem
     val scope = rememberCoroutineScope()
     fun refresh(): Job = scope.launch {
         model.page.refresh().join()
@@ -201,4 +195,21 @@ private fun DuplicateGroup(
         }
         if (extras > 0) ActionButton(pluralStringResource(R.plurals.duplicates_delete, extras, extras), onDelete, enabled = enabled)
     }
+}
+
+/**
+ * Loads the details of all [photos] of the album while this is shown, for what can't be told without them.
+ *
+ * @return why that failed. `model.everything.refresh()` tries again.
+ */
+@Composable
+fun loadAllDetails(model: AlbumViewModel, photos: List<Photo>?): Problem? {
+    val everything by model.everything.state.collectAsStateWithLifecycle()
+    val isIncomplete = photos?.any { it.details != DetailsState.Complete } == true
+    LaunchedEffect(model) { model.everything.refresh() }
+    // The album may have been loaded again meanwhile. This does nothing while requests are running.
+    LaunchedEffect(photos, everything.data) {
+        if (isIncomplete && everything.problem == null) model.everything.refresh()
+    }
+    return everything.problem.takeIf { isIncomplete }
 }

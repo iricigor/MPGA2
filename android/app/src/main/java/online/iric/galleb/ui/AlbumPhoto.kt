@@ -128,7 +128,7 @@ fun AlbumPhoto(
                 message = {
                     FavoriteProblem(favorites.problem)
                     val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
-                    if (isSubstitute) MessageBox(stringResource(R.string.photo_gone), palette.warning, margin)
+                    if (isSubstitute) GoneNotice()
                     val problem = state.problem
                     when {
                         isDescribing || isDating || isDeleting || isReverting -> Unit

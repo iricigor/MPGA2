@@ -1,7 +1,9 @@
 package online.iric.galleb.ui
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import online.iric.galleb.gallery.Album
@@ -31,26 +33,30 @@ data class AlbumPage(val album: Album, val photos: List<Photo>?, val linked: Pho
  * @param pictures shows the thumbnails. The details bring the links to them.
  */
 class AlbumPhotos(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val api: GallerySource,
     private val albumId: String,
     known: Album?,
     private val pictures: PatientReader,
 ) {
     private val details: DetailsLoader = DetailsLoader(scope, { page.state.value.data }, { page.amend(it) }) { photoIds ->
-        api.detailedPhotos(albumId, photoIds).map { detailed ->
-            detailed.photo.also { photo ->
-                detailed.thumbnail?.let { pictures.keep(photo.image(albumId, PhotoVariant.Thumbnail), it) }
-            }
-        }
+        api.completePhotos(albumId, photoIds, pictures)
     }
     val page: Loader<AlbumPage> = Loader(scope, known?.let { AlbumPage(it, null) }, ::read)
 
-    /** Completes what is near the screen, in the grid or in the viewer, whichever is shown. */
-    val nearby = NearbyDetails(scope, { page.state.value.data?.photo(it) }) { complete(it) }
+    /** Completes what is near the screen: in the grid, in the viewer or on the page of a [person], whichever is shown. */
+    val nearby = NearbyDetails(scope, { page.state.value.data?.photo(it) ?: person?.photo(it) }) { photoIds ->
+        coroutineScope {
+            launch { complete(photoIds) }
+            launch { person?.complete(photoIds) }
+        }
+    }
 
     /** The photo that the screen begins with. It is also loaded on its own, because that takes less time than the whole album. */
     var linkedId: String? = null
+
+    /** Somebody whose photos in other albums are shown together with those of this one. Only the last person is kept. */
+    private var person: OpenPerson? = null
     private val current get() = page.state.value.data
 
     init {
@@ -62,11 +68,23 @@ class AlbumPhotos(
 
     /** Shows a change of a photo that the gallery service already keeps. */
     fun change(photoId: String, change: (Photo) -> Photo) {
+        person?.change(photoId, change)
         details.changed(photoId)
         val changeOne = { photo: Photo -> if (photo.id == photoId) change(photo) else photo }
         val changePage = { page: AlbumPage -> page.copy(photos = page.photos?.map(changeOne), linked = page.linked?.let(changeOne)) }
         // The short list would not undo it, so there is no need to ask for the list again.
         if (hasList()) page.amend(changePage) else page.update(changePage)
+    }
+
+    fun person(id: String): OpenPerson = person?.takeIf { it.id == id }
+        ?: OpenPerson(id, albumId, scope, api, ::hasList, pictures, nearby).also { person = it }
+
+    /** Loads the person again whose page was opened last. */
+    fun reloadPerson(): Job? = person?.page?.takeIf { it.state.value.data != null }?.reload()
+
+    /** Somebody without photos is gone, so their page does not load again. */
+    fun forgetPerson() {
+        person = null
     }
 
     fun close() = pictures.remove(nearby)
@@ -104,3 +122,9 @@ class AlbumPhotos(
         return AlbumPage(album, listed?.let { details.renew(it, current?.known.orEmpty()) })
     }
 }
+
+/** Photos with their details, without those that are gone. The answer also brings the links to the thumbnails. */
+internal suspend fun GallerySource.completePhotos(albumId: String, photoIds: List<String>, pictures: PatientReader): List<Photo> =
+    detailedPhotos(albumId, photoIds).map { detailed ->
+        detailed.photo.also { photo -> detailed.thumbnail?.let { pictures.keep(photo.image(albumId, PhotoVariant.Thumbnail), it) } }
+    }
