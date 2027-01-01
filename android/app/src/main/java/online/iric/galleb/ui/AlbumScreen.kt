@@ -87,7 +87,10 @@ fun AlbumScreen(
         onDispose { if (id != null) gallery.observeAlbum(id, null) }
     }
     var tab by rememberSaveable { mutableStateOf(startTab) }
+    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
     LifecycleStartEffect(album) {
+        album.photos.linkedId = viewedId ?: linkedId
         album.page.refresh()
         if (tab == AlbumTab.Activity) album.activity.refresh()
         if (tab == AlbumTab.Faces) album.people.refresh()
@@ -113,11 +116,8 @@ fun AlbumScreen(
     }
 
     val place = rememberPhotoPlace()
-    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
-    // Only until it was shown, because a photo that the user then deletes was not a wrong link.
-    var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
     var personId by rememberSaveable { mutableStateOf(linkedPerson) }
     val personPlace = key(personId) { rememberPhotoPlace() }
     LaunchedEffect(menu.jump) {
@@ -130,10 +130,22 @@ fun AlbumScreen(
         place.showMonth(jump.key)
     }
     val personPhotos = album.personPhotos
-    val viewed = remember(ordered, personPhotos) {
-        if (personPhotos == null) ordered else ordered.filter { it.id in personPhotos.ids }
+    val linked = page?.linked
+    val viewed = remember(ordered, personPhotos, linked) {
+        when {
+            linked != null -> listOf(linked)
+            personPhotos == null -> ordered
+            else -> ordered.filter { it.id in personPhotos.ids }
+        }
     }
     val found = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    // From then on it is no wrong link when the photo is gone.
+    LaunchedEffect(isLoaded, found >= 0) {
+        if (isLoaded && found >= 0 && linkedId != null) {
+            viewedId = viewed[found].id
+            linkedId = null
+        }
+    }
     if (page != null && found >= 0) SideEffect { album.lastView = LastView(viewed, page) }
     // Set when the open photo has left the album. Somebody else may have deleted it.
     val lost = album.lastView?.takeIf { isLoaded && found < 0 && viewedId != null && it.placeOf(viewedId) >= 0 }
@@ -245,12 +257,10 @@ fun AlbumScreen(
         AlbumPhoto(
             album, gallery, page.album, shown, index,
             current = { page.photo(it.id) ?: kept?.page?.photo(it.id) ?: it },
+            isPartial = (kept?.page ?: page).photos == null && page.album.details?.photoCount != 1,
             isSubstitute = viewedId != null && viewedId == substituteId,
             startsSlideshow,
-            onShow = {
-                viewedId = it.id
-                linkedId = null
-            },
+            onShow = { viewedId = it.id },
             onClose = {
                 if (personPhotos != null) personPlace.showPhoto(shown[index].id)
                 else if (tab == AlbumTab.Photos) place.showPhoto(shown[index].id)

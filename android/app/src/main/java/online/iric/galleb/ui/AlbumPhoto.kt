@@ -28,6 +28,7 @@ import online.iric.galleb.ui.theme.palette
  * One photo of an album, with what the user may change about it.
  *
  * @param current finds what is known about a photo by now, because the [photos] can be older.
+ * @param isPartial whether the other photos are still being loaded, as after a link to this one.
  * @param isSubstitute whether this photo is only shown because the one before it has left the album.
  * @param personName whose photos these are, or null for all photos of the album.
  * @param onPerson shows all photos of a person.
@@ -40,6 +41,7 @@ fun AlbumPhoto(
     photos: List<Photo>,
     index: Int,
     current: (Photo) -> Photo,
+    isPartial: Boolean,
     isSubstitute: Boolean,
     startsSlideshow: Boolean,
     onShow: (Photo) -> Unit,
@@ -139,6 +141,7 @@ fun AlbumPhoto(
                 },
                 edited = { shown -> EditSection(gallery, album, shown, onRevert = if (canRework) ({ isReverting = true }) else null) },
                 current = current,
+                isPartial = isPartial,
                 nearby = model.photos.nearby,
             ) { close ->
                 LinkMenuActions(GalleryLink(album.id, photo.id), close)

@@ -52,6 +52,7 @@ class AlbumPhotosTest {
         override suspend fun photoList(albumId: String) = answer("list") {
             stored.values.map { Photo(it.id, "", editVersion = it.editVersion, details = DetailsState.Missing) }
         }
+        override suspend fun photo(albumId: String, photoId: String) = answer("photo") { stored.getValue(photoId) }
         override suspend fun detailedPhotos(albumId: String, photoIds: List<String>) = answer("details") {
             photoIds.mapNotNull(stored::get).map { DetailedPhoto(it, PhotoLink("https://example.com/${it.id}".toHttpUrl(), Instant.MAX)) }
         }
@@ -66,8 +67,9 @@ class AlbumPhotosTest {
     private fun album(photoList: Int = 50, isMember: Boolean = true) =
         Album("a", "Album", if (isMember) AlbumDetails(Role.Reader, "", "", null, 3, null, photoList = photoList) else null)
 
-    private fun TestScope.open(known: Album? = null) =
+    private fun TestScope.open(known: Album? = null, linkedId: String? = null) =
         AlbumPhotos(backgroundScope, api, "a", known, PatientReader(reader, StandardTestDispatcher(testScheduler))).also {
+            it.linkedId = linkedId
             it.page.refresh()
             runCurrent()
         }
@@ -122,6 +124,61 @@ class AlbumPhotosTest {
         val listed = open(album)
         assertEquals(Problem.Offline, listed.state.problem)
         assertEquals(AlbumPage(album, null), listed.state.data)
+    }
+
+    @Test
+    fun `shows the photo of a link before the others`() = runTest {
+        val list = CompletableDeferred<Unit>().also { holds["list"] = it }
+        val photos = open(linkedId = "p1")
+        assertEquals(AlbumPage(album, null, stored["p1"]), photos.state.data)
+        assertEquals("Photo 1.jpg", photos.state.data?.photo("p1")?.name)
+        photos.change("p1") { it.copy(isFavorite = true) }
+        list.complete(Unit)
+        runCurrent()
+        assertEquals("p0 Missing, p1 Outdated, p2 Missing", photos.states())
+        assertEquals(true, photos.state.data?.photo("p1")?.isFavorite)
+        photos.page.refresh()
+        runCurrent()
+        assertEquals(listOf("album", "album", "list", "list", "photo"), asked.sorted())
+
+        album = album(photoList = 0)
+        holds["photos"] = CompletableDeferred()
+        assertEquals(AlbumPage(album, null, stored["p2"]), open(linkedId = "p2").state.data)
+    }
+
+    @Test
+    fun `goes on without the photo of a link`() = runTest {
+        val photo = CompletableDeferred<Unit>().also { holds["photo"] = it }
+        val late = open(album, linkedId = "p1")
+        assertEquals("p0 Missing, p1 Missing, p2 Missing", late.states())
+        photo.complete(Unit)
+        runCurrent()
+        assertEquals("p0 Missing, p1 Missing, p2 Missing", late.states())
+
+        failures["photo"] = Problem.Failed(404, "Gone.")
+        val gone = open(album, linkedId = "p1")
+        assertEquals("p0 Missing, p1 Missing, p2 Missing", gone.states())
+        assertNull(gone.state.problem)
+
+        album = album(isMember = false)
+        failures.clear()
+        assertEquals(AlbumPage(album, null), open(linkedId = "p1").state.data)
+    }
+
+    @Test
+    fun `keeps the photo of a link when the others can't be loaded`() = runTest {
+        val list = CompletableDeferred<Unit>().also { holds["list"] = it }
+        failures["list"] = Problem.Offline
+        val photos = open(linkedId = "p1")
+        list.complete(Unit)
+        runCurrent()
+        assertEquals(Problem.Offline, photos.state.problem)
+        assertEquals(AlbumPage(album, null, stored["p1"]), photos.state.data)
+        failures.clear()
+        photos.page.refresh()
+        runCurrent()
+        assertEquals("p0 Missing, p1 Outdated, p2 Missing", photos.states())
+        assertEquals(1, asked.count { it == "photo" })
     }
 
     @Test
