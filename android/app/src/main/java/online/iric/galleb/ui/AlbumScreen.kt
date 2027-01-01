@@ -352,7 +352,18 @@ private fun AlbumPage(
     val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
     val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
-    if (tab == AlbumTab.Photos) menu.Follow { place.shownMonth }
+    if (tab == AlbumTab.Photos) {
+        menu.Follow { place.shownMonth }
+    } else {
+        val named = remember(tab, activity.data, recognition.review, known) {
+            when (tab) {
+                AlbumTab.Activity -> activity.data?.entries.orEmpty().flatMap { it.photoIds }
+                AlbumTab.Faces -> recognition.review?.faces.orEmpty().map { it.key.photoId }
+                else -> emptyList()
+            }.distinct().filter { it in known }
+        }
+        LoadDetails(named, model.photos.nearby)
+    }
 
     GalleryPage(
         onRefresh = {

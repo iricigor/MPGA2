@@ -107,7 +107,7 @@ private fun ActivityRow(album: Album, entry: ActivityEntry, photos: List<Photo>,
 
 @Composable
 private fun SmallPhoto(album: Album, photo: Photo, images: ImageLoader, onOpen: () -> Unit) {
-    val open = stringResource(R.string.activity_open_photo, photo.name)
+    val open = stringResource(R.string.activity_open_photo, photo.spokenName())
     Thumbnail(
         photo.image(album.id, PhotoVariant.Thumbnail),
         images,

@@ -167,7 +167,7 @@ fun ReviewDialog(
     var chosen by remember(bundle) { mutableStateOf(bundle.faces.mapTo(mutableSetOf<FaceKey>(), OpenFace::key).toSet()) }
     var isNameMissing by remember(bundle) { mutableStateOf(false) }
     var isNoneChosen by remember(bundle) { mutableStateOf(false) }
-    val titles = remember(photos) { photos.associate { it.id to it.name } }
+    val byId = remember(photos) { photos.associateBy { it.id } }
     val isBusy = recognition.isSaving
     fun chosenFaces() = bundle.faces.filter { it.key in chosen }.also { isNoneChosen = it.isEmpty() }
     fun save() {
@@ -194,7 +194,7 @@ fun ReviewDialog(
                         bundle.from?.let { Text(stringResource(R.string.recognition_review_from, it.name, it.albumTitle)) }
                         if (bundle.faces.size == 1) {
                             val face = bundle.faces.single()
-                            val label = stringResource(R.string.recognition_face_in, titles[face.key.photoId].orEmpty())
+                            val label = stringResource(R.string.recognition_face_in, byId[face.key.photoId]?.spokenName().orEmpty())
                             FaceImage(
                                 albumId, face.photo, images, attempt,
                                 Modifier.align(Alignment.CenterHorizontally).size(128.dp).semantics { contentDescription = label },
@@ -223,7 +223,7 @@ fun ReviewDialog(
                 if (bundle.faces.size > 1) {
                     items(bundle.faces, key = { it.key.id }) { face ->
                         FaceChoice(
-                            face, albumId, titles[face.key.photoId].orEmpty(), images, attempt,
+                            face, albumId, byId[face.key.photoId]?.spokenName().orEmpty(), images, attempt,
                             isChosen = face.key in chosen, isBusy,
                         ) { isChosen ->
                             chosen = if (isChosen) chosen + face.key else chosen - face.key

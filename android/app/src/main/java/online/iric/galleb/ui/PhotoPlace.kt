@@ -124,6 +124,15 @@ class PhotoPlace(val grid: LazyGridState, firstPhoto: MutableState<String?>) {
     }
 }
 
+/** Loads the details of a few photos for as long as the page shows them. */
+@Composable
+fun LoadDetails(photoIds: List<String>, nearby: NearbyDetails) {
+    LifecycleStartEffect(nearby, photoIds) {
+        nearby.near(photoIds, photoIds)
+        onStopOrDispose { nearby.near(emptyList(), emptyList()) }
+    }
+}
+
 /**
  * The photos of the lines on the screen, then of as many lines below them and above them.
  *

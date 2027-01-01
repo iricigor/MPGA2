@@ -189,7 +189,7 @@ fun AlbumPhoto(
         }
         if (isReverting) {
             RevertDialog(
-                model, gallery, photo,
+                model, gallery, known,
                 onClose = {
                     isReverting = false
                     mutations.clear()

@@ -235,8 +235,10 @@ class OverviewViewModel(gallery: GalleryViewModel, val albumId: String?) : ViewM
     val opened = OpenedPhotos(viewModelScope, changes, gallery.api.overview::open)
 }
 
-private suspend fun GallerySource.readAlbum(id: String): OverviewStep {
+internal suspend fun GallerySource.readAlbum(id: String): OverviewStep {
     val album = album(id)
-    if (album.details == null) throw GalleryException(Problem.NoAccess)
-    return OverviewStep(overviewOf(album, photos(id)), cursor = null)
+    val details = album.details ?: throw GalleryException(Problem.NoAccess)
+    // The short list has all dates and places.
+    val photos = if (details.photoList > 0) photoList(id) else photos(id)
+    return OverviewStep(overviewOf(album, photos), cursor = null)
 }
