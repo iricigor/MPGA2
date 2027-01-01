@@ -442,7 +442,6 @@ class LargeAlbumsTest {
         waitFor(hasText("1 selected"))
     }
 
-
     private fun inReadingOrder(vararg numbers: Int): List<Int> {
         fun place(number: Int) = compose.onNodeWithContentDescription("IMG_$number.jpg").fetchSemanticsNode().positionInRoot
         return numbers.sortedWith(compareBy({ place(it).y }, { place(it).x }))
