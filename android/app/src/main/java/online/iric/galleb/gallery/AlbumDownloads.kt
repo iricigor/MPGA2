@@ -7,12 +7,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+/** How many requests for the details of photos run at the same time. */
+private const val REQUESTS = 4
 
 /** The file that the user chose for a ZIP. */
 interface ZipTarget {
@@ -29,6 +37,7 @@ interface ZipTarget {
 }
 
 /**
+ * @property isPreparing whether the details of some photos are still on their way.
  * @property isHidden whether the user went on with something else while the download runs.
  * @property outcome null while the download runs.
  */
@@ -36,6 +45,7 @@ data class AlbumDownload(
     val source: GallerySource,
     val album: Album,
     val progress: ZipProgress,
+    val isPreparing: Boolean = false,
     val isHidden: Boolean = false,
     val outcome: DownloadOutcome? = null,
 )
@@ -79,7 +89,8 @@ class AlbumDownloads(
     fun start(source: GallerySource, album: Album, photos: List<Photo>, target: ZipTarget): Boolean {
         if (isRunning || photos.isEmpty()) return false
         val run = Run().also { this.run = it }
-        val download = AlbumDownload(source, album, ZipProgress(0, photos.size))
+        val isPreparing = photos.any { it.details != DetailsState.Complete }
+        val download = AlbumDownload(source, album, ZipProgress(0, photos.size), isPreparing)
         current.value = download
         run.job = scope.launch {
             val outcome = write(download, photos, target, run)
@@ -96,11 +107,7 @@ class AlbumDownloads(
         var isKept = false
         try {
             return withContext(dispatcher) {
-                val result = target.open().use { output ->
-                    zip(download).write(photos, output, run::isStopping) { progress ->
-                        change(run) { it.copy(progress = progress) }
-                    }
-                }
+                val result = pack(download, photos, target, run)
                 val outcome = DownloadOutcome.Finished(target.name(), result)
                 isKept = result.saved > 0
                 outcome
@@ -112,6 +119,43 @@ class AlbumDownloads(
         } finally {
             withContext(NonCancellable + dispatcher) { if (isKept) target.keep() else target.delete() }
         }
+    }
+
+    private suspend fun pack(download: AlbumDownload, photos: List<Photo>, target: ZipTarget, run: Run): ZipResult {
+        val complete = try {
+            prepare(download, photos, run)
+        } catch (e: GalleryException) {
+            return ZipResult(saved = 0, gone = 0, failed = photos, problem = e.problem)
+        }
+        if (complete == null) return ZipResult(saved = 0, gone = 0, failed = photos)
+        val gone = photos.size - complete.size
+        if (complete.isEmpty()) return ZipResult(saved = 0, gone = gone, failed = emptyList())
+        change(run) { it.copy(progress = ZipProgress(0, complete.size), isPreparing = false) }
+        val result = target.open().use { output ->
+            zip(download).write(complete, output, run::isStopping) { progress -> change(run) { it.copy(progress = progress) } }
+        }
+        return result.copy(gone = result.gone + gone)
+    }
+
+    /**
+     * Completes the photos, because their names, sizes and digests are needed. The download asks for them itself: it also
+     * goes on when nobody looks at the album any more.
+     *
+     * @return the photos that are still in the album, or null when the work has to end early.
+     */
+    private suspend fun prepare(download: AlbumDownload, photos: List<Photo>, run: Run): List<Photo>? {
+        val album = download.album
+        val missing = photos.filter { it.details != DetailsState.Complete }.map { it.id }
+        val atOnce = Semaphore(REQUESTS)
+        val found = coroutineScope {
+            missing.chunked(maxOf(1, album.details?.photoList ?: 1)).map { ids ->
+                async {
+                    atOnce.withPermit { if (run.isStopping) emptyList() else download.source.detailedPhotos(album.id, ids) }
+                }
+            }.awaitAll()
+        }.flatten().associate { it.photo.id to it.photo }
+        return if (run.isStopping && missing.isNotEmpty()) null
+        else photos.mapNotNull { if (it.details == DetailsState.Complete) it else found[it.id] }
     }
 
     /** Deletes a file that stays empty. */

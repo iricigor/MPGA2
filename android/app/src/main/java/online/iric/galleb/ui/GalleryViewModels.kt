@@ -268,6 +268,19 @@ class AlbumViewModel(
     /** What the user does with several photos together. */
     val bulk = BulkController(viewModelScope)
 
+    /** The photos that a question is about, with the details that tell what is possible. They stay when the screen turns. */
+    var asked by mutableStateOf<Loader<List<Photo>>?>(null)
+        private set
+
+    /** @param photoIds null when there is no question any more. */
+    fun ask(photoIds: List<String>?) {
+        asked = if (photoIds == null) null
+        else asked ?: Loader<List<Photo>>(viewModelScope) { photos.complete(photoIds) }.also { it.refresh() }
+    }
+
+    /** All photos of the album with their details. */
+    val everything = Loader<List<Photo>>(viewModelScope) { photos.complete() }
+
     /** Loads the album again, and its activity and people if the user has looked at those. */
     suspend fun reload() {
         page.reload().join()

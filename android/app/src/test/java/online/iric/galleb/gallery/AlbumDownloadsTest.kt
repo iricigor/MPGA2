@@ -102,6 +102,89 @@ class AlbumDownloadsTest {
         assertFalse(file.isDeleted)
     }
 
+    @Test
+    fun `loads missing details before it writes anything`() {
+        val service = ShortList(List(51) { photos[0].copy(id = "p$it", name = "$it.jpg", size = "p$it".length.toLong()) })
+        val gate = CompletableDeferred<Unit>()
+        service.wait = { gate.await() }
+        val file = Target()
+        downloads.start(service, service.album, service.listed, file)
+        assertEquals(true, state?.isPreparing)
+        assertFalse(file.isOpened)
+
+        gate.complete(Unit)
+        assertEquals(listOf(50, 1), service.asked.map { it.size })
+        assertEquals(false, state?.isPreparing)
+        assertEquals(51, (state?.outcome as DownloadOutcome.Finished).result.saved)
+        assertEquals("The names come with the details", service.photos.map { it.name }.toSet(), file.names())
+        assertEquals("So do the sizes", 51, state?.progress?.done)
+    }
+
+    @Test
+    fun `counts photos that are gone before the download begins`() {
+        val service = ShortList(photos)
+        service.photos -= photos[1]
+        answer = { if (it.photoId == "p2") throw GalleryException(Problem.Failed(404, null)) else it.photoId.toByteArray() }
+        downloads.start(service, service.album, service.listed, Target())
+        assertEquals(ZipResult(saved = 3, gone = 2, failed = emptyList()), (state?.outcome as DownloadOutcome.Finished).result)
+
+        service.photos = emptyList()
+        val file = Target()
+        downloads.start(service, service.album, service.listed, file)
+        assertEquals(ZipResult(saved = 0, gone = 5, failed = emptyList()), (state?.outcome as DownloadOutcome.Finished).result)
+        assertTrue("An empty file helps nobody", file.isDeleted && !file.isOpened)
+    }
+
+    @Test
+    fun `tries again after the details could not be loaded`() {
+        val service = ShortList(photos)
+        service.wait = { throw GalleryException(Problem.Offline) }
+        val file = Target()
+        downloads.start(service, service.album, service.listed, file)
+        val result = (state?.outcome as DownloadOutcome.Finished).result
+        assertEquals(ZipResult(saved = 0, gone = 0, failed = service.listed, problem = Problem.Offline), result)
+        assertTrue(file.isDeleted && !file.isOpened)
+
+        service.wait = {}
+        downloads.start(service, service.album, result.failed, Target())
+        assertEquals(5, (state?.outcome as DownloadOutcome.Finished).result.saved)
+    }
+
+    @Test
+    fun `can be cancelled or ended before the details are there`() {
+        val service = ShortList(photos)
+        val gate = CompletableDeferred<Unit>()
+        service.wait = { gate.await() }
+        val cancelled = Target()
+        downloads.start(service, service.album, service.listed, cancelled)
+        downloads.clear()
+        assertNull(state)
+        assertTrue(cancelled.isDeleted && !cancelled.isOpened)
+
+        val ended = Target()
+        downloads.start(service, service.album, service.listed, ended)
+        downloads.finishEarly()
+        gate.complete(Unit)
+        assertEquals("None of them is gone", service.listed, state?.outcome?.left)
+        assertTrue(ended.isDeleted && !ended.isOpened)
+    }
+
+    /** A service that gives the details of the [photos] only when it is asked for them. */
+    private inner class ShortList(var photos: List<Photo>) : GallerySource by source {
+        val album = Album(
+            "album", "Album", checkNotNull(runBlocking { source.albumListing() }.items.first().details).copy(photoList = 50),
+        )
+        val listed = photos.map { it.copy(name = "", size = 0, details = DetailsState.Missing) }
+        val asked = mutableListOf<List<String>>()
+        var wait: suspend () -> Unit = {}
+
+        override suspend fun detailedPhotos(albumId: String, photoIds: List<String>): List<DetailedPhoto> {
+            asked += photoIds
+            wait()
+            return photos.filter { it.id in photoIds }.map { DetailedPhoto(it, null) }
+        }
+    }
+
     private class Target(private val failure: IOException? = null) : ZipTarget {
         private val bytes = ByteArrayOutputStream()
         var isOpened = false

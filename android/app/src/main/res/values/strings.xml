@@ -1200,6 +1200,8 @@
     <string name="edit_tags">Edit tags</string>
     <string name="move">Move</string>
     <string name="more_actions">More actions</string>
+    <string name="selection_loading">Loading the details of the selected photos…</string>
+    <string name="selection_gone">The selected photos are no longer in the album.</string>
     <string name="bulk_of">%1$d of %2$s</string>
     <string name="bulk_stop">Stop</string>
     <string name="bulk_stopping">Stopping…</string>
@@ -1332,6 +1334,7 @@
     <string name="download">Download</string>
     <string name="download_album">Download album</string>
     <string name="download_choose_failed">No app on this device can save the file.</string>
+    <string name="download_preparing">Preparing the download of “%1$s”</string>
     <string name="download_title">Downloading “%1$s”</string>
     <string name="download_progress">%1$d of %2$s · %3$s</string>
     <string name="download_progress_of">%1$d of %2$s · %3$s of %4$s</string>

@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -35,11 +36,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
 import online.iric.galleb.gallery.BulkResult
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Photo
+import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.SkipReason
 import online.iric.galleb.gallery.TAG_LIMIT
 import online.iric.galleb.gallery.canEdit
@@ -56,7 +60,7 @@ private const val MOVE_SIZE = 10
  * Asks about the [action], shows how far it is, and what it could not do.
  *
  * @param photos all photos of the album.
- * @param chosen the photos to change.
+ * @param chosen the photos to change. Their details are loaded before the user is asked anything.
  * @param action null when the user asks for nothing.
  * @param onAction receives null when the question is answered.
  * @param onFinished receives the photos that are left to try again.
@@ -72,6 +76,9 @@ fun BulkDialogs(
     onAction: (BulkAction?) -> Unit,
     onFinished: (Set<String>) -> Unit,
 ) {
+    // Not before the photos are listed, which takes a moment after Android removed the app from memory.
+    val isAsking = action != null && (chosen.isNotEmpty() || model.asked != null)
+    LaunchedEffect(isAsking) { model.ask(if (isAsking) chosen.map { it.id } else null) }
     val state by model.bulk.state.collectAsStateWithLifecycle()
     val current = state
     val result = current?.result
@@ -86,18 +93,32 @@ fun BulkDialogs(
         Progress(current, model.bulk::stop)
         return
     }
-    if (action == null || chosen.isEmpty()) return
+    val asked = model.asked
+    if (action == null || asked == null) return
+    val close = { onAction(null) }
+    val load by asked.state.collectAsStateWithLifecycle()
+    val complete = load.data
+    if (complete == null) {
+        Preparation(stringResource(action.title), load.problem, onRetry = { asked.refresh() }, close)
+        return
+    }
+    if (complete.isEmpty()) {
+        Refusal(stringResource(action.title), stringResource(R.string.selection_gone)) {
+            close()
+            onFinished(emptySet())
+        }
+        return
+    }
     val refresh: suspend () -> Unit = {
         gallery.onPhotosChanged(album.id)
         model.refreshBin()
     }
-    val close = { onAction(null) }
     fun start(job: BulkJob, ids: List<String>, skipped: Map<SkipReason, Int>) {
         model.bulk.start(job, ids, skipped.filterValues { it > 0 })
         close()
     }
-    val allowed = chosen.filter { if (action == BulkAction.Tag) it.description?.canEdit == true else it.canDelete }
-    val others = chosen.size - allowed.size
+    val allowed = complete.filter { if (action == BulkAction.Tag) it.description?.canEdit == true else it.canDelete }
+    val others = complete.size - allowed.size
     if (allowed.isEmpty()) {
         Refusal(stringResource(action.title), stringResource(action.none), close)
         return
@@ -153,6 +174,35 @@ internal fun QuestionDialog(
     confirmButton = { Button(onConfirm, enabled = isReady) { Text(confirm) } },
     dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
 )
+
+/**
+ * Shows that the details of the photos are on their way, or why they can't be loaded. It covers the page from the start, so
+ * that nobody goes on to something else before the question is there, but can be seen only if that takes a moment.
+ */
+@Composable
+private fun Preparation(title: String, problem: Problem?, onRetry: () -> Unit, onClose: () -> Unit) {
+    var isSlow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(300.milliseconds)
+        isSlow = true
+    }
+    val isVisible = isSlow || problem != null
+    AlertDialog(
+        onDismissRequest = onClose,
+        modifier = Modifier.alpha(if (isVisible) 1f else 0f),
+        // A second tap on the button doesn't close what nobody has seen yet.
+        properties = DialogProperties(dismissOnClickOutside = isVisible),
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (problem == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(problem?.text() ?: stringResource(R.string.selection_loading), Modifier.announced())
+            }
+        },
+        confirmButton = { if (problem != null) Button(onRetry) { Text(stringResource(R.string.retry)) } },
+        dismissButton = { TextButton(onClose, enabled = isVisible) { Text(stringResource(R.string.cancel)) } },
+    )
+}
 
 @Composable
 private fun Refusal(title: String, text: String, onClose: () -> Unit) = AlertDialog(
