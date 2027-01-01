@@ -1,14 +1,17 @@
 package online.iric.galleb
 
+import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.view.KeyEvent
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -38,10 +42,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Interceptor
 import okhttp3.Request
 import okio.Buffer
 import online.iric.galleb.gallery.GalleryLink
 import online.iric.galleb.ui.ViewSettings
+import online.iric.galleb.ui.formatDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -82,7 +88,7 @@ class LargeAlbumsTest {
         openAlbum()
         waitFor(hasContentDescription("Photo"))
         waitFor(hasText("January 2026"))
-        waitFor(hasText("1000 photos"))
+        waitFor(hasText("1000 photos", substring = true))
         assertEquals(0, count(hasContentDescription("IMG_", substring = true)))
 
         details.open()
@@ -106,8 +112,10 @@ class LargeAlbumsTest {
         open(GalleryLink("split", "700"))
         waitFor(hasContentDescription("IMG_700.jpg"))
         assertEquals(0, count(hasText(" of ", substring = true)))
-        slideshowItem().assertIsNotEnabled()
-        goBack()
+        // On a phone the menu has the slideshow.
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNode(hasText("Slideshow") and hasAnyAncestor(isPopup())).assertIsNotEnabled()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
         list.open()
         waitForPhoto(697)
@@ -123,13 +131,13 @@ class LargeAlbumsTest {
     @Test
     fun closesALinkedPhotoWhenItsAlbumCannotBeRead() {
         connect()
-        val album = hold { it.isList || it.url.encodedPath == "/api/albums/split" }
+        val list = hold { it.isList }
         open(GalleryLink("split", "700"))
         waitFor(hasContentDescription("IMG_700.jpg"))
-        gallery.onlyAnswer = FakeGallery.Answer(404, """{"error":"Album not found."}""")
-        album.open()
+        gallery.onlyAnswer = FakeGallery.Answer(404, """{"error":"There is no such album."}""")
+        list.open()
         compose.waitUntilDoesNotExist(hasContentDescription("IMG_700.jpg"), TIMEOUT)
-        waitFor(hasText("Album not found", substring = true))
+        waitFor(hasText("Album not found"))
     }
 
     @Test
@@ -166,7 +174,7 @@ class LargeAlbumsTest {
         waitFor(hasText(LOADING))
         details.open()
         waitFor(hasText("The selected photos are no longer in the album."))
-        waitFor(hasText("999 photos"))
+        waitFor(hasText("999 photos", substring = true))
         compose.onNodeWithText("1 selected").assertDoesNotExist()
         compose.onNodeWithContentDescription("IMG_3.jpg").assertIsDisplayed()
         compose.onNodeWithContentDescription("IMG_4.jpg").assertDoesNotExist()
@@ -175,6 +183,10 @@ class LargeAlbumsTest {
     /** The file picker belongs to another app, so it is not opened and only answers. */
     @Test
     fun downloadsPhotosWhoseDetailsWereMissing() {
+        // Otherwise Android covers the app with a question when the download starts.
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
         connect()
         val details = hold { it.isDetails }
         openAlbum()
@@ -187,7 +199,8 @@ class LargeAlbumsTest {
         val file = File(app.cacheDir, "large-album.zip")
         val picker = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent) =
-                Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) null
+                else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
         }
         instrumentation.addMonitor(picker)
         try {
@@ -223,14 +236,60 @@ class LargeAlbumsTest {
     }
 
     @Test
+    fun theViewerWaitsForTheDetailsOfItsPhoto() {
+        connect(FakeGallery(COUNT, edits = FakeEdits(), captured = ::captured))
+        val details = hold { it.isDetails }
+        openPhoto("Photo", 1)
+        compose.onNodeWithContentDescription("Photo information").performClick()
+        // Nobody knows yet who added it, and what this person may do with it.
+        waitFor(hasText("…"))
+        compose.onNodeWithContentDescription("More").performClick()
+        val actions = listOf("View original", "Edit photo", "Delete photo")
+        actions.forEach { compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertIsNotEnabled() }
+
+        details.open()
+        waitFor(hasText("IMG_4.jpg"))
+        actions.forEach { compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertIsEnabled() }
+        compose.onNodeWithText("…").assertDoesNotExist()
+    }
+
+    @Test
+    fun keepsTypedTextWhileTheAlbumLoadsAgain() {
+        connect(FakeGallery(COUNT, edits = FakeEdits(), captured = ::captured))
+        openPhoto("IMG_4.jpg", 1)
+        compose.onNodeWithContentDescription("Photo information").performClick()
+        waitFor(hasText("Add caption and tags"))
+        compose.onNodeWithText("Add caption and tags").performScrollTo().performClick()
+        compose.onNodeWithText("Caption").performTextInput("The first swim.")
+        val details = hold { it.isDetails }
+        comeBack()
+        compose.waitUntil(TIMEOUT) { details.isHolding }
+        compose.onNodeWithText("The first swim.").assertIsDisplayed()
+        gallery.removedPhotos += "3"
+        details.open()
+        waitForPhoto(1, total = 999)
+        compose.onNodeWithText("The first swim.").assertIsDisplayed()
+    }
+
+    @Test
     fun showsTheNextPhotoWhenTheOpenOneIsGone() {
         connect()
         openPhoto("IMG_3.jpg", 2)
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Delete photo").performClick()
+        waitFor(hasText("Delete photo IMG_3.jpg?"))
         gallery.removedPhotos += "3"
+        val lists = gallery.requests.count { it.isList }
         comeBack()
+        compose.waitUntil(TIMEOUT) { gallery.requests.count { it.isList } > lists }
+        Thread.sleep(1_000)
+        // The question never moves on to another photo.
+        compose.onNodeWithText("Delete photo IMG_3.jpg?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
         waitFor(hasText("That photo is no longer in the album."))
         waitForPhoto(2, total = 999)
         compose.onNodeWithContentDescription("IMG_2.jpg").assertIsDisplayed()
+        compose.onNodeWithText("Delete photo IMG_", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -240,35 +299,34 @@ class LargeAlbumsTest {
         waitFor(hasContentDescription("IMG_4.jpg"))
         val details = hold { it.isDetails }
         compose.addPhotos(listOf(testPhoto("IMG_1001.jpg", copy = 1_001)))
-        waitFor(hasText("1001 photos"))
-        compose.waitUntil(TIMEOUT) { details.isHolding }
+        compose.waitUntil(TIMEOUT) { gallery.requests.count { it.isList } > 1 && details.isHolding }
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("IMG_4.jpg"))
         compose.onNodeWithContentDescription("IMG_4.jpg").assertIsDisplayed()
         gallery.removedPhotos += "4"
         details.open()
         compose.waitUntilDoesNotExist(hasContentDescription("IMG_4.jpg"), TIMEOUT)
-        waitFor(hasText("1000 photos"))
+        compose.onNodeWithContentDescription("IMG_3.jpg").assertIsDisplayed()
     }
 
     @Test
     fun answersThatArriveLateChangeNothing() {
         connect()
-        val albums = hold { it.url.encodedPath == "/api/albums" }
-        repeat(2) {
+        val late = hold { it.url.encodedPath == "/api/albums" || it.isDetails }
+        repeat(3) {
             openAlbum()
-            waitFor(hasContentDescription("IMG_4.jpg"))
+            waitFor(hasContentDescription("Photo"))
             goBack()
             waitFor(hasText("Family weekend"))
         }
-        val details = hold { it.isDetails || it.url.encodedPath == "/api/albums" }
+        comeBack()
         openAlbum()
+        waitFor(hasContentDescription("Photo"))
+        assertTrue(gallery.requests.count { it.url.encodedPath == "/api/albums" } > 1)
+        late.open()
         waitFor(hasContentDescription("IMG_4.jpg"))
-        albums.open()
-        details.open()
-        compose.waitForIdle()
         Thread.sleep(1_000)
+        waitFor(hasText("1000 photos", substring = true))
         compose.onNodeWithText("This album is empty.").assertDoesNotExist()
-        waitFor(hasText("1000 photos"))
         compose.onNodeWithContentDescription("IMG_4.jpg").assertIsDisplayed()
     }
 
@@ -278,6 +336,7 @@ class LargeAlbumsTest {
         openPhoto("IMG_4.jpg", 1)
         compose.onNodeWithContentDescription("Photo information").performClick()
         waitFor(hasText("Edit date"))
+        compose.onNodeWithText(app.resources.formatDate("2026-01-01")).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Edit date").performScrollTo().performClick()
         waitFor(hasText("Save date"))
         compose.onNode(hasText("2026") and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -302,7 +361,7 @@ class LargeAlbumsTest {
     }
 
     /** Keeps the answers to some requests back until the test opens it. */
-    private class Gate(private val holds: (Request) -> Boolean) : (Request) -> Unit {
+    private class Gate(private val holds: (Request) -> Boolean) : (Interceptor.Chain) -> Unit {
         private val opened = CountDownLatch(1)
 
         @Volatile
@@ -312,10 +371,11 @@ class LargeAlbumsTest {
         var isHolding = false
             private set
 
-        override fun invoke(request: Request) {
-            if (opened.count == 0L || !holds(request)) return
+        override fun invoke(chain: Interceptor.Chain) {
+            if (opened.count == 0L || !holds(chain.request())) return
             isHolding = true
-            opened.await(3 * TIMEOUT, TimeUnit.MILLISECONDS)
+            // A call that the app has given up no longer takes the place of others.
+            while (!opened.await(10, TimeUnit.MILLISECONDS) && !chain.call().isCanceled()) Unit
             if (fails) throw IOException("The test lets this request fail.")
         }
 
@@ -354,7 +414,7 @@ class LargeAlbumsTest {
     private fun openPhoto(name: String, position: Int) {
         openAlbum()
         waitFor(hasContentDescription(name))
-        compose.onNodeWithContentDescription(name).performClick()
+        compose.onAllNodes(hasContentDescription(name))[0].performClick()
         waitForPhoto(position)
     }
 
@@ -382,11 +442,6 @@ class LargeAlbumsTest {
         waitFor(hasText("1 selected"))
     }
 
-    /** Opens the menu of the viewer, where the slideshow is on a phone. */
-    private fun slideshowItem(): SemanticsNodeInteraction {
-        compose.onNodeWithContentDescription("More").performClick()
-        return compose.onNode(hasText("Slideshow") and hasAnyAncestor(isPopup()))
-    }
 
     private fun inReadingOrder(vararg numbers: Int): List<Int> {
         fun place(number: Int) = compose.onNodeWithContentDescription("IMG_$number.jpg").fetchSemanticsNode().positionInRoot

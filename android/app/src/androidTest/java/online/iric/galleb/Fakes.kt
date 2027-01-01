@@ -92,7 +92,7 @@ class FakeGallery(
 
     /** Runs before each answer, also before those of the storage. A test can let it wait or fail with an [IOException]. */
     @Volatile
-    var beforeAnswer: (okhttp3.Request) -> Unit = {}
+    var beforeAnswer: (Interceptor.Chain) -> Unit = {}
 
     /** What the API answers to every request, whatever it is. */
     @Volatile
@@ -155,7 +155,7 @@ class FakeGallery(
         val response = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("")
         if (url.host == STORAGE) {
             downloads += url
-            beforeAnswer(chain.request())
+            beforeAnswer(chain)
             if (refusesFirstLinks && url.queryParameter("link") == "1") {
                 return response.code(403).body("".toResponseBody()).build()
             }
@@ -166,7 +166,7 @@ class FakeGallery(
         val isUpload = chain.request().method == "POST" && path.getOrNull(2) == "photos"
         // Otherwise every photo would stay in memory.
         requests += if (isUpload) chain.request().newBuilder().post(ByteArray(0).toRequestBody()).build() else chain.request()
-        beforeAnswer(chain.request())
+        beforeAnswer(chain)
         val answer = onlyAnswer
             ?: uploads?.answer(path, chain, removedPhotos)
             ?: responses?.answer(path, chain.request())
