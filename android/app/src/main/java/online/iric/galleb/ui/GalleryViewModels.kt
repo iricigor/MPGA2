@@ -21,12 +21,10 @@ import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.ConnectedPerson
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Description
-import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.NewName
 import online.iric.galleb.gallery.Offer
-import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
@@ -148,10 +146,8 @@ class GalleryViewModel(
     }
 }
 
-
 /** @property names of people in the same albums. */
 class NameHelp(val names: List<String>, val offers: List<Offer>)
-
 
 /**
  * @param known what the list of albums already told about this album.
@@ -334,7 +330,6 @@ class AlbumViewModel(
     /** @param to null when it is nobody in particular. */
     suspend fun correctPerson(parts: List<ConnectedPerson>, photoIds: Set<String>, to: NewName?): CorrectionResult =
         changingPeople { correctPhotos(api.faces, parts, photoIds, to) }
-
 
     suspend fun removePerson(personId: String) {
         changingPeople { api.faces.remove(albumId, personId) }

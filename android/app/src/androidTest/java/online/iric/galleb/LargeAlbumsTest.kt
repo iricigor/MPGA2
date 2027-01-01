@@ -23,8 +23,10 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -251,6 +253,25 @@ class LargeAlbumsTest {
         waitFor(hasText("IMG_4.jpg"))
         actions.forEach { compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertIsEnabled() }
         compose.onNodeWithText("…").assertDoesNotExist()
+    }
+
+    @Test
+    fun theStripStaysWhereSomebodyScrolledIt() {
+        connect()
+        val details = hold { it.isDetails }
+        openPhoto("Photo", 1)
+        compose.onNodeWithContentDescription("Photo 1 of $COUNT").onParent().performScrollToIndex(40)
+        details.open()
+        waitFor(hasContentDescription("IMG_4.jpg"))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Photo 41 of $COUNT").assertIsDisplayed()
+
+        // A photo further on is gone when the album is loaded again.
+        gallery.removedPhotos += "900"
+        comeBack()
+        waitForPhoto(1, total = 999)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Photo 41 of 999").assertIsDisplayed()
     }
 
     @Test

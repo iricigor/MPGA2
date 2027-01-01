@@ -341,7 +341,7 @@ class FakeGallery(
         const val STORAGE = "fake.blob.core.windows.net"
         const val UPLOADED = "2026-06-20T10:00:00.000Z"
 
-        /** How many photos the gallery service lists at once. */
+        /** The most photos that the gallery service lists at once. The app always asks for so many. */
         const val PAGE = 50
     }
 }
