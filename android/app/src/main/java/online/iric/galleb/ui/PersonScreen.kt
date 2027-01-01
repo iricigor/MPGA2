@@ -218,9 +218,11 @@ fun PersonScreen(
         }
         place.Follow(lines)
         place.LoadDetails(lines, model.photos.nearby)
+        // The same one for as long as possible, because the headings go through all photos of their year with it.
+        val albumOf = remember(places, album) { { photo: Photo -> places[photo.id] ?: album } }
         val content: LazyGridScope.() -> Unit = {
             photos(
-                lines, { places[it.id] ?: album }, gallery.images, load.attempt, views, selection, byYear = true,
+                lines, albumOf, gallery.images, load.attempt, views, selection, byYear = true,
                 current = { known[it.id] ?: it },
                 onOpen = { open(it, asSlideshow = false) },
             )

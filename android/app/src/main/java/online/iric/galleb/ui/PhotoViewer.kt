@@ -256,7 +256,8 @@ fun PhotoViewer(
             scope.launch { if (isNext) pager.animateScrollToPage(page) else pager.scrollToPage(page) }
         }
         fun step(by: Int) = goTo((pager.targetPage + by).mod(pages.size))
-        if (slideshow.isPlaying) {
+        // After Android removed the app from memory, a slideshow waits until the photos that follow are known again.
+        if (slideshow.isPlaying && !isPartial) {
             SlideshowTimer(photo, loaded[photo.id] == true, isHeld = fingers > 0 || zoom.isActive, views.slideshowSeconds) {
                 when {
                     position < pages.lastIndex -> goTo(position + 1)

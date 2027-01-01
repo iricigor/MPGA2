@@ -177,10 +177,10 @@ class RecognitionController(
 /**
  * Whether recognition has something to ask or to do in these photos.
  *
- * @param isAll whether the user may name the faces in all of them.
+ * @param bundles the faces in them that wait for a name.
  */
-fun RecognitionController.hasFaces(photos: List<Photo>, isAll: Boolean = false): Boolean =
-    waiting(photos) > 0 || known.bundles(photos, isAll).let { it.suggested.isNotEmpty() || it.unnamed.isNotEmpty() || it.once.isNotEmpty() }
+fun RecognitionController.hasFaces(photos: List<Photo>, bundles: FaceBundles): Boolean =
+    bundles.suggested.isNotEmpty() || bundles.unnamed.isNotEmpty() || bundles.once.isNotEmpty() || waiting(photos) > 0
 
 /** How many of these photos the user can still scan. */
 fun RecognitionController.waiting(photos: List<Photo>): Int = pending.orEmpty().let { ids -> photos.count { it.id in ids } }

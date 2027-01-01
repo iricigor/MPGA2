@@ -352,18 +352,7 @@ private fun AlbumPage(
     val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
     val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
-    if (tab == AlbumTab.Photos) {
-        menu.Follow { place.shownMonth }
-    } else {
-        val named = remember(tab, activity.data, recognition.review, known) {
-            when (tab) {
-                AlbumTab.Activity -> activity.data?.entries.orEmpty().flatMap { it.photoIds }
-                AlbumTab.Faces -> recognition.review?.faces.orEmpty().map { it.key.photoId }
-                else -> emptyList()
-            }.distinct().filter { it in known }
-        }
-        LoadDetails(named, model.photos.nearby)
-    }
+    if (tab == AlbumTab.Photos) menu.Follow { place.shownMonth }
 
     GalleryPage(
         onRefresh = {
@@ -420,7 +409,7 @@ private fun AlbumPage(
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
                         AlbumTab.Faces -> FacesTop(
                             people, canEdit,
-                            isWaiting = showsRecognition && recognition.hasFaces(faced, canNameAll),
+                            isWaiting = showsRecognition && recognition.hasFaces(faced, bundles),
                             onRetry = { model.people.refresh() },
                             header.onSignOut,
                         ) { RecognitionTop(model, gallery, album, details, photos, header.onSignOut) }
@@ -436,9 +425,19 @@ private fun AlbumPage(
         val lines = remember(periods, width, size, views.squarePhotos) {
             photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
+        // All tabs ask for details here, so that what one of them asked for is forgotten before the next one asks.
         if (tab == AlbumTab.Photos) {
             place.Follow(lines)
             place.LoadDetails(lines, model.photos.nearby)
+        } else {
+            val named = remember(tab, activity.data, recognition.review, known) {
+                when (tab) {
+                    AlbumTab.Activity -> activity.data?.entries.orEmpty().flatMap { it.photoIds }
+                    AlbumTab.Faces -> recognition.review?.faces.orEmpty().map { it.key.photoId }
+                    else -> emptyList()
+                }.distinct().filter { it in known }
+            }
+            LoadDetails(named, model.photos.nearby)
         }
         val rows = remember(people.data, width) { personRows(people.data.orEmpty(), width) }
         val faces = remember(bundles, width) { bundleRows(bundles, width) }
