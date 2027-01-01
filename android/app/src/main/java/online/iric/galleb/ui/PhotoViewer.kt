@@ -164,21 +164,21 @@ fun PhotoViewer(
     val pages = remember(photos, slideshow.first, seed) {
         if (seed == null) photos else shuffled(photos, slideshow.first, seed)
     }
-    val currentPhotos by rememberUpdatedState(pages)
     val currentOnShow by rememberUpdatedState(onShow)
     val shownId = remember { Ref<String>().apply { value = photos[index].id } }
     // In another order, or with more photos before it, the same photo is on another page.
-    val known = remember { Ref<Pair<List<Photo>, PagerState>>() }
-    val pager = remember(pages) {
+    val known = remember { Ref<PhotoPager>() }
+    val sheets = remember(pages) {
         val shown = pages.indexOfFirst { it.id == shownId.value }
         val page = if (shown >= 0) shown else pages.indexOf(photos.getOrNull(index)).coerceAtLeast(0)
-        val before = known.value?.takeIf { (photos, pager) ->
-            if (shown >= 0) photos.getOrNull(page)?.id == shownId.value else pager.currentPage == page
+        val before = known.value?.takeIf {
+            if (shown >= 0) it.photos.getOrNull(page)?.id == shownId.value else it.pager.currentPage == page
         }
-        (before?.second ?: PagerState(page) { currentPhotos.size }).also { known.value = pages to it }
+        (before?.also { it.photos = pages } ?: PhotoPager(pages, page)).also { known.value = it }
     }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { page -> currentPhotos.getOrNull(page)?.let(currentOnShow) }
+    val pager = sheets.pager
+    LaunchedEffect(sheets) {
+        snapshotFlow { sheets.pager.settledPage }.collect { page -> sheets.photos.getOrNull(page)?.let(currentOnShow) }
     }
 
     val position = pager.currentPage.coerceIn(pages.indices)
@@ -270,7 +270,7 @@ fun PhotoViewer(
             Column(modifier) {
                 Box(Modifier.weight(1f)) {
                     Stage(
-                        pages, pager, zoom,
+                        sheets, zoom,
                         // A finger draws while the user is tagging people.
                         isStill = fingers > 1 || tagging != null,
                         showsControls,
@@ -285,7 +285,7 @@ fun PhotoViewer(
                         exitLabel = stringResource(if (slideshow.isOn) R.string.exit_slideshow else R.string.exit_full_screen),
                         Modifier.fillMaxSize(),
                     ) { page ->
-                        val shown = current(pages[page])
+                        val shown = current(sheets.photos[page])
                         val variant = when {
                             page != position || !showsOriginal -> PhotoVariant.Preview
                             shown.edit == null -> PhotoVariant.Original
@@ -388,6 +388,15 @@ fun PhotoViewer(
     }
 }
 
+/**
+ * The pages and their [photos]. The pager is drawn once more after the album has changed, before another one takes its place.
+ * So it may only ever know the number of the photos that it shows.
+ */
+private class PhotoPager(photos: List<Photo>, page: Int) {
+    var photos by mutableStateOf(photos)
+    val pager = PagerState(page) { this.photos.size }
+}
+
 /** The pages whose details are needed first: the open one and its neighbors, or what a slideshow shows next. */
 fun pagesNear(position: Int, count: Int, isSlideshow: Boolean): List<Int> {
     val steps = if (isSlideshow) 0..2 else (0..5).flatMap { listOf(it, -it) }
@@ -486,8 +495,7 @@ fun MenuAction(text: String, enabled: Boolean = true, onClick: () -> Unit) =
  */
 @Composable
 private fun Stage(
-    photos: List<Photo>,
-    pager: PagerState,
+    sheets: PhotoPager,
     zoom: Zoom,
     isStill: Boolean,
     showsControls: Boolean,
@@ -500,12 +508,12 @@ private fun Stage(
 ) {
     Box(modifier) {
         HorizontalPager(
-            pager,
+            sheets.pager,
             Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
             // One finger moves an enlarged photo, and two fingers enlarge it.
             userScrollEnabled = !zoom.isActive && !isStill,
-            key = { photos[it].id },
+            key = { sheets.photos[it].id },
         ) { page(it) }
         // In full screen the photo lies under the camera cutout, but the buttons do not.
         val inside = if (onExit == null) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
