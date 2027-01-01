@@ -67,7 +67,7 @@ class FaceScansTest {
         advanceUntilIdle()
         assertNull(scans.state.value)
         assertEquals(1, reading.closed)
-        assertEquals("What was stored stays", listOf(album.photos[1]), album.recognition.pending(album.id))
+        assertEquals("What was stored stays", listOf(album.photos[1]), album.recognition.pending(album.id).photoIds)
 
         scans.start()
         advanceUntilIdle()

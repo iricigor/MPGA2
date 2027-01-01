@@ -34,6 +34,7 @@ import online.iric.galleb.gallery.AlbumDownload
 import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.DownloadOutcome
 import online.iric.galleb.ui.heading
+import online.iric.galleb.ui.title
 
 /** Keeps the app alive while [AlbumDownloads] works, and shows the progress outside of the app. */
 class DownloadService : Service() {
@@ -120,10 +121,11 @@ class DownloadService : Service() {
     private fun progress(download: AlbumDownload): Notification {
         val (done, total) = download.progress
         val cancel = Intent(this, DownloadService::class.java).setAction(CANCEL)
+        val count = getString(R.string.bulk_of, done, resources.getQuantityString(R.plurals.photos, total, total))
         return notification()
-            .setContentTitle(getString(R.string.download_title, download.album.title))
-            .setContentText(getString(R.string.bulk_of, done, resources.getQuantityString(R.plurals.photos, total, total)))
-            .setProgress(total, done, false)
+            .setContentTitle(getString(download.title, download.album.title))
+            .setContentText(count.takeUnless { download.isPreparing })
+            .setProgress(total, done, download.isPreparing)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

@@ -6,6 +6,7 @@ import mockwebserver3.MockWebServer
 import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.recognition.FaceModels
 import online.iric.galleb.recognition.FaceRecognition
+import online.iric.galleb.recognition.PendingScans
 import online.iric.galleb.recognition.RECOGNITION_OFF
 import online.iric.galleb.recognition.RecognitionRules
 import online.iric.galleb.recognition.ScannedFace
@@ -87,11 +88,13 @@ class RecognitionApiTest {
 
     @Test
     fun `stores a scan with its version`() = runBlocking {
-        reply("""{"items":["p","q"]}""")
+        reply("""{"items":["p","q"],"canScan":true}""")
+        reply("""{"items":[]}""")
         reply("""{"photoId":"p","editVersion":0,"faces":[]}""")
-        assertEquals(listOf("p", "q"), api.recognition.pending("a"))
+        assertEquals(PendingScans(listOf("p", "q"), canScan = true), api.recognition.pending("a"))
+        assertEquals("An older service does not tell it", PendingScans(emptyList(), canScan = null), api.recognition.pending("a"))
         api.recognition.save("a", "p", listOf(ScannedFace(area, testData(1))))
-        assertEquals("GET /api/albums/a/recognition/pending", request())
+        repeat(2) { assertEquals("GET /api/albums/a/recognition/pending", request()) }
         assertEquals(
             """PUT /api/albums/a/recognition/photos/p {"version":"$version","faces":[{"area":$areaBody,"data":"${testData(1).encode()}"}]}""",
             request(),

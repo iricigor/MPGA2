@@ -28,6 +28,18 @@ class PhotoLinksTest {
     }
 
     @Test
+    fun `uses a link that arrived with its photo until shortly before it expires`() = runBlocking {
+        val link = PhotoLink("https://storage.example/known".toHttpUrl(), start + Duration.ofMinutes(5))
+        assertEquals(false, links.knows(image))
+        links.keep(image, link)
+        assertEquals(true, links.knows(image))
+        assertEquals(link.url, links.url(image))
+        phoneTime = start + Duration.ofSeconds(270)
+        assertEquals(false, links.knows(image))
+        assertEquals("https://storage.example/1", links.url(image).toString())
+    }
+
+    @Test
     fun `replaces a link that the storage refused`() = runBlocking {
         val first = links.url(image)
         val second = links.url(image, fresh = true)

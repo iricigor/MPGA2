@@ -85,6 +85,7 @@ class Selection(val ids: Set<String>?, val onChange: ((Set<String>?) -> Unit)?) 
  * @param byYear whether the headings are years instead of months.
  * @param keyPrefix is needed when the page shows the same photo in another place too.
  * @param match how well a photo matches, where that matters.
+ * @param current finds the latest details of a photo, when the [lines] are older than these.
  */
 fun LazyGridScope.photos(
     lines: List<PhotoLine>,
@@ -96,6 +97,7 @@ fun LazyGridScope.photos(
     byYear: Boolean = false,
     keyPrefix: String = "",
     match: (Photo) -> MatchStrength? = { null },
+    current: (Photo) -> Photo = { it },
     onOpen: (Photo) -> Unit,
 ) {
     items(
@@ -116,7 +118,8 @@ fun LazyGridScope.photos(
             ) {
                 line.photos.forEach { photo ->
                     PhotoCell(
-                        photo, album(photo).id, match(photo), images, attempt, views, selection, onOpen, Modifier.width(line.width(photo).dp),
+                        current(photo), album(photo).id, match(photo), images, attempt, views, selection, onOpen,
+                        Modifier.width(line.width(photo).dp),
                     )
                 }
             }
@@ -148,6 +151,10 @@ private fun PeriodHeading(period: Period<Photo>, album: (Photo) -> Album, select
     }
 }
 
+/** What a screen reader says for the picture, also before the name is known. */
+@Composable
+fun Photo.spokenName(): String = name.ifEmpty { stringResource(R.string.photo) }
+
 @Composable
 private fun PhotoCell(
     photo: Photo,
@@ -178,7 +185,8 @@ private fun PhotoCell(
             )
             .semantics { if (isSelecting) selected = isSelected },
     ) {
-        CroppedPhoto(photo.image(albumId, PhotoVariant.Thumbnail), photo.name, images, attempt)
+        // The details also bring the address of the thumbnail, so one that failed gets another chance.
+        CroppedPhoto(photo.image(albumId, PhotoVariant.Thumbnail), photo.spokenName(), images, attempt to photo.details)
         if (isSelecting) {
             if (isSelected) Box(Modifier.matchParentSize().background(palette.accent.copy(alpha = 0.3f)))
             Box(

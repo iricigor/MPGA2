@@ -97,7 +97,7 @@ class ManyUploadsTest {
             val new = numbers.filterNot(::isDuplicate)
             waitUntil(hasText("${new.size} photos uploaded"))
             val opened = countOpened() - openedBefore
-            val loads = gallery.requests.count { it.method == "GET" && it.url.encodedPath == "/api/albums/split/photos" }
+            val loads = gallery.requests.count { it.method == "GET" && it.url.encodedPath == "/api/albums/split/photo-list" }
             val limit = UploadMemory().mostUploads
             report(
                 """
@@ -110,7 +110,7 @@ class ManyUploadsTest {
             assertTrue("$openedAtFirst photos were read before the first upload", openedAtFirst < count / 4)
             assertTrue("${uploads.most} uploads at once", uploads.most in 2..limit)
             assertEquals(1, uploads.mostHeic)
-            assertTrue("The album was loaded $loads times", loads <= 1 + selections.size)
+            assertTrue("The album was loaded $loads times", loads in 2..1 + selections.size)
             // With little memory, a photo may have to be read again.
             if (folder == null) assertEquals(count, opened)
         }

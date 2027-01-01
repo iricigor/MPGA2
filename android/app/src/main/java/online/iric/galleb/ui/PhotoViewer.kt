@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
@@ -92,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
 import kotlin.math.abs
@@ -113,7 +116,7 @@ private const val ARROW_IDLE_MILLIS = 5000L
  * One photo on the whole screen. Swiping goes to the photos before and after it, and so does a slideshow by itself.
  *
  * @param album the one that a photo belongs to.
- * @param index the photo to begin with.
+ * @param index the photo to begin with, or what takes the place of the open one when that is not among the photos any more.
  * @param onShow tells which photo the user has swiped to.
  * @param onDescribe is null when the user may not change the caption and the tags.
  * @param onEditDate is null when the user may not change the date.
@@ -123,6 +126,9 @@ private const val ARROW_IDLE_MILLIS = 5000L
  * @param message stands above the photo.
  * @param responses what members did with a photo, or null when the gallery service does not know that.
  * @param edited tells about a photo that is edited.
+ * @param current finds what is known about a photo by now. The [photos] can be older, so that they stay the same list.
+ * @param isPartial whether the other photos are not known yet, as after a link to this one.
+ * @param nearby loads the details of the open photo and of its neighbors.
  * @param menu more to do with the photo.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -146,6 +152,9 @@ fun PhotoViewer(
     message: @Composable () -> Unit = {},
     responses: (@Composable (Photo) -> Unit)? = null,
     edited: @Composable (Photo) -> Unit = {},
+    current: (Photo) -> Photo = { it },
+    isPartial: Boolean = false,
+    nearby: NearbyDetails? = null,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit = {},
 ) {
     val slideshow = rememberSaveable(saver = Slideshow.Saver) {
@@ -155,23 +164,34 @@ fun PhotoViewer(
     val pages = remember(photos, slideshow.first, seed) {
         if (seed == null) photos else shuffled(photos, slideshow.first, seed)
     }
-    val currentPhotos by rememberUpdatedState(pages)
     val currentOnShow by rememberUpdatedState(onShow)
     val shownId = remember { Ref<String>().apply { value = photos[index].id } }
     // In another order, or with more photos before it, the same photo is on another page.
-    val known = remember { Ref<Pair<List<Photo>, PagerState>>() }
-    val pager = remember(pages) {
-        val page = pages.indexOfFirst { it.id == shownId.value }
-        val before = known.value?.takeIf { (photos, _) -> page < 0 || photos.getOrNull(page)?.id == shownId.value }
-        (before?.second ?: PagerState(page.coerceAtLeast(0)) { currentPhotos.size }).also { known.value = pages to it }
+    val known = remember { Ref<PhotoPager>() }
+    val sheets = remember(pages) {
+        val shown = pages.indexOfFirst { it.id == shownId.value }
+        val page = if (shown >= 0) shown else pages.indexOf(photos.getOrNull(index)).coerceAtLeast(0)
+        val before = known.value?.takeIf {
+            if (shown >= 0) it.photos.getOrNull(page)?.id == shownId.value else it.pager.currentPage == page
+        }
+        (before?.also { it.photos = pages } ?: PhotoPager(pages, page)).also { known.value = it }
     }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { page -> currentPhotos.getOrNull(page)?.let(currentOnShow) }
+    val pager = sheets.pager
+    LaunchedEffect(sheets) {
+        snapshotFlow { sheets.pager.settledPage }.collect { page -> sheets.photos.getOrNull(page)?.let(currentOnShow) }
     }
 
     val position = pager.currentPage.coerceIn(pages.indices)
-    val photo = pages[position]
+    val photo = current(pages[position])
     SideEffect { shownId.value = photo.id }
+    if (nearby != null) {
+        val order = remember(pages) { pages.map { it.id } }
+        val near = remember(order, position, slideshow.isOn) { pagesNear(position, order.size, slideshow.isOn).map(order::get) }
+        LifecycleStartEffect(nearby, near) {
+            nearby.near(near, order)
+            onStopOrDispose { nearby.near(emptyList(), emptyList()) }
+        }
+    }
     val loaded = remember { mutableStateMapOf<String, Boolean>() }
     // An edit takes the user back to what members see.
     var originalOf by rememberSaveable { mutableStateOf("") }
@@ -236,7 +256,8 @@ fun PhotoViewer(
             scope.launch { if (isNext) pager.animateScrollToPage(page) else pager.scrollToPage(page) }
         }
         fun step(by: Int) = goTo((pager.targetPage + by).mod(pages.size))
-        if (slideshow.isPlaying) {
+        // After Android removed the app from memory, a slideshow waits until the photos that follow are known again.
+        if (slideshow.isPlaying && !isPartial) {
             SlideshowTimer(photo, loaded[photo.id] == true, isHeld = fingers > 0 || zoom.isActive, views.slideshowSeconds) {
                 when {
                     position < pages.lastIndex -> goTo(position + 1)
@@ -250,7 +271,7 @@ fun PhotoViewer(
             Column(modifier) {
                 Box(Modifier.weight(1f)) {
                     Stage(
-                        pages, pager, zoom,
+                        sheets, zoom,
                         // A finger draws while the user is tagging people.
                         isStill = fingers > 1 || tagging != null,
                         showsControls,
@@ -265,7 +286,7 @@ fun PhotoViewer(
                         exitLabel = stringResource(if (slideshow.isOn) R.string.exit_slideshow else R.string.exit_full_screen),
                         Modifier.fillMaxSize(),
                     ) { page ->
-                        val shown = pages[page]
+                        val shown = current(sheets.photos[page])
                         val variant = when {
                             page != position || !showsOriginal -> PhotoVariant.Preview
                             shown.edit == null -> PhotoVariant.Original
@@ -275,7 +296,7 @@ fun PhotoViewer(
                         }
                         ZoomablePhoto(
                             image = shown.image(album(shown).id, variant),
-                            name = shown.name,
+                            name = shown.spokenName(),
                             images = images,
                             zoom = if (page == position) zoom else null,
                             onTap = { x ->
@@ -300,8 +321,10 @@ fun PhotoViewer(
                         )
                     }
                 }
-                if (pages.size > 1 && !isFullScreen && !isLow && tagging == null && (isWide || !showsInformation)) {
-                    Filmstrip(album, pages, position, images, onSelect = ::goTo)
+                if (!isFullScreen && !isLow && tagging == null && (isWide || !showsInformation)) {
+                    if (pages.size > 1) Filmstrip(album, pages, position, images, onSelect = ::goTo)
+                    // The photo keeps its size when the others follow.
+                    else if (isPartial) Spacer(Modifier.height(FRAME + STRIP_MARGIN * 2))
                 }
             }
         }
@@ -316,13 +339,13 @@ fun PhotoViewer(
         Column(Modifier.fillMaxSize()) {
             if (!isFullScreen && !(isTyping && isLow)) {
                 val place = album(photo)
-                val startSlideshow = if (pages.size > 1) ({ slideshow.start(photo) }) else null
+                val startSlideshow = if (pages.size > 1 || isPartial) ({ slideshow.start(photo) }) else null
                 // Otherwise little of the name would be left.
                 val hasRoom = this@BoxWithConstraints.maxWidth >= 480.dp
                 Bar(
                     photo.name,
                     joinFacts(
-                        stringResource(R.string.viewer_position, position + 1, pages.size),
+                        if (isPartial) null else stringResource(R.string.viewer_position, position + 1, pages.size),
                         collectionName,
                         if (photo.id == place.details?.coverPhotoId) stringResource(R.string.album_cover) else place.title,
                     ),
@@ -330,18 +353,19 @@ fun PhotoViewer(
                     showsInformation,
                     onInformation = { informationChoice = !showsInformation },
                     onSlideshow = startSlideshow.takeIf { hasRoom },
+                    canStart = !isPartial,
                     onFullScreen = { isExpanded = true },
                     onClose = { if (tagging == null || tagging.release()) onClose() },
                     showsActions = tagging == null,
                 ) { close ->
                     if (startSlideshow != null && !hasRoom) {
-                        MenuAction(stringResource(R.string.slideshow)) {
+                        MenuAction(stringResource(R.string.slideshow), enabled = !isPartial) {
                             close()
                             startSlideshow()
                         }
                     }
                     val shrunk = if (photo.edit == null) R.string.view_preview else R.string.view_edited
-                    MenuAction(stringResource(if (showsOriginal) shrunk else R.string.view_original)) {
+                    MenuAction(stringResource(if (showsOriginal) shrunk else R.string.view_original), enabled = photo.hasDetails) {
                         close()
                         originalOf = if (showsOriginal) "" else shownVersion
                     }
@@ -363,6 +387,21 @@ fun PhotoViewer(
             }
         }
     }
+}
+
+/**
+ * The pages and their [photos]. The pager is drawn once more after the album has changed, before another one takes its place.
+ * So it may only ever know the number of the photos that it shows.
+ */
+private class PhotoPager(photos: List<Photo>, page: Int) {
+    var photos by mutableStateOf(photos)
+    val pager = PagerState(page) { this.photos.size }
+}
+
+/** The pages whose details are needed first: the open one and its neighbors, or what a slideshow shows next. */
+fun pagesNear(position: Int, count: Int, isSlideshow: Boolean): List<Int> {
+    val steps = if (isSlideshow) 0..2 else (0..5).flatMap { listOf(it, -it) }
+    return steps.map { (position + it).mod(count) }.distinct()
 }
 
 /** Keeps controls active through a touch and for [timeout] afterwards. */
@@ -395,6 +434,7 @@ private fun HiddenSystemBars() {
     }
 }
 
+/** @param canStart whether a slideshow can start by now. */
 @Composable
 private fun Bar(
     name: String,
@@ -403,6 +443,7 @@ private fun Bar(
     showsInformation: Boolean,
     onInformation: () -> Unit,
     onSlideshow: (() -> Unit)?,
+    canStart: Boolean,
     onFullScreen: () -> Unit,
     onClose: () -> Unit,
     showsActions: Boolean,
@@ -420,7 +461,8 @@ private fun Bar(
             IconAction(
                 if (favorite.isOn) R.drawable.star_filled else R.drawable.star,
                 stringResource(if (favorite.isOn) R.string.remove_favorite else R.string.add_favorite),
-                { favorite.onChange(!favorite.isOn) },
+                { favorite.onChange?.invoke(!favorite.isOn) },
+                enabled = favorite.onChange != null,
             )
         }
         IconAction(
@@ -431,7 +473,7 @@ private fun Bar(
                 .semantics { selected = showsInformation }
                 .background(if (showsInformation) palette.subtle else Color.Transparent, CircleShape),
         )
-        if (onSlideshow != null) IconAction(R.drawable.slideshow, stringResource(R.string.slideshow), onSlideshow)
+        if (onSlideshow != null) IconAction(R.drawable.slideshow, stringResource(R.string.slideshow), onSlideshow, enabled = canStart)
         IconAction(R.drawable.expand, stringResource(R.string.full_screen), onFullScreen)
         Box {
             IconAction(R.drawable.more, stringResource(R.string.viewer_more), { isMenuOpen = true })
@@ -454,8 +496,7 @@ fun MenuAction(text: String, enabled: Boolean = true, onClick: () -> Unit) =
  */
 @Composable
 private fun Stage(
-    photos: List<Photo>,
-    pager: PagerState,
+    sheets: PhotoPager,
     zoom: Zoom,
     isStill: Boolean,
     showsControls: Boolean,
@@ -468,12 +509,12 @@ private fun Stage(
 ) {
     Box(modifier) {
         HorizontalPager(
-            pager,
+            sheets.pager,
             Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
             // One finger moves an enlarged photo, and two fingers enlarge it.
             userScrollEnabled = !zoom.isActive && !isStill,
-            key = { photos[it].id },
+            key = { sheets.photos[it].id },
         ) { page(it) }
         // In full screen the photo lies under the camera cutout, but the buttons do not.
         val inside = if (onExit == null) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
@@ -512,6 +553,7 @@ private fun StepButton(@DrawableRes icon: Int, description: String, onClick: () 
 }
 
 private val FRAME = 56.dp
+private val STRIP_MARGIN = 10.dp
 
 /** The photos around the one that is shown, which stays in the middle. */
 @Composable
@@ -523,12 +565,13 @@ private fun Filmstrip(
     onSelect: (Int) -> Unit,
 ) {
     val strip = rememberLazyListState(position)
-    LaunchedEffect(position, photos) { strip.animateScrollToItem(position) }
+    // Not for every change of the photos, which would pull the strip back while somebody scrolls in it.
+    LaunchedEffect(position, photos[position].id) { strip.animateScrollToItem(position) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         LazyRow(
             Modifier.fillMaxWidth(),
             strip,
-            PaddingValues(horizontal = (maxWidth - FRAME) / 2, vertical = 10.dp),
+            PaddingValues(horizontal = (maxWidth - FRAME) / 2, vertical = STRIP_MARGIN),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(photos, key = { _, photo -> photo.id }) { index, photo ->

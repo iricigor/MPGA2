@@ -30,13 +30,18 @@ class ResponsesControllerTest {
     @Test
     fun `shows a reaction at once, and takes back a refused one`() = runTest {
         var count = -1
-        val reactions = ReactionsController(this, api, "a", "p") { count = it }
+        var isByUser = true
+        val reactions = ReactionsController(this, api, "a", "p") { items, isNew ->
+            count = items
+            isByUser = isNew
+        }
         api.reactions = Reactions(null, listOf(Reaction("❤️", nora)))
         reactions.choose("🎉")
         assertNull(reactions.reactions)
         reactions.load()
         advanceUntilIdle()
         assertEquals(1, count)
+        assertFalse(isByUser)
 
         reactions.choose("🎉")
         assertEquals("🎉", reactions.reactions?.mine)
@@ -46,6 +51,7 @@ class ResponsesControllerTest {
         advanceUntilIdle()
         assertEquals(listOf<String?>("🎉"), api.choices)
         assertEquals(2, count)
+        assertTrue(isByUser)
 
         api.problem = Problem.Offline
         reactions.choose("❤️")
@@ -66,7 +72,7 @@ class ResponsesControllerTest {
     @Test
     fun `sends a comment again without adding it twice`() = runTest {
         var count = 0
-        val comments = CommentsController(this, api, "a", "p") { count = it(count) }
+        val comments = CommentsController(this, api, "a", "p") { change, _ -> count = change(count) }
         comments.load()
         advanceUntilIdle()
         comments.draft = "  "
@@ -103,7 +109,7 @@ class ResponsesControllerTest {
     @Test
     fun `keeps a new comment below the older ones that are still to be loaded`() = runTest {
         var count = 5
-        val comments = CommentsController(this, api, "a", "p") { count = it(count) }
+        val comments = CommentsController(this, api, "a", "p") { change, _ -> count = change(count) }
         repeat(5) { api.add("Comment $it", nora) }
         comments.load()
         advanceUntilIdle()
@@ -136,7 +142,7 @@ class ResponsesControllerTest {
     @Test
     fun `keeps what the user writes when a change fails or the list loads again`() = runTest {
         var count = 0
-        val comments = CommentsController(this, api, "a", "p") { count = it(count) }
+        val comments = CommentsController(this, api, "a", "p") { change, _ -> count = change(count) }
         val own = api.add("Old", self)
         comments.load()
         advanceUntilIdle()
@@ -172,8 +178,24 @@ class ResponsesControllerTest {
     }
 
     @Test
+    fun `tells whether the user has changed the number of comments`() = runTest {
+        val byUser = mutableListOf<Boolean>()
+        val comments = CommentsController(this, api, "a", "p") { _, isByUser -> byUser += isByUser }
+        comments.load()
+        advanceUntilIdle()
+        assertEquals(listOf(false), byUser)
+        comments.draft = "Mine"
+        comments.post(limit = 10)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true), byUser)
+        comments.delete(comments.items!!.single().id)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true, true), byUser)
+    }
+
+    @Test
     fun `reads again what was loading during a change`() = runTest {
-        val comments = CommentsController(this, api, "a", "p") { }
+        val comments = CommentsController(this, api, "a", "p") { _, _ -> }
         api.add("Old", nora)
         comments.load()
         runCurrent()

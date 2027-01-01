@@ -21,7 +21,7 @@ class PhotoDatesTest {
         )
         val steps = listOf(
             photo to BestDate("1987-07", DateSource.Assigned),
-            photo.copy(date = "") to BestDate("2025-01-02", DateSource.Captured),
+            photo.copy(date = "") to BestDate("2025-01-02 03:04", DateSource.Captured),
             photo.copy(date = "", captured = "") to BestDate("2025-02-03", DateSource.File),
             photo.copy(date = "", captured = "", fileDate = "") to BestDate("2026-09-01", DateSource.Uploaded),
             photo.copy(date = "", captured = "", fileDate = "nonsense", uploadedAt = "") to BestDate("2026-08-01", DateSource.Created),
@@ -59,6 +59,28 @@ class PhotoDatesTest {
             byPeriod(items, newestFirst) { it.second }.map { (key, group) -> key to group.joinToString("") { it.first } }
         assertEquals(listOf("2025" to "c", "2026-06" to "dae", null to "b"), keys(newestFirst = false))
         assertEquals(listOf("2026-06" to "aed", "2025" to "c", null to "b"), keys(newestFirst = true))
+    }
+
+    @Test
+    fun `puts the photos of one day in the order of their times`() {
+        val photos = listOf(
+            Photo("evening", "", captured = "2026-06-14 21:05"),
+            Photo("twin", "", captured = "2026-06-14 21:05"),
+            Photo("morning", "", captured = "2026-06-14 08:30"),
+            Photo("day only", "", date = "2026-06-14"),
+            Photo("month only", "", date = "2026-06"),
+            Photo("day before", "", captured = "2026-06-13 23:59"),
+        )
+        fun order(newestFirst: Boolean) =
+            byPeriod(photos, newestFirst) { photoDate(it, undated, zone)?.value }.map { (key, group) -> key to group.map { it.id } }
+        assertEquals(
+            listOf("2026-06" to listOf("month only", "day before", "day only", "morning", "evening", "twin")),
+            order(newestFirst = false),
+        )
+        assertEquals(
+            listOf("2026-06" to listOf("evening", "twin", "morning", "day only", "day before", "month only")),
+            order(newestFirst = true),
+        )
     }
 
     @Test

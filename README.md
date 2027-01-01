@@ -1807,7 +1807,7 @@ The menu button opens the same albums and timeline as the website's sidebar, wit
 **Settings**, **Your profile** and **Log out** below. Albums have the same three views. In **Timeline**, a line runs
 along the albums with a circle at each month, larger and in the accent color where another year begins;
 albums without a date are not on the line. Albums show
-photos by month with the same dates, corrections and uploader settings, and the dark
+photos by month with the same dates, order, corrections and uploader settings, and the dark
 photo viewer has a filmstrip and a full screen that also hides the system bars.
 The previous and next arrows fade after five seconds. Tap the middle third of the photo
 to hide them, then tap anywhere on the photo to bring them back without changing photos.
@@ -1838,6 +1838,15 @@ screens, so the demo has no reference to the network or a session. Its photos
 are the unchanged originals, limited to a third of the app's memory; it survives
 rotation and switching apps, and ends on logout or when Android closes the app.
 Photos and upload history are kept in memory only, never in the phone's storage.
+
+Albums open as on the website: first with the [short list](#short-list-of-an-albums-photos) of their
+photos. The details follow for the photos near the screen, 50 at a time and together with the links
+of their thumbnails. Whatever needs more photos first loads the details that are missing, for example
+a download. `AlbumPhotos` holds the photos of the open album. While a photo has no details,
+`hasDetails` is false, and its empty fields mean "not known yet", never "no" or 0. So code that needs
+the name, the rights, the size or the digest of photos must first call `AlbumPhotos.complete`. When
+the album is loaded again, known details stay visible until newer ones arrive. `LargeAlbumsTest` checks
+all this with 1,000 generated photos.
 
 Ordinary builds are debug-only, named **Galleb Dev** on the phone. They use
 PhotoGalleryApp Development and the deployed development API. Installing a debug

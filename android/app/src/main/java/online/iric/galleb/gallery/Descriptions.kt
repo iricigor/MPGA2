@@ -41,13 +41,13 @@ fun changeTags(tags: List<String>, add: List<String>, remove: List<String>): Lis
 
 /** How many of these photos have each tag. The tags are in the order of [tagsOf]. */
 fun countTags(photos: List<Photo>): List<Pair<String, Int>> {
-    val used = photos.map { photo -> photo.description?.tags.orEmpty().map(::tagKey).toSet() }
+    val used = photos.map { it.tags.map(::tagKey).toSet() }
     return tagsOf(photos).map { tag -> tag to used.count { tagKey(tag) in it } }
 }
 
 /** The tags used on these photos, most used first. */
 fun tagsOf(photos: List<Photo>): List<String> =
-    photos.flatMap { it.description?.tags.orEmpty() }.groupBy(::tagKey).values
+    photos.flatMap(Photo::tags).groupBy(::tagKey).values
         .sortedWith(compareByDescending<List<String>> { it.size }.thenBy(Collator.getInstance()) { it.first() })
         .map { it.first() }
 

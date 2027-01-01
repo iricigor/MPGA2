@@ -3,12 +3,14 @@ package online.iric.galleb.gallery
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Headers.Companion.headersOf
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +82,75 @@ class GalleryApiTest {
             "2026-09-01T00:00:00.000Z", 4032, 3024, Uploader("u1", "Ana", "https://img.example.com/ana", isSelf = true), "abc",
         )
         assertEquals(listOf(photo, Photo("q", "q.jpg"), Photo("r", "r.jpg")), api.photos("a"))
+    }
+
+    @Test
+    fun `reads the short list of an album, and the details of some of its photos`() = runBlocking {
+        val album = """"id":"a","title":"Alps","role":"Reader","description":"","location":"","date":"","photoCount":2"""
+        reply("""{$album,"photoList":50}""")
+        reply("""{$album}""")
+        assertEquals(listOf(50, 0), List(2) { api.album("a").details!!.photoList })
+        repeat(2) { server.takeRequest() }
+
+        reply(
+            """{"items":[{"id":"p","date":"1987-07","captured":"2026-07-01 18:30","fileDate":"2026-07-02T00:00:00.000Z",
+                "uploadedAt":"2026-09-01T00:00:00.000Z","width":400,"height":300,"shownWidth":300,"shownHeight":200,"editVersion":2,
+                "location":[45.5,13.25],"tags":["Sea"]}],"cursor":"next"}""",
+        )
+        reply("""{"items":[{"id":"q"}],"cursor":null}""")
+        val listed = Photo(
+            "p", "", date = "1987-07", captured = "2026-07-01 18:30", fileDate = "2026-07-02T00:00:00.000Z",
+            uploadedAt = "2026-09-01T00:00:00.000Z", width = 400, height = 300, location = Coordinates(45.5, 13.25), editVersion = 2,
+            shownWidth = 300, shownHeight = 200, details = DetailsState.Missing, listedTags = listOf("Sea"),
+        )
+        assertEquals(listOf(listed, Photo("q", "", editVersion = 0, details = DetailsState.Missing)), api.photoList("a"))
+        val pages = List(2) { server.takeRequest() }
+        assertEquals(listOf("GET /api/albums/a/photo-list"), pages.map { "${it.method} ${it.url.encodedPath}" }.distinct())
+        assertEquals(listOf(null, "next"), pages.map { it.url.queryParameter("cursor") })
+
+        val link = """{"url":"https://galleb.blob.core.windows.net/photos/q?sig=1","expiresOn":"2026-07-14T10:05:00.000Z"}"""
+        reply("""{"items":[{"id":"q","name":"q.jpg","thumbnail":$link},{"id":"p","name":"p.jpg"}]}""", status = 201)
+        val (q, p) = api.detailedPhotos("a", listOf("q", "gone", "p"))
+        assertEquals(listOf(Photo("q", "q.jpg"), Photo("p", "p.jpg")), listOf(q.photo, p.photo))
+        assertEquals("/photos/q", q.thumbnail!!.url.encodedPath)
+        assertNull("Its link has to be asked for", p.thumbnail)
+        val request = server.takeRequest()
+        assertEquals("POST /api/albums/a/photo-list", "${request.method} ${request.url.encodedPath}")
+        assertEquals("""{"photoIds":["q","gone","p"]}""", request.body!!.utf8())
+    }
+
+    @Test
+    fun `arranges the photos of the short list like those with all details`() = runBlocking {
+        val detailed = """{"items":[{"id":"evening","name":"1.jpg","properties":[["Date taken","2026-07-01 18:30"]]},
+            {"id":"twin","name":"2.jpg","properties":[["Date taken","2026-07-01 18:30"]]},
+            {"id":"morning","name":"3.jpg","properties":[["Date taken","2026-07-01 08:05"]]},
+            {"id":"file","name":"4.jpg","fileDate":"2026-07-01T12:00:00.000Z","uploadedAt":"2026-07-20T12:00:00.000Z"},
+            {"id":"assigned","name":"5.jpg","date":"2026-07-01","properties":[["Date taken","1999-01-01 10:00"]]},
+            {"id":"month","name":"6.jpg","date":"2026-07"},{"id":"year","name":"7.jpg","date":"1987"},
+            {"id":"uploaded","name":"8.jpg","uploadedAt":"2026-06-30T12:00:00.000Z"},{"id":"created","name":"9.jpg"}]}"""
+        reply(detailed)
+        reply(
+            detailed.replace(Regex(""""name":"\d\.jpg",?"""), "")
+                .replace(Regex(""""properties":\[\["Date taken",("[^"]+")]]"""), "\"captured\":$1").replace(",}", "}"),
+        )
+        val album = AlbumDetails(Role.Reader, "", "", null, 9, null, createdAt = "2026-08-01T10:00:00Z")
+        // The website arranges the same photos like this: byPeriod and photoDate in src/photo-dates.ts.
+        val expected = listOf(
+            "1987" to "year", "2026-06" to "uploaded", "2026-07" to "month file assigned morning evening twin", "2026-08" to "created",
+        )
+        for (photos in listOf(api.photos("a"), api.photoList("a"))) {
+            val periods = byPeriod(photos) { photoDate(it, album, ZoneOffset.UTC)?.value }
+            assertEquals(expected, periods.map { (key, items) -> key to items.joinToString(" ") { it.id } })
+        }
+    }
+
+    @Test
+    fun `reads all photos when an older gallery service answers instead of the one with the short list`() = runBlocking {
+        reply("", status = 404)
+        reply("""{"items":[{"id":"p","name":"p.jpg"}],"cursor":null}""")
+        assertEquals(listOf(Photo("p", "p.jpg")), api.photoList("a"))
+        reply("""{"error":"Album not found."}""", status = 404)
+        assertEquals(Problem.Failed(404, "Album not found."), problem { api.photoList("a") })
     }
 
     @Test

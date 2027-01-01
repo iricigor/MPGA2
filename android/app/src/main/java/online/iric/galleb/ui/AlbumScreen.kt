@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -86,7 +87,10 @@ fun AlbumScreen(
         onDispose { if (id != null) gallery.observeAlbum(id, null) }
     }
     var tab by rememberSaveable { mutableStateOf(startTab) }
+    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
     LifecycleStartEffect(album) {
+        album.photos.linkedId = viewedId ?: linkedId
         album.page.refresh()
         if (tab == AlbumTab.Activity) album.activity.refresh()
         if (tab == AlbumTab.Faces) album.people.refresh()
@@ -97,8 +101,11 @@ fun AlbumScreen(
     LaunchedEffect(hasNoAccess) { if (hasNoAccess) gallery.albums.refresh() }
 
     val page = load.data
-    val periods = remember(page) { page.periods() }
-    val photos = remember(periods) { periods.flatMap { it.items } }
+    val arranged = rememberArranged(page?.photos.orEmpty())
+    val details = page?.album?.details
+    val periods = remember(arranged, details) { details?.periods(arranged).orEmpty() }
+    val ordered = remember(periods) { periods.flatMap { it.items } }
+    val photos = remember(ordered, page) { ordered.map { page?.photo(it.id) ?: it } }
     val isLoaded = page?.photos != null
     DisposableEffect(menu, albumId, periods, isLoaded) {
         if (albumId != null && isLoaded) menu.album = OpenAlbum(albumId, periods.counts())
@@ -109,11 +116,8 @@ fun AlbumScreen(
     }
 
     val place = rememberPhotoPlace()
-    var viewedId by rememberSaveable { mutableStateOf<String?>(null) }
     var startsSlideshow by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<AlbumTool?>(null) }
-    // Only until it was shown, because a photo that the user then deletes was not a wrong link.
-    var linkedId by rememberSaveable { mutableStateOf(linkedPhoto) }
     var personId by rememberSaveable { mutableStateOf(linkedPerson) }
     val personPlace = key(personId) { rememberPhotoPlace() }
     LaunchedEffect(menu.jump) {
@@ -126,15 +130,52 @@ fun AlbumScreen(
         place.showMonth(jump.key)
     }
     val personPhotos = album.personPhotos
-    val viewed = remember(photos, personPhotos) {
-        if (personPhotos == null) photos else photos.filter { it.id in personPhotos.ids }
+    val linked = page?.linked
+    val viewed = remember(ordered, personPhotos, linked) {
+        when {
+            linked != null -> listOf(linked)
+            personPhotos == null -> ordered
+            else -> ordered.filter { it.id in personPhotos.ids }
+        }
     }
-    val index = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
-    LaunchedEffect(index < 0) { if (index < 0) album.faceTags.close() }
+    val found = viewed.indexOfFirst { it.id == (viewedId ?: linkedId) }
+    // From then on it is no wrong link when the photo is gone.
+    LaunchedEffect(isLoaded, found >= 0) {
+        if (isLoaded && found >= 0 && linkedId != null) {
+            viewedId = viewed[found].id
+            linkedId = null
+        }
+    }
+    if (page != null && found >= 0) SideEffect { album.lastView = LastView(viewed, page) }
+    // Set when the open photo has left the album. Somebody else may have deleted it.
+    val lost = album.lastView?.takeIf { isLoaded && found < 0 && viewedId != null && it.placeOf(viewedId) >= 0 }
+    // Whoever is writing keeps the photo and the text. Saving it tells what happened to the photo.
+    val kept = lost?.takeIf { album.isWriting }
+    val shown = kept?.photos ?: viewed
+    val index = when {
+        kept != null -> kept.placeOf(viewedId)
+        lost != null -> viewed.indexOf(photoAfter(viewedId, lost.photos, viewed))
+        else -> found
+    }
+    // The photo that took the place of a lost one.
+    var substituteId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(lost, kept, viewedId) {
+        if (lost != null && kept == null) {
+            substituteId = viewed.getOrNull(index)?.id
+            viewedId = substituteId
+        } else if (viewedId != substituteId) {
+            substituteId = null
+        }
+    }
+    LaunchedEffect(index < 0) {
+        if (index < 0) {
+            album.faceTags.close()
+            album.isWriting = false
+        }
+    }
     // Gone when Android stopped the app meanwhile. The page of the person then shows instead.
     val elsewhere = personPhotos?.elsewhere
-    val foundPhotos = remember(elsewhere) { elsewhere?.photos.orEmpty().map { it.photo } }
-    val foundIndex = foundPhotos.indexOfFirst { it.id == viewedId }
+    val foundId = viewedId?.takeIf { id -> elsewhere?.photos.orEmpty().any { it.photo.id == id } }
     val shownPerson = personId.takeIf { page?.album?.details?.faces != null }
     fun showPerson(id: String) {
         viewedId = null
@@ -149,18 +190,16 @@ fun AlbumScreen(
         MissingAlbum(header, gallery.isDemo, album.page::refresh, onBack)
     } else if (page != null && openTool != null) {
         AlbumToolPage(openTool, album, gallery, page, header, onBack = { tool = null })
-    } else if (page != null && elsewhere != null && foundIndex >= 0) {
-        PhotoAcrossAlbums(
-            gallery, elsewhere.photos, foundPhotos, foundIndex, elsewhere.places, startsSlideshow,
+    } else if (page != null && elsewhere != null && foundId != null) {
+        PersonPhoto(
+            album, gallery, page, elsewhere, personPhotos.name, foundId, startsSlideshow,
             onShow = { viewedId = it.id },
             onClose = {
-                personPlace.showPhoto(foundPhotos[foundIndex].id)
+                personPlace.showPhoto(it)
                 viewedId = null
                 album.personPhotos = null
             },
             onAlbum,
-            onMarked = { photo, isFavorite -> album.showFavorite(photo.id, isFavorite) },
-            collectionName = personPhotos.name,
         )
     } else if (page != null && isLoaded && index < 0 && linkedId != null) {
         MissingPhoto(
@@ -184,7 +223,7 @@ fun AlbumScreen(
         )
     } else if (page == null || index < 0) {
         AlbumPage(
-            album, gallery, load, periods, place, header, menu,
+            album, gallery, load, periods, photos, place, header, menu,
             tab = if (page?.album?.details?.has(tab) == false) AlbumTab.Photos else tab,
             onTab = {
                 tab = it
@@ -213,14 +252,15 @@ fun AlbumScreen(
         )
     } else {
         AlbumPhoto(
-            album, gallery, page.album, viewed, index, startsSlideshow,
-            onShow = {
-                viewedId = it.id
-                linkedId = null
-            },
+            album, gallery, page.album, shown, index,
+            current = { page.photo(it.id) ?: kept?.page?.photo(it.id) ?: it },
+            isPartial = (kept?.page ?: page).photos == null && page.album.details?.photoCount != 1,
+            isSubstitute = viewedId != null && viewedId == substituteId,
+            startsSlideshow,
+            onShow = { viewedId = it.id },
             onClose = {
-                if (personPhotos != null) personPlace.showPhoto(viewed[index].id)
-                else if (tab == AlbumTab.Photos) place.showPhoto(viewed[index].id)
+                if (personPhotos != null) personPlace.showPhoto(shown[index].id)
+                else if (tab == AlbumTab.Photos) place.showPhoto(shown[index].id)
                 viewedId = null
                 linkedId = null
                 album.personPhotos = null
@@ -246,18 +286,20 @@ private fun AlbumDetails.has(tab: AlbumTab) = when (tab) {
     else -> true
 }
 
-/** The photos by month, the oldest first. */
-private fun AlbumPage?.periods(): List<Period<Photo>> {
-    val details = this?.album?.details ?: return emptyList()
-    return byPeriod(photos.orEmpty()) { photoDate(it, details)?.value }
-}
+/** The [photos] by month, the oldest first. */
+private fun AlbumDetails.periods(photos: List<Photo>): List<Period<Photo>> = byPeriod(photos) { photoDate(it, this)?.value }
 
+/**
+ * @param periods stay the same while only details of the photos arrive.
+ * @param photos the same ones with their latest details.
+ */
 @Composable
 private fun AlbumPage(
     model: AlbumViewModel,
     gallery: GalleryViewModel,
     load: Load<AlbumPage>,
     periods: List<Period<Photo>>,
+    photos: List<Photo>,
     place: PhotoPlace,
     header: Header,
     menu: MenuState,
@@ -275,34 +317,38 @@ private fun AlbumPage(
     val page = load.data
     val album = page?.album
     val details = album?.details
-    val photos = remember(periods) { periods.flatMap { it.items } }
+    val arranged = remember(periods) { periods.flatMap { it.items } }
     val views = gallery.views
     val canEdit = details?.role?.canEdit == true
     val activity by model.activity.state.collectAsStateWithLifecycle()
     val people by model.people.state.collectAsStateWithLifecycle()
     val recognition = model.recognition
     val showsRecognition = tab == AlbumTab.Faces && details?.canRecognize == true
-    if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, photos)
+    if (showsRecognition) FollowRecognition(recognition, gallery, album?.id, arranged)
     val canCompare = tab == AlbumTab.Faces && canEdit && details.faces?.compare == true
     if (canCompare && (showsRecognition || !people.data.isNullOrEmpty())) FollowAcross(model.across, gallery)
     val canNameAll = details?.faces?.connect == true
     val offers by model.offers.state.collectAsStateWithLifecycle()
     val needsOffers = showsRecognition && canNameAll && canEdit && recognition.review != null
     LaunchedEffect(needsOffers) { if (needsOffers) model.offers.refresh() }
-    val bundles by remember(showsRecognition, recognition, photos, canNameAll) {
-        derivedStateOf { if (showsRecognition) recognition.known.bundles(photos, canNameAll) else FaceBundles() }
+    // Otherwise each photo tells whether its faces may get names.
+    val faced = if (canNameAll) arranged else photos
+    val bundles by remember(showsRecognition, recognition, faced, canNameAll) {
+        derivedStateOf { if (showsRecognition) recognition.known.bundles(faced, canNameAll) else FaceBundles() }
     }
     var showsOnce by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     var isDating by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
     val isMember = details != null
-    val selection = remember(chosen, photos, isMember) {
-        val known = photos.map { it.id }.toSet()
+    val known = remember(arranged) { arranged.map { it.id }.toSet() }
+    val selection = remember(chosen, known, isMember) {
         Selection(chosen?.intersect(known), onChange = if (isMember) ({ chosen = it }) else null)
     }
-    val selected = remember(selection) { photos.filter { it.id in selection.ids.orEmpty() } }
+    val selected = remember(selection, photos) { photos.filter { it.id in selection.ids.orEmpty() } }
     val isLoaded = page?.photos != null
+    // A service with a short list of the photos can also store captions and tags.
+    val hasTags = (details?.photoList ?: 0) > 0 || photos.any { it.description != null }
     val downloadAlbum = rememberDownload(gallery, album, photos.takeIf { isLoaded })
     val downloadSelected = rememberDownload(gallery, album, selected.takeIf { isLoaded }, onStarted = { chosen = null })
     BackHandler(enabled = selection.ids != null) { chosen = null }
@@ -328,7 +374,7 @@ private fun AlbumPage(
                     onDownload = { downloadSelected(selected.size == photos.size) },
                     onMove = open(BulkAction.Move, isPossible = (details?.movePhotos ?: 0) > 0),
                     onDelete = open(BulkAction.Delete),
-                    onEditTags = open(BulkAction.Tag, isPossible = photos.any { it.description != null }),
+                    onEditTags = open(BulkAction.Tag, isPossible = hasTags),
                     onChangeDate = { isDating = true }.takeIf { canEdit },
                 )
                 SelectionBar(selected.size, actions, onDone = { chosen = null })
@@ -363,7 +409,7 @@ private fun AlbumPage(
                         AlbumTab.Photos -> PhotosTop(album, periods, views, selection, place, canEdit)
                         AlbumTab.Faces -> FacesTop(
                             people, canEdit,
-                            isWaiting = showsRecognition && recognition.hasFaces(photos, canNameAll),
+                            isWaiting = showsRecognition && recognition.hasFaces(faced, bundles),
                             onRetry = { model.people.refresh() },
                             header.onSignOut,
                         ) { RecognitionTop(model, gallery, album, details, photos, header.onSignOut) }
@@ -379,9 +425,24 @@ private fun AlbumPage(
         val lines = remember(periods, width, size, views.squarePhotos) {
             photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
-        if (tab == AlbumTab.Photos) place.Follow(lines)
+        // All tabs ask for details here, so that what one of them asked for is forgotten before the next one asks.
+        if (tab == AlbumTab.Photos) {
+            place.Follow(lines)
+            place.LoadDetails(lines, model.photos.nearby)
+        } else {
+            val named = remember(tab, activity.data, recognition.review, known) {
+                when (tab) {
+                    AlbumTab.Activity -> activity.data?.entries.orEmpty().flatMap { it.photoIds }
+                    AlbumTab.Faces -> recognition.review?.faces.orEmpty().map { it.key.photoId }
+                    else -> emptyList()
+                }.distinct().filter { it in known }
+            }
+            LoadDetails(named, model.photos.nearby)
+        }
         val rows = remember(people.data, width) { personRows(people.data.orEmpty(), width) }
         val faces = remember(bundles, width) { bundleRows(bundles, width) }
+        // The same one for as long as possible, because the headings go through all photos of their month with it.
+        val albumOf = remember(album) { album?.let { { _: Photo -> it } } }
         val content: LazyGridScope.() -> Unit = {
             if (album != null && tab == AlbumTab.Faces) {
                 personCards(rows, album.id, gallery.images, people.attempt, onPerson)
@@ -392,10 +453,16 @@ private fun AlbumPage(
                     onOpen = recognition::open,
                 )
             }
-            if (album != null && tab == AlbumTab.Photos) photos(lines, { album }, gallery.images, load.attempt, views, selection, onOpen = onOpen)
-            val known = activity.data
-            if (album != null && tab == AlbumTab.Activity && known != null) {
-                activityEntries(known, album, photos, gallery.images, onOpen, onOlder = model::showOlderActivity)
+            if (albumOf != null && tab == AlbumTab.Photos) {
+                photos(
+                    lines, albumOf, gallery.images, load.attempt, views, selection,
+                    current = { page?.photo(it.id) ?: it },
+                    onOpen = onOpen,
+                )
+            }
+            val entries = activity.data
+            if (album != null && tab == AlbumTab.Activity && entries != null) {
+                activityEntries(entries, album, photos, gallery.images, onOpen, onOlder = model::showOlderActivity)
             }
         }
         content
@@ -477,7 +544,7 @@ private fun Introduction(
 @Composable
 fun AlbumPage.dateLabel(): String {
     val details = album.details ?: return ""
-    val cover = photos?.find { it.id == details.coverPhotoId } ?: details.cover
+    val cover = details.coverPhotoId?.let(::photo) ?: details.cover
     return LocalResources.current.albumDateLabel(albumDate(details.copy(cover = cover)))
 }
 

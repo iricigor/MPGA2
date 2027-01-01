@@ -61,5 +61,8 @@ class Loader<T>(
         if (running?.isActive == true) reload()
     }
 
+    /** Adds to what is known. A request that is still running goes on, because it doesn't undo this. */
+    fun amend(change: (T) -> T) = _state.update { it.copy(data = it.data?.let(change)) }
+
     private fun show(data: T) = _state.update { it.copy(data = data) }
 }

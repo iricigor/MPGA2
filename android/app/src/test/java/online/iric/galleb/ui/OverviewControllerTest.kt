@@ -7,7 +7,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.AlbumDetails
+import online.iric.galleb.gallery.Coordinates
 import online.iric.galleb.gallery.DemoGallery
+import online.iric.galleb.gallery.DetailsState
 import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
@@ -16,6 +20,7 @@ import online.iric.galleb.gallery.OverviewStep
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoOverview
 import online.iric.galleb.gallery.Problem
+import online.iric.galleb.gallery.Role
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,5 +164,27 @@ class OverviewControllerTest {
         assertEquals(emptyList<Favorite>(), opened.state.value.photos)
         advanceUntilIdle()
         assertEquals(1, opened.state.value.photos.size)
+    }
+
+    @Test
+    fun `reads the dates and places of one album from its short list, if the service has one`() = runTest {
+        var listSize = 50
+        val asked = mutableListOf<String>()
+        val listed = Photo(
+            "p1", "", captured = "2026-07-01 18:30", location = Coordinates(46.5, 8.0), editVersion = 2, details = DetailsState.Missing,
+        )
+        val gallery = object : GallerySource by api {
+            override suspend fun album(id: String) =
+                Album("a", "Alps", AlbumDetails(Role.Reader, "", "", null, 1, null, photoList = listSize))
+
+            override suspend fun photoList(albumId: String) = listOf(listed).also { asked += "list" }
+            override suspend fun photos(albumId: String) =
+                listOf(listed.copy(name = "p1.jpg", details = DetailsState.Complete)).also { asked += "photos" }
+        }
+        val expected = listOf(OverviewPhoto("p1", "a", "Alps", "2026-07-01", Coordinates(46.5, 8.0), editVersion = 2))
+        assertEquals(expected, gallery.readAlbum("a").photos)
+        listSize = 0
+        assertEquals(expected, gallery.readAlbum("a").photos)
+        assertEquals(listOf("list", "photos"), asked)
     }
 }

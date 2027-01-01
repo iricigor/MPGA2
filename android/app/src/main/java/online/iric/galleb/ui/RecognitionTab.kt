@@ -75,7 +75,7 @@ fun RecognitionTop(
         !rules.isSupported -> if (rules.on || isAdmin) {
             MutedText(stringResource(R.string.recognition_old_app), Modifier.padding(bottom = 16.dp))
         }
-        rules.on -> ScanBar(model.recognition, gallery, album, photos, onSignOut)
+        rules.on -> ScanBar(model, gallery, album, photos, canNameAll = details.faces?.connect == true, onSignOut)
         isAdmin && photos.isNotEmpty() -> Invitation(model, album)
     }
 }
@@ -95,20 +95,31 @@ private fun Invitation(model: AlbumViewModel, album: Album) {
     if (isAsking) TurnOnDialog(model, album, onClose = { isAsking = false })
 }
 
+/** @param canNameAll whether the user may name the faces in all photos, and not only in those that they may describe. */
 @Composable
 private fun ScanBar(
-    recognition: RecognitionController,
+    model: AlbumViewModel,
     gallery: GalleryViewModel,
     album: Album,
     photos: List<Photo>,
+    canNameAll: Boolean,
     onSignOut: () -> Unit,
 ) {
+    val recognition = model.recognition
     val context = LocalContext.current
     val resources = LocalResources.current
     val state by gallery.scans.state.collectAsStateWithLifecycle()
     val scan = state?.takeIf { it.isRunning && it.source === gallery.api }
-    val problem = recognition.loadProblem
     val waiting = recognition.waiting(photos)
+    val canScan = recognition.canScan ?: when {
+        photos.any { it.description?.canEdit == true } -> true
+        photos.all { it.hasDetails } -> false
+        else -> null
+    }
+    // Only an older gallery service leaves this to the details.
+    val needsDetails = photos.any { !it.hasDetails } && (!canNameAll || recognition.pending != null && waiting == 0 && canScan == null)
+    val detailsProblem = if (needsDetails) loadAllDetails(model, photos) else null
+    val problem = recognition.loadProblem ?: detailsProblem
     when {
         scan != null && scan.album.id == album.id -> {
             ScanCard(scan, gallery.scans)
@@ -123,12 +134,21 @@ private fun ScanBar(
                 isPrimary = true,
             )
         }
-        recognition.pending != null -> Bar(
-            stringResource(if (photos.any { it.description?.canEdit == true }) R.string.scan_up_to_date else R.string.scan_no_photos),
-        )
+        recognition.pending != null && canScan != null -> {
+            Bar(stringResource(if (canScan) R.string.scan_up_to_date else R.string.scan_no_photos))
+        }
         problem == null -> Bar(stringResource(R.string.scan_looking))
     }
-    if (problem != null) ProblemMessage(problem, onRetry = recognition::refresh, onSignOut)
+    if (problem != null) {
+        ProblemMessage(
+            problem,
+            onRetry = {
+                recognition.refresh()
+                if (detailsProblem != null) model.everything.refresh()
+            },
+            onSignOut,
+        )
+    }
 }
 
 @Composable

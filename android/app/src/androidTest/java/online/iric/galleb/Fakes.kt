@@ -71,6 +71,8 @@ class FakeSignIn(initialStatus: AuthStatus = ADA) : Authentication {
  * @param edits is null for one that cannot edit photos yet.
  * @param guesses is null for one that cannot find photos by what they show.
  * @param uploads is null for one that takes no new photos.
+ * @param listSize of how many photos it tells the details at once, or 0 for one without a short list of an album's photos.
+ * @param captured tells when a photo was taken, like "2026-07-01 18:30". Nobody knows it for most tests.
  */
 class FakeGallery(
     private val photoCount: Int = 5,
@@ -80,11 +82,17 @@ class FakeGallery(
     private val edits: FakeEdits? = null,
     private val guesses: FakeGuesses? = null,
     private val uploads: FakeUploads? = null,
+    listSize: Int = 50,
+    private val captured: (number: Int) -> String = { "" },
 ) : Interceptor {
     class Answer(val status: Int, val body: String)
 
     @Volatile
     var isOffline = false
+
+    /** Runs before each answer, also before those of the storage. A test can let it wait or fail with an [IOException]. */
+    @Volatile
+    var beforeAnswer: (Interceptor.Chain) -> Unit = {}
 
     /** What the API answers to every request, whatever it is. */
     @Volatile
@@ -134,7 +142,8 @@ class FakeGallery(
     private val albums = ConcurrentHashMap(mapOf(
         "split" to """{"id":"split","title":"Summer in Split","role":"$role","location":"Split, Croatia","date":"2026-06-14",
             "description":"Two weeks by the sea.\nBoat trips, old town and too much ice cream.",
-            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${responses?.album.orEmpty()}${faces?.album.orEmpty()}${edits?.album.orEmpty()}${guesses?.album.orEmpty()}}""",
+            "photoCount":$photoCount,"coverPhotoId":"1","etag":"album1","binDays":30${if (listSize > 0) ""","photoList":$listSize""" else ""}
+            ${responses?.album.orEmpty()}${faces?.album.orEmpty()}${edits?.album.orEmpty()}${guesses?.album.orEmpty()}}""",
         "weekend" to """{"id":"weekend","title":"Family weekend","role":"Reader","location":"","date":"",
             "description":"","photoCount":0,"coverPhotoId":null,"binDays":30}""",
         "club" to """{"id":"club","title":"Photo club","role":null}""",
@@ -146,6 +155,7 @@ class FakeGallery(
         val response = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("")
         if (url.host == STORAGE) {
             downloads += url
+            beforeAnswer(chain)
             if (refusesFirstLinks && url.queryParameter("link") == "1") {
                 return response.code(403).body("".toResponseBody()).build()
             }
@@ -156,6 +166,7 @@ class FakeGallery(
         val isUpload = chain.request().method == "POST" && path.getOrNull(2) == "photos"
         // Otherwise every photo would stay in memory.
         requests += if (isUpload) chain.request().newBuilder().post(ByteArray(0).toRequestBody()).build() else chain.request()
+        beforeAnswer(chain)
         val answer = onlyAnswer
             ?: uploads?.answer(path, chain, removedPhotos)
             ?: responses?.answer(path, chain.request())
@@ -166,55 +177,83 @@ class FakeGallery(
                 path.getOrNull(2) == "photo-search" && guesses != null ->
                     guesses.setting(chain.request()) { change -> albums.compute(path[1]) { _, album -> change(album!!) }!! }
                 path == listOf("search") && hasSearch -> Answer(200, found(url))
-                chain.request().method == "GET" -> answer(path)
+                chain.request().method == "GET" -> answer(path, url)
                 else -> mutate(path, chain.request())
             }
         return response.code(answer.status).body(answer.body.toResponseBody("application/json".toMediaType())).build()
     }
 
-    private fun answer(path: List<String>): Answer {
+    private fun answer(path: List<String>, url: HttpUrl): Answer {
         if (path == listOf("storage")) return storageAnswer
         val album = path.getOrNull(1)
         val photo = path.getOrNull(3)
         val body = when (path.size) {
             1 -> """{"items":[${albums.values.joinToString()}],"cursor":null,"canCreate":${role != "Reader"},"canViewStorage":$canViewStorage,"search":$hasSearch}"""
             2 -> albums[album]
-            3 -> {
-                if (path[2] == "users") {
+            3 -> when (path[2]) {
+                "users" ->
                     """{"items":[{"id":"self","name":"Ada","email":"ada@example.com","role":"$role","isSelf":true,"etag":"u1"},
                         {"id":"other","name":"Other","email":"other@example.com","role":"Reader","isSelf":false,"etag":"u2"}],"cursor":null}"""
-                } else {
-                    val photos = if (album == "split") currentPhotos().map { "{${photo(it)}}" } else emptyList()
+
+                "bin" -> {
                     val binned = removedPhotos.filter { album == "split" }.map {
                         """{"id":"$it","name":"IMG_$it.jpg","canDelete":true,"contentType":"image/jpeg","deletedBy":"Ada",
                             "deletedAt":"2100-01-01T00:00:00.000Z","expiresAt":"2100-01-31T00:00:00.000Z"}"""
                     }
-                    """{"items":[${(if (path[2] == "bin") binned else photos).joinToString()}],"cursor":null}"""
+                    """{"items":[${binned.joinToString()}],"cursor":null}"""
+                }
+
+                "photo-list" -> """{"items":[${photosOf(album).joinToString(transform = ::listed)}],"cursor":null}"""
+                else -> {
+                    val photos = photosOf(album).drop(url.queryParameter("cursor")?.toInt() ?: 0)
+                    val page = photos.take(url.queryParameter("limit")?.toInt() ?: PAGE)
+                    val cursor = if (page.size < photos.size) "\"${photosOf(album).size - photos.size + page.size}\"" else null
+                    """{"items":[${page.joinToString { "{${photo(it)}}" }}],"cursor":$cursor}"""
                 }
             }
 
             4 -> if (album == "weekend" && photo in movedPhotos) {
                 val target = movedPhotos[photo]?.let { ""","movedTo":{"albumId":"${it.albumId}","photoId":"${it.photoId}"}""" }
                 return Answer(404, """{"error":"This photo was moved.","code":"photo_moved"${target.orEmpty()}}""")
-            } else """{"id":"$photo","name":"IMG_$photo.jpg","contentType":"image/jpeg","size":2516582,"width":4000,"height":3000,
-                "date":"${photoDates[photo].orEmpty()}",
-                "properties":[["Camera","Pixel 9"],["GPS position","43.508133, 16.440193"]]${edits?.photo(photo!!).orEmpty()}}"""
-            else -> {
-                val link = links.merge(path, 1, Int::plus)
-                """{"url":"https://$STORAGE/$photo/${path[4]}?link=$link","expiresOn":"2100-01-01T00:00:00Z"}"""
+            } else {
+                val number = photosOf(album).find { "$it" == photo } ?: return Answer(404, """{"error":"Photo not found."}""")
+                """{${photo(number)},"size":2516582}"""
             }
+            else -> link(photo!!, path[4])
         }
         return if (body == null) Answer(404, """{"error":"Album not found."}""") else Answer(200, body)
     }
 
+    private fun link(photo: String, variant: String) =
+        """{"url":"https://$STORAGE/$photo/$variant?link=${links.merge(listOf(photo, variant), 1, Int::plus)}",
+            "expiresOn":"2100-01-01T00:00:00Z"}"""
+
+    /** In the order of their upload. */
+    private fun photosOf(album: String?) = if (album == "split") currentPhotos() else emptyList()
+
     private fun currentPhotos() =
         ((1..photoCount) + uploads?.stored.orEmpty().sorted()).filter { it.toString() !in removedPhotos }
 
-    private fun photo(number: Int) =
-        """"id":"$number","name":"IMG_$number.jpg","canDelete":${role == "Admin" || role == "Contributor" && number == 1},
-            "contentType":"image/jpeg","date":"${photoDates["$number"].orEmpty()}",
+    private fun isPortrait(number: Int) = number % 3 == 2
+
+    private fun size(number: Int) = if (isPortrait(number)) """"width":3000,"height":4000""" else """"width":4000,"height":3000"""
+
+    /** What the short list of the album tells about a photo, which leaves out what is empty. */
+    private fun listed(number: Int): String {
+        val dates = listOf("date" to photoDates["$number"].orEmpty(), "captured" to captured(number)).filter { it.second.isNotEmpty() }
+        return """{"id":"$number",${dates.joinToString("") { (name, value) -> """"$name":"$value",""" }}"uploadedAt":"$UPLOADED",
+            ${size(number)},"location":[43.508133,16.440193],"editVersion":${edits?.versionOf("$number") ?: 0}}"""
+    }
+
+    /** All fields of a photo. */
+    private fun photo(number: Int): String {
+        val taken = captured(number).let { if (it.isEmpty()) "" else """["Date taken","$it"],""" }
+        return """"id":"$number","name":"IMG_$number.jpg","canDelete":${role == "Admin" || role == "Contributor" && number == 1},
+            "contentType":"image/jpeg","date":"${photoDates["$number"].orEmpty()}",${size(number)},
+            "properties":[$taken["Camera","Pixel 9"],["Location","43.508133, 16.440193"]],
             "digest":"${if (number in identicalPhotos) "same" else number}",
-            "uploadedAt":"2026-06-20T10:00:00.000Z","uploader":${uploaders[number]}${responses?.counts("$number").orEmpty()}${faces?.photo.orEmpty()}${edits?.photo("$number").orEmpty()}"""
+            "uploadedAt":"$UPLOADED","uploader":${uploaders[number]}${responses?.counts("$number").orEmpty()}${faces?.photo.orEmpty()}${edits?.photo("$number").orEmpty()}"""
+    }
 
     /** Looks for a file name in the album "split", which takes two steps. */
     private fun found(url: HttpUrl): String {
@@ -242,6 +281,12 @@ class FakeGallery(
             val updated = buildJsonObject { previous.forEach { (key, value) -> put(key, if (key == "coverPhotoId") cover else value) } }.toString()
             albums[albumId] = updated
             return Answer(200, updated)
+        }
+        if (path.getOrNull(2) == "photo-list") {
+            val asked = Json.parseToJsonElement(raw!!).jsonObject.getValue("photoIds").jsonArray.map { it.jsonPrimitive.content }
+            val photos = photosOf(albumId).associateBy(Int::toString)
+            val found = asked.mapNotNull(photos::get).map { """{${photo(it)},"thumbnail":${link("$it", "thumbnail")}}""" }
+            return Answer(201, """{"items":[${found.joinToString()}]}""")
         }
         if (path.getOrNull(2) == "photos" && request.method == "PATCH") {
             val change = Json.parseToJsonElement(raw!!).jsonObject
@@ -271,7 +316,7 @@ class FakeGallery(
             "preview", "unedited" -> 2048
             else -> 4000
         }
-        val isPortrait = number % 3 == 2
+        val isPortrait = isPortrait(number)
         val width = if (isPortrait) length * 3 / 4 else length
         val height = if (isPortrait) length else length * 3 / 4
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -294,5 +339,9 @@ class FakeGallery(
 
     private companion object {
         const val STORAGE = "fake.blob.core.windows.net"
+        const val UPLOADED = "2026-06-20T10:00:00.000Z"
+
+        /** The most photos that the gallery service lists at once. The app always asks for so many. */
+        const val PAGE = 50
     }
 }

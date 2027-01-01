@@ -3,12 +3,16 @@ package online.iric.galleb.ui
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,6 +27,9 @@ import online.iric.galleb.ui.theme.palette
 /**
  * One photo of an album, with what the user may change about it.
  *
+ * @param current finds what is known about a photo by now, because the [photos] can be older.
+ * @param isPartial whether the other photos are still being loaded, as after a link to this one.
+ * @param isSubstitute whether this photo is only shown because the one before it has left the album.
  * @param personName whose photos these are, or null for all photos of the album.
  * @param onPerson shows all photos of a person.
  */
@@ -33,13 +40,16 @@ fun AlbumPhoto(
     album: Album,
     photos: List<Photo>,
     index: Int,
+    current: (Photo) -> Photo,
+    isPartial: Boolean,
+    isSubstitute: Boolean,
     startsSlideshow: Boolean,
     onShow: (Photo) -> Unit,
     onClose: () -> Unit,
     personName: String?,
     onPerson: (personId: String) -> Unit,
 ) {
-    val photo = photos[index]
+    val photo = current(photos[index])
     val canEdit = album.details?.role?.canEdit == true
     var isDescribing by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isDating by rememberSaveable(photo.id) { mutableStateOf(false) }
@@ -47,6 +57,18 @@ fun AlbumPhoto(
     var isEditing by rememberSaveable(photo.id) { mutableStateOf(false) }
     var isReverting by rememberSaveable(photo.id) { mutableStateOf(false) }
     val canRework = album.details?.editPhotos == true && photo.description?.canEdit == true
+    // It is not known yet what the user may do with this photo. The buttons are there, but can't be used.
+    val isUnsure = canEdit && !photo.hasDetails
+    val isCommenting by remember(model, photo.id) {
+        val comments = model.responses(photo.id).comments
+        derivedStateOf { comments.isWriting }
+    }
+    val isWriting = isDescribing || isDating || isDeleting || isEditing || isReverting || isCommenting || model.faceTags.isTagging
+    SideEffect { model.isWriting = isWriting }
+    // The details go missing for a moment if somebody else edits the photo. An open dialog goes on with the last ones.
+    val lastKnown = remember(photo.id) { Ref<Photo>() }
+    SideEffect { if (photo.hasDetails) lastKnown.value = photo }
+    val known = if (photo.hasDetails) photo else lastKnown.value ?: photo
     // Keeps the open panel while the editor takes the place of the viewer.
     val viewer = rememberSaveableStateHolder()
     val mutations = model.mutations
@@ -66,7 +88,7 @@ fun AlbumPhoto(
     DarkSurroundings {
         if (isEditing) {
             PhotoEditor(
-                model, gallery, album, photo,
+                model, gallery, album, known,
                 onClose = {
                     isEditing = false
                     mutations.clear()
@@ -98,7 +120,7 @@ fun AlbumPhoto(
                     FavoriteMark(isFavorite) { chosen ->
                         gallery.favorites.mark(album.id, photo, chosen, onDone = { model.showFavorite(photo.id, chosen) })
                     }
-                },
+                } ?: FavoriteMark(isOn = false, onChange = null).takeIf { favorites.isAvailable && !photo.hasDetails },
                 privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
                 startsSlideshow = startsSlideshow,
                 collectionName = personName,
@@ -106,6 +128,7 @@ fun AlbumPhoto(
                 message = {
                     FavoriteProblem(favorites.problem)
                     val margin = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).announced()
+                    if (isSubstitute) GoneNotice()
                     val problem = state.problem
                     when {
                         isDescribing || isDating || isDeleting || isReverting -> Unit
@@ -117,10 +140,13 @@ fun AlbumPhoto(
                     { shown -> ResponseSection(model.responses(shown.id), rules, gallery.images) }
                 },
                 edited = { shown -> EditSection(gallery, album, shown, onRevert = if (canRework) ({ isReverting = true }) else null) },
+                current = current,
+                isPartial = isPartial,
+                nearby = model.photos.nearby,
             ) { close ->
                 LinkMenuActions(GalleryLink(album.id, photo.id), close)
-                if (canRework) {
-                    MenuAction(stringResource(R.string.edit_photo), enabled = !state.busy) {
+                if (canRework || isUnsure && album.details.editPhotos) {
+                    MenuAction(stringResource(R.string.edit_photo), enabled = canRework && !state.busy) {
                         close()
                         isEditing = true
                     }
@@ -134,8 +160,8 @@ fun AlbumPhoto(
                         }
                     }
                 }
-                if (photo.canDelete) {
-                    MenuAction(stringResource(R.string.delete_photo), enabled = !state.busy) {
+                if (photo.canDelete || isUnsure) {
+                    MenuAction(stringResource(R.string.delete_photo), enabled = photo.canDelete && !state.busy) {
                         close()
                         mutations.clear()
                         isDeleting = true
@@ -145,7 +171,7 @@ fun AlbumPhoto(
         }
         if (isDescribing) {
             DescriptionDialog(
-                model, photo, photos,
+                model, known, remember(photos, current) { photos.map(current) },
                 onClose = {
                     isDescribing = false
                     mutations.clear()
@@ -163,7 +189,7 @@ fun AlbumPhoto(
         }
         if (isReverting) {
             RevertDialog(
-                model, gallery, photo,
+                model, gallery, known,
                 onClose = {
                     isReverting = false
                     mutations.clear()
@@ -172,9 +198,9 @@ fun AlbumPhoto(
         }
         if (isDeleting) {
             val binDays = album.details?.binDays ?: 0
-            val moved = if (binDays > 0) stringResource(R.string.bin_moved, photo.name) else null
+            val moved = if (binDays > 0) stringResource(R.string.bin_moved, known.name) else null
             ConfirmDeletion(
-                stringResource(R.string.delete_photo_named, photo.name), mutations,
+                stringResource(R.string.delete_photo_named, known.name), mutations,
                 onClose = {
                     isDeleting = false
                     mutations.clear()

@@ -21,12 +21,10 @@ import online.iric.galleb.gallery.AlbumDownloads
 import online.iric.galleb.gallery.ConnectedPerson
 import online.iric.galleb.gallery.DemoGallery
 import online.iric.galleb.gallery.Description
-import online.iric.galleb.gallery.Favorite
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.GallerySource
 import online.iric.galleb.gallery.NewName
 import online.iric.galleb.gallery.Offer
-import online.iric.galleb.gallery.Person
 import online.iric.galleb.gallery.PersonPlace
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.PhotoDetails
@@ -49,7 +47,8 @@ class GalleryViewModel(
     val scans: FaceScans,
 ) : ViewModel() {
     val isDemo = api is DemoGallery
-    val images = photoImageLoader(context, api.photoReader())
+    val pictures = PatientReader(api.photoReader())
+    val images = photoImageLoader(context, pictures)
     val saver = PhotoSaver(viewModelScope, api.photoReader())
     val storage = StorageController(viewModelScope, api::storage)
     val access = AccessController(viewModelScope, api::members)
@@ -147,27 +146,12 @@ class GalleryViewModel(
     }
 }
 
-/** @property photos null until they are loaded, and always for a user who is not a member of the album. */
-data class AlbumPage(val album: Album, val photos: List<Photo>?)
-
-/**
- * The photos of a tagged person as they were when the viewer opened. They stay while the user changes tags.
- *
- * @property elsewhere set when some of them are in other albums.
- */
-class PersonPhotos(val name: String, val ids: Set<String>, val elsewhere: PhotosElsewhere? = null)
-
-/** @property places the album of each photo, by its ID. */
-class PhotosElsewhere(val photos: List<Favorite>, val places: Map<String, Album>)
-
 /** @property names of people in the same albums. */
 class NameHelp(val names: List<String>, val offers: List<Offer>)
 
-/** @property others the other albums with this person that could be loaded, by ID. */
-class PersonPage(val person: Person, val others: Map<String, AlbumPage>)
-
 /**
  * @param known what the list of albums already told about this album.
+ * @param pictures shows the thumbnails of the album.
  * @param otherAlbums the people of all albums, to compare those of this one with.
  * @param onChanged called after every change of the album, its photos or its people.
  */
@@ -175,18 +159,12 @@ class AlbumViewModel(
     private val api: GallerySource,
     private val albumId: String,
     known: Album?,
+    pictures: PatientReader,
     private val otherAlbums: OtherAlbums,
     onChanged: () -> Unit = {},
 ) : ViewModel() {
-    val page: Loader<AlbumPage> = Loader(viewModelScope, known?.let { AlbumPage(it, null) }) { show ->
-        val album = api.album(albumId)
-        if (album.details == null) {
-            AlbumPage(album, null)
-        } else {
-            show(AlbumPage(album, page.state.value.data?.photos))
-            AlbumPage(album, api.photos(albumId))
-        }
-    }
+    val photos = AlbumPhotos(viewModelScope, api, albumId, known, pictures)
+    val page: Loader<AlbumPage> = photos.page
 
     private val details = mutableMapOf<String, Loader<PhotoDetails>>()
     private val responses = mutableMapOf<String, ResponsesController>()
@@ -215,7 +193,12 @@ class AlbumViewModel(
 
     /** Set while the viewer shows the photos of one person. */
     var personPhotos by mutableStateOf<PersonPhotos?>(null)
-    private var openPerson: Pair<String, Loader<PersonPage>>? = null
+
+    /** What the viewer showed last, in case the open photo leaves the album. */
+    var lastView: LastView? = null
+
+    /** Whether the user is changing the open photo or writing about it. It then stays on the screen even without the album. */
+    var isWriting by mutableStateOf(false)
     val faceTags = FaceTagsController(
         viewModelScope, api.faces, albumId,
         onEdited = { page.reload() },
@@ -269,6 +252,19 @@ class AlbumViewModel(
     /** What the user does with several photos together. */
     val bulk = BulkController(viewModelScope)
 
+    /** The photos that a question is about, with the details that tell what is possible. They stay when the screen turns. */
+    var asked by mutableStateOf<Loader<List<Photo>>?>(null)
+        private set
+
+    /** @param photoIds null when there is no question any more. */
+    fun ask(photoIds: List<String>?) {
+        asked = if (photoIds == null) null
+        else asked ?: Loader<List<Photo>>(viewModelScope) { photos.complete(photoIds) }.also { it.refresh() }
+    }
+
+    /** All photos of the album with their details. */
+    val everything = Loader<List<Photo>>(viewModelScope) { photos.complete() }
+
     /** Loads the album again, and its activity and people if the user has looked at those. */
     suspend fun reload() {
         page.reload().join()
@@ -299,34 +295,13 @@ class AlbumViewModel(
     }
 
     private fun reloadPeople(): List<Job> =
-        listOfNotNull(people, offers, openPerson?.second).filter { it.state.value.data != null }.map { it.reload() }
-
-    /** Only the last person is kept. */
-    fun person(personId: String): Loader<PersonPage> = openPerson?.takeIf { it.first == personId }?.second
-        ?: Loader(viewModelScope) { loadPerson(personId) }.also { openPerson = personId to it }
-
-    private suspend fun loadPerson(personId: String): PersonPage = coroutineScope {
-        val person = api.faces.person(albumId, personId)
-        val others = person.connected?.people.orEmpty().map { it.albumId }.filter { it != albumId }.map { id ->
-            async {
-                try {
-                    val album = async { api.album(id) }
-                    val photos = api.photos(id)
-                    id to AlbumPage(album.await(), photos)
-                } catch (_: GalleryException) {
-                    // The page still shows the photos of the other albums.
-                    null
-                }
-            }
-        }
-        PersonPage(person, others.awaitAll().filterNotNull().toMap())
-    }
+        listOf(people, offers).filter { it.state.value.data != null }.map { it.reload() } + listOfNotNull(photos.reloadPerson())
 
     suspend fun renamePerson(personId: String, name: String) = changingPeople { api.faces.rename(albumId, personId, name) }
 
     suspend fun mergePerson(personId: String, into: String) {
         changingPeople { api.faces.merge(albumId, personId, into) }
-        openPerson = null
+        photos.forgetPerson()
     }
 
     /** People of other albums who may be the same as this one. */
@@ -356,14 +331,9 @@ class AlbumViewModel(
     suspend fun correctPerson(parts: List<ConnectedPerson>, photoIds: Set<String>, to: NewName?): CorrectionResult =
         changingPeople { correctPhotos(api.faces, parts, photoIds, to) }
 
-    /** Somebody without photos is gone, so their page does not load again. */
-    fun forgetPerson() {
-        openPerson = null
-    }
-
     suspend fun removePerson(personId: String) {
         changingPeople { api.faces.remove(albumId, personId) }
-        openPerson = null
+        photos.forgetPerson()
     }
 
     fun showOlderActivity(): Job {
@@ -381,29 +351,31 @@ class AlbumViewModel(
     /** @param date yyyy, yyyy-mm or yyyy-mm-dd, or empty to go back to the best available date. */
     suspend fun setPhotoDate(photoIds: List<String>, date: String) = api.setPhotoDate(albumId, photoIds, date)
 
-    suspend fun describe(photoId: String, description: Description) = api.describePhoto(albumId, photoId, description)
+    suspend fun describe(photoId: String, description: Description): Photo =
+        api.describePhoto(albumId, photoId, description).also(::show)
 
     /** Changes how members see a photo, or goes back to the original when [edit] is null. */
-    suspend fun edit(photoId: String, edit: PhotoEdit?, version: Int) = api.editPhoto(albumId, photoId, edit, version)
+    suspend fun edit(photoId: String, edit: PhotoEdit?, version: Int): Photo =
+        api.editPhoto(albumId, photoId, edit, version).also(::show)
+
+    private fun show(changed: Photo) = photos.change(changed.id) { changed }
 
     /** Shows a favorite that the gallery service already keeps. */
-    fun showFavorite(photoId: String, isFavorite: Boolean) = changePhoto(photoId) { it.copy(isFavorite = isFavorite) }
+    fun showFavorite(photoId: String, isFavorite: Boolean) = photos.change(photoId) { it.copy(isFavorite = isFavorite) }
 
     fun details(photoId: String): Loader<PhotoDetails> =
         details.getOrPut(photoId) { Loader(viewModelScope) { api.photoDetails(albumId, photoId) } }
 
     fun responses(photoId: String): ResponsesController = responses.getOrPut(photoId) {
         ResponsesController(
-            ReactionsController(viewModelScope, api.responses, albumId, photoId) { count ->
-                changePhoto(photoId) { it.copy(reactionCount = count) }
+            ReactionsController(viewModelScope, api.responses, albumId, photoId) { count, isByUser ->
+                photos.change(photoId, isByUser) { it.copy(reactionCount = count) }
             },
-            CommentsController(viewModelScope, api.responses, albumId, photoId) { change ->
-                changePhoto(photoId) { it.copy(commentCount = change(it.commentCount)) }
+            CommentsController(viewModelScope, api.responses, albumId, photoId) { change, isByUser ->
+                photos.change(photoId, isByUser) { it.copy(commentCount = change(it.commentCount)) }
             },
         )
     }
 
-    private fun changePhoto(photoId: String, change: (Photo) -> Photo) = page.update { page ->
-        page.copy(photos = page.photos?.map { if (it.id == photoId) change(it) else it })
-    }
+    override fun onCleared() = photos.close()
 }

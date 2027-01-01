@@ -79,7 +79,8 @@ fun PersonScreen(
     onPersonElsewhere: (PersonPlace) -> Unit,
     onBack: () -> Unit,
 ) {
-    val loader = remember(model, personId) { model.person(personId) }
+    val shownPerson = remember(model, personId) { model.photos.person(personId) }
+    val loader = shownPerson.page
     val load by loader.state.collectAsStateWithLifecycle()
     LifecycleStartEffect(loader) {
         loader.refresh()
@@ -91,17 +92,23 @@ fun PersonScreen(
     val name = person?.connected?.name ?: person?.name
     val knownName = remember(model, personId) { model.people.state.value.data?.find { it.id == personId }?.name }
     val isMissing = (load.problem as? Problem.Failed)?.status == 404
-    val found = remember(load.data, parts, photos, album) {
+    val latest = remember(load.data, parts, photos, album) {
         parts.flatMap { part ->
-            val other = load.data?.others?.get(part.albumId)
             val ids = part.photoIds.toSet()
-            val (home, all) = if (part.albumId == album.id) album to photos else (other?.album ?: album) to other?.photos.orEmpty()
-            all.filter { it.id in ids }.map { Favorite(it, home.id, home.title) to home }
+            val all = if (part.albumId == album.id) photos else load.data?.others?.get(part.albumId)?.photos.orEmpty()
+            all.filter { it.id in ids }
         }
     }
-    val places = remember(found) { found.associate { (item, home) -> item.photo.id to home } }
-    val periods = remember(found) {
-        byPeriod(found.map { it.first.photo }, length = 4) { photo -> places[photo.id]?.details?.let { photoDate(photo, it) }?.value }
+    val known = remember(latest) { latest.associateBy { it.id } }
+    val found = rememberArranged(latest)
+    // These stay equal while only details arrive, so the periods are not made again.
+    val albums = remember(load.data, album) { load.data?.others.orEmpty().mapValues { it.value.album } + (album.id to album) }
+    val places = remember(found, parts, albums) {
+        val ids = found.mapTo(mutableSetOf()) { it.id }
+        parts.flatMap { part -> part.photoIds.filter { it in ids }.map { it to albums.getValue(part.albumId) } }.toMap()
+    }
+    val periods = remember(found, places) {
+        byPeriod(found, length = 4) { photo -> places[photo.id]?.details?.let { photoDate(photo, it) }?.value }
     }
     val shown = remember(periods) { periods.flatMap { it.items } }
     val rules = album.details?.faces
@@ -140,8 +147,8 @@ fun PersonScreen(
     }
 
     fun open(photo: Photo, asSlideshow: Boolean) {
-        val items = found.associate { (item, _) -> item.photo.id to item }
-        val elsewhere = PhotosElsewhere(shown.map { items.getValue(it.id) }, places).takeIf { places.values.any { it.id != album.id } }
+        val items = shown.map { item -> places.getValue(item.id).let { Favorite(known[item.id] ?: item, it.id, it.title) } }
+        val elsewhere = PhotosElsewhere(items, places, shownPerson).takeIf { places.values.any { it.id != album.id } }
         if (name != null) onOpen(photo, PersonPhotos(name, places.keys, elsewhere), asSlideshow)
     }
 
@@ -210,9 +217,13 @@ fun PersonScreen(
             photoLines(periods, width.value, size, views.squarePhotos, PHOTO_GAP.value)
         }
         place.Follow(lines)
+        place.LoadDetails(lines, model.photos.nearby)
+        // The same one for as long as possible, because the headings go through all photos of their year with it.
+        val albumOf = remember(places, album) { { photo: Photo -> places[photo.id] ?: album } }
         val content: LazyGridScope.() -> Unit = {
             photos(
-                lines, { places[it.id] ?: album }, gallery.images, load.attempt, views, selection, byYear = true,
+                lines, albumOf, gallery.images, load.attempt, views, selection, byYear = true,
+                current = { known[it.id] ?: it },
                 onOpen = { open(it, asSlideshow = false) },
             )
         }
@@ -230,7 +241,7 @@ fun PersonScreen(
         change = null
         val next = result.next
         if (next?.place == PersonPlace(album.id, person.id)) return
-        model.forgetPerson()
+        model.photos.forgetPerson()
         if (next == null) {
             onBack()
             return

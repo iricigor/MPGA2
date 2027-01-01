@@ -48,6 +48,7 @@ class PhotoZip(
     /**
      * Completes the ZIP also when photos are missing from it.
      *
+     * @param photos with their details, which also tell whether a file arrived complete.
      * @param isStopped is asked before each photo. Those not packed by then count as failed.
      */
     suspend fun write(

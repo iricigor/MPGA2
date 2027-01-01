@@ -455,7 +455,7 @@ fun CroppedPhoto(
     image: PhotoImage,
     description: String?,
     images: ImageLoader,
-    attempt: Int,
+    attempt: Any,
     isSmall: Boolean = false,
 ) {
     var failure by remember(image, attempt) { mutableStateOf<Throwable?>(null) }

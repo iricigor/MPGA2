@@ -146,7 +146,7 @@ class PhoneUploadsTest {
     private fun photo(number: Int, copy: Int = number) = testPhoto("IMG_$number.jpg", copy)
 
     private fun countLoads() =
-        gallery.requests.count { it.method == "GET" && it.url.encodedPath == "/api/albums/split/photos" }
+        gallery.requests.count { it.method == "GET" && it.url.encodedPath == "/api/albums/split/photo-list" }
 
     private fun openAlbum() {
         waitFor("Summer in Split")

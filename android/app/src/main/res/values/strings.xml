@@ -531,6 +531,9 @@
     <string name="edit_date">Edit date</string>
     <string name="photo_privacy">Album members can see the original and its GPS details.</string>
     <string name="photo_problem">%1$s · %2$s</string>
+    <!-- Until the name of the photo is known. -->
+    <string name="photo">Photo</string>
+    <string name="photo_gone">That photo is no longer in the album.</string>
     <string name="album_cover">Album cover</string>
     <string name="view_original">View original</string>
     <string name="view_preview">View preview</string>
@@ -601,6 +604,8 @@
     <string name="uploader_named">Uploaded by %1$s</string>
     <string name="uploader_self">You</string>
     <string name="uploader_unknown">Unknown</string>
+    <!-- Until it is known who uploaded the photo. -->
+    <string name="uploader_loading">…</string>
 
     <!-- Captions and tags -->
     <string name="caption_and_tags">Caption and tags</string>
@@ -1195,6 +1200,8 @@
     <string name="edit_tags">Edit tags</string>
     <string name="move">Move</string>
     <string name="more_actions">More actions</string>
+    <string name="selection_loading">Loading the details of the selected photos…</string>
+    <string name="selection_gone">The selected photos are no longer in the album.</string>
     <string name="bulk_of">%1$d of %2$s</string>
     <string name="bulk_stop">Stop</string>
     <string name="bulk_stopping">Stopping…</string>
@@ -1327,6 +1334,7 @@
     <string name="download">Download</string>
     <string name="download_album">Download album</string>
     <string name="download_choose_failed">No app on this device can save the file.</string>
+    <string name="download_preparing">Preparing the download of “%1$s”</string>
     <string name="download_title">Downloading “%1$s”</string>
     <string name="download_progress">%1$d of %2$s · %3$s</string>
     <string name="download_progress_of">%1$d of %2$s · %3$s of %4$s</string>

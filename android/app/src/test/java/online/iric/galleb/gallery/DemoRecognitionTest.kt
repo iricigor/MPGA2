@@ -3,6 +3,7 @@ package online.iric.galleb.gallery
 import kotlinx.coroutines.runBlocking
 import online.iric.galleb.recognition.FaceKey
 import online.iric.galleb.recognition.FaceRecognition
+import online.iric.galleb.recognition.PendingScans
 import online.iric.galleb.recognition.RECOGNITION_OFF
 import online.iric.galleb.recognition.TestAlbum
 import online.iric.galleb.recognition.facesOf
@@ -26,9 +27,9 @@ class DemoRecognitionTest {
         assertEquals(RECOGNITION_OFF, failure { album.recognition.read(album.id) }.code)
         assertEquals(RECOGNITION_OFF, failure { album.scan() }.code)
         assertEquals(true, album.recognition.switch(album.id, true).album.details?.recognition?.on)
-        assertEquals(album.photos, album.recognition.pending(album.id))
+        assertEquals(PendingScans(album.photos, canScan = true), album.recognition.pending(album.id))
         album.scan()
-        assertEquals(emptyList<String>(), album.recognition.pending(album.id))
+        assertEquals(PendingScans(emptyList(), canScan = true), album.recognition.pending(album.id))
         // Another device was slower.
         album.recognition.save(album.id, album.photos[1], emptyList())
         assertEquals(listOf(listOf("-", "-"), listOf("-")), album.names())
@@ -54,7 +55,7 @@ class DemoRecognitionTest {
         assertEquals(mapOf("Luka" to 2, "Nora" to 1), album.people())
         album.recognition.switch(album.id, true)
         assertEquals(emptyList<List<String>>(), album.names())
-        assertEquals(album.photos, album.recognition.pending(album.id))
+        assertEquals(album.photos, album.recognition.pending(album.id).photoIds)
     }
 
     @Test
@@ -89,7 +90,7 @@ class DemoRecognitionTest {
         album.demo.movePhotos(album.id, listOf(b), other)
         assertEquals(listOf(a, c), album.recognition.read(album.id).photos.map { it.photoId })
         assertEquals(0, album.recognition.read(other).photos.size)
-        assertEquals(album.demo.photos(other).map { it.id }, album.recognition.pending(other))
+        assertEquals(album.demo.photos(other).map { it.id }, album.recognition.pending(other).photoIds)
 
         album.demo.deletePhoto(album.id, a)
         assertEquals(listOf(c), album.recognition.read(album.id).photos.map { it.photoId })

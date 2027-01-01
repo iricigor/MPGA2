@@ -44,10 +44,25 @@ data class AlbumDetails(
     val editPhotos: Boolean = false,
     /** Grows whenever the picture of the cover may have changed, because a photo of the album was edited. */
     val coverVersion: Int = 0,
+    /** For how many photos one request gets the details. Zero when the gallery service has no short list of the photos yet. */
+    val photoList: Int = 0,
 ) {
     fun coverImage(albumId: String): PhotoImage? = coverPhotoId?.let {
         PhotoImage(albumId, it, PhotoVariant.Thumbnail, version = if (coverVersion == 0) "" else "cover-$coverVersion")
     }
+}
+
+/**
+ * How much is known about a photo. Its dates, sizes, place and tags are in the short list of the album, and all the rest
+ * are details, which are loaded only for the photos that somebody looks at or does something with.
+ */
+enum class DetailsState {
+    /** The details look as if they were empty, which must never be taken for an answer. */
+    Missing,
+
+    /** The details are from before the album was loaded again. They are shown until the latest ones arrive. */
+    Outdated,
+    Complete,
 }
 
 /** The dates are empty when there are none. See [photoDate] for the one to show. */
@@ -88,7 +103,14 @@ data class Photo(
     /** The size of an edited photo as members see it. Zero for other photos. */
     val shownWidth: Int = 0,
     val shownHeight: Int = 0,
+    val details: DetailsState = DetailsState.Complete,
+    /** The tags of a photo whose [description] is not known yet. */
+    val listedTags: List<String> = emptyList(),
 ) {
+    val hasDetails: Boolean get() = details != DetailsState.Missing
+
+    val tags: List<String> get() = description?.tags ?: listedTags
+
     fun image(albumId: String, variant: PhotoVariant) = PhotoImage(
         albumId, id, variant,
         // An edit never changes the others.

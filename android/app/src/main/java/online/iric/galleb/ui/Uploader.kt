@@ -79,7 +79,7 @@ fun UploadFacts(photo: Photo, images: ImageLoader) {
     Property(stringResource(R.string.property_uploader)) {
         val uploader = photo.uploader
         if (uploader == null) {
-            Text(unknown)
+            Text(if (photo.hasDetails) unknown else stringResource(R.string.uploader_loading))
         } else {
             Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Picture(uploader, images, 28.dp)

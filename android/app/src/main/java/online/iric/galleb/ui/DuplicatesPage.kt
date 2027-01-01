@@ -13,9 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,12 +32,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import online.iric.galleb.R
 import online.iric.galleb.gallery.Album
+import online.iric.galleb.gallery.DetailsState
 import online.iric.galleb.gallery.GalleryException
 import online.iric.galleb.gallery.Photo
-import online.iric.galleb.gallery.PhotoImage
 import online.iric.galleb.gallery.PhotoVariant
+import online.iric.galleb.gallery.Problem
 import online.iric.galleb.gallery.copyToKeep
 import online.iric.galleb.gallery.duplicateGroups
 import online.iric.galleb.gallery.extraCopies
@@ -49,8 +54,17 @@ fun DuplicatesPage(model: AlbumViewModel, gallery: GalleryViewModel, page: Album
     val load by model.page.state.collectAsStateWithLifecycle()
     val mutation by model.mutations.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
-    val groups = remember(page.photos) { duplicateGroups(page.photos.orEmpty()) }
-    val unknown = remember(page.photos) { page.photos.orEmpty().count { it.digest.isEmpty() } }
+    val detailsProblem = loadAllDetails(model, page.photos)
+    // Only the details of all photos tell which of them are the same.
+    val compared = remember(page.photos) { page.photos?.takeIf { photos -> photos.all { it.hasDetails } } }
+    val groups = remember(compared) { duplicateGroups(compared.orEmpty()) }
+    val unknown = remember(compared) { compared.orEmpty().count { it.digest.isEmpty() } }
+    val problem = load.problem ?: detailsProblem
+    val scope = rememberCoroutineScope()
+    fun refresh(): Job = scope.launch {
+        model.page.refresh().join()
+        model.everything.refresh()
+    }
     var kept by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     var deletingIds by rememberSaveable { mutableStateOf<Set<String>?>(null) }
     fun extrasOf(group: List<Photo>) = extraCopies(group, kept, details.coverPhotoId)
@@ -61,15 +75,15 @@ fun DuplicatesPage(model: AlbumViewModel, gallery: GalleryViewModel, page: Album
     val extras = groups.map(::extrasOf).filter { it.isNotEmpty() }
 
     GalleryPage(
-        onRefresh = { model.page.refresh() },
+        onRefresh = ::refresh,
         bar = { PageBar(header) },
         top = {
             DemoNotice(header)
             LinkButton(stringResource(R.string.album_details_link), onBack)
             PageTitle(stringResource(R.string.duplicates_title), Modifier.padding(top = 8.dp, bottom = 8.dp))
             MutedText(album.title)
-            if (page.photos == null) {
-                if (load.problem == null) EmptyBox(stringResource(R.string.loading_gallery))
+            if (compared == null) {
+                if (problem == null) EmptyBox(stringResource(R.string.duplicates_checking))
             } else {
                 val explanation = if (groups.isEmpty()) R.string.duplicates_none else R.string.duplicates_explained
                 MutedText(stringResource(explanation), Modifier.padding(vertical = 12.dp))
@@ -85,7 +99,7 @@ fun DuplicatesPage(model: AlbumViewModel, gallery: GalleryViewModel, page: Album
                 ActionButton(stringResource(R.string.duplicates_delete_all, total), { ask(extras.flatten()) }, enabled = !mutation.busy)
             }
             MutationMessage(model.mutations)
-            load.problem?.let { ProblemMessage(it, onRetry = { model.page.refresh() }, header.onSignOut) }
+            if (problem != null) ProblemMessage(problem, onRetry = { refresh() }, header.onSignOut)
         },
     ) {
         {
@@ -181,4 +195,21 @@ private fun DuplicateGroup(
         }
         if (extras > 0) ActionButton(pluralStringResource(R.plurals.duplicates_delete, extras, extras), onDelete, enabled = enabled)
     }
+}
+
+/**
+ * Loads the details of all [photos] of the album while this is shown, for what can't be told without them.
+ *
+ * @return why that failed. `model.everything.refresh()` tries again.
+ */
+@Composable
+fun loadAllDetails(model: AlbumViewModel, photos: List<Photo>?): Problem? {
+    val everything by model.everything.state.collectAsStateWithLifecycle()
+    val isIncomplete = photos?.any { it.details != DetailsState.Complete } == true
+    LaunchedEffect(model) { model.everything.refresh() }
+    // The album may have been loaded again meanwhile. This does nothing while requests are running.
+    LaunchedEffect(photos, everything.data) {
+        if (isIncomplete && everything.problem == null) model.everything.refresh()
+    }
+    return everything.problem.takeIf { isIncomplete }
 }

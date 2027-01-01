@@ -42,6 +42,10 @@ import online.iric.galleb.gallery.DownloadOutcome
 import online.iric.galleb.gallery.Photo
 import online.iric.galleb.gallery.safeName
 
+/** The heading of a download that is running. */
+@get:StringRes
+val AlbumDownload.title: Int get() = if (isPreparing) R.string.download_preparing else R.string.download_title
+
 /** The heading that tells how a download ended. */
 @get:StringRes
 val DownloadOutcome.heading: Int
@@ -139,17 +143,23 @@ private fun Progress(download: AlbumDownload, onHide: () -> Unit, onCancel: () -
     val (done, total, bytes, totalBytes) = download.progress
     AlertDialog(
         onDismissRequest = onHide,
-        title = { Text(stringResource(R.string.download_title, download.album.title)) },
+        title = { Text(stringResource(download.title, download.album.title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                LinearProgressIndicator(
-                    progress = { if (totalBytes != null) bytes.toFloat() / totalBytes else done.toFloat() / total },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (totalBytes == null) stringResource(R.string.download_progress, done, photoCount(total), fileSize(bytes))
-                    else stringResource(R.string.download_progress_of, done, photoCount(total), fileSize(bytes), fileSize(totalBytes)),
-                )
+                if (download.isPreparing) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { if (totalBytes != null) bytes.toFloat() / totalBytes else done.toFloat() / total },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        if (totalBytes == null) stringResource(R.string.download_progress, done, photoCount(total), fileSize(bytes))
+                        else stringResource(
+                            R.string.download_progress_of, done, photoCount(total), fileSize(bytes), fileSize(totalBytes),
+                        ),
+                    )
+                }
                 MutedText(stringResource(R.string.download_background_note))
             }
         },

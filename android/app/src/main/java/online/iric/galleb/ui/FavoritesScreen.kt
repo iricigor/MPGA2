@@ -158,6 +158,9 @@ fun FavoriteProblem(problem: Problem?) {
  *
  * @param onMarked is called when the star has changed.
  * @param collectionName what the photos have in common, or null when there is nothing to tell.
+ * @param current what is known about a photo by now, if its details come later.
+ * @param nearby asks for these details.
+ * @param isSubstitute whether the photo took the place of one that is gone.
  */
 @Composable
 internal fun PhotoAcrossAlbums(
@@ -172,8 +175,11 @@ internal fun PhotoAcrossAlbums(
     onAlbum: (albumId: String, photoId: String) -> Unit,
     onMarked: (Photo, Boolean) -> Unit = { _, _ -> },
     collectionName: String? = null,
+    current: (Photo) -> Photo = { it },
+    nearby: NearbyDetails? = null,
+    isSubstitute: Boolean = false,
 ) {
-    val photo = photos[index]
+    val photo = current(photos[index])
     val album = places.getValue(photo.id)
     val state by gallery.favorites.state.collectAsStateWithLifecycle()
     LaunchedEffect(gallery) { gallery.favorites.forgetProblem() }
@@ -189,12 +195,17 @@ internal fun PhotoAcrossAlbums(
             onEditDate = null,
             favorite = state.isFavorite(photo)?.let {
                 FavoriteMark(it) { chosen -> gallery.favorites.mark(album.id, photo, chosen) { onMarked(photo, chosen) } }
-            },
+            } ?: FavoriteMark(isOn = false, onChange = null).takeIf { state.isAvailable && !photo.hasDetails },
             privacy = if (gallery.isDemo) null else stringResource(R.string.photo_privacy),
             startsSlideshow = startsSlideshow,
             collectionName = collectionName,
-            message = { FavoriteProblem(state.problem) },
+            message = {
+                FavoriteProblem(state.problem)
+                if (isSubstitute) GoneNotice()
+            },
             edited = { shown -> EditSection(gallery, places.getValue(shown.id), shown, onRevert = null) },
+            current = current,
+            nearby = nearby,
         ) { close ->
             MenuAction(stringResource(R.string.show_in_album)) {
                 close()
