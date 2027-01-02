@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
@@ -45,11 +46,13 @@ class PhoneUploadPickerTest {
         assertEquals(listOf(Manifest.permission.ACCESS_MEDIA_LOCATION), registry.inputs)
         assertTrue(selections.isEmpty())
         compose.runOnIdle { registry.dispatchResult(registry.code, true) }
-        assertTrue(registry.contracts.last() is ActivityResultContracts.OpenMultipleDocuments)
+        assertTrue(registry.contracts.last() is ActivityResultContracts.PickMultipleVisualMedia)
         val intent = registry.intents.last()
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
-        assertArrayEquals(arrayOf("image/*"), intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
-        assertTrue(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertTrue(intent.getBooleanExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, false))
+        assertEquals("image/*", intent.type)
+        if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(compose.activity)) {
+            assertNotEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+        }
         val uris = listOf(Uri.parse("content://photos/first"), Uri.parse("content://photos/second"))
         deliver(uris)
         assertEquals(listOf(uris to true), selections)
@@ -66,6 +69,7 @@ class PhoneUploadPickerTest {
         assertTrue(selections.isEmpty())
         compose.onNodeWithText("Choose without GPS").performClick()
         assertTrue(registry.contracts.last() is ActivityResultContracts.PickMultipleVisualMedia)
+        assertFalse(registry.intents.last().getBooleanExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, false))
         val uris = listOf(Uri.parse("content://photos/first"), Uri.parse("content://photos/second"))
         deliver(uris)
         assertEquals(listOf(uris to false), selections)
@@ -76,9 +80,22 @@ class PhoneUploadPickerTest {
         show(permissionGranted = true)
         requestGps()
         assertEquals(1, registry.contracts.size)
-        assertTrue(registry.contracts.single() is ActivityResultContracts.OpenMultipleDocuments)
+        assertTrue(registry.contracts.single() is ActivityResultContracts.PickMultipleVisualMedia)
+        assertTrue(registry.intents.single().getBooleanExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, false))
         compose.runOnIdle { registry.dispatchResult(registry.code, Activity.RESULT_CANCELED, null) }
         assertTrue(selections.all { it.first.isEmpty() })
+    }
+
+    @Test
+    fun withoutGpsStillUsesThePhotoPickerAndDoesNotRequestLocation() {
+        show(permissionGranted = false)
+        compose.onNodeWithText("Add photos").performClick()
+        compose.onNodeWithText("Choose photos").performClick()
+        assertTrue(registry.contracts.single() is ActivityResultContracts.PickMultipleVisualMedia)
+        assertFalse(registry.intents.single().getBooleanExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, false))
+        val uris = listOf(Uri.parse("content://photos/first"), Uri.parse("content://photos/second"))
+        deliver(uris)
+        assertEquals(listOf(uris to false), selections)
     }
 
     private fun show(permissionGranted: Boolean) {

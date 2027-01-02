@@ -136,6 +136,45 @@ class PhonePhotosTest {
     }
 
     @Test
+    fun pickerUrisPreserveGrantedGpsAndOtherExifWithoutRequireOriginal() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val image = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        val jpeg = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        image.recycle()
+        withPhoto(jpeg) { file ->
+            ExifInterface(file).apply {
+                setLatLong(45.0, -90.0)
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "2026:12:31 12:34:56")
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+            for (path in listOf("picker", "picker_get_content")) {
+                val uri = Uri.parse("content://media/$path/0/com.android.providers.media.photopicker/media/1")
+                val fake = providing(onOpenUri = { opened ->
+                    assertEquals(uri, opened)
+                    assertFalse(MediaStore.getRequireOriginal(opened))
+                }) { open(file) }
+                val selected = phonePhoto(fake, uri, true).read()
+                assertArrayEquals(file.readBytes(), selected.bytes)
+                val exif = ExifInterface(selected.bytes.inputStream())
+                assertArrayEquals(doubleArrayOf(45.0, -90.0), exif.latLong!!, 0.0001)
+                assertEquals("2026:12:31 12:34:56", exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+                assertEquals(ExifInterface.ORIENTATION_ROTATE_90, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+                file.writeBytes(jpeg)
+                val problem = failure { phonePhoto(fake, uri, true).read() } as Problem.Failed
+                assertTrue(problem.message.orEmpty().contains("No readable GPS"))
+                assertArrayEquals(jpeg, phonePhoto(fake, uri, false).read().bytes)
+                ExifInterface(file).apply {
+                    setLatLong(45.0, -90.0)
+                    setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "2026:12:31 12:34:56")
+                    setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                    saveAttributes()
+                }
+            }
+        }
+    }
+
+    @Test
     fun unsupportedOriginalIsExplicitAndCanBeReadOnlyAfterChoosingWithoutGps() = runBlocking {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         val image = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
@@ -249,6 +288,7 @@ class PhonePhotosTest {
         size: Long? = null,
         type: String? = "image/jpeg",
         onQuery: () -> Unit = {},
+        onOpenUri: (Uri) -> Unit = {},
         onOpen: () -> ParcelFileDescriptor,
     ): Context {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
@@ -259,7 +299,10 @@ class PhonePhotosTest {
                 onQuery()
                 return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(name, size)) }
             }
-            override fun openFile(uri: Uri, mode: String) = onOpen()
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                onOpenUri(uri)
+                return onOpen()
+            }
             override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Not used")
             override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = error("Not used")
             override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = error("Not used")

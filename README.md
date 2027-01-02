@@ -1922,12 +1922,16 @@ The metadata notice explicitly warns that original bytes can contain GPS and
 that album members can read it. **Request original GPS metadata** requests
 `ACCESS_MEDIA_LOCATION` if needed on Android 10+, once before selecting a batch.
 Android may grant it without a separate permission dialog; device-location access
-is not requested. GPS-inclusive selections use the system file picker because
-the standard photo picker can reject original-file access even with permission.
-Local documents are resolved to MediaStore originals, so a mixed selection can
-include photos with and without GPS. For other providers, the app checks that
-the returned bytes contain readable EXIF coordinates; otherwise it explains that
-GPS may be absent or removed and offers selecting another source or disabling
+is not requested. GPS-inclusive selections keep the same photo picker, including
+its Favorites and recent photos, and request location-metadata access. Android
+supports this request from API 37.1 and from Android 13 with SDK extension 23;
+older pickers may ignore it, and the user's location-sharing choice in the picker
+is final. Picker URIs are read directly, without the unsupported `requireOriginal`
+flag. Local documents are resolved to MediaStore originals, so a mixed selection
+can include photos with and without GPS. For other providers, including
+photo-picker results, the app checks that the returned bytes contain readable
+EXIF coordinates; otherwise it explains that GPS may be absent or removed and
+offers selecting another source or disabling
 the GPS request. A denied permission offers **Choose without GPS** and is an explicit error,
 not a silent fallback. Without that option the app sends exactly the bytes the
 provider exposes, which may still contain metadata or may have been redacted or
