@@ -93,7 +93,7 @@ fun AlbumsScreen(
         showMonth(jump.key, arrangeAlbums(data, "", views.albumSort, resources::albumDateLabel).periods)
         menu.jump = null
     }
-    val canCreate = albums.data != null && gallery.api.canCreateAlbums
+    val canCreate = albums.data != null && gallery.canCreateAlbums
     GalleryPage(
         onRefresh = {
             if (gallery.views.showsOnThisDay) gallery.overview.recall(LocalDate.now(), isAsked = true)

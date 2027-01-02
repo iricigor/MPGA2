@@ -57,6 +57,9 @@ class GalleryViewModel(
     val guesses = GuessesController(viewModelScope, api.guesses)
     val overview = OverviewController(viewModelScope, api)
 
+    var canCreateAlbums by mutableStateOf(false)
+        private set
+
     /** What is known about people for all albums, so that every album can be compared with the others. */
     val otherAlbums = OtherAlbums(viewModelScope, api.faces, api.recognition, usable = {
         albums.state.value.data.orEmpty().filter { it.details?.canRecognize == true }.mapTo(mutableSetOf(), Album::id)
@@ -64,13 +67,17 @@ class GalleryViewModel(
     val albums: Loader<List<Album>> = Loader(viewModelScope) {
         try {
             val listing = api.albumListing()
+            canCreateAlbums = listing.canCreate
             storage.permit(listing.canViewStorage)
             favorites.permit(listing.hasFavorites)
             search.permit(listing.hasSearch)
             overview.permit(listing.hasOverview)
             listing.items
         } catch (e: GalleryException) {
-            if (!e.problem.isTemporary) storage.permit(false)
+            if (!e.problem.isTemporary) {
+                canCreateAlbums = false
+                storage.permit(false)
+            }
             throw e
         }
     }
