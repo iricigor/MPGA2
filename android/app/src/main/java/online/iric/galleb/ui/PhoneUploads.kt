@@ -1,8 +1,11 @@
 package online.iric.galleb.ui
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,13 +29,21 @@ import online.iric.galleb.gallery.hasMediaLocation
 import online.iric.galleb.gallery.phonePhoto
 import online.iric.galleb.ui.theme.palette
 
-internal enum class PhotoSelection { Photos, RequestPermission, Documents, Denied }
+internal enum class PhotoSelection { Photos, RequestPermission, Originals, Denied }
 
 internal fun photoSelection(requestGps: Boolean, granted: Boolean, afterRequest: Boolean = false) = when {
     !requestGps -> PhotoSelection.Photos
-    granted -> PhotoSelection.Documents
+    granted -> PhotoSelection.Originals
     afterRequest -> PhotoSelection.Denied
     else -> PhotoSelection.RequestPermission
+}
+
+private class OriginalPhotoPicker : ActivityResultContracts.PickMultipleVisualMedia() {
+    override fun createIntent(context: Context, input: PickVisualMediaRequest): Intent =
+        super.createIntent(context, input).apply {
+            // Supported from Android 37.1 and Android 13 with SDK extension 23; older pickers ignore it.
+            putExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, true)
+        }
 }
 
 @Composable
@@ -52,13 +63,12 @@ internal fun PhoneUploadPicker(isDemo: Boolean, selected: (List<Uri>, Boolean) -
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         selected(uris, false)
     }
-    // Standard photo-picker URIs can reject requireOriginal even with ACCESS_MEDIA_LOCATION.
-    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val originals = rememberLauncherForActivityResult(OriginalPhotoPicker()) { uris ->
         selected(uris, true)
     }
     fun pickOriginals() {
         choosing = false
-        documents.launch(arrayOf("image/*"))
+        originals.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         denied = photoSelection(true, granted, afterRequest = true) == PhotoSelection.Denied
@@ -92,7 +102,7 @@ internal fun PhoneUploadPicker(isDemo: Boolean, selected: (List<Uri>, Boolean) -
                 val gps = location && Build.VERSION.SDK_INT >= 29
                 when (photoSelection(gps, gps && hasMediaLocation(context))) {
                     PhotoSelection.RequestPermission -> permission.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
-                    PhotoSelection.Documents -> pickOriginals()
+                    PhotoSelection.Originals -> pickOriginals()
                     PhotoSelection.Denied -> denied = true
                     PhotoSelection.Photos -> {
                         choosing = false

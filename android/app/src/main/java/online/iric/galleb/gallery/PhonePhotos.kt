@@ -84,7 +84,11 @@ private class PhonePhoto(
         try {
             val original = if (originalLocation && Build.VERSION.SDK_INT >= 29) {
                 val media = when (uri.authority) {
-                    MediaStore.AUTHORITY -> uri
+                    // Picker access, including location consent, is scoped to the returned URI.
+                    // requireOriginal is unsupported for these URIs, even with media-location permission.
+                    MediaStore.AUTHORITY -> uri.takeUnless {
+                        it.pathSegments.firstOrNull() in setOf("picker", "picker_get_content")
+                    }
                     "com.android.externalstorage.documents" -> MediaStore.getMediaUri(app, uri)
                     "com.android.providers.media.documents" -> if (Build.VERSION.SDK_INT >= 31) MediaStore.getMediaUri(app, uri) else null
                     else -> null
