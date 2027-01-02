@@ -1759,6 +1759,9 @@ People sign in with Google or Microsoft, browse albums and photos, and read
 photo properties. The app now creates and edits albums, manages members and
 roles, selects covers, deletes photos/albums and uploads phone photos using the
 same server permissions as the website. Readers cannot edit or upload.
+**Create album** (or **Create your first album** for an empty gallery) keeps the last
+confirmed permission while albums refresh, even when the list is unchanged.
+A new server answer updates it, and signing out clears it with the user's gallery.
 Contributors can delete only photos the server marks as their own; Admins can
 delete any photo and manage other members, never their own membership.
 Updates and membership removal send the record ETag, so concurrent changes are
